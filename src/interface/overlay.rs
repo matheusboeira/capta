@@ -23,7 +23,10 @@ use windows::{
 use super::{
     CaptureKit,
     chrome_painter::ChromePainter,
-    messages::{cursor_position, cursor_resource, held_modifiers, key_from, low_word, point_from, wheel_steps},
+    messages::{
+        cursor_position, cursor_resource, held_modifiers, key_from, low_word, point_from, pointer_modifiers,
+        wheel_steps,
+    },
 };
 use crate::{
     application::{
@@ -34,6 +37,7 @@ use crate::{
     domain::{
         geometry::{Point, Rect, Scale, Size},
         image::Image,
+        input::Modifiers,
         shapes::Shape,
         texts::{Texts, texts},
     },
@@ -201,7 +205,7 @@ impl Overlay {
         match message {
             WM_PAINT => self.paint(window),
             WM_LBUTTONDOWN => self.press(window, point_from(lparam)),
-            WM_MOUSEMOVE => self.move_pointer(window, point_from(lparam)),
+            WM_MOUSEMOVE => self.move_pointer(window, point_from(lparam), pointer_modifiers(wparam)),
             WM_TIMER => self.show_tip(window),
             WM_LBUTTONUP => self.release(window),
             WM_KEYDOWN => self.react(window, |session| session.key(key_from(wparam), held_modifiers())),
@@ -220,10 +224,10 @@ impl Overlay {
         self.react(window, |session| session.press(at))
     }
 
-    fn move_pointer(&self, window: HWND, at: Point) -> Outcome {
+    fn move_pointer(&self, window: HWND, at: Point, modifiers: Modifiers) -> Outcome {
         unsafe { SetTimer(Some(window), TIP_TIMER, TIP_DELAY_MS, None) };
 
-        self.change(window, |session| session.move_to(at))
+        self.change(window, |session| session.move_to(at, modifiers))
     }
 
     fn show_tip(&self, window: HWND) -> Outcome {

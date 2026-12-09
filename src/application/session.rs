@@ -37,6 +37,7 @@ const THICKNESS_STEP: i32 = 1;
 const MAXIMUM_THICKNESS: i32 = 20;
 const TEXT_HEIGHT_BASE: i32 = 10;
 const TEXT_HEIGHT_PER_THICKNESS: i32 = 3;
+const DRAGGED_AREAS: [fn(Drag, Point, Rect) -> Rect; 2] = [Drag::selection, Drag::proportional];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ending {
@@ -115,15 +116,16 @@ impl CaptureSession {
         Reaction::Continue
     }
 
-    pub fn move_to(&mut self, at: Point) {
+    pub fn move_to(&mut self, at: Point, modifiers: Modifiers) {
         self.hover(at);
+        let dragged_area = DRAGGED_AREAS[usize::from(modifiers.is_shift)];
 
         if let Some(drag) = self.drag {
-            self.select(Some(drag.selection(at, self.bounds)));
+            self.select(Some(dragged_area(drag, at, self.bounds)));
             return;
         }
 
-        self.drag_picked(at);
+        self.drag_picked(at, dragged_area);
         let changed = self.stroke.as_mut().map(|stroke| stroke.extend(at));
         self.dirty.extend(changed);
     }
@@ -301,10 +303,11 @@ impl CaptureSession {
         self.picking.grab(Drag::Move { grab: at, start });
     }
 
-    fn drag_picked(&mut self, at: Point) {
+    fn drag_picked(&mut self, at: Point, dragged_area: fn(Drag, Point, Rect) -> Rect) {
         let (bounds, gap, text_measure) = (self.bounds, self.scale.px(OUTLINE_GAP), Rc::clone(&self.text_measure));
-        let fit =
-            |layer: &Layer, drag: Drag| refit(layer, drag.selection(at, bounds).deflated(gap), text_measure.as_ref());
+        let fit = |layer: &Layer, drag: Drag| {
+            refit(layer, dragged_area(drag, at, bounds).deflated(gap), text_measure.as_ref())
+        };
         let dragged = self.picking.drag_to(fit);
         self.extend_outlines(dragged);
     }
@@ -772,6 +775,7 @@ mod tests {
     const TEXT: Button = Button::Tool(Tool::Text);
     const NO_MODIFIERS: Modifiers = Modifiers { is_control: false, is_shift: false };
     const CONTROL: Modifiers = Modifiers { is_control: true, is_shift: false };
+    const SHIFT: Modifiers = Modifiers { is_control: false, is_shift: true };
 
     struct HalfHeightPerCharacter;
 
@@ -787,7 +791,7 @@ mod tests {
 
     fn drag(session: &mut CaptureSession, from: Point, to: Point) {
         session.press(from);
-        session.move_to(to);
+        session.move_to(to, NO_MODIFIERS);
         session.release();
     }
 
@@ -882,6 +886,16 @@ mod tests {
     }
 
     #[test]
+    fn shift_keeps_the_proportions_while_resizing() {
+        let mut session = selected();
+        session.press(point(AREA.right, AREA.bottom));
+        session.move_to(point(1300, 520), SHIFT);
+        session.release();
+
+        assert_eq!(session.selection(), Some(Rect { right: 1300, bottom: 700, ..AREA }));
+    }
+
+    #[test]
     fn a_tool_ignores_presses_outside_the_selection_but_still_resizes_it() {
         let mut session = selected();
         click(&mut session, PEN);
@@ -965,9 +979,9 @@ mod tests {
     fn hovering_a_button_repaints_only_the_buttons_it_leaves_and_enters() {
         let mut session = selected();
         session.take_dirty();
-        session.move_to(center_of(&session, PEN));
+        session.move_to(center_of(&session, PEN), NO_MODIFIERS);
         let entered = session.take_dirty();
-        session.move_to(center_of(&session, TEXT));
+        session.move_to(center_of(&session, TEXT), NO_MODIFIERS);
 
         assert_eq!(entered, vec![area_of(&session, PEN)]);
         assert_eq!(session.take_dirty(), vec![area_of(&session, PEN), area_of(&session, TEXT)]);
@@ -976,14 +990,14 @@ mod tests {
     #[test]
     fn the_tip_names_the_hovered_button_until_the_pointer_leaves_it() {
         let mut session = selected();
-        session.move_to(center_of(&session, Button::Undo));
+        session.move_to(center_of(&session, Button::Undo), NO_MODIFIERS);
         session.show_tip();
 
         assert_eq!(tip(&session).map(|tip| tip.text), Some("Desfazer (Ctrl+Z)".into()));
 
         let shown = tip(&session).map(|tip| tip.area);
         session.take_dirty();
-        session.move_to(point(10, 10));
+        session.move_to(point(10, 10), NO_MODIFIERS);
 
         assert_eq!(tip(&session), None);
         assert!(session.take_dirty().contains(&shown.unwrap_or_default()));
@@ -992,12 +1006,12 @@ mod tests {
     #[test]
     fn no_tip_shows_away_from_the_toolbar_or_after_a_press() {
         let mut session = selected();
-        session.move_to(point(10, 10));
+        session.move_to(point(10, 10), NO_MODIFIERS);
         session.show_tip();
 
         assert_eq!(tip(&session), None);
 
-        session.move_to(center_of(&session, PEN));
+        session.move_to(center_of(&session, PEN), NO_MODIFIERS);
         session.show_tip();
         session.press(center_of(&session, PEN));
 
@@ -1057,12 +1071,12 @@ mod tests {
     #[test]
     fn a_shape_is_outlined_on_hover_only_while_no_tool_is_chosen() {
         let mut session = with_line();
-        session.move_to(point(600, 202));
+        session.move_to(point(600, 202), NO_MODIFIERS);
 
         assert!(outlines(&session).1.is_some());
 
         click(&mut session, PEN);
-        session.move_to(point(600, 203));
+        session.move_to(point(600, 203), NO_MODIFIERS);
 
         assert_eq!(outlines(&session), (None, None));
     }

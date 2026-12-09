@@ -104,6 +104,18 @@ impl Drag {
             Drag::Resize { handle, start } => resized(start, handle, to),
         }
     }
+
+    pub fn proportional(self, to: Point, bounds: Rect) -> Rect {
+        match self {
+            Drag::Resize { handle, start } if !start.is_empty() => {
+                let to = to.clamped(bounds);
+                let kept = proportionally_resized(start, handle, to);
+
+                kept.intersection(bounds).unwrap_or_else(|| resized(start, handle, to))
+            }
+            _ => self.selection(to, bounds),
+        }
+    }
 }
 
 fn resized(start: Rect, handle: Handle, to: Point) -> Rect {
@@ -111,6 +123,46 @@ fn resized(start: Rect, handle: Handle, to: Point) -> Rect {
     let (top, bottom) = moved_span(start.top, start.bottom, handle.vertical, to.y);
 
     Rect::spanning(Point { x: left, y: top }, Point { x: right, y: bottom })
+}
+
+fn proportionally_resized(start: Rect, handle: Handle, to: Point) -> Rect {
+    let free = resized(start, handle, to);
+    let ratio = |length: i32, original: i32| length as f32 / original as f32;
+
+    let scale = match (handle.horizontal, handle.vertical) {
+        (Some(_), None) => ratio(free.width(), start.width()),
+        (None, Some(_)) => ratio(free.height(), start.height()),
+        _ => ratio(free.width(), start.width()).max(ratio(free.height(), start.height())),
+    };
+
+    let scaled = |length: i32| (length as f32 * scale).round() as i32;
+    let (left, right) = proportional_span(start.left, start.right, handle.horizontal, to.x, scaled(start.width()));
+    let (top, bottom) = proportional_span(start.top, start.bottom, handle.vertical, to.y, scaled(start.height()));
+
+    Rect { left, top, right, bottom }
+}
+
+fn proportional_span(start: i32, end: i32, side: Option<Side>, to: i32, length: i32) -> (i32, i32) {
+    let (anchor, away) = match side {
+        None => return centered((start + end) / 2, length),
+        Some(Side::Start) => (end, -1),
+        Some(Side::End) => (start, 1),
+    };
+
+    let direction = match (to - anchor).signum() {
+        0 => away,
+        sign => sign,
+    };
+
+    let far = anchor + direction * length;
+
+    (anchor.min(far), anchor.max(far))
+}
+
+fn centered(middle: i32, length: i32) -> (i32, i32) {
+    let first = middle - length / 2;
+
+    (first, first + length)
 }
 
 fn moved_span(start: i32, end: i32, side: Option<Side>, to: i32) -> (i32, i32) {
@@ -140,6 +192,35 @@ mod tests {
 
     fn point(x: i32, y: i32) -> Point {
         Point { x, y }
+    }
+
+    #[test]
+    fn a_proportional_resize_keeps_the_ratio_from_a_corner_or_an_edge() {
+        let corner = Drag::Resize {
+            handle: Handle { horizontal: Some(Side::End), vertical: Some(Side::End) },
+            start: AREA,
+        };
+        let edge = Drag::Resize {
+            handle: Handle { horizontal: Some(Side::End), vertical: None },
+            start: AREA,
+        };
+
+        assert_eq!(corner.proportional(point(500, 210), SCREEN), Rect { left: 100, top: 100, right: 500, bottom: 300 });
+        assert_eq!(corner.proportional(point(0, 50), SCREEN), Rect { left: 0, top: 50, right: 100, bottom: 100 });
+        assert_eq!(edge.proportional(point(500, 0), SCREEN), Rect { left: 100, top: 50, right: 500, bottom: 250 });
+    }
+
+    #[test]
+    fn a_proportional_resize_stays_on_the_screen() {
+        let corner = Drag::Resize {
+            handle: Handle { horizontal: Some(Side::End), vertical: Some(Side::End) },
+            start: AREA,
+        };
+
+        assert_eq!(
+            corner.proportional(point(300, 2000), SCREEN),
+            Rect { left: 100, top: 100, right: 1920, bottom: 1080 }
+        );
     }
 
     #[test]

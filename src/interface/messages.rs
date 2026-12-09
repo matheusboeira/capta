@@ -23,6 +23,8 @@ use crate::domain::{
 
 const LOW_WORD: usize = 0xFFFF;
 const HIGH_WORD_SHIFT: usize = 16;
+const POINTER_SHIFT: usize = 0x0004;
+const POINTER_CONTROL: usize = 0x0008;
 
 pub fn low_word(value: usize) -> u32 {
     (value & LOW_WORD) as u32
@@ -57,6 +59,13 @@ pub fn key_from(wparam: WPARAM) -> Key {
         VK_Y => Key::Y,
         VK_Z => Key::Z,
         _ => Key::Other,
+    }
+}
+
+pub fn pointer_modifiers(wparam: WPARAM) -> Modifiers {
+    Modifiers {
+        is_control: wparam.0 & POINTER_CONTROL != 0,
+        is_shift: wparam.0 & POINTER_SHIFT != 0,
     }
 }
 
