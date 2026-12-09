@@ -5,7 +5,9 @@ use windows::{
         Foundation::{HWND, LPARAM, LRESULT, WPARAM},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
-            Input::KeyboardAndMouse::{MOD_NOREPEAT, RegisterHotKey, VK_SNAPSHOT},
+            Input::KeyboardAndMouse::{
+                HOT_KEY_MODIFIERS, MOD_ALT, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, VK_SNAPSHOT,
+            },
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetMessageW,
                 GetWindowLongPtrW, MB_ICONERROR, MB_ICONWARNING, MSG, MessageBoxW, PostQuitMessage, RegisterClassExW,
@@ -18,11 +20,17 @@ use windows::{
 };
 
 use super::{CaptureKit, overlay};
-use crate::infrastructure::{app_icon::AppIcon, startup, tray};
+use crate::{
+    domain::geometry::Rect,
+    infrastructure::{app_icon::AppIcon, screen_areas, startup, tray},
+};
 
 const CLASS_NAME: PCWSTR = w!("capta.app");
 const TITLE: PCWSTR = w!("capta");
 const CAPTURE_HOTKEY: i32 = 1;
+const SCREEN_HOTKEY: i32 = 2;
+const WINDOW_HOTKEY: i32 = 3;
+const PRESET_HOTKEYS: [(i32, HOT_KEY_MODIFIERS); 2] = [(SCREEN_HOTKEY, MOD_SHIFT), (WINDOW_HOTKEY, MOD_ALT)];
 
 const HOTKEY_TAKEN: PCWSTR = w!(
     "A tecla Print Screen já está em uso por outro programa.\n\nNo Windows, desligue Configurações > Acessibilidade > Teclado > \"Usar a tecla Print Screen para abrir a captura de tela\" e abra o capta de novo.\n\nAté lá, clique no ícone dele na bandeja para capturar."
@@ -80,6 +88,10 @@ pub fn start(window: HWND, kit: CaptureKit) -> Result<()> {
         unsafe { MessageBoxW(None, HOTKEY_TAKEN, TITLE, MB_ICONWARNING) };
     }
 
+    for (hotkey, modifiers) in PRESET_HOTKEYS {
+        let _ = unsafe { RegisterHotKey(Some(window), hotkey, MOD_NOREPEAT | modifiers, VK_SNAPSHOT.0.into()) };
+    }
+
     Ok(())
 }
 
@@ -113,7 +125,7 @@ unsafe extern "system" fn app_proc(window: HWND, message: u32, wparam: WPARAM, l
         }
     }
 
-    let is_handled = unsafe { (*app).handle(window, message, lparam) };
+    let is_handled = unsafe { (*app).handle(window, message, wparam, lparam) };
 
     match is_handled {
         true => LRESULT(0),
@@ -122,9 +134,9 @@ unsafe extern "system" fn app_proc(window: HWND, message: u32, wparam: WPARAM, l
 }
 
 impl App {
-    fn handle(&self, window: HWND, message: u32, lparam: LPARAM) -> bool {
+    fn handle(&self, window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
         match message {
-            WM_HOTKEY => self.capture(window),
+            WM_HOTKEY => self.capture(window, preset_for(wparam.0 as i32)),
             tray::TRAY_MESSAGE => self.on_tray(window, lparam.0 as u32),
             WM_DESTROY => quit(window),
             _ if message == self.taskbar_created => {
@@ -136,18 +148,26 @@ impl App {
         true
     }
 
-    fn capture(&self, window: HWND) {
-        if overlay::open(window, Rc::clone(&self.kit)).is_err() {
+    fn capture(&self, window: HWND, preset: Option<Rect>) {
+        if overlay::open(window, Rc::clone(&self.kit), preset).is_err() {
             tray::announce_capture_failure(window);
         }
     }
 
     fn on_tray(&self, window: HWND, event: u32) {
         match event {
-            WM_LBUTTONUP => self.capture(window),
+            WM_LBUTTONUP => self.capture(window, None),
             WM_RBUTTONUP => show_menu(window),
             _ => {}
         }
+    }
+}
+
+fn preset_for(hotkey: i32) -> Option<Rect> {
+    match hotkey {
+        SCREEN_HOTKEY => screen_areas::monitor_under_cursor(),
+        WINDOW_HOTKEY => screen_areas::active_window(),
+        _ => None,
     }
 }
 

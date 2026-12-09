@@ -64,7 +64,7 @@ pub fn register_class() -> Result<()> {
     }
 }
 
-pub fn open(app_window: HWND, kit: Rc<CaptureKit>) -> Result<()> {
+pub fn open(app_window: HWND, kit: Rc<CaptureKit>, preset: Option<Rect>) -> Result<()> {
     if unsafe { FindWindowW(CLASS_NAME, PCWSTR::null()) }.is_ok() {
         return Ok(());
     }
@@ -72,6 +72,10 @@ pub fn open(app_window: HWND, kit: Rc<CaptureKit>) -> Result<()> {
     let (screen, origin) = Frame::capture_screen()?;
     let window = create_window(origin, screen.size())?;
     let overlay = Overlay::new(app_window, kit, screen, Scale::from_dpi(unsafe { GetDpiForWindow(window) } as i32));
+
+    if let Some(area) = preset {
+        overlay.session.borrow_mut().preselect(area.translated(Point { x: -origin.x, y: -origin.y }));
+    }
 
     unsafe {
         SetWindowLongPtrW(window, GWLP_USERDATA, Box::into_raw(Box::new(overlay)) as isize);

@@ -95,6 +95,10 @@ impl CaptureSession {
         }
     }
 
+    pub fn preselect(&mut self, area: Rect) {
+        self.select(area.intersection(self.bounds).filter(|area| !area.is_empty()));
+    }
+
     pub fn press(&mut self, at: Point) -> Reaction {
         self.hide_tip();
         self.finish_editing();
@@ -762,6 +766,23 @@ mod tests {
 
     fn label_text(session: &CaptureSession) -> String {
         session.chrome().map(|chrome| chrome.label.text).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_preselected_area_is_kept_inside_the_screen_and_shows_the_toolbar() {
+        let mut session = fresh();
+        session.preselect(Rect { left: -50, top: 100, right: 300, bottom: 400 });
+
+        assert_eq!(session.selection(), Some(Rect { left: 0, top: 100, right: 300, bottom: 400 }));
+        assert!(session.chrome().is_some_and(|chrome| !chrome.toolbar.is_empty()));
+    }
+
+    #[test]
+    fn a_preselected_area_off_the_screen_selects_nothing() {
+        let mut session = fresh();
+        session.preselect(Rect { left: -500, top: 0, right: -10, bottom: 100 });
+
+        assert_eq!(session.selection(), None);
     }
 
     #[test]

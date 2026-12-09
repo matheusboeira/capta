@@ -7,6 +7,7 @@ pub mod gdi;
 pub mod icons;
 pub mod process;
 pub mod renderer;
+pub mod screen_areas;
 pub mod screenshots;
 pub mod startup;
 pub mod tray;
