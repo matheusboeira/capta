@@ -26,6 +26,7 @@ use super::{
     window_state::{self, Message},
 };
 use crate::{
+    application::hotkey_recording::has_failed,
     domain::{
         geometry::Rect,
         settings::{DEFAULT_HOTKEYS, Hotkey},
@@ -259,10 +260,6 @@ fn unregister_hotkeys(window: HWND) {
     for id in HOTKEY_IDS {
         let _ = unsafe { UnregisterHotKey(Some(window), id) };
     }
-}
-
-pub fn has_failed(failures: usize, index: usize) -> bool {
-    failures & 1 << index != 0
 }
 
 fn quit(window: HWND) {

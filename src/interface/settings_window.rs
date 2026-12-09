@@ -34,20 +34,21 @@ use windows::{
 
 use super::{
     AREA_HOTKEY, CaptureKit, PLACEHOLDER,
-    app_window::{PAUSE_HOTKEYS, RESUME_HOTKEYS, has_failed},
+    app_window::{PAUSE_HOTKEYS, RESUME_HOTKEYS},
     messages::{low_word, point_from},
     settings_painter::{FIELD, Highlight, LIGHT, SettingsPainter},
     window_state::{self, Message},
 };
 use crate::{
     application::{
+        hotkey_recording::{HotkeyChange, HotkeyRecording, Keystroke, Recorded},
         ports::TextMeasure,
         settings_input::{Pointer, PointerChange, next_focus},
         settings_page::{Control, PageState, Piece, Tab, area_of, client_size, control_at, controls, pieces},
     },
     domain::{
         geometry::{Point, Scale},
-        settings::{Hotkey, Moment, PRINT_SCREEN, Settings, file_name},
+        settings::{Moment, Settings, file_name},
         texts::{Texts, texts},
     },
     infrastructure::{
@@ -94,7 +95,7 @@ struct View {
     starts_with_windows: bool,
     pointer: Pointer,
     focused: Option<Control>,
-    recording: Option<usize>,
+    recording: HotkeyRecording,
     example_moment: Moment,
 }
 
@@ -197,7 +198,7 @@ fn attach(window: HWND, app_window: HWND, kit: Rc<CaptureKit>, texts: &'static T
         starts_with_windows: startup::is_on(),
         pointer: Pointer::default(),
         focused: None,
-        recording: None,
+        recording: HotkeyRecording::default(),
         example_moment: now(),
     };
 
@@ -282,8 +283,8 @@ impl SettingsWindow {
             POINTER_LEFT => self.leave(window),
             WM_LBUTTONDOWN => self.view.borrow_mut().focused = None,
             WM_LBUTTONUP => self.click(window, point_from(lparam)),
-            WM_KEYDOWN | WM_SYSKEYDOWN if self.is_recording() => self.record_press(window, key_of(wparam)),
-            WM_KEYUP | WM_SYSKEYUP if self.is_recording() => self.record_release(window, key_of(wparam)),
+            WM_KEYDOWN | WM_SYSKEYDOWN if self.is_recording() => self.record(window, pressed(key_of(wparam))),
+            WM_KEYUP | WM_SYSKEYUP if self.is_recording() => self.record(window, released(key_of(wparam))),
             WM_KEYDOWN => self.key(window, key_of(wparam)),
             WM_ACTIVATE if low_word(wparam.0) == WA_INACTIVE => self.stop_recording(window),
             WM_DESTROY => self.stop_recording(window),
@@ -310,7 +311,7 @@ impl SettingsWindow {
             folder: &folder,
             preview: &preview,
             hotkeys: &hotkeys,
-            recording: view.recording,
+            recording: view.recording.current(),
         };
 
         pieces(&state, view.texts, view.scale, self.kit.chrome_fonts.as_ref())
@@ -457,11 +458,12 @@ impl SettingsWindow {
     }
 
     fn is_recording(&self) -> bool {
-        self.view.borrow().recording.is_some()
+        self.view.borrow().recording.current().is_some()
     }
 
     fn start_recording(&self, window: HWND, index: usize) {
-        self.view.borrow_mut().recording = Some(index);
+        let current = self.view.borrow().settings.hotkeys[index];
+        self.view.borrow_mut().recording.start(index, current);
 
         unsafe {
             SendMessageW(self.app_window, PAUSE_HOTKEYS, None, None);
@@ -472,10 +474,12 @@ impl SettingsWindow {
     }
 
     fn stop_recording(&self, window: HWND) {
-        if self.view.borrow_mut().recording.take().is_none() {
-            return;
+        if self.view.borrow_mut().recording.stop() {
+            self.recording_stopped(window);
         }
+    }
 
+    fn recording_stopped(&self, window: HWND) {
         self.resume_hotkeys();
         Self::invalidate(window);
     }
@@ -484,40 +488,27 @@ impl SettingsWindow {
         unsafe { SendMessageW(self.app_window, RESUME_HOTKEYS, None, None) }.0 as usize
     }
 
-    fn record_press(&self, window: HWND, key: VIRTUAL_KEY) {
-        match key {
-            VK_ESCAPE => self.stop_recording(window),
-            _ if keys::is_modifier(key.0) => {}
-            _ => self.try_hotkey(window, keys::held_with(key.0)),
+    fn record(&self, window: HWND, keystroke: Keystroke) {
+        let recorded = self.view.borrow_mut().recording.take(keystroke);
+
+        match recorded {
+            Recorded::Ignored => {}
+            Recorded::Cancelled => self.recording_stopped(window),
+            Recorded::Chosen(change) => self.change_hotkey(window, change),
         }
     }
 
-    fn record_release(&self, window: HWND, key: VIRTUAL_KEY) {
-        if key.0 == PRINT_SCREEN {
-            self.try_hotkey(window, keys::held_with(key.0));
-        }
-    }
+    fn change_hotkey(&self, window: HWND, change: HotkeyChange) {
+        self.change(window, |settings| change.apply(settings));
 
-    fn try_hotkey(&self, window: HWND, hotkey: Hotkey) {
-        if !hotkey.is_usable() {
+        if !change.is_refused(self.resume_hotkeys()) {
             return;
         }
 
-        let Some(index) = self.view.borrow_mut().recording.take() else {
-            return;
-        };
-
-        let previous = self.view.borrow().settings.hotkeys[index];
-        self.change(window, |settings| settings.hotkeys[index] = hotkey);
-
-        if !has_failed(self.resume_hotkeys(), index) {
-            return;
-        }
-
-        self.change(window, |settings| settings.hotkeys[index] = previous);
+        self.change(window, |settings| change.reverted().apply(settings));
         self.resume_hotkeys();
         let texts = self.view.borrow().texts;
-        let warning = HSTRING::from(texts.hotkey_in_use.replace(PLACEHOLDER, &keys::label(hotkey)));
+        let warning = HSTRING::from(texts.hotkey_in_use.replace(PLACEHOLDER, &keys::label(change.to)));
         unsafe { MessageBoxW(Some(window), &warning, &HSTRING::from(texts.settings_title), MB_ICONWARNING) };
     }
 
@@ -608,6 +599,18 @@ impl SettingsWindow {
         self.place_edit();
         Self::invalidate(window);
     }
+}
+
+fn pressed(key: VIRTUAL_KEY) -> Keystroke {
+    match key {
+        VK_ESCAPE => Keystroke::Escape,
+        _ if keys::is_modifier(key.0) => Keystroke::Modifier,
+        _ => Keystroke::Press(keys::held_with(key.0)),
+    }
+}
+
+fn released(key: VIRTUAL_KEY) -> Keystroke {
+    Keystroke::Release(keys::held_with(key.0))
 }
 
 fn key_of(wparam: WPARAM) -> VIRTUAL_KEY {
