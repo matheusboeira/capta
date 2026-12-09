@@ -42,21 +42,32 @@ pub struct PngLayout {
 
 pub struct ScreenshotsFolder {
     settings: Rc<dyn SettingsStore>,
+    fallback: fn() -> Result<PathBuf>,
 }
 
 impl ScreenshotsFolder {
     pub fn new(settings: Rc<dyn SettingsStore>) -> ScreenshotsFolder {
-        ScreenshotsFolder { settings }
+        ScreenshotsFolder { settings, fallback: default_folder }
     }
 
     fn save(&self, image: &Image) -> Result<PathBuf> {
         let settings = self.settings.load();
-        let folder = settings.folder.map_or_else(default_folder, Ok)?;
-        let path = free_path(&folder, &file_name(&settings.file_name, now()));
-        write_png(image, &path, SCREENSHOT)?;
+        let stem = file_name(&settings.file_name, now());
+        let chosen = settings.folder.ok_or_else(Error::empty);
 
-        Ok(path)
+        chosen.and_then(|folder| save_in(image, &folder, &stem)).or_else(|_| save_in(image, &(self.fallback)()?, &stem))
     }
+}
+
+fn save_in(image: &Image, folder: &Path, stem: &str) -> Result<PathBuf> {
+    let path = free_path(folder, stem);
+    let written = write_png(image, &path, SCREENSHOT);
+
+    if written.is_err() {
+        let _ = std::fs::remove_file(&path);
+    }
+
+    written.map(|_| path)
 }
 
 impl Destination for ScreenshotsFolder {
@@ -131,6 +142,25 @@ mod tests {
     use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 
     use super::*;
+    use crate::{application::ports::SettingsNotSaved, domain::settings::Settings};
+
+    struct MissingFolder;
+
+    impl SettingsStore for MissingFolder {
+        fn load(&self) -> Settings {
+            let folder = std::env::temp_dir().join("capta-test-missing-folder").join("gone");
+
+            Settings { folder: Some(folder), ..Settings::default() }
+        }
+
+        fn save(&self, _settings: &Settings) -> std::result::Result<(), SettingsNotSaved> {
+            Ok(())
+        }
+    }
+
+    fn fallback_folder() -> Result<PathBuf> {
+        Ok(scratch_folder("fallback"))
+    }
 
     fn scratch_folder(name: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!("capta-test-{name}-{}", std::process::id()));
@@ -162,6 +192,32 @@ mod tests {
         write_png(&image, &path, SCREENSHOT).unwrap();
 
         assert!(std::fs::read(&path).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_save_that_fails_half_way_leaves_no_file_behind() {
+        let folder = scratch_folder("broken");
+        let image = Image { width: 4, height: 4, bgra_pixels: vec![0xFF00_0000] };
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let saved = save_in(&image, &folder, "broken");
+        let is_left_behind = folder.join("broken.png").exists();
+        std::fs::remove_dir_all(folder).unwrap();
+
+        assert!(saved.is_err());
+        assert!(!is_left_behind);
+    }
+
+    #[test]
+    fn a_missing_chosen_folder_saves_in_the_fallback_instead() {
+        let screenshots = ScreenshotsFolder { settings: Rc::new(MissingFolder), fallback: fallback_folder };
+        let image = Image { width: 1, height: 1, bgra_pixels: vec![0xFF00_0000] };
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let saved = screenshots.save(&image).unwrap();
+        let folder = saved.parent().unwrap().to_path_buf();
+
+        assert!(saved.exists());
+        assert_eq!(folder, std::env::temp_dir().join(format!("capta-test-fallback-{}", std::process::id())));
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

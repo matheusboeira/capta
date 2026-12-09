@@ -8,18 +8,23 @@ use windows::{
             HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey},
             WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetMessageW,
-                GetWindowLongPtrW, MB_ICONERROR, MB_ICONWARNING, MSG, MessageBoxW, PostQuitMessage, RegisterClassExW,
-                RegisterWindowMessageW, SetWindowLongPtrW, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
-                WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_LBUTTONUP, WM_NCDESTROY, WM_RBUTTONUP,
-                WM_SETTINGCHANGE, WNDCLASSEXW,
+                ASFW_ANY, AllowSetForegroundWindow, CreateWindowExW, DestroyWindow, DispatchMessageW, FindWindowW,
+                GetMessageW, KillTimer, MB_ICONERROR, MB_ICONWARNING, MSG, MessageBoxW, PostMessageW, PostQuitMessage,
+                RegisterClassExW, RegisterWindowMessageW, SetTimer, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE,
+                WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_LBUTTONUP, WM_RBUTTONUP,
+                WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW,
             },
         },
     },
     core::{Error, HSTRING, PCWSTR, Result, w},
 };
 
-use super::{AREA_HOTKEY, CaptureKit, PLACEHOLDER, messages::low_word, overlay, settings_window};
+use super::{
+    AREA_HOTKEY, CaptureKit, PLACEHOLDER,
+    messages::low_word,
+    overlay, settings_window,
+    window_state::{self, Message},
+};
 use crate::{
     domain::{
         geometry::Rect,
@@ -30,6 +35,7 @@ use crate::{
 
 pub const PAUSE_HOTKEYS: u32 = WM_APP + 2;
 pub const RESUME_HOTKEYS: u32 = WM_APP + 3;
+const CAPTURE_REQUEST: u32 = WM_APP + 4;
 
 const CLASS_NAME: PCWSTR = w!("capta.app");
 const TITLE: PCWSTR = w!("capta");
@@ -37,6 +43,8 @@ const AREA_HOTKEY_ID: i32 = 1;
 const SCREEN_HOTKEY_ID: i32 = 2;
 const WINDOW_HOTKEY_ID: i32 = 3;
 const HOTKEY_IDS: [i32; 3] = [AREA_HOTKEY_ID, SCREEN_HOTKEY_ID, WINDOW_HOTKEY_ID];
+const TRAY_RETRY_TIMER: usize = 1;
+const TRAY_RETRY_MS: u32 = 2000;
 
 struct App {
     taskbar_created: u32,
@@ -77,19 +85,22 @@ pub fn create() -> Result<HWND> {
     }
 }
 
-pub fn start(window: HWND, kit: CaptureKit) -> Result<()> {
+pub fn start(window: HWND, kit: CaptureKit) {
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
-    let tray_icon = AppIcon::for_window(window).ok();
-    let icon = tray_icon.as_ref().map(AppIcon::handle);
-    tray::add(window, icon, &kit.tray_tooltip())?;
     let settings = kit.settings.load();
     let texts = kit.texts();
-    let app = Box::new(App {
+
+    let app = App {
         taskbar_created,
         kit: Rc::new(kit),
-        tray_icon: RefCell::new(tray_icon),
-    });
-    unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, Box::into_raw(app) as isize) };
+        tray_icon: RefCell::new(AppIcon::for_window(window).ok()),
+    };
+
+    if app.show_tray_icon(window).is_err() {
+        unsafe { SetTimer(Some(window), TRAY_RETRY_TIMER, TRAY_RETRY_MS, None) };
+    }
+
+    window_state::attach(window, app);
     let failures = register_hotkeys(window, &settings.hotkeys);
 
     if has_failed(failures, AREA_HOTKEY) {
@@ -102,8 +113,17 @@ pub fn start(window: HWND, kit: CaptureKit) -> Result<()> {
 
         unsafe { MessageBoxW(None, &HSTRING::from(warning), TITLE, MB_ICONWARNING) };
     }
+}
 
-    Ok(())
+pub fn ask_running_to_capture() {
+    let Ok(running) = (unsafe { FindWindowW(CLASS_NAME, PCWSTR::null()) }) else {
+        return;
+    };
+
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        let _ = PostMessageW(Some(running), CAPTURE_REQUEST, WPARAM(0), LPARAM(0));
+    }
 }
 
 pub fn pump_messages() {
@@ -125,24 +145,10 @@ pub fn show_error(error: &Error) {
     unsafe { MessageBoxW(None, &HSTRING::from(error.message()), TITLE, MB_ICONERROR) };
 }
 
-unsafe extern "system" fn app_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    let app = unsafe { GetWindowLongPtrW(window, GWLP_USERDATA) } as *mut App;
+unsafe extern "system" fn app_proc(window: HWND, id: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let message = Message { window, id, wparam, lparam };
 
-    if app.is_null() {
-        return unsafe { DefWindowProcW(window, message, wparam, lparam) };
-    }
-
-    if message == WM_NCDESTROY {
-        unsafe {
-            SetWindowLongPtrW(window, GWLP_USERDATA, 0);
-            drop(Box::from_raw(app));
-            return DefWindowProcW(window, message, wparam, lparam);
-        }
-    }
-
-    let handled = unsafe { (*app).handle(window, message, wparam, lparam) };
-
-    handled.unwrap_or_else(|| unsafe { DefWindowProcW(window, message, wparam, lparam) })
+    window_state::dispatch(message, |app: &App| app.handle(window, id, wparam, lparam))
 }
 
 impl App {
@@ -152,17 +158,28 @@ impl App {
             tray::TRAY_MESSAGE => self.on_tray(window, lparam.0 as u32),
             WM_DPICHANGED => self.fit_tray_icon(window, low_word(wparam.0)),
             WM_DISPLAYCHANGE | WM_SETTINGCHANGE => self.fit_tray_icon(window, unsafe { GetDpiForWindow(window) }),
+            CAPTURE_REQUEST => self.capture(window, None),
             PAUSE_HOTKEYS => unregister_hotkeys(window),
             RESUME_HOTKEYS => return Some(LRESULT(self.resume_hotkeys(window) as isize)),
+            WM_TIMER if wparam.0 == TRAY_RETRY_TIMER => self.retry_tray_icon(window),
             WM_DESTROY => quit(window),
-            _ if message == self.taskbar_created => {
-                let icon = self.tray_icon.borrow().as_ref().map(AppIcon::handle);
-                let _ = tray::add(window, icon, &self.kit.tray_tooltip());
-            }
+            _ if message == self.taskbar_created => self.retry_tray_icon(window),
             _ => return None,
         }
 
         Some(LRESULT(0))
+    }
+
+    fn show_tray_icon(&self, window: HWND) -> Result<()> {
+        let icon = self.tray_icon.borrow().as_ref().map(AppIcon::handle);
+
+        tray::add(window, icon, &self.kit.tray_tooltip())
+    }
+
+    fn retry_tray_icon(&self, window: HWND) {
+        if self.show_tray_icon(window).is_ok() {
+            let _ = unsafe { KillTimer(Some(window), TRAY_RETRY_TIMER) };
+        }
     }
 
     fn resume_hotkeys(&self, window: HWND) -> usize {
@@ -175,7 +192,8 @@ impl App {
 
     fn capture(&self, window: HWND, preset: Option<Rect>) {
         if overlay::open(window, Rc::clone(&self.kit), preset).is_err() {
-            tray::announce_capture_failure(window, self.kit.texts());
+            let texts = self.kit.texts();
+            tray::announce_failure(window, texts.capture_failed, texts);
         }
     }
 

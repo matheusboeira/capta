@@ -25,6 +25,7 @@ const LOW_WORD: usize = 0xFFFF;
 const HIGH_WORD_SHIFT: usize = 16;
 const POINTER_SHIFT: usize = 0x0004;
 const POINTER_CONTROL: usize = 0x0008;
+const WHEEL_NOTCH: i32 = 120;
 
 pub fn low_word(value: usize) -> u32 {
     (value & LOW_WORD) as u32
@@ -39,10 +40,12 @@ pub fn point_from(lparam: LPARAM) -> Point {
     }
 }
 
-pub fn wheel_steps(wparam: WPARAM) -> i32 {
-    let delta = ((wparam.0 >> HIGH_WORD_SHIFT) & LOW_WORD) as i16;
+pub fn wheel_delta(wparam: WPARAM) -> i32 {
+    i32::from(((wparam.0 >> HIGH_WORD_SHIFT) & LOW_WORD) as i16)
+}
 
-    i32::from(delta.signum())
+pub fn whole_notches(delta: i32) -> (i32, i32) {
+    (delta / WHEEL_NOTCH, delta % WHEEL_NOTCH)
 }
 
 pub fn key_from(wparam: WPARAM) -> Key {
@@ -113,8 +116,22 @@ mod tests {
     }
 
     #[test]
-    fn the_wheel_moves_one_step_per_message() {
-        assert_eq!(wheel_steps(WPARAM((240usize) << 16)), 1);
-        assert_eq!(wheel_steps(WPARAM((-120i16 as u16 as usize) << 16)), -1);
+    fn the_wheel_delta_keeps_its_sign() {
+        assert_eq!(wheel_delta(WPARAM((240usize) << 16)), 240);
+        assert_eq!(wheel_delta(WPARAM((-120i16 as u16 as usize) << 16)), -120);
+    }
+
+    #[test]
+    fn small_touchpad_deltas_add_up_to_one_notch() {
+        let (steps, rest) = (0..3).fold((0, 0), |(steps, rest), _| {
+            let (more, left) = whole_notches(rest + 40);
+
+            (steps + more, left)
+        });
+
+        assert_eq!((steps, rest), (1, 0));
+        assert_eq!(whole_notches(30), (0, 30));
+        assert_eq!(whole_notches(-130), (-1, -10));
+        assert_eq!(whole_notches(240), (2, 0));
     }
 }

@@ -27,6 +27,7 @@ fn main() {
 
 fn run() -> Result<()> {
     let Some(_instance) = SingleInstance::claim()? else {
+        app_window::ask_running_to_capture();
         return Ok(());
     };
 
@@ -34,7 +35,7 @@ fn run() -> Result<()> {
     overlay::register_class()?;
     settings_window::register_class()?;
     let window = app_window::create()?;
-    app_window::start(window, capture_kit(window)?)?;
+    app_window::start(window, capture_kit(window)?);
     app_window::pump_messages();
 
     Ok(())

@@ -1,4 +1,7 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use windows::{
     Win32::{
@@ -9,11 +12,10 @@ use windows::{
             HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
             WindowsAndMessaging::{
-                CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW, GWLP_USERDATA,
-                GetWindowLongPtrW, IDC_CROSS, KillTimer, LoadCursorW, PostMessageW, RegisterClassExW, SW_SHOW,
-                SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW, ShowWindow, WA_INACTIVE, WM_ACTIVATE,
-                WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-                WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSEXW,
+                CS_DBLCLKS, CreateWindowExW, DestroyWindow, FindWindowW, IDC_CROSS, KillTimer, LoadCursorW,
+                PostMessageW, RegisterClassExW, SW_SHOW, SetCursor, SetForegroundWindow, SetTimer, ShowWindow,
+                WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+                WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSEXW,
                 WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
@@ -26,8 +28,9 @@ use super::{
     chrome_painter::ChromePainter,
     messages::{
         cursor_position, cursor_resource, held_modifiers, key_from, low_word, point_from, pointer_modifiers,
-        wheel_steps,
+        wheel_delta, whole_notches,
     },
+    window_state::{self, Message},
 };
 use crate::{
     application::{
@@ -85,8 +88,9 @@ pub fn open(app_window: HWND, kit: Rc<CaptureKit>, preset: Option<Rect>) -> Resu
         overlay.session.borrow_mut().preselect(area.translated(Point { x: -origin.x, y: -origin.y }));
     }
 
+    window_state::attach(window, overlay);
+
     unsafe {
-        SetWindowLongPtrW(window, GWLP_USERDATA, Box::into_raw(Box::new(overlay)) as isize);
         let _ = ShowWindow(window, SW_SHOW);
         let _ = UpdateWindow(window);
         let _ = SetForegroundWindow(window);
@@ -129,6 +133,7 @@ struct Overlay {
     screen: Frame,
     painter: ChromePainter,
     session: RefCell<CaptureSession>,
+    wheel_rest: Cell<i32>,
 }
 
 struct Handover {
@@ -139,31 +144,24 @@ struct Handover {
     image: Result<Image>,
 }
 
-unsafe extern "system" fn overlay_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    let overlay = unsafe { GetWindowLongPtrW(window, GWLP_USERDATA) } as *mut Overlay;
+unsafe extern "system" fn overlay_proc(window: HWND, id: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let message = Message { window, id, wparam, lparam };
+    window_state::release_on_destroy::<Overlay>(message);
 
-    if overlay.is_null() {
-        return unsafe { DefWindowProcW(window, message, wparam, lparam) };
-    }
+    let Some(overlay) = window_state::state_of::<Overlay>(window) else {
+        return window_state::default_handling(message);
+    };
 
-    if message == WM_NCDESTROY {
-        unsafe {
-            SetWindowLongPtrW(window, GWLP_USERDATA, 0);
-            drop(Box::from_raw(overlay));
-            return DefWindowProcW(window, message, wparam, lparam);
-        }
-    }
-
-    match unsafe { (*overlay).handle(window, message, wparam, lparam) } {
+    match overlay.handle(window, id, wparam, lparam) {
         Outcome::Handled => LRESULT(0),
         Outcome::Value(value) => value,
-        Outcome::Default => unsafe { DefWindowProcW(window, message, wparam, lparam) },
-        Outcome::Finish(ending) => finish(window, overlay, ending),
+        Outcome::Default => window_state::default_handling(message),
+        Outcome::Finish(ending) => finish(window, ending),
     }
 }
 
-fn finish(window: HWND, overlay: *mut Overlay, ending: Ending) -> LRESULT {
-    let handover = unsafe { (*overlay).hand_over(ending) };
+fn finish(window: HWND, ending: Ending) -> LRESULT {
+    let handover = window_state::state_of::<Overlay>(window).and_then(|overlay| overlay.hand_over(ending));
     let _ = unsafe { DestroyWindow(window) };
 
     if let Some(handover) = handover {
@@ -175,7 +173,7 @@ fn finish(window: HWND, overlay: *mut Overlay, ending: Ending) -> LRESULT {
 
 fn deliver(handover: Handover) {
     let Ok(image) = handover.image else {
-        tray::announce_capture_failure(handover.app_window, handover.texts);
+        tray::announce_failure(handover.app_window, handover.texts.capture_failed, handover.texts);
         return;
     };
 
@@ -200,6 +198,7 @@ impl Overlay {
             screen,
             painter,
             session: RefCell::new(session),
+            wheel_rest: Cell::new(0),
         }
     }
 
@@ -213,7 +212,7 @@ impl Overlay {
             WM_LBUTTONUP => self.release(window),
             WM_KEYDOWN => self.react(window, |session| session.key(key_from(wparam), held_modifiers())),
             WM_CHAR => self.change(window, |session| session.type_unit(wparam.0 as u16)),
-            WM_MOUSEWHEEL => self.change(window, |session| session.wheel(wheel_steps(wparam))),
+            WM_MOUSEWHEEL => self.turn_wheel(window, wheel_delta(wparam)),
             WM_SETCURSOR => self.set_cursor(window),
             WM_ACTIVATE => close_when_inactive(window, wparam),
             WM_RBUTTONUP | WM_CLOSE => Outcome::Finish(Ending::Cancel),
@@ -250,6 +249,17 @@ impl Overlay {
         let _ = unsafe { ReleaseCapture() };
 
         outcome
+    }
+
+    fn turn_wheel(&self, window: HWND, delta: i32) -> Outcome {
+        let (steps, rest) = whole_notches(self.wheel_rest.get() + delta);
+        self.wheel_rest.set(rest);
+
+        if steps == 0 {
+            return Outcome::Handled;
+        }
+
+        self.change(window, |session| session.wheel(steps))
     }
 
     fn change(&self, window: HWND, change: impl FnOnce(&mut CaptureSession)) -> Outcome {

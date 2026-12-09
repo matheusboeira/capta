@@ -42,7 +42,9 @@ pub fn add(window: HWND, icon: Option<HICON>, tooltip: &str) -> Result<()> {
         ..icon_data(window)
     };
 
-    unsafe { Shell_NotifyIconW(NIM_ADD, &data).ok() }
+    let added = unsafe { Shell_NotifyIconW(NIM_ADD, &data) }.ok();
+
+    added.or_else(|_| unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.ok())
 }
 
 pub fn retitle(window: HWND, tooltip: &str) {
@@ -86,26 +88,8 @@ pub fn announce(window: HWND, delivery: &std::result::Result<Receipt, DeliveryFa
     show(window, balloon);
 }
 
-pub fn announce_capture_failure(window: HWND, texts: &'static Texts) {
-    show(
-        window,
-        Balloon {
-            title: texts.capture_failed,
-            text: texts.try_again.into(),
-            flags: NIIF_ERROR,
-        },
-    );
-}
-
-pub fn announce_startup_failure(window: HWND, texts: &'static Texts) {
-    show(
-        window,
-        Balloon {
-            title: texts.startup_failed,
-            text: texts.try_again.into(),
-            flags: NIIF_ERROR,
-        },
-    );
+pub fn announce_failure(window: HWND, title: &'static str, texts: &'static Texts) {
+    show(window, Balloon { title, text: texts.try_again.into(), flags: NIIF_ERROR });
 }
 
 pub fn show_menu(window: HWND, texts: &Texts, shortcut: &str) -> Result<i32> {
@@ -174,7 +158,42 @@ fn filled<const LENGTH: usize>(text: &str) -> [u16; LENGTH] {
 
 #[cfg(test)]
 mod tests {
+    use windows::{
+        Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WINDOW_STYLE},
+        core::{PCWSTR, w},
+    };
+
     use super::*;
+
+    #[test]
+    #[ignore]
+    fn adding_the_icon_again_keeps_it_instead_of_failing() {
+        let window = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("STATIC"),
+                PCWSTR::null(),
+                WINDOW_STYLE::default(),
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .unwrap();
+
+        let first = add(window, None, "capta test");
+        let second = add(window, None, "capta test");
+        remove(window);
+        unsafe { DestroyWindow(window).unwrap() };
+
+        assert!(first.is_ok());
+        assert!(second.is_ok());
+    }
 
     #[test]
     fn long_text_is_cut_and_stays_null_terminated() {

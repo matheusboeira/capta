@@ -4,6 +4,7 @@ mod messages;
 pub mod overlay;
 mod settings_painter;
 pub mod settings_window;
+mod window_state;
 
 use std::rc::Rc;
 

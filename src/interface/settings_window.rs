@@ -18,13 +18,12 @@ use windows::{
                 VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB,
             },
             WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW, GWLP_USERDATA, GetParent,
-                GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, IDC_ARROW, LoadCursorW, MB_ICONERROR,
-                MB_ICONWARNING, MSG, MessageBoxW, MoveWindow, RegisterClassExW, SW_HIDE, SW_RESTORE, SW_SHOW,
-                SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-                SetWindowTextW, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_COMMAND,
-                WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
-                WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_PAINT, WM_SETFONT, WM_SYSKEYDOWN, WM_SYSKEYUP,
+                CreateWindowExW, DestroyWindow, FindWindowW, GetParent, GetWindowTextLengthW, GetWindowTextW,
+                IDC_ARROW, LoadCursorW, MB_ICONERROR, MB_ICONWARNING, MSG, MessageBoxW, MoveWindow, RegisterClassExW,
+                SW_HIDE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow,
+                SetWindowPos, SetWindowTextW, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE,
+                WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP,
+                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETFONT, WM_SYSKEYDOWN, WM_SYSKEYUP,
                 WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
                 WS_TABSTOP,
             },
@@ -38,10 +37,12 @@ use super::{
     app_window::{PAUSE_HOTKEYS, RESUME_HOTKEYS, has_failed},
     messages::{low_word, point_from},
     settings_painter::{FIELD, Highlight, LIGHT, SettingsPainter},
+    window_state::{self, Message},
 };
 use crate::{
     application::{
         ports::TextMeasure,
+        settings_input::{Pointer, PointerChange, next_focus},
         settings_page::{Control, PageState, Piece, Tab, area_of, client_size, control_at, controls, pieces},
     },
     domain::{
@@ -91,9 +92,8 @@ struct View {
     tab: Tab,
     settings: Settings,
     starts_with_windows: bool,
-    hovered: Option<Control>,
+    pointer: Pointer,
     focused: Option<Control>,
-    is_tracking_leave: bool,
     recording: Option<usize>,
     example_moment: Moment,
 }
@@ -195,9 +195,8 @@ fn attach(window: HWND, app_window: HWND, kit: Rc<CaptureKit>, texts: &'static T
         tab: Tab::General,
         settings,
         starts_with_windows: startup::is_on(),
-        hovered: None,
+        pointer: Pointer::default(),
         focused: None,
-        is_tracking_leave: false,
         recording: None,
         example_moment: now(),
     };
@@ -214,10 +213,11 @@ fn attach(window: HWND, app_window: HWND, kit: Rc<CaptureKit>, texts: &'static T
     unsafe {
         SendMessageW(edit, SET_TEXT_LIMIT, Some(WPARAM(FILE_NAME_LIMIT)), None);
         SetWindowTextW(edit, &file_name_text)?;
-        SetWindowLongPtrW(window, GWLP_USERDATA, Box::into_raw(Box::new(state)) as isize);
     }
 
-    let Some(state) = state_of(window) else {
+    window_state::attach(window, state);
+
+    let Some(state) = window_state::state_of::<SettingsWindow>(window) else {
         return Err(Error::empty());
     };
 
@@ -261,29 +261,10 @@ fn show(window: HWND) {
     }
 }
 
-fn state_of<'a>(window: HWND) -> Option<&'a SettingsWindow> {
-    let state = unsafe { GetWindowLongPtrW(window, GWLP_USERDATA) } as *const SettingsWindow;
+unsafe extern "system" fn settings_proc(window: HWND, id: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let message = Message { window, id, wparam, lparam };
 
-    unsafe { state.as_ref() }
-}
-
-unsafe extern "system" fn settings_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if message == WM_NCDESTROY {
-        let state = unsafe { GetWindowLongPtrW(window, GWLP_USERDATA) } as *mut SettingsWindow;
-
-        unsafe {
-            SetWindowLongPtrW(window, GWLP_USERDATA, 0);
-            drop((!state.is_null()).then(|| Box::from_raw(state)));
-        }
-    }
-
-    let Some(state) = state_of(window) else {
-        return unsafe { DefWindowProcW(window, message, wparam, lparam) };
-    };
-
-    state
-        .handle(window, message, wparam, lparam)
-        .unwrap_or_else(|| unsafe { DefWindowProcW(window, message, wparam, lparam) })
+    window_state::dispatch(message, |state: &SettingsWindow| state.handle(window, id, wparam, lparam))
 }
 
 impl Drop for SettingsWindow {
@@ -346,7 +327,7 @@ impl SettingsWindow {
             heading_fonts: &self.heading_fonts,
             scale: view.scale,
         };
-        let highlight = Highlight { hovered: view.hovered, focused: view.focused };
+        let highlight = Highlight { hovered: view.pointer.hovered(), focused: view.focused };
 
         if let Ok(mut frame) = Frame::blank(size) {
             painter.paint(&mut frame, &pieces, &highlight);
@@ -399,42 +380,24 @@ impl SettingsWindow {
     }
 
     fn hover(&self, window: HWND, at: Point) {
-        self.track_leave(window);
-        let hovered = control_at(&self.pieces(), at);
-        self.set_hovered(window, hovered);
+        let over = control_at(&self.pieces(), at);
+        let change = self.view.borrow_mut().pointer.moved_over(over);
+        self.follow_pointer(window, change);
     }
 
     fn leave(&self, window: HWND) {
-        self.view.borrow_mut().is_tracking_leave = false;
-        self.set_hovered(window, None);
+        let change = self.view.borrow_mut().pointer.left();
+        self.follow_pointer(window, change);
     }
 
-    fn track_leave(&self, window: HWND) {
-        let mut view = self.view.borrow_mut();
-
-        if view.is_tracking_leave {
-            return;
+    fn follow_pointer(&self, window: HWND, change: PointerChange) {
+        if change.asks_for_leave_notice && ask_for_leave_notice(window).is_err() {
+            self.view.borrow_mut().pointer.missed_leave_notice();
         }
 
-        let mut tracking = TRACKMOUSEEVENT {
-            cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-            dwFlags: TME_LEAVE,
-            hwndTrack: window,
-            ..Default::default()
-        };
-
-        view.is_tracking_leave = unsafe { TrackMouseEvent(&mut tracking) }.is_ok();
-    }
-
-    fn set_hovered(&self, window: HWND, hovered: Option<Control>) {
-        let mut view = self.view.borrow_mut();
-
-        if view.hovered == hovered {
-            return;
+        if change.repaints {
+            Self::invalidate(window);
         }
-
-        view.hovered = hovered;
-        Self::invalidate(window);
     }
 
     fn click(&self, window: HWND, at: Point) {
@@ -469,9 +432,7 @@ impl SettingsWindow {
         let order = controls(&self.pieces());
         let is_typing = unsafe { GetFocus() } == self.edit;
         let current = [self.view.borrow().focused, Some(Control::FileName)][usize::from(is_typing)];
-        let index = current.and_then(|control| order.iter().position(|candidate| *candidate == control));
-        let next = index.map_or(0, |index| (index as isize + step).rem_euclid(order.len() as isize) as usize);
-        let Some(control) = order.get(next).copied() else {
+        let Some(control) = next_focus(&order, current, step) else {
             return;
         };
 
@@ -597,7 +558,8 @@ impl SettingsWindow {
 
     fn toggle_startup(&self, window: HWND) {
         if startup::toggle().is_err() {
-            tray::announce_startup_failure(self.app_window, self.view.borrow().texts);
+            let texts = self.view.borrow().texts;
+            tray::announce_failure(self.app_window, texts.startup_failed, texts);
         }
 
         self.view.borrow_mut().starts_with_windows = startup::is_on();
@@ -650,6 +612,17 @@ impl SettingsWindow {
 
 fn key_of(wparam: WPARAM) -> VIRTUAL_KEY {
     VIRTUAL_KEY(wparam.0 as u16)
+}
+
+fn ask_for_leave_notice(window: HWND) -> Result<()> {
+    let mut tracking = TRACKMOUSEEVENT {
+        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE,
+        hwndTrack: window,
+        ..Default::default()
+    };
+
+    unsafe { TrackMouseEvent(&mut tracking) }
 }
 
 fn is_shift_held() -> bool {
