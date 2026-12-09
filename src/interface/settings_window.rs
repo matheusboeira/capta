@@ -295,7 +295,7 @@ impl SettingsWindow {
         match message {
             WM_PAINT => self.paint(window),
             WM_ERASEBKGND => return Some(LRESULT(1)),
-            WM_MOUSEMOVE => self.hover(window, Some(point_from(lparam))),
+            WM_MOUSEMOVE => self.hover(window, point_from(lparam)),
             POINTER_LEFT => self.leave(window),
             WM_LBUTTONDOWN => self.view.borrow_mut().focused = None,
             WM_LBUTTONUP => self.click(window, point_from(lparam)),
@@ -396,31 +396,43 @@ impl SettingsWindow {
         let _ = unsafe { InvalidateRect(Some(window), None, false) };
     }
 
-    fn hover(&self, window: HWND, at: Option<Point>) {
-        let pieces = self.pieces();
-        let hovered = at.and_then(|at| control_at(&pieces, at));
-        let mut view = self.view.borrow_mut();
-
-        if !view.is_tracking_leave {
-            let mut tracking = TRACKMOUSEEVENT {
-                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                dwFlags: TME_LEAVE,
-                hwndTrack: window,
-                ..Default::default()
-            };
-
-            view.is_tracking_leave = unsafe { TrackMouseEvent(&mut tracking) }.is_ok();
-        }
-
-        if view.hovered != hovered {
-            view.hovered = hovered;
-            Self::invalidate(window);
-        }
+    fn hover(&self, window: HWND, at: Point) {
+        self.track_leave(window);
+        let hovered = control_at(&self.pieces(), at);
+        self.set_hovered(window, hovered);
     }
 
     fn leave(&self, window: HWND) {
         self.view.borrow_mut().is_tracking_leave = false;
-        self.hover(window, None);
+        self.set_hovered(window, None);
+    }
+
+    fn track_leave(&self, window: HWND) {
+        let mut view = self.view.borrow_mut();
+
+        if view.is_tracking_leave {
+            return;
+        }
+
+        let mut tracking = TRACKMOUSEEVENT {
+            cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+            dwFlags: TME_LEAVE,
+            hwndTrack: window,
+            ..Default::default()
+        };
+
+        view.is_tracking_leave = unsafe { TrackMouseEvent(&mut tracking) }.is_ok();
+    }
+
+    fn set_hovered(&self, window: HWND, hovered: Option<Control>) {
+        let mut view = self.view.borrow_mut();
+
+        if view.hovered == hovered {
+            return;
+        }
+
+        view.hovered = hovered;
+        Self::invalidate(window);
     }
 
     fn click(&self, window: HWND, at: Point) {
@@ -640,4 +652,81 @@ fn key_of(wparam: WPARAM) -> VIRTUAL_KEY {
 
 fn is_shift_held() -> bool {
     unsafe { GetKeyState(VK_SHIFT.0.into()) < 0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, PM_REMOVE, PeekMessageW, PostMessageW};
+
+    use super::*;
+    use crate::{
+        application::{
+            delivery::Destinations,
+            ports::{DeliveryFailure, Destination, Receipt, SettingsNotSaved, SettingsStore},
+        },
+        domain::image::Image,
+        infrastructure::fonts::CHROME_FACE,
+    };
+
+    const MESSAGE_LIMIT: usize = 1000;
+
+    struct DefaultSettings;
+
+    impl SettingsStore for DefaultSettings {
+        fn load(&self) -> Settings {
+            Settings::default()
+        }
+
+        fn save(&self, _settings: &Settings) -> std::result::Result<(), SettingsNotSaved> {
+            Ok(())
+        }
+    }
+
+    struct Nowhere;
+
+    impl Destination for Nowhere {
+        fn deliver(&self, _image: &Image) -> std::result::Result<Receipt, DeliveryFailure> {
+            Err(DeliveryFailure::NotSaved)
+        }
+    }
+
+    fn kit() -> CaptureKit {
+        let fonts = Rc::new(Fonts::new(CHROME_FACE).unwrap());
+
+        CaptureKit {
+            settings: Rc::new(DefaultSettings),
+            destinations: Destinations { clipboard: Rc::new(Nowhere), file: Rc::new(Nowhere) },
+            text_fonts: Rc::clone(&fonts),
+            chrome_fonts: fonts,
+        }
+    }
+
+    fn dispatch_pending() -> usize {
+        let mut message = MSG::default();
+        let mut dispatched = 0;
+
+        while dispatched < MESSAGE_LIMIT && unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+            unsafe { DispatchMessageW(&message) };
+            dispatched += 1;
+        }
+
+        dispatched
+    }
+
+    #[test]
+    #[ignore]
+    fn the_pointer_leaving_the_window_does_not_flood_its_messages() {
+        register_class().unwrap();
+        let kit = kit();
+        let texts = kit.texts();
+        let window = create_window(texts).unwrap();
+        attach(window, HWND::default(), Rc::new(kit), texts).unwrap();
+        dispatch_pending();
+
+        unsafe { PostMessageW(Some(window), WM_MOUSEMOVE, WPARAM(0), LPARAM(0)).unwrap() };
+        let dispatched = dispatch_pending();
+        unsafe { DestroyWindow(window).unwrap() };
+
+        assert!(dispatched < MESSAGE_LIMIT);
+    }
 }
