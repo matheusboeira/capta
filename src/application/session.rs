@@ -9,7 +9,7 @@ use super::{
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
     input::{Cursor, Key, Modifiers},
-    layers::{Layer, Layers},
+    layers::{Layer, Layers, is_same},
     selection::{Drag, Handle, handle_at, handle_squares, label_origin, square_around},
     shapes::{Color, FULL_OPACITY, Font, Ink, PALETTE, Shape, Sizes, Stroke, Text, Thickening, Tool},
     texts::Texts,
@@ -67,6 +67,7 @@ pub struct CaptureSession {
     picking: Picking,
     stroke: Option<Box<dyn Shape>>,
     editing: Option<Text>,
+    reopened: Option<Layer>,
     hovered_button: Option<Button>,
     is_tip_shown: bool,
     dirty: Vec<Rect>,
@@ -89,6 +90,7 @@ impl CaptureSession {
             picking: Picking::default(),
             stroke: None,
             editing: None,
+            reopened: None,
             hovered_button: None,
             is_tip_shown: false,
             dirty: Vec::new(),
@@ -114,6 +116,17 @@ impl CaptureSession {
         }
 
         Reaction::Continue
+    }
+
+    pub fn double_press(&mut self, at: Point) -> Reaction {
+        let reaction = self.press(at);
+        let layer = self.layer_at(at).filter(|_| self.button_at(at).is_none());
+
+        if let Some((layer, text)) = layer.and_then(|layer| layer.editable_text().map(|text| (layer, text))) {
+            self.reopen(layer, text);
+        }
+
+        reaction
     }
 
     pub fn move_to(&mut self, at: Point, modifiers: Modifiers) {
@@ -191,8 +204,13 @@ impl CaptureSession {
                 (session.thickness + steps * THICKNESS_STEP).clamp(MINIMUM_THICKNESS, MAXIMUM_THICKNESS);
         });
 
-        let font = self.font();
-        self.edit_text(|text| text.set_font(font));
+        let sizes = self.thickening(steps).text;
+        self.edit_text(|text| {
+            text.set_font(Font {
+                height: sizes.stepped(text.font().height, steps),
+                ..text.font()
+            })
+        });
     }
 
     pub fn show_tip(&mut self) {
@@ -242,7 +260,8 @@ impl CaptureSession {
     }
 
     pub fn shapes(&self) -> impl Iterator<Item = &(dyn Shape + 'static)> {
-        let kept = self.layers.shapes().iter().map(|layer| self.picking.shown(layer));
+        let shown = self.layers.shapes().iter().filter(|layer| !is_same(Some(layer), self.reopened.as_ref()));
+        let kept = shown.map(|layer| self.picking.shown(layer));
         let editing = self.editing.iter().map(|text| text as &(dyn Shape + 'static));
 
         kept.chain(self.stroke.as_deref()).chain(editing)
@@ -424,7 +443,32 @@ impl CaptureSession {
         };
 
         self.dirty.push(text.editing_box());
-        self.keep(Box::new(text));
+
+        let Some(original) = self.reopened.take() else {
+            self.keep(Box::new(text));
+            return;
+        };
+
+        self.put_back(&original, text);
+    }
+
+    fn reopen(&mut self, layer: Layer, text: Text) {
+        self.clear_picking();
+        self.dirty.extend([layer.bounds(), text.editing_box()]);
+        self.editing = Some(text);
+        self.reopened = Some(layer);
+    }
+
+    fn put_back(&mut self, original: &Layer, text: Text) {
+        self.dirty.push(original.bounds());
+        self.refresh_toolbar();
+
+        if !text.is_visible() {
+            self.layers.remove(original);
+            return;
+        }
+
+        self.layers.replace(original, Rc::new(text));
     }
 
     fn key_while_editing(&mut self, key: Key) -> Reaction {
@@ -555,7 +599,8 @@ impl CaptureSession {
     }
 
     fn hover(&mut self, at: Point) {
-        let is_pointer_free = self.drag.is_none() && self.stroke.is_none() && !self.picking.is_editing();
+        let is_pointer_free =
+            self.drag.is_none() && self.stroke.is_none() && self.editing.is_none() && !self.picking.is_editing();
         let hovered = self.button_at(at).filter(|_| is_pointer_free);
         let layer = self.layer_at(at).filter(|_| is_pointer_free && hovered.is_none());
         let changed = self.picking.hover(layer);
@@ -945,6 +990,39 @@ mod tests {
         assert_eq!(session.chrome().and_then(|chrome| chrome.editing_box), None);
         assert_eq!(session.shapes().count(), 1);
         assert_eq!(session.key(Key::Escape, NO_MODIFIERS), Reaction::Finish(Ending::Cancel));
+    }
+
+    fn type_text(session: &mut CaptureSession, text: &str) {
+        for unit in text.encode_utf16() {
+            session.type_unit(unit);
+        }
+    }
+
+    #[test]
+    fn a_double_click_edits_a_kept_text_again_and_one_undo_brings_the_old_text_back() {
+        let mut session = selected();
+        click(&mut session, TEXT);
+        session.press(point(500, 200));
+        session.release();
+        type_text(&mut session, "hi");
+        session.key(Key::Escape, NO_MODIFIERS);
+        let typed = shape_bounds(&session);
+        session.press(point(505, 205));
+        session.release();
+        session.double_press(point(505, 205));
+        session.release();
+
+        assert!(session.chrome().is_some_and(|chrome| chrome.editing_box.is_some()));
+        assert_eq!(session.shapes().count(), 1);
+
+        type_text(&mut session, "!");
+        session.key(Key::Escape, NO_MODIFIERS);
+
+        assert_eq!(shape_bounds(&session), vec![Rect { right: typed[0].right + 9, ..typed[0] }]);
+
+        session.key(Key::Z, CONTROL);
+
+        assert_eq!(shape_bounds(&session), typed);
     }
 
     #[test]

@@ -99,6 +99,10 @@ pub trait Shape {
     fn with_end(&self, _end: usize, _at: Point) -> Option<Box<dyn Shape>> {
         None
     }
+
+    fn editable_text(&self) -> Option<Text> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

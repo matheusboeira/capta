@@ -88,6 +88,10 @@ impl Shape for Text {
         Some(self.font.color)
     }
 
+    fn editable_text(&self) -> Option<Text> {
+        Some(self.clone())
+    }
+
     fn thickened(&self, by: Thickening, measure: Measure<'_>) -> Box<dyn Shape> {
         let height = by.text.stepped(self.font.height, by.steps);
         let extent = measure(&self.content, height);

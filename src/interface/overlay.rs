@@ -9,11 +9,12 @@ use windows::{
             HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
             WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW, GWLP_USERDATA, GetWindowLongPtrW,
-                IDC_CROSS, KillTimer, LoadCursorW, PostMessageW, RegisterClassExW, SW_SHOW, SetCursor,
-                SetForegroundWindow, SetTimer, SetWindowLongPtrW, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_CHAR,
-                WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
-                WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW, GWLP_USERDATA,
+                GetWindowLongPtrW, IDC_CROSS, KillTimer, LoadCursorW, PostMessageW, RegisterClassExW, SW_SHOW,
+                SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW, ShowWindow, WA_INACTIVE, WM_ACTIVATE,
+                WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+                WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSEXW,
+                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -57,6 +58,7 @@ const TIP_DELAY_MS: u32 = 500;
 pub fn register_class() -> Result<()> {
     let class = WNDCLASSEXW {
         cbSize: size_of::<WNDCLASSEXW>() as u32,
+        style: CS_DBLCLKS,
         lpfnWndProc: Some(overlay_proc),
         hInstance: unsafe { GetModuleHandleW(None)?.into() },
         hCursor: unsafe { LoadCursorW(None, IDC_CROSS)? },
@@ -205,6 +207,7 @@ impl Overlay {
         match message {
             WM_PAINT => self.paint(window),
             WM_LBUTTONDOWN => self.press(window, point_from(lparam)),
+            WM_LBUTTONDBLCLK => self.double_press(window, point_from(lparam)),
             WM_MOUSEMOVE => self.move_pointer(window, point_from(lparam), pointer_modifiers(wparam)),
             WM_TIMER => self.show_tip(window),
             WM_LBUTTONUP => self.release(window),
@@ -222,6 +225,12 @@ impl Overlay {
         unsafe { SetCapture(window) };
 
         self.react(window, |session| session.press(at))
+    }
+
+    fn double_press(&self, window: HWND, at: Point) -> Outcome {
+        unsafe { SetCapture(window) };
+
+        self.react(window, |session| session.double_press(at))
     }
 
     fn move_pointer(&self, window: HWND, at: Point, modifiers: Modifiers) -> Outcome {
