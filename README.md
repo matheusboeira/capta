@@ -6,23 +6,24 @@ A small, fast screen capture tool for Windows, written in Rust. It waits in the 
 
 - Freezes every monitor, then lets you select, move and resize an area
 - Pen, line, arrow, rectangle, marker and text
-- Six colors, thickness on the mouse wheel, undo and redo
+- Six colors, three sizes (fine-tuned with the mouse wheel), undo and redo
 - Copies to the clipboard or saves a PNG to `Pictures\Screenshots`
 - Light: nothing screen-sized stays in memory between captures
 
 ## Shortcuts
 
-| Key                   | Action                     |
-| --------------------- | -------------------------- |
-| PrtSc                 | Capture                    |
-| Enter or Ctrl+C       | Copy                       |
-| Ctrl+S                | Save                       |
-| Ctrl+Z / Ctrl+Y       | Undo / redo                |
-| Arrows / Shift+arrows | Move / resize by 1 pixel   |
-| Mouse wheel           | Thickness                  |
-| Double click a text   | Edit it                    |
-| Ctrl+drag with a tool | Draw over a kept shape     |
-| Esc                   | Drop the tool, then cancel |
+| Key                   | Action                                                   |
+| --------------------- | -------------------------------------------------------- |
+| PrtSc                 | Capture                                                  |
+| Enter or Ctrl+C       | Copy                                                     |
+| Ctrl+S                | Save                                                     |
+| Ctrl+Z / Ctrl+Y       | Undo / redo                                              |
+| Arrows / Shift+arrows | Move / resize by 1 pixel                                 |
+| P L A R M X T         | Pen, line, arrow, rectangle, highlighter, pixelate, text |
+| Mouse wheel           | Thickness                                                |
+| Double click a text   | Edit it                                                  |
+| Ctrl+drag with a tool | Draw over a kept shape                                   |
+| Esc                   | Drop the tool, then cancel                               |
 
 On Windows 11, PrtSc opens the Snipping Tool by default. Turn off Settings > Accessibility > Keyboard > "Use the Print screen key to open screen capture" to let capta take it.
 

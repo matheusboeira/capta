@@ -14,6 +14,7 @@ pub fn tip_text(button: Button, texts: &'static Texts) -> &'static str {
         Button::Tool(Tool::Stroke(Stroke::Pixelate)) => texts.pixelate,
         Button::Tool(Tool::Text) => texts.text,
         Button::Color(index) => texts.colors.get(index).copied().unwrap_or_default(),
+        Button::Size(index) => texts.sizes.get(index).copied().unwrap_or_default(),
         Button::Undo => texts.undo,
         Button::Redo => texts.redo,
         Button::Copy => texts.copy,
@@ -31,8 +32,9 @@ mod tests {
     fn tips_follow_the_language() {
         let pen = Button::Tool(Tool::Stroke(Stroke::Pen));
 
-        assert_eq!(tip_text(pen, &PORTUGUESE), "Caneta");
-        assert_eq!(tip_text(pen, &ENGLISH), "Pen");
+        assert_eq!(tip_text(pen, &PORTUGUESE), "Caneta (P)");
+        assert_eq!(tip_text(pen, &ENGLISH), "Pen (P)");
+        assert_eq!(tip_text(Button::Size(2), &PORTUGUESE), "Grande");
         assert_eq!(tip_text(Button::Color(3), &ENGLISH), "Blue");
     }
 }

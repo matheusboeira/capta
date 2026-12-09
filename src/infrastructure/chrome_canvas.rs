@@ -39,11 +39,24 @@ impl<'a> ChromeCanvas<'a> {
             return;
         };
 
-        let Some(mut pixmap) = self.frame.pixmap() else {
+        self.fill(&path, tint);
+    }
+
+    pub fn fill_circle(&mut self, area: Rect, diameter: f32, tint: Tint) {
+        let Some(path) = self.circle(area, diameter / 2.0) else {
             return;
         };
 
-        pixmap.fill_path(&path, &paint_of(tint.color, tint.opacity), FillRule::Winding, Transform::identity(), None);
+        self.fill(&path, tint);
+    }
+
+    pub fn outline_circle(&mut self, area: Rect, diameter: f32, tint: Tint, width: f32) {
+        let Some(path) = self.circle(area, (diameter - width) / 2.0) else {
+            return;
+        };
+
+        let stroke = Stroke { width, ..Default::default() };
+        self.stroke(&path, &stroke, tint, Transform::identity());
     }
 
     pub fn outline_rounded(&mut self, area: Rect, radius: f32, tint: Tint, width: f32) {
@@ -74,6 +87,14 @@ impl<'a> ChromeCanvas<'a> {
         self.stroke(&path, &stroke, tint, transform);
     }
 
+    fn fill(&mut self, path: &Path, tint: Tint) {
+        let Some(mut pixmap) = self.frame.pixmap() else {
+            return;
+        };
+
+        pixmap.fill_path(path, &paint_of(tint.color, tint.opacity), FillRule::Winding, Transform::identity(), None);
+    }
+
     fn stroke(&mut self, path: &Path, stroke: &Stroke, tint: Tint, transform: Transform) {
         let Some(mut pixmap) = self.frame.pixmap() else {
             return;
@@ -91,6 +112,16 @@ impl<'a> ChromeCanvas<'a> {
         push_rounded(&mut path, corner, opposite, radius - inset);
 
         path.finish()
+    }
+
+    fn circle(&self, area: Rect, radius: f32) -> Option<Path> {
+        let corner = self.local(area.origin());
+        let center = Vector {
+            x: corner.x + area.width() as f32 / 2.0,
+            y: corner.y + area.height() as f32 / 2.0,
+        };
+
+        PathBuilder::from_circle(center.x, center.y, radius)
     }
 
     fn local(&self, point: Point) -> Vector {

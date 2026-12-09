@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use super::{
-    chrome::{Chrome, ChromeText, Label, ToolbarItem},
+    chrome::{Chrome, ChromeText, Label, SizePreview, ToolbarItem},
     picking::{Grab, Picking},
     ports::TextMeasure,
     tips::tip_text,
@@ -31,13 +31,24 @@ const TOOLBAR_SWATCH: i32 = 20;
 const TOOLBAR_GROUP_GAP: i32 = 8;
 const TOOLBAR_DISTANCE: i32 = 6;
 const TOOLBAR_PADDING: i32 = 3;
-const DEFAULT_THICKNESS: i32 = 3;
+const DEFAULT_THICKNESS: i32 = 4;
+const SIZE_PRESETS: [i32; 3] = [2, 4, 8];
 const MINIMUM_THICKNESS: i32 = 1;
 const THICKNESS_STEP: i32 = 1;
 const MAXIMUM_THICKNESS: i32 = 20;
 const TEXT_HEIGHT_BASE: i32 = 10;
 const TEXT_HEIGHT_PER_THICKNESS: i32 = 3;
 const DRAGGED_AREAS: [fn(Drag, Point, Rect) -> Rect; 2] = [Drag::selection, Drag::proportional];
+
+const TOOL_KEYS: [(Key, Tool); 7] = [
+    (Key::P, Tool::Stroke(Stroke::Pen)),
+    (Key::L, Tool::Stroke(Stroke::Line)),
+    (Key::A, Tool::Stroke(Stroke::Arrow)),
+    (Key::R, Tool::Stroke(Stroke::Rectangle)),
+    (Key::M, Tool::Stroke(Stroke::Marker)),
+    (Key::X, Tool::Stroke(Stroke::Pixelate)),
+    (Key::T, Tool::Text),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ending {
@@ -181,6 +192,7 @@ impl CaptureSession {
             (Key::S, true, _) => self.finish(Ending::Save),
             (Key::Z, true, false) => self.undo(),
             (Key::Z, true, true) | (Key::Y, true, _) => self.redo(),
+            (_, false, false) => self.choose_tool_by_key(key),
             _ => Reaction::Continue,
         }
     }
@@ -195,10 +207,8 @@ impl CaptureSession {
             return;
         }
 
-        self.changing_label(|session| {
-            session.thickness =
-                (session.thickness + steps * THICKNESS_STEP).clamp(MINIMUM_THICKNESS, MAXIMUM_THICKNESS);
-        });
+        self.thickness = (self.thickness + steps * THICKNESS_STEP).clamp(MINIMUM_THICKNESS, MAXIMUM_THICKNESS);
+        self.refresh_toolbar();
 
         let sizes = self.thickening(steps).text;
         self.edit_text(|text| {
@@ -276,6 +286,7 @@ impl CaptureSession {
             label: self.label(area),
             toolbar_panel: self.toolbar_panel(area),
             toolbar: self.toolbar_items(area),
+            size_preview: self.size_preview(),
             tip: self.tip(area),
             picked_outline: self.picked_frame(),
             picked_handles: self.picked_handles(),
@@ -519,6 +530,7 @@ impl CaptureSession {
         match button {
             Button::Tool(tool) => self.choose_tool(tool),
             Button::Color(index) => self.choose_color(index),
+            Button::Size(index) => self.choose_size(index),
             Button::Undo => self.undo(),
             Button::Redo => self.redo(),
             Button::Copy => self.finish(Ending::Copy),
@@ -529,17 +541,41 @@ impl CaptureSession {
 
     fn choose_tool(&mut self, tool: Tool) -> Reaction {
         self.clear_picking();
-        self.changing_label(|session| session.tool = (session.tool != Some(tool)).then_some(tool));
+        self.tool = (self.tool != Some(tool)).then_some(tool);
         self.refresh_toolbar();
 
         Reaction::Continue
     }
 
+    fn choose_tool_by_key(&mut self, key: Key) -> Reaction {
+        let Some((_, tool)) = TOOL_KEYS.into_iter().find(|(letter, _)| *letter == key) else {
+            return Reaction::Continue;
+        };
+
+        self.choose_tool(tool)
+    }
+
     fn put_tool_down(&mut self) -> Reaction {
-        self.changing_label(|session| session.tool = None);
+        self.tool = None;
         self.refresh_toolbar();
 
         Reaction::Continue
+    }
+
+    fn choose_size(&mut self, index: usize) -> Reaction {
+        self.thickness = SIZE_PRESETS.get(index).copied().unwrap_or(self.thickness);
+        self.resize_picked();
+        self.refresh_toolbar();
+
+        Reaction::Continue
+    }
+
+    fn resize_picked(&mut self) {
+        let thinnest = self.thickening(MINIMUM_THICKNESS - MAXIMUM_THICKNESS);
+        let chosen = self.thickening(self.thickness - MINIMUM_THICKNESS);
+        let text_measure = Rc::clone(&self.text_measure);
+        let measure = |text: &str, height: i32| text_measure.measure(text, height);
+        self.change_picked(|layer| Rc::from(layer.thickened(thinnest, &measure).thickened(chosen, &measure)));
     }
 
     fn choose_color(&mut self, index: usize) -> Reaction {
@@ -661,12 +697,6 @@ impl CaptureSession {
         }
     }
 
-    fn changing_label(&mut self, change: impl FnOnce(&mut Self)) {
-        self.refresh_label();
-        change(self);
-        self.refresh_label();
-    }
-
     fn refresh_chrome(&mut self) {
         let decorated = self.chosen_area().map(|area| self.decorated(area));
         self.dirty.extend(decorated);
@@ -675,11 +705,6 @@ impl CaptureSession {
     fn refresh_toolbar(&mut self) {
         let toolbar = self.chosen_area().and_then(|area| self.toolbar_panel(area));
         self.dirty.extend(toolbar);
-    }
-
-    fn refresh_label(&mut self) {
-        let label = self.chosen_area().map(|area| self.label(area).area);
-        self.dirty.extend(label);
     }
 
     fn decorated(&self, area: Rect) -> Rect {
@@ -749,7 +774,21 @@ impl CaptureSession {
         match button {
             Button::Tool(tool) => self.tool == Some(tool),
             Button::Color(index) => PALETTE.get(index) == Some(&self.shown_color()),
+            Button::Size(index) => self.shown_size() == Some(index),
             _ => false,
+        }
+    }
+
+    fn shown_size(&self) -> Option<usize> {
+        let distances = SIZE_PRESETS.iter().map(|preset| (preset - self.thickness).abs());
+
+        distances.enumerate().min_by_key(|(_, distance)| *distance).map(|(index, _)| index)
+    }
+
+    fn size_preview(&self) -> SizePreview {
+        match self.tool {
+            Some(Tool::Text) => SizePreview::Letters,
+            _ => SizePreview::Dots(self.shown_color()),
         }
     }
 
@@ -766,7 +805,7 @@ impl CaptureSession {
     }
 
     fn label(&self, area: Rect) -> Label {
-        let text = self.label_text(area);
+        let text = format!("{} × {}", area.width(), area.height());
         let size = self.label_size(&text);
         let origin = label_origin(area, size, self.scale.px(LABEL_GAP), self.bounds);
 
@@ -783,15 +822,6 @@ impl CaptureSession {
         Size {
             width: measured.width + 2 * self.scale.px(LABEL_PADDING_X),
             height: measured.height + 2 * self.scale.px(LABEL_PADDING_Y),
-        }
-    }
-
-    fn label_text(&self, area: Rect) -> String {
-        let dimensions = format!("{} × {}", area.width(), area.height());
-
-        match self.tool {
-            Some(_) => format!("{dimensions} · {} px", self.thickness),
-            None => dimensions,
         }
     }
 
@@ -859,6 +889,7 @@ mod tests {
     const AREA: Rect = Rect { left: 400, top: 100, right: 1000, bottom: 500 };
     const PEN: Button = Button::Tool(Tool::Stroke(Stroke::Pen));
     const TEXT: Button = Button::Tool(Tool::Text);
+    const LINE: Button = Button::Tool(Tool::Stroke(Stroke::Line));
     const NO_MODIFIERS: Modifiers = Modifiers { is_control: false, is_shift: false };
     const CONTROL: Modifiers = Modifiers { is_control: true, is_shift: false };
     const SHIFT: Modifiers = Modifiers { is_control: false, is_shift: true };
@@ -1040,7 +1071,7 @@ mod tests {
         type_text(&mut session, "!");
         session.key(Key::Escape, NO_MODIFIERS);
 
-        assert_eq!(shape_bounds(&session), vec![Rect { right: typed[0].right + 9, ..typed[0] }]);
+        assert_eq!(shape_bounds(&session), vec![Rect { right: typed[0].right + 11, ..typed[0] }]);
 
         session.key(Key::Z, CONTROL);
 
@@ -1048,15 +1079,78 @@ mod tests {
     }
 
     #[test]
-    fn the_wheel_changes_the_thickness_within_its_limits() {
+    fn the_wheel_changes_the_thickness_within_its_limits_and_the_nearest_size_shows_it() {
         let mut session = selected();
-        click(&mut session, PEN);
+        click(&mut session, LINE);
         session.wheel(100);
-        let thickest = label_text(&session);
-        session.wheel(-100);
+        drag(&mut session, point(500, 200), point(700, 200));
 
-        assert_eq!(thickest, "600 × 400 · 20 px");
-        assert_eq!(label_text(&session), "600 × 400 · 1 px");
+        assert!(is_active(&session, Button::Size(2)));
+
+        session.wheel(-100);
+        drag(&mut session, point(500, 300), point(700, 300));
+
+        assert!(is_active(&session, Button::Size(0)));
+        assert_eq!(
+            shape_bounds(&session),
+            vec![
+                Rect::spanning(point(500, 200), point(700, 200)).inflated(12),
+                Rect::spanning(point(500, 300), point(700, 300)).inflated(2),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_size_sets_the_thickness_of_the_next_shapes_and_of_the_picked_one_in_one_undo_step() {
+        let mut session = with_line();
+        let drawn = shape_bounds(&session);
+        drag(&mut session, point(600, 200), point(600, 200));
+        click(&mut session, Button::Size(2));
+
+        assert!(is_active(&session, Button::Size(2)));
+        assert_eq!(shape_bounds(&session), vec![drawn[0].inflated(2)]);
+
+        session.key(Key::Z, CONTROL);
+        drag(&mut session, point(500, 350), point(700, 350));
+
+        assert_eq!(
+            shape_bounds(&session),
+            vec![drawn[0], Rect::spanning(point(500, 350), point(700, 350)).inflated(6)]
+        );
+    }
+
+    #[test]
+    fn a_letter_picks_its_tool_but_not_while_typing() {
+        let mut session = selected();
+        session.key(Key::A, NO_MODIFIERS);
+
+        assert!(is_active(&session, Button::Tool(Tool::Stroke(Stroke::Arrow))));
+        assert_eq!(label_text(&session), "600 × 400");
+
+        session.key(Key::A, NO_MODIFIERS);
+
+        assert!(!is_active(&session, Button::Tool(Tool::Stroke(Stroke::Arrow))));
+
+        session.key(Key::T, NO_MODIFIERS);
+        session.press(point(500, 200), NO_MODIFIERS);
+        session.release();
+        session.key(Key::P, NO_MODIFIERS);
+
+        assert!(is_active(&session, TEXT));
+        assert_eq!(session.key(Key::P, CONTROL), Reaction::Continue);
+        assert!(is_active(&session, TEXT));
+    }
+
+    #[test]
+    fn the_sizes_show_letters_for_text_and_dots_in_the_current_color_otherwise() {
+        let mut session = selected();
+        click(&mut session, Button::Color(3));
+
+        assert_eq!(session.chrome().map(|chrome| chrome.size_preview), Some(SizePreview::Dots(PALETTE[3])));
+
+        click(&mut session, TEXT);
+
+        assert_eq!(session.chrome().map(|chrome| chrome.size_preview), Some(SizePreview::Letters));
     }
 
     #[test]
@@ -1068,7 +1162,7 @@ mod tests {
 
         assert_eq!(session.selection(), Some(AREA));
         assert_eq!(session.shapes().count(), 2);
-        assert_eq!(label_text(&session), "600 × 400 · 3 px");
+        assert!(is_active(&session, Button::Tool(Tool::Stroke(Stroke::Arrow))));
     }
 
     #[test]
@@ -1308,9 +1402,9 @@ mod tests {
 
         assert_eq!(shape_bounds(&session), drawn);
 
-        click(&mut session, PEN);
+        drag(&mut session, point(500, 350), point(700, 350));
 
-        assert_eq!(label_text(&session), "600 × 400 · 3 px");
+        assert_eq!(shape_bounds(&session)[1], Rect::spanning(point(500, 350), point(700, 350)).inflated(4));
     }
 
     #[test]
@@ -1336,7 +1430,7 @@ mod tests {
 
         drag(&mut session, point(701, 199), point(700, 300));
 
-        assert_eq!(shape_bounds(&session), vec![Rect::spanning(point(500, 200), point(700, 300)).inflated(3)]);
+        assert_eq!(shape_bounds(&session), vec![Rect::spanning(point(500, 200), point(700, 300)).inflated(4)]);
 
         session.key(Key::Z, CONTROL);
 

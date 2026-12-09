@@ -2,6 +2,13 @@ use super::geometry::Point;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
+    A,
+    L,
+    M,
+    P,
+    R,
+    T,
+    X,
     Escape,
     Enter,
     Delete,

@@ -7,6 +7,7 @@ use super::{
 pub enum Button {
     Tool(Tool),
     Color(usize),
+    Size(usize),
     Undo,
     Redo,
     Copy,
@@ -27,9 +28,10 @@ const TOOLS: [Button; 7] = [
 const COLORS: [Button; PALETTE.len()] =
     [Button::Color(0), Button::Color(1), Button::Color(2), Button::Color(3), Button::Color(4), Button::Color(5)];
 
+const SIZES: [Button; 3] = [Button::Size(0), Button::Size(1), Button::Size(2)];
 const HISTORY: [Button; 2] = [Button::Undo, Button::Redo];
 const ACTIONS: [Button; 3] = [Button::Copy, Button::Save, Button::Close];
-const GROUPS: [&[Button]; 4] = [&TOOLS, &COLORS, &HISTORY, &ACTIONS];
+const GROUPS: [&[Button]; 5] = [&TOOLS, &COLORS, &SIZES, &HISTORY, &ACTIONS];
 
 pub struct Metrics {
     pub button: i32,
@@ -65,7 +67,7 @@ pub fn layout(selection: Rect, bounds: Rect, metrics: &Metrics) -> Vec<(Button, 
 
 fn width_of(button: Button, metrics: &Metrics) -> i32 {
     match button {
-        Button::Color(_) => metrics.swatch,
+        Button::Color(_) | Button::Size(_) => metrics.swatch,
         _ => metrics.button,
     }
 }
@@ -124,7 +126,7 @@ mod tests {
         padding: 3,
     };
 
-    const WIDTH: i32 = 12 * 30 + 6 * 20 + 3 * 8 + 2 * 3;
+    const WIDTH: i32 = 12 * 30 + 9 * 20 + 4 * 8 + 2 * 3;
 
     const SELECTION: Rect = Rect { left: 400, top: 100, right: 1000, bottom: 500 };
     const PEN: Button = Button::Tool(Tool::Stroke(Stroke::Pen));

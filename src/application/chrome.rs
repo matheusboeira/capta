@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use super::ports::TextMeasure;
-use crate::domain::{geometry::Rect, texts::Texts, toolbar::Button};
+use crate::domain::{geometry::Rect, shapes::Color, texts::Texts, toolbar::Button};
 
 pub struct ChromeText {
     pub measure: Rc<dyn TextMeasure>,
@@ -14,6 +14,7 @@ pub struct Chrome {
     pub label: Label,
     pub toolbar_panel: Option<Rect>,
     pub toolbar: Vec<ToolbarItem>,
+    pub size_preview: SizePreview,
     pub tip: Option<Label>,
     pub picked_outline: Option<Rect>,
     pub picked_handles: Vec<Rect>,
@@ -26,6 +27,12 @@ pub struct Label {
     pub text: String,
     pub area: Rect,
     pub text_height: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SizePreview {
+    Dots(Color),
+    Letters,
 }
 
 pub struct ToolbarItem {
