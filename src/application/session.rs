@@ -473,6 +473,11 @@ impl CaptureSession {
         self.change_picked(|layer| Rc::from(layer.thickened(by, &measure)));
     }
 
+    fn nudge_picked(&mut self, by: Point) {
+        let (bounds, text_measure) = (self.bounds, Rc::clone(&self.text_measure));
+        self.change_picked(|layer| refit(layer, layer.bounds().nudged(by, bounds), text_measure.as_ref()));
+    }
+
     fn change_picked(&mut self, change: impl FnOnce(&Layer) -> Layer) {
         let Some(layer) = self.picking.picked().cloned().filter(|_| !self.picking.is_editing()) else {
             return;
@@ -505,6 +510,11 @@ impl CaptureSession {
     }
 
     fn step(&mut self, by: Point, modifiers: Modifiers) {
+        if self.picking.picked().is_some() {
+            self.nudge_picked(by);
+            return;
+        }
+
         let Some(area) = self.chosen_area() else {
             return;
         };
@@ -1109,6 +1119,18 @@ mod tests {
         click(&mut session, PEN);
 
         assert_eq!(label_text(&session), "600 × 400 · 3 px");
+    }
+
+    #[test]
+    fn arrow_keys_nudge_the_picked_shape_instead_of_the_selection() {
+        let mut session = with_line();
+        drag(&mut session, point(600, 200), point(600, 200));
+        let drawn = shape_bounds(&session);
+        session.key(Key::Right, NO_MODIFIERS);
+        session.key(Key::Down, NO_MODIFIERS);
+
+        assert_eq!(shape_bounds(&session), vec![drawn[0].translated(point(1, 1))]);
+        assert_eq!(session.selection(), Some(AREA));
     }
 
     #[test]
