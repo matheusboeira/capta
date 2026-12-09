@@ -39,15 +39,25 @@ impl HotkeyChange {
 #[derive(Default)]
 pub struct HotkeyRecording {
     slot: Option<(usize, Hotkey)>,
+    refused: Option<HotkeyChange>,
 }
 
 impl HotkeyRecording {
     pub fn start(&mut self, index: usize, current: Hotkey) {
         self.slot = Some((index, current));
+        self.refused = None;
     }
 
     pub fn current(&self) -> Option<usize> {
         self.slot.map(|(index, _)| index)
+    }
+
+    pub fn refuse(&mut self, change: HotkeyChange) {
+        self.refused = Some(change);
+    }
+
+    pub fn refused(&self) -> Option<HotkeyChange> {
+        self.refused
     }
 
     pub fn stop(&mut self) -> bool {
@@ -116,6 +126,19 @@ mod tests {
         recording.start(1, SHIFT_PRINT_SCREEN);
 
         recording
+    }
+
+    #[test]
+    fn a_refused_change_is_kept_until_the_next_recording_starts() {
+        let mut recording = recording_second();
+        let change = HotkeyChange { index: 1, from: SHIFT_PRINT_SCREEN, to: CONTROL_K };
+        recording.refuse(change);
+
+        assert_eq!(recording.refused(), Some(change));
+
+        recording.start(0, DEFAULT_HOTKEYS[0]);
+
+        assert_eq!(recording.refused(), None);
     }
 
     #[test]

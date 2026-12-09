@@ -46,10 +46,14 @@ impl Hotkey {
     }
 
     pub fn label(self, key_name: &str) -> String {
+        self.keycaps(key_name).join(KEY_SEPARATOR)
+    }
+
+    pub fn keycaps(self, key_name: &str) -> Vec<String> {
         let held = [(self.is_control, "Ctrl"), (self.is_alt, "Alt"), (self.is_shift, "Shift")];
         let modifiers = held.into_iter().filter(|(is_held, _)| *is_held).map(|(_, name)| name);
 
-        modifiers.chain([key_name]).collect::<Vec<_>>().join(KEY_SEPARATOR)
+        modifiers.chain([key_name]).map(String::from).collect()
     }
 }
 
@@ -150,6 +154,7 @@ mod tests {
         let hotkey = Hotkey { key: 0x41, is_control: true, is_alt: false, is_shift: true };
 
         assert_eq!(hotkey.label("A"), "Ctrl + Shift + A");
+        assert_eq!(hotkey.keycaps("A"), ["Ctrl", "Shift", "A"]);
         assert_eq!(DEFAULT_HOTKEYS[0].label("PrtSc"), "PrtSc");
     }
 

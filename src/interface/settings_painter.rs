@@ -26,6 +26,8 @@ pub const LIGHT: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
 const CARD: Color = Color { red: 0x2B, green: 0x2B, blue: 0x2B };
 const BUTTON: Color = Color { red: 0x37, green: 0x37, blue: 0x37 };
 const MUTED: Color = Color { red: 0xA3, green: 0xA3, blue: 0xA3 };
+const WARNING: Color = Color { red: 0xFF, green: 0x99, blue: 0xA4 };
+const KEY_SIDE: Color = Color { red: 0x1C, green: 0x1C, blue: 0x1C };
 const CHOSEN: Color = Color { red: 0x25, green: 0x63, blue: 0xEB };
 const ACCENT: Color = Color { red: 0x3B, green: 0x82, blue: 0xF6 };
 const FOCUS: Color = Color { red: 0x60, green: 0xA5, blue: 0xFA };
@@ -39,6 +41,7 @@ const CARD_RADIUS: f32 = 6.0;
 const CONTROL_RADIUS: f32 = 6.0;
 const WELL_RADIUS: f32 = 8.0;
 const KEY_RADIUS: f32 = 4.0;
+const KEY_DEPTH: i32 = 2;
 const FOCUS_RADIUS: f32 = 8.0;
 const HAIRLINE: f32 = 1.0;
 const FOCUS_WIDTH: f32 = 2.0;
@@ -97,7 +100,8 @@ impl SettingsPainter<'_> {
             Look::Segment(label, is_chosen) => self.paint_segment(frame, area, label, *is_chosen, is_hovered),
             Look::Switch(is_on) => self.paint_switch(frame, area, *is_on),
             Look::Button(label) => self.paint_button(frame, area, label, is_hovered),
-            Look::Key(label, is_recording) => self.paint_key(frame, area, label, *is_recording),
+            Look::Key(label) => self.paint_key(frame, area, label),
+            Look::Prompt(label) => self.paint_prompt(frame, area, label),
             Look::Field => self.paint_field(frame, area),
         }
     }
@@ -119,6 +123,7 @@ impl SettingsPainter<'_> {
             }
             TextStyle::Title => (self.fonts.font(self.scale.px(BODY_TEXT)), LIGHT, DT_END_ELLIPSIS),
             TextStyle::Hint => (self.fonts.font(self.scale.px(SMALL_TEXT)), MUTED, DT_END_ELLIPSIS),
+            TextStyle::Warning => (self.fonts.font(self.scale.px(SMALL_TEXT)), WARNING, DT_END_ELLIPSIS),
             TextStyle::Path => (self.fonts.font(self.scale.px(SMALL_TEXT)), MUTED, DT_PATH_ELLIPSIS),
         };
 
@@ -172,9 +177,17 @@ impl SettingsPainter<'_> {
         self.small_centered(frame, area, label);
     }
 
-    fn paint_key(&self, frame: &mut Frame, area: Rect, label: &str, is_recording: bool) {
+    fn paint_key(&self, frame: &mut Frame, area: Rect, label: &str) {
+        let face = Rect { bottom: area.bottom - self.scale.px(KEY_DEPTH), ..area };
+        self.fill(frame, area, KEY_RADIUS, Tint::opaque(KEY_SIDE));
+        self.fill(frame, face, KEY_RADIUS, Tint::opaque(BUTTON));
+        self.outline(frame, area, KEY_RADIUS, KEY_EDGE);
+        self.small_centered(frame, face, label);
+    }
+
+    fn paint_prompt(&self, frame: &mut Frame, area: Rect, label: &str) {
         self.fill(frame, area, KEY_RADIUS, Tint::opaque(FIELD));
-        self.outline(frame, area, KEY_RADIUS, [KEY_EDGE, Tint::opaque(ACCENT)][usize::from(is_recording)]);
+        self.outline(frame, area, KEY_RADIUS, Tint::opaque(ACCENT));
         self.small_centered(frame, area, label);
     }
 

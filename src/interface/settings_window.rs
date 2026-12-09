@@ -19,13 +19,12 @@ use windows::{
             },
             WindowsAndMessaging::{
                 CreateWindowExW, DestroyWindow, FindWindowW, GetParent, GetWindowTextLengthW, GetWindowTextW,
-                IDC_ARROW, LoadCursorW, MB_ICONERROR, MB_ICONWARNING, MSG, MessageBoxW, MoveWindow, RegisterClassExW,
-                SW_HIDE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow,
-                SetWindowPos, SetWindowTextW, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE,
-                WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP,
-                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETFONT, WM_SYSKEYDOWN, WM_SYSKEYUP,
-                WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
-                WS_TABSTOP,
+                IDC_ARROW, LoadCursorW, MB_ICONERROR, MSG, MessageBoxW, MoveWindow, RegisterClassExW, SW_HIDE,
+                SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowPos,
+                SetWindowTextW, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_COMMAND,
+                WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
+                WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETFONT, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW, WS_CAPTION,
+                WS_CHILD, WS_CLIPCHILDREN, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP,
             },
         },
     },
@@ -44,7 +43,7 @@ use crate::{
         hotkey_recording::{HotkeyChange, HotkeyRecording, Keystroke, Recorded},
         ports::TextMeasure,
         settings_input::{Pointer, PointerChange, next_focus},
-        settings_page::{Control, PageState, Piece, Tab, area_of, client_size, control_at, controls, pieces},
+        settings_page::{Control, PageState, Piece, Refusal, Tab, area_of, client_size, control_at, controls, pieces},
     },
     domain::{
         geometry::{Point, Scale},
@@ -302,7 +301,9 @@ impl SettingsWindow {
         let folder = view.settings.folder.clone().or_else(|| default_folder().ok());
         let folder = folder.map(|path| path.display().to_string()).unwrap_or_default();
         let preview = file_name(&view.settings.file_name, view.example_moment) + PNG_EXTENSION;
-        let hotkeys = view.settings.hotkeys.map(keys::label);
+        let hotkeys = view.settings.hotkeys.map(keys::keycaps);
+        let refused = view.recording.refused();
+        let refusal = refused.map(|change| Refusal { index: change.index, hotkey: keys::label(change.to) });
 
         let state = PageState {
             tab: view.tab,
@@ -312,6 +313,7 @@ impl SettingsWindow {
             preview: &preview,
             hotkeys: &hotkeys,
             recording: view.recording.current(),
+            refusal,
         };
 
         pieces(&state, view.texts, view.scale, self.kit.chrome_fonts.as_ref())
@@ -505,11 +507,9 @@ impl SettingsWindow {
             return;
         }
 
+        self.view.borrow_mut().recording.refuse(change);
         self.change(window, |settings| change.reverted().apply(settings));
         self.resume_hotkeys();
-        let texts = self.view.borrow().texts;
-        let warning = HSTRING::from(texts.hotkey_in_use.replace(PLACEHOLDER, &keys::label(change.to)));
-        unsafe { MessageBoxW(Some(window), &warning, &HSTRING::from(texts.settings_title), MB_ICONWARNING) };
     }
 
     fn choose_tab(&self, window: HWND, tab: Tab) {

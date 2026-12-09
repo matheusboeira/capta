@@ -34,6 +34,10 @@ pub fn label(hotkey: Hotkey) -> String {
     hotkey.label(&key_name(hotkey.key))
 }
 
+pub fn keycaps(hotkey: Hotkey) -> Vec<String> {
+    hotkey.keycaps(&key_name(hotkey.key))
+}
+
 pub fn held_with(key: u16) -> Hotkey {
     Hotkey {
         key,

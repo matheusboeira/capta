@@ -32,9 +32,11 @@ const SEGMENT_HEIGHT: i32 = 28;
 const SEGMENT_PADDING: i32 = 12;
 const KEY_HEIGHT: i32 = 26;
 const KEY_PADDING: i32 = 8;
+const KEY_GAP: i32 = 4;
 const HOTKEY_ROW_HEIGHT: i32 = 52;
 const HOTKEY_LIST_PADDING: i32 = 4;
 const HOTKEY_HINT_GAP: i32 = 6;
+const STACKED_TEXT_TOP: i32 = (HOTKEY_ROW_HEIGHT - TITLE_HEIGHT - HINT_HEIGHT) / 2;
 const TRAILING_GAP: i32 = 12;
 const FILE_CARD_HEIGHT: i32 = 126;
 const FIELD_TOP: i32 = 58;
@@ -71,6 +73,7 @@ pub enum TextStyle {
     ChosenTab,
     Title,
     Hint,
+    Warning,
     Path,
 }
 
@@ -84,7 +87,8 @@ pub enum Look {
     Segment(String, bool),
     Switch(bool),
     Button(String),
-    Key(String, bool),
+    Key(String),
+    Prompt(String),
     Field,
 }
 
@@ -101,8 +105,14 @@ pub struct PageState<'a> {
     pub starts_with_windows: bool,
     pub folder: &'a str,
     pub preview: &'a str,
-    pub hotkeys: &'a [String; 3],
+    pub hotkeys: &'a [Vec<String>; 3],
     pub recording: Option<usize>,
+    pub refusal: Option<Refusal>,
+}
+
+pub struct Refusal {
+    pub index: usize,
+    pub hotkey: String,
 }
 
 pub fn client_size(scale: Scale) -> Size {
@@ -141,8 +151,9 @@ struct HotkeyRow<'a> {
     top: i32,
     index: usize,
     name: &'a str,
-    keys: &'a str,
+    keycaps: &'a [String],
     is_recording: bool,
+    warning: Option<String>,
 }
 
 struct Page<'a> {
@@ -303,9 +314,17 @@ impl Page<'_> {
         let mut top = card.top + self.px(HOTKEY_LIST_PADDING);
 
         for (index, name) in texts.hotkeys.into_iter().enumerate() {
-            let is_recording = state.recording == Some(index);
-            let keys = [state.hotkeys[index].as_str(), texts.press_keys][usize::from(is_recording)];
-            let row = HotkeyRow { top, index, name, keys, is_recording };
+            let refusal = state.refusal.as_ref().filter(|refusal| refusal.index == index);
+
+            let row = HotkeyRow {
+                top,
+                index,
+                name,
+                keycaps: &state.hotkeys[index],
+                is_recording: state.recording == Some(index),
+                warning: refusal.map(|refusal| format!("{} {}", refusal.hotkey, texts.hotkey_refused)),
+            };
+
             self.hotkey_row(card, &row, texts);
             top += self.px(HOTKEY_ROW_HEIGHT);
         }
@@ -335,19 +354,53 @@ impl Page<'_> {
         let button = self.trailing(row, Size { width: button_width, height: self.px(BUTTON_HEIGHT) });
         let control = Some(Control::ChangeHotkey(hotkey.index));
         self.add(button, Look::Button(texts.change_hotkey.into()), control);
-        let key_width = self.width_of(hotkey.keys, SMALL_TEXT) + 2 * self.px(KEY_PADDING);
-        let key_row = Rect {
-            right: button.left - self.px(TRAILING_GAP) + self.px(CARD_PADDING),
-            ..row
-        };
-        let key = self.trailing(key_row, Size { width: key_width, height: self.px(KEY_HEIGHT) });
-        self.add(key, Look::Key(hotkey.keys.into(), hotkey.is_recording), None);
+        let keys_left = self.hotkey_keys(row, button.left - self.px(TRAILING_GAP), hotkey, texts);
+
         let label = Rect {
             left: row.left + self.px(CARD_PADDING),
-            right: key.left - self.px(TRAILING_GAP),
+            right: keys_left - self.px(TRAILING_GAP),
             ..row
         };
-        self.text(label, hotkey.name, TextStyle::Title);
+
+        self.hotkey_name(label, hotkey);
+    }
+
+    fn hotkey_keys(&mut self, row: Rect, right: i32, hotkey: &HotkeyRow, texts: &Texts) -> i32 {
+        if hotkey.is_recording {
+            return self.keycap(row, right, texts.press_keys, Look::Prompt);
+        }
+
+        let gap = self.px(KEY_GAP);
+
+        hotkey.keycaps.iter().rev().fold(right, |right, key| self.keycap(row, right, key, Look::Key) - gap) + gap
+    }
+
+    fn keycap(&mut self, row: Rect, right: i32, text: &str, look: fn(String) -> Look) -> i32 {
+        let height = self.px(KEY_HEIGHT);
+        let width = (self.width_of(text, SMALL_TEXT) + 2 * self.px(KEY_PADDING)).max(height);
+        let corner = Point { x: right - width, y: row.top + (row.height() - height) / 2 };
+        self.add(Rect::sized(corner, Size { width, height }), look(text.into()), None);
+
+        corner.x
+    }
+
+    fn hotkey_name(&mut self, label: Rect, hotkey: &HotkeyRow) {
+        let Some(warning) = &hotkey.warning else {
+            self.text(label, hotkey.name, TextStyle::Title);
+            return;
+        };
+
+        let top = label.top + self.px(STACKED_TEXT_TOP);
+        let name = Rect { top, bottom: top + self.px(TITLE_HEIGHT), ..label };
+        self.text(name, hotkey.name, TextStyle::Title);
+
+        let below = Rect {
+            top: name.bottom,
+            bottom: name.bottom + self.px(HINT_HEIGHT),
+            ..label
+        };
+
+        self.text(below, warning, TextStyle::Warning);
     }
 
     fn saving(&mut self, state: &PageState, texts: &Texts) {
@@ -392,11 +445,16 @@ mod tests {
     }
 
     fn page_of(tab: Tab, settings: &Settings) -> Vec<Piece> {
-        page_recording(tab, settings, None)
+        page_with(tab, settings, None, None)
     }
 
-    fn page_recording(tab: Tab, settings: &Settings, recording: Option<usize>) -> Vec<Piece> {
-        let hotkeys = ["PrtSc".into(), "Shift + PrtSc".into(), "Alt + PrtSc".into()];
+    fn hotkeys_page(recording: Option<usize>, refusal: Option<Refusal>) -> Vec<Piece> {
+        page_with(Tab::Hotkeys, &Settings::default(), recording, refusal)
+    }
+
+    fn page_with(tab: Tab, settings: &Settings, recording: Option<usize>, refusal: Option<Refusal>) -> Vec<Piece> {
+        let keycaps = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+        let hotkeys = [keycaps(&["PrtSc"]), keycaps(&["Shift", "PrtSc"]), keycaps(&["Alt", "PrtSc"])];
 
         let state = PageState {
             tab,
@@ -406,6 +464,7 @@ mod tests {
             preview: "x.png",
             hotkeys: &hotkeys,
             recording,
+            refusal,
         };
 
         pieces(&state, &PORTUGUESE, scale(), &TenPixelsPerCharacter)
@@ -464,14 +523,32 @@ mod tests {
         assert_eq!(controls(&page)[3..], [Control::Folder, Control::FileName]);
     }
 
-    #[test]
-    fn the_hotkey_being_recorded_asks_for_keys_and_the_others_keep_theirs() {
-        let page = page_recording(Tab::Hotkeys, &Settings::default(), Some(1));
+    fn last_area_of(pieces: &[Piece], look: Look) -> Rect {
+        pieces.iter().rev().find(|piece| piece.look == look).unwrap().area
+    }
 
-        assert!(looks(&page).contains(&&Look::Key("PrtSc".into(), false)));
-        assert!(looks(&page).contains(&&Look::Key("Aperte as teclas…".into(), true)));
-        assert!(looks(&page).contains(&&Look::Key("Alt + PrtSc".into(), false)));
+    #[test]
+    fn each_key_is_its_own_keycap_and_the_hotkey_being_recorded_asks_for_keys() {
+        let page = hotkeys_page(Some(1), None);
+        let keycaps = page.iter().filter(|piece| matches!(piece.look, Look::Key(_))).count();
+        let alt = last_area_of(&page, Look::Key("Alt".into()));
+        let print_screen = last_area_of(&page, Look::Key("PrtSc".into()));
+
+        assert_eq!(keycaps, 3);
+        assert!(looks(&page).contains(&&Look::Prompt("Aperte as teclas…".into())));
+        assert!(alt.right < print_screen.left && alt.top == print_screen.top);
         assert_eq!(controls(&page)[3..], [0, 1, 2].map(Control::ChangeHotkey));
+    }
+
+    #[test]
+    fn a_refused_hotkey_is_named_under_its_row_title() {
+        let page = hotkeys_page(None, Some(Refusal { index: 2, hotkey: "Ctrl + F9".into() }));
+        let warnings = page.iter().filter(|piece| matches!(piece.look, Look::Text(_, TextStyle::Warning))).count();
+        let title = last_area_of(&page, Look::Text(PORTUGUESE.hotkeys[2].into(), TextStyle::Title));
+        let warning = last_area_of(&page, Look::Text("Ctrl + F9 já está em uso".into(), TextStyle::Warning));
+
+        assert_eq!(warnings, 1);
+        assert!(title.bottom <= warning.top && title.left == warning.left);
     }
 
     #[test]
