@@ -18,7 +18,7 @@ use windows::{
 };
 
 use super::{CaptureKit, overlay};
-use crate::infrastructure::{app_icon::AppIcon, tray};
+use crate::infrastructure::{app_icon::AppIcon, startup, tray};
 
 const CLASS_NAME: PCWSTR = w!("capta.app");
 const TITLE: PCWSTR = w!("capta");
@@ -145,11 +145,25 @@ impl App {
     fn on_tray(&self, window: HWND, event: u32) {
         match event {
             WM_LBUTTONUP => self.capture(window),
-            WM_RBUTTONUP if tray::show_menu(window) == Ok(tray::EXIT_COMMAND) => {
-                let _ = unsafe { DestroyWindow(window) };
-            }
+            WM_RBUTTONUP => show_menu(window),
             _ => {}
         }
+    }
+}
+
+fn show_menu(window: HWND) {
+    match tray::show_menu(window, startup::is_on()) {
+        Ok(tray::EXIT_COMMAND) => {
+            let _ = unsafe { DestroyWindow(window) };
+        }
+        Ok(tray::STARTUP_COMMAND) => toggle_startup(window),
+        _ => {}
+    }
+}
+
+fn toggle_startup(window: HWND) {
+    if startup::toggle().is_err() {
+        tray::announce_startup_failure(window);
     }
 }
 

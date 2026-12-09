@@ -8,4 +8,5 @@ pub mod icons;
 pub mod process;
 pub mod renderer;
 pub mod screenshots;
+pub mod startup;
 pub mod tray;
