@@ -1,11 +1,12 @@
 use std::{ops::RangeInclusive, path::PathBuf};
 
-pub const DEFAULT_FILE_NAME: &str = "Captura {data} {hora}";
+pub const DEFAULT_FILE_NAME: &str = "Captura {date} {time}";
 const FALLBACK_FILE_NAME: &str = "capta";
 const FORBIDDEN_IN_FILE_NAMES: &[char] = &['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
 const REPLACEMENT: char = '-';
-const DATE_TOKENS: [&str; 2] = ["{data}", "{date}"];
-const TIME_TOKENS: [&str; 2] = ["{hora}", "{time}"];
+const DATE_TOKEN: &str = "{date}";
+const TIME_TOKEN: &str = "{time}";
+const PORTUGUESE_TOKENS: [(&str, &str); 2] = [("{data}", DATE_TOKEN), ("{hora}", TIME_TOKEN)];
 const FUNCTION_KEYS: RangeInclusive<u16> = 0x70..=0x87;
 const KEY_SEPARATOR: &str = " + ";
 pub const PRINT_SCREEN: u16 = 0x2C;
@@ -93,8 +94,7 @@ pub struct Moment {
 pub fn file_name(pattern: &str, at: Moment) -> String {
     let date = format!("{:04}-{:02}-{:02}", at.year, at.month, at.day);
     let time = format!("{:02}-{:02}-{:02}", at.hour, at.minute, at.second);
-    let dated = DATE_TOKENS.iter().fold(pattern.to_owned(), |name, token| name.replace(token, &date));
-    let timed = TIME_TOKENS.iter().fold(dated, |name, token| name.replace(token, &time));
+    let timed = pattern.replace(DATE_TOKEN, &date).replace(TIME_TOKEN, &time);
     let safe: String = timed.chars().map(|unit| if is_forbidden(unit) { REPLACEMENT } else { unit }).collect();
     let trimmed = safe.trim().trim_end_matches('.');
 
@@ -102,6 +102,10 @@ pub fn file_name(pattern: &str, at: Moment) -> String {
         true => FALLBACK_FILE_NAME.into(),
         false => trimmed.into(),
     }
+}
+
+pub fn with_english_tokens(pattern: &str) -> String {
+    PORTUGUESE_TOKENS.iter().fold(pattern.to_owned(), |name, (portuguese, english)| name.replace(portuguese, english))
 }
 
 fn is_forbidden(unit: char) -> bool {
@@ -127,13 +131,18 @@ mod tests {
     }
 
     #[test]
-    fn english_tokens_work_too() {
+    fn date_and_time_go_anywhere_in_the_name() {
         assert_eq!(file_name("shot {date} at {time}", MOMENT), "shot 2026-12-09 at 14-32-05");
     }
 
     #[test]
+    fn names_saved_with_portuguese_tokens_switch_to_english() {
+        assert_eq!(with_english_tokens("Captura {data} {hora} {date}"), "Captura {date} {time} {date}");
+    }
+
+    #[test]
     fn characters_windows_refuses_in_names_are_replaced() {
-        assert_eq!(file_name("a/b:c?{hora}", MOMENT), "a-b-c-14-32-05");
+        assert_eq!(file_name("a/b:c?{time}", MOMENT), "a-b-c-14-32-05");
     }
 
     #[test]

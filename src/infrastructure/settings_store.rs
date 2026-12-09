@@ -5,7 +5,7 @@ use windows::core::{PCWSTR, w};
 use super::registry;
 use crate::{
     application::ports::{SettingsNotSaved, SettingsStore},
-    domain::settings::{DEFAULT_HOTKEYS, Hotkey, Language, Settings},
+    domain::settings::{DEFAULT_HOTKEYS, Hotkey, Language, Settings, with_english_tokens},
 };
 
 const SETTINGS_KEY: PCWSTR = w!("Software\\capta");
@@ -77,7 +77,8 @@ impl SettingsStore for RegistrySettings {
             language: language.copied().unwrap_or(defaults.language),
             notifies: registry::read_number(self.key, NOTIFIES).map_or(defaults.notifies, |number| number != 0),
             folder: registry::read_text(self.key, FOLDER).map(PathBuf::from),
-            file_name: registry::read_text(self.key, FILE_NAME).unwrap_or(defaults.file_name),
+            file_name: registry::read_text(self.key, FILE_NAME)
+                .map_or(defaults.file_name, |name| with_english_tokens(&name)),
             hotkeys: self.hotkeys(),
         }
     }
@@ -102,7 +103,7 @@ mod tests {
             language: Language::English,
             notifies: false,
             folder: Some(PathBuf::from("C:\\Capturas")),
-            file_name: "tela {hora}".into(),
+            file_name: "tela {time}".into(),
             hotkeys: [
                 DEFAULT_HOTKEYS[1],
                 Hotkey { key: 0x53, is_control: true, is_alt: true, is_shift: false },

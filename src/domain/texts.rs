@@ -93,7 +93,7 @@ pub const PORTUGUESE: Texts = Texts {
     folder: "Pasta",
     change_folder: "Alterar…",
     file_name: "Nome do arquivo",
-    file_name_hint: "Use {data} e {hora} onde quiser",
+    file_name_hint: "Use {date} e {time} onde quiser",
     preview: "Fica assim:",
     settings_not_saved: "Não foi possível guardar as configurações.",
 };
