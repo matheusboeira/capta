@@ -1,0 +1,619 @@
+use std::rc::Rc;
+
+use super::{
+    chrome::{Chrome, Label, ToolbarItem},
+    ports::TextMeasure,
+};
+use crate::domain::{
+    geometry::{Point, Rect, Scale, Size},
+    history::History,
+    input::{Cursor, Key, Modifiers},
+    selection::{Drag, Handle, handle_at, handle_squares, label_origin},
+    shapes::{Color, FULL_OPACITY, Font, Ink, PALETTE, Shape, Stroke, Text, Tool},
+    toolbar::{self, Button, Metrics},
+};
+
+const GRIP_REACH: i32 = 6;
+const HANDLE_SIZE: i32 = 8;
+const BORDER_WIDTH: i32 = 1;
+const LABEL_GAP: i32 = 6;
+const LABEL_PADDING_X: i32 = 6;
+const LABEL_PADDING_Y: i32 = 3;
+const LABEL_TEXT_HEIGHT: i32 = 12;
+const TOOLBAR_BUTTON: i32 = 30;
+const TOOLBAR_SWATCH: i32 = 20;
+const TOOLBAR_GROUP_GAP: i32 = 8;
+const TOOLBAR_DISTANCE: i32 = 6;
+const TOOLBAR_PADDING: i32 = 3;
+const DEFAULT_THICKNESS: i32 = 3;
+const MINIMUM_THICKNESS: i32 = 1;
+const MAXIMUM_THICKNESS: i32 = 20;
+const TEXT_HEIGHT_BASE: i32 = 10;
+const TEXT_HEIGHT_PER_THICKNESS: i32 = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ending {
+    Cancel,
+    Copy,
+    Save,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reaction {
+    Continue,
+    Finish(Ending),
+}
+
+pub struct CaptureSession {
+    bounds: Rect,
+    scale: Scale,
+    text_measure: Rc<dyn TextMeasure>,
+    selection: Option<Rect>,
+    drag: Option<Drag>,
+    tool: Option<Tool>,
+    color: Color,
+    thickness: i32,
+    history: History<Box<dyn Shape>>,
+    stroke: Option<Box<dyn Shape>>,
+    editing: Option<Text>,
+    dirty: Vec<Rect>,
+}
+
+impl CaptureSession {
+    pub fn new(bounds: Rect, scale: Scale, text_measure: Rc<dyn TextMeasure>) -> CaptureSession {
+        CaptureSession {
+            bounds,
+            scale,
+            text_measure,
+            selection: None,
+            drag: None,
+            tool: None,
+            color: PALETTE[0],
+            thickness: DEFAULT_THICKNESS,
+            history: History::default(),
+            stroke: None,
+            editing: None,
+            dirty: Vec::new(),
+        }
+    }
+
+    pub fn press(&mut self, at: Point) -> Reaction {
+        self.finish_editing();
+
+        if let Some(button) = self.button_at(at) {
+            return self.push(button);
+        }
+
+        match (self.tool, self.chosen_area()) {
+            (Some(tool), Some(area)) => self.press_with_tool(tool, area, at),
+            _ => self.begin_drag(at),
+        }
+
+        Reaction::Continue
+    }
+
+    pub fn move_to(&mut self, at: Point) {
+        if let Some(drag) = self.drag {
+            self.select(Some(drag.selection(at, self.bounds)));
+            return;
+        }
+
+        let changed = self.stroke.as_mut().map(|stroke| stroke.extend(at));
+        self.dirty.extend(changed);
+    }
+
+    pub fn release(&mut self) {
+        if self.drag.take().is_some() {
+            self.forget_empty_selection();
+            return;
+        }
+
+        if let Some(stroke) = self.stroke.take() {
+            self.keep(stroke);
+        }
+    }
+
+    pub fn key(&mut self, key: Key, modifiers: Modifiers) -> Reaction {
+        if self.editing.is_some() && !modifiers.is_control {
+            return self.key_while_editing(key);
+        }
+
+        if let Some(step) = key.arrow_step() {
+            self.step(step, modifiers);
+            return Reaction::Continue;
+        }
+
+        match (key, modifiers.is_control, modifiers.is_shift) {
+            (Key::Escape, _, _) => Reaction::Finish(Ending::Cancel),
+            (Key::Enter, _, _) | (Key::C, true, _) => self.finish(Ending::Copy),
+            (Key::S, true, _) => self.finish(Ending::Save),
+            (Key::Z, true, false) => self.undo(),
+            (Key::Z, true, true) | (Key::Y, true, _) => self.redo(),
+            _ => Reaction::Continue,
+        }
+    }
+
+    pub fn type_unit(&mut self, unit: u16) {
+        self.edit_text(|text| text.type_unit(unit));
+    }
+
+    pub fn wheel(&mut self, steps: i32) {
+        self.changing_label(|session| {
+            session.thickness = (session.thickness + steps).clamp(MINIMUM_THICKNESS, MAXIMUM_THICKNESS);
+        });
+
+        let font = self.font();
+        self.edit_text(|text| text.set_font(font));
+    }
+
+    pub fn take_dirty(&mut self) -> Vec<Rect> {
+        std::mem::take(&mut self.dirty)
+    }
+
+    pub fn cursor_at(&self, at: Point) -> Cursor {
+        if let Some(drag) = self.drag {
+            return drag.cursor();
+        }
+
+        if self.stroke.is_some() {
+            return Cursor::Crosshair;
+        }
+
+        if self.button_at(at).is_some() {
+            return Cursor::Arrow;
+        }
+
+        let handle = self.chosen_area().and_then(|area| handle_at(area, at, self.scale.px(GRIP_REACH)));
+
+        match (self.tool, handle) {
+            (None, None) => Cursor::Crosshair,
+            (None, Some(handle)) => handle.cursor(),
+            (Some(_), None) => Cursor::Arrow,
+            (Some(Tool::Text), Some(Handle::BODY)) => Cursor::TextBeam,
+            (Some(_), Some(Handle::BODY)) => Cursor::Crosshair,
+            (Some(_), Some(handle)) => handle.cursor(),
+        }
+    }
+
+    pub fn selection(&self) -> Option<Rect> {
+        self.chosen_area()
+    }
+
+    pub fn shapes(&self) -> impl Iterator<Item = &(dyn Shape + 'static)> {
+        let kept = self.history.items().iter().map(Box::as_ref);
+        let editing = self.editing.iter().map(|text| text as &(dyn Shape + 'static));
+
+        kept.chain(self.stroke.as_deref()).chain(editing)
+    }
+
+    pub fn chrome(&self) -> Option<Chrome> {
+        let area = self.chosen_area()?;
+
+        Some(Chrome {
+            border: area.inflated(BORDER_WIDTH),
+            handles: handle_squares(area, self.scale.px(HANDLE_SIZE)),
+            label: self.label(area),
+            toolbar_panel: self.toolbar_panel(area),
+            toolbar: self.toolbar_items(area),
+            editing_box: self.editing.as_ref().map(Text::editing_box),
+        })
+    }
+
+    fn press_with_tool(&mut self, tool: Tool, area: Rect, at: Point) {
+        let Some(handle) = handle_at(area, at, self.scale.px(GRIP_REACH)) else {
+            return;
+        };
+
+        if handle != Handle::BODY {
+            self.begin_drag(at);
+            return;
+        }
+
+        match tool {
+            Tool::Text => self.start_text(at),
+            Tool::Stroke(stroke) => self.start_stroke(stroke, at),
+        }
+    }
+
+    fn begin_drag(&mut self, at: Point) {
+        let drag = Drag::begin(self.chosen_area(), at, self.scale.px(GRIP_REACH));
+        self.drag = Some(drag);
+
+        if matches!(drag, Drag::Draw { .. }) {
+            self.select(Some(Rect::spanning(at, at)));
+        }
+    }
+
+    fn start_stroke(&mut self, stroke: Stroke, at: Point) {
+        let shape = stroke.start(at, self.ink());
+        self.dirty.push(shape.bounds());
+        self.stroke = Some(shape);
+    }
+
+    fn start_text(&mut self, at: Point) {
+        let mut text = Text::new(at, self.font());
+        text.set_extent(measured(self.text_measure.as_ref(), &text));
+        self.dirty.push(text.editing_box());
+        self.editing = Some(text);
+    }
+
+    fn edit_text(&mut self, change: impl FnOnce(&mut Text)) {
+        let Some(text) = self.editing.as_mut() else {
+            return;
+        };
+
+        let before = text.editing_box();
+        change(text);
+        text.set_extent(measured(self.text_measure.as_ref(), text));
+        self.dirty.push(before.union(text.editing_box()));
+    }
+
+    fn finish_editing(&mut self) {
+        let Some(text) = self.editing.take() else {
+            return;
+        };
+
+        self.dirty.push(text.editing_box());
+        self.keep(Box::new(text));
+    }
+
+    fn key_while_editing(&mut self, key: Key) -> Reaction {
+        if key == Key::Escape {
+            self.finish_editing();
+        }
+
+        Reaction::Continue
+    }
+
+    fn keep(&mut self, shape: Box<dyn Shape>) {
+        self.dirty.push(shape.bounds());
+
+        if shape.is_visible() {
+            self.history.record(shape);
+            self.refresh_toolbar();
+        }
+    }
+
+    fn finish(&mut self, ending: Ending) -> Reaction {
+        self.finish_editing();
+
+        match self.chosen_area() {
+            Some(_) => Reaction::Finish(ending),
+            None => Reaction::Continue,
+        }
+    }
+
+    fn push(&mut self, button: Button) -> Reaction {
+        match button {
+            Button::Tool(tool) => self.choose_tool(tool),
+            Button::Color(index) => self.choose_color(index),
+            Button::Undo => self.undo(),
+            Button::Redo => self.redo(),
+            Button::Copy => self.finish(Ending::Copy),
+            Button::Save => self.finish(Ending::Save),
+            Button::Close => Reaction::Finish(Ending::Cancel),
+        }
+    }
+
+    fn choose_tool(&mut self, tool: Tool) -> Reaction {
+        self.changing_label(|session| session.tool = (session.tool != Some(tool)).then_some(tool));
+        self.refresh_toolbar();
+
+        Reaction::Continue
+    }
+
+    fn choose_color(&mut self, index: usize) -> Reaction {
+        self.color = PALETTE.get(index).copied().unwrap_or(self.color);
+        self.refresh_toolbar();
+
+        Reaction::Continue
+    }
+
+    fn undo(&mut self) -> Reaction {
+        self.finish_editing();
+        let undone = self.history.undo().map(|shape| shape.bounds());
+        self.dirty.extend(undone);
+        self.refresh_toolbar();
+
+        Reaction::Continue
+    }
+
+    fn redo(&mut self) -> Reaction {
+        self.finish_editing();
+        let redone = self.history.redo().map(|shape| shape.bounds());
+        self.dirty.extend(redone);
+        self.refresh_toolbar();
+
+        Reaction::Continue
+    }
+
+    fn step(&mut self, by: Point, modifiers: Modifiers) {
+        let Some(area) = self.chosen_area() else {
+            return;
+        };
+
+        let stepped = if modifiers.is_shift { area.grown(by, self.bounds) } else { area.nudged(by, self.bounds) };
+        self.select(Some(stepped));
+    }
+
+    fn select(&mut self, selection: Option<Rect>) {
+        self.refresh_chrome();
+        self.selection = selection;
+        self.refresh_chrome();
+    }
+
+    fn forget_empty_selection(&mut self) {
+        if self.chosen_area().is_none() {
+            self.select(None);
+        }
+    }
+
+    fn changing_label(&mut self, change: impl FnOnce(&mut Self)) {
+        self.refresh_label();
+        change(self);
+        self.refresh_label();
+    }
+
+    fn refresh_chrome(&mut self) {
+        let decorated = self.chosen_area().map(|area| self.decorated(area));
+        self.dirty.extend(decorated);
+    }
+
+    fn refresh_toolbar(&mut self) {
+        let toolbar = self.chosen_area().and_then(|area| self.toolbar_panel(area));
+        self.dirty.extend(toolbar);
+    }
+
+    fn refresh_label(&mut self) {
+        let label = self.chosen_area().map(|area| self.label(area).area);
+        self.dirty.extend(label);
+    }
+
+    fn decorated(&self, area: Rect) -> Rect {
+        let toolbar = self.toolbar_panel(area).unwrap_or(area);
+        let handles = area.inflated(self.scale.px(HANDLE_SIZE));
+
+        handles.union(self.label(area).area).union(toolbar)
+    }
+
+    fn chosen_area(&self) -> Option<Rect> {
+        self.selection.filter(|area| !area.is_empty())
+    }
+
+    fn button_at(&self, at: Point) -> Option<Button> {
+        let area = self.chosen_area()?;
+
+        toolbar::button_at(&self.toolbar_layout(area), at)
+    }
+
+    fn toolbar_layout(&self, area: Rect) -> Vec<(Button, Rect)> {
+        toolbar::layout(area, self.bounds, &self.metrics())
+    }
+
+    fn toolbar_panel(&self, area: Rect) -> Option<Rect> {
+        toolbar::panel(&self.toolbar_layout(area), self.metrics().padding)
+    }
+
+    fn toolbar_items(&self, area: Rect) -> Vec<ToolbarItem> {
+        let layout = self.toolbar_layout(area);
+
+        layout.into_iter().map(|(button, place)| self.toolbar_item(button, place)).collect()
+    }
+
+    fn toolbar_item(&self, button: Button, area: Rect) -> ToolbarItem {
+        ToolbarItem {
+            button,
+            area,
+            is_active: self.is_active(button),
+            is_enabled: self.is_enabled(button),
+        }
+    }
+
+    fn is_active(&self, button: Button) -> bool {
+        match button {
+            Button::Tool(tool) => self.tool == Some(tool),
+            Button::Color(index) => PALETTE.get(index) == Some(&self.color),
+            _ => false,
+        }
+    }
+
+    fn is_enabled(&self, button: Button) -> bool {
+        match button {
+            Button::Undo => self.history.can_undo(),
+            Button::Redo => self.history.can_redo(),
+            _ => true,
+        }
+    }
+
+    fn label(&self, area: Rect) -> Label {
+        let text = self.label_text(area);
+        let text_height = self.scale.px(LABEL_TEXT_HEIGHT);
+        let measured = self.text_measure.measure(&text, text_height);
+        let width = measured.width + 2 * self.scale.px(LABEL_PADDING_X);
+        let height = measured.height + 2 * self.scale.px(LABEL_PADDING_Y);
+        let size = Size { width, height };
+        let origin = label_origin(area, size, self.scale.px(LABEL_GAP), self.bounds);
+
+        Label { text, area: Rect::sized(origin, size), text_height }
+    }
+
+    fn label_text(&self, area: Rect) -> String {
+        let dimensions = format!("{} × {}", area.width(), area.height());
+
+        match self.tool {
+            Some(_) => format!("{dimensions} · {} px", self.thickness),
+            None => dimensions,
+        }
+    }
+
+    fn metrics(&self) -> Metrics {
+        Metrics {
+            button: self.scale.px(TOOLBAR_BUTTON),
+            swatch: self.scale.px(TOOLBAR_SWATCH),
+            group_gap: self.scale.px(TOOLBAR_GROUP_GAP),
+            distance: self.scale.px(TOOLBAR_DISTANCE),
+            padding: self.scale.px(TOOLBAR_PADDING),
+        }
+    }
+
+    fn ink(&self) -> Ink {
+        Ink {
+            color: self.color,
+            width: self.scale.px(self.thickness).max(MINIMUM_THICKNESS),
+            opacity: FULL_OPACITY,
+        }
+    }
+
+    fn font(&self) -> Font {
+        Font {
+            color: self.color,
+            height: self.scale.px(TEXT_HEIGHT_BASE + self.thickness * TEXT_HEIGHT_PER_THICKNESS),
+        }
+    }
+}
+
+fn measured(text_measure: &dyn TextMeasure, text: &Text) -> Size {
+    text_measure.measure(text.content(), text.font().height)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCREEN: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
+    const AREA: Rect = Rect { left: 400, top: 100, right: 1000, bottom: 500 };
+    const PEN: Button = Button::Tool(Tool::Stroke(Stroke::Pen));
+    const TEXT: Button = Button::Tool(Tool::Text);
+    const NO_MODIFIERS: Modifiers = Modifiers { is_control: false, is_shift: false };
+    const CONTROL: Modifiers = Modifiers { is_control: true, is_shift: false };
+
+    struct HalfHeightPerCharacter;
+
+    impl TextMeasure for HalfHeightPerCharacter {
+        fn measure(&self, text: &str, height: i32) -> Size {
+            Size { width: text.chars().count() as i32 * height / 2, height }
+        }
+    }
+
+    fn point(x: i32, y: i32) -> Point {
+        Point { x, y }
+    }
+
+    fn drag(session: &mut CaptureSession, from: Point, to: Point) {
+        session.press(from);
+        session.move_to(to);
+        session.release();
+    }
+
+    fn selected() -> CaptureSession {
+        let mut session = CaptureSession::new(SCREEN, Scale::from_dpi(96), Rc::new(HalfHeightPerCharacter));
+        drag(&mut session, AREA.origin(), point(AREA.right, AREA.bottom));
+
+        session
+    }
+
+    fn click(session: &mut CaptureSession, button: Button) -> Reaction {
+        let toolbar = session.chrome().map(|chrome| chrome.toolbar).unwrap_or_default();
+        let area = toolbar.iter().find(|item| item.button == button).map(|item| item.area).unwrap_or_default();
+        let reaction = session.press(point((area.left + area.right) / 2, (area.top + area.bottom) / 2));
+        session.release();
+
+        reaction
+    }
+
+    fn label_text(session: &CaptureSession) -> String {
+        session.chrome().map(|chrome| chrome.label.text).unwrap_or_default()
+    }
+
+    #[test]
+    fn dragging_selects_an_area_and_reports_where_to_repaint() {
+        let mut session = selected();
+
+        assert_eq!(session.selection(), Some(AREA));
+        assert!(!session.take_dirty().is_empty());
+        assert!(session.take_dirty().is_empty());
+    }
+
+    #[test]
+    fn a_click_without_dragging_selects_nothing() {
+        let mut session = CaptureSession::new(SCREEN, Scale::from_dpi(96), Rc::new(HalfHeightPerCharacter));
+        session.press(point(50, 50));
+        session.release();
+
+        assert_eq!(session.selection(), None);
+        assert_eq!(session.key(Key::Enter, NO_MODIFIERS), Reaction::Continue);
+    }
+
+    #[test]
+    fn a_pen_stroke_is_kept_and_can_be_undone_and_redone() {
+        let mut session = selected();
+        click(&mut session, PEN);
+        drag(&mut session, point(500, 200), point(600, 300));
+
+        assert_eq!(session.shapes().count(), 1);
+        assert_eq!(session.key(Key::Z, CONTROL), Reaction::Continue);
+        assert_eq!(session.shapes().count(), 0);
+        assert_eq!(session.key(Key::Y, CONTROL), Reaction::Continue);
+        assert_eq!(session.shapes().count(), 1);
+    }
+
+    #[test]
+    fn a_tool_ignores_presses_outside_the_selection_but_still_resizes_it() {
+        let mut session = selected();
+        click(&mut session, PEN);
+        drag(&mut session, point(1500, 800), point(1600, 900));
+        drag(&mut session, point(AREA.right, 300), point(1200, 300));
+
+        assert_eq!(session.shapes().count(), 0);
+        assert_eq!(session.selection(), Some(Rect { right: 1200, ..AREA }));
+    }
+
+    #[test]
+    fn typed_text_is_kept_when_escape_ends_editing() {
+        let mut session = selected();
+        click(&mut session, TEXT);
+        session.press(point(500, 200));
+        session.release();
+
+        for unit in "hi".encode_utf16() {
+            session.type_unit(unit);
+        }
+
+        assert_eq!(session.key(Key::Enter, NO_MODIFIERS), Reaction::Continue);
+        assert_eq!(session.key(Key::Escape, NO_MODIFIERS), Reaction::Continue);
+        assert_eq!(session.chrome().and_then(|chrome| chrome.editing_box), None);
+        assert_eq!(session.shapes().count(), 1);
+        assert_eq!(session.key(Key::Escape, NO_MODIFIERS), Reaction::Finish(Ending::Cancel));
+    }
+
+    #[test]
+    fn the_wheel_changes_the_thickness_within_its_limits() {
+        let mut session = selected();
+        click(&mut session, PEN);
+        session.wheel(100);
+        let thickest = label_text(&session);
+        session.wheel(-100);
+
+        assert_eq!(thickest, "600 × 400 · 20 px");
+        assert_eq!(label_text(&session), "600 × 400 · 1 px");
+    }
+
+    #[test]
+    fn choosing_the_active_tool_again_turns_it_off() {
+        let mut session = selected();
+        click(&mut session, PEN);
+        click(&mut session, PEN);
+
+        assert_eq!(label_text(&session), "600 × 400");
+    }
+
+    #[test]
+    fn keys_and_buttons_finish_the_session() {
+        let mut session = selected();
+
+        assert_eq!(session.key(Key::Enter, NO_MODIFIERS), Reaction::Finish(Ending::Copy));
+        assert_eq!(session.key(Key::S, CONTROL), Reaction::Finish(Ending::Save));
+        assert_eq!(click(&mut session, Button::Save), Reaction::Finish(Ending::Save));
+        assert_eq!(click(&mut session, Button::Close), Reaction::Finish(Ending::Cancel));
+    }
+}

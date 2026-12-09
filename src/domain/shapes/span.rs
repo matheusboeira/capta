@@ -1,0 +1,21 @@
+use crate::domain::geometry::{Point, Rect};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Span {
+    pub from: Point,
+    pub to: Point,
+}
+
+impl Span {
+    pub fn starting_at(at: Point) -> Span {
+        Span { from: at, to: at }
+    }
+
+    pub fn has_length(self) -> bool {
+        self.from != self.to
+    }
+
+    pub fn area(self) -> Rect {
+        Rect::spanning(self.from, self.to)
+    }
+}

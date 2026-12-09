@@ -1,0 +1,33 @@
+# capta
+
+A small, fast screen capture tool for Windows, written in Rust. It waits in the tray: press PrtSc, pick an area, draw on it, then copy or save.
+
+## Features
+
+- Freezes every monitor, then lets you select, move and resize an area
+- Pen, line, arrow, rectangle, marker and text
+- Six colors, thickness on the mouse wheel, undo and redo
+- Copies to the clipboard or saves a PNG to `Pictures\Screenshots`
+- Light: nothing screen-sized stays in memory between captures
+
+## Shortcuts
+
+| Key                          | Action                    |
+| ---------------------------- | ------------------------- |
+| PrtSc                        | Capture                   |
+| Enter or Ctrl+C              | Copy                      |
+| Ctrl+S                       | Save                      |
+| Ctrl+Z / Ctrl+Y              | Undo / redo               |
+| Arrows / Shift+arrows        | Move / resize by 1 pixel  |
+| Mouse wheel                  | Thickness                 |
+| Esc                          | Cancel                    |
+
+On Windows 11, PrtSc opens the Snipping Tool by default. Turn off Settings > Accessibility > Keyboard > "Use the Print screen key to open screen capture" to let capta take it.
+
+## Build
+
+```
+cargo build --release
+```
+
+Needs Rust 1.85 or later. The binary is `target/release/capta.exe`.

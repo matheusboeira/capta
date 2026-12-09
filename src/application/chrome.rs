@@ -1,0 +1,23 @@
+use crate::domain::{geometry::Rect, toolbar::Button};
+
+pub struct Chrome {
+    pub border: Rect,
+    pub handles: Vec<Rect>,
+    pub label: Label,
+    pub toolbar_panel: Option<Rect>,
+    pub toolbar: Vec<ToolbarItem>,
+    pub editing_box: Option<Rect>,
+}
+
+pub struct Label {
+    pub text: String,
+    pub area: Rect,
+    pub text_height: i32,
+}
+
+pub struct ToolbarItem {
+    pub button: Button,
+    pub area: Rect,
+    pub is_active: bool,
+    pub is_enabled: bool,
+}

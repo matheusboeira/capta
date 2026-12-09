@@ -1,0 +1,241 @@
+use std::{ffi::c_void, ptr, slice};
+
+use tiny_skia::PixmapMut;
+use windows::{
+    Win32::{
+        Graphics::Gdi::{
+            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleDC, CreateDIBSection,
+            DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, GetDC, HBITMAP, HDC, HGDIOBJ, ROP_CODE, ReleaseDC,
+            SRCCOPY, SelectObject,
+        },
+        UI::WindowsAndMessaging::{
+            GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+        },
+    },
+    core::{Error, Result},
+};
+
+use crate::domain::{
+    geometry::{Point, Rect, Size},
+    image::Image,
+};
+
+const OPAQUE: u32 = 0xFF00_0000;
+const HALF_OF_EACH_CHANNEL: u32 = 0x007F_7F7F;
+const BITS_PER_PIXEL: u16 = 32;
+const SCREEN_COPY_WITH_LAYERED_WINDOWS: ROP_CODE = ROP_CODE(SRCCOPY.0 | CAPTUREBLT.0);
+
+pub fn dim(pixel: u32) -> u32 {
+    (pixel >> 1) & HALF_OF_EACH_CHANNEL | OPAQUE
+}
+
+pub struct Frame {
+    dc: HDC,
+    bitmap: HBITMAP,
+    previous: HGDIOBJ,
+    pixels: *mut u32,
+    size: Size,
+}
+
+impl Frame {
+    pub fn blank(size: Size) -> Result<Frame> {
+        let header = BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: size.width,
+            biHeight: -size.height,
+            biPlanes: 1,
+            biBitCount: BITS_PER_PIXEL,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        };
+
+        let info = BITMAPINFO { bmiHeader: header, ..Default::default() };
+        let mut bits: *mut c_void = ptr::null_mut();
+        let bitmap = unsafe { CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0)? };
+        let dc = unsafe { CreateCompatibleDC(None) };
+
+        if dc.is_invalid() {
+            let _ = unsafe { DeleteObject(bitmap.into()) };
+            return Err(Error::from_thread());
+        }
+
+        let previous = unsafe { SelectObject(dc, bitmap.into()) };
+
+        Ok(Frame { dc, bitmap, previous, pixels: bits.cast(), size })
+    }
+
+    pub fn capture_screen() -> Result<(Frame, Point)> {
+        let origin = unsafe {
+            Point {
+                x: GetSystemMetrics(SM_XVIRTUALSCREEN),
+                y: GetSystemMetrics(SM_YVIRTUALSCREEN),
+            }
+        };
+
+        let size = unsafe {
+            Size {
+                width: GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                height: GetSystemMetrics(SM_CYVIRTUALSCREEN),
+            }
+        };
+
+        let frame = Frame::blank(size)?;
+
+        unsafe {
+            let screen = GetDC(None);
+            let copied = BitBlt(
+                frame.dc,
+                0,
+                0,
+                size.width,
+                size.height,
+                Some(screen),
+                origin.x,
+                origin.y,
+                SCREEN_COPY_WITH_LAYERED_WINDOWS,
+            );
+            ReleaseDC(None, screen);
+            copied?;
+        }
+
+        Ok((frame, origin))
+    }
+
+    pub fn size(&self) -> Size {
+        self.size
+    }
+
+    pub fn bounds(&self) -> Rect {
+        Rect::sized(Point::default(), self.size)
+    }
+
+    pub fn copy_area(&mut self, source: &Frame, area: Rect, origin: Point, pixel: impl Fn(u32) -> u32) {
+        if area.is_empty() {
+            return;
+        }
+
+        let width = area.width() as usize;
+        let target_width = self.size.width;
+        let from = source.pixels();
+        let to = self.pixels_mut();
+
+        for row in area.top..area.bottom {
+            let read = (row * source.size.width + area.left) as usize;
+            let write = ((row - origin.y) * target_width + area.left - origin.x) as usize;
+            let targets = to[write..write + width].iter_mut();
+
+            for (target, value) in targets.zip(&from[read..read + width]) {
+                *target = pixel(*value);
+            }
+        }
+    }
+
+    pub fn region(&self, area: Rect) -> Result<Frame> {
+        let mut region = Frame::blank(area.size())?;
+        region.copy_area(self, area, area.origin(), std::convert::identity);
+
+        Ok(region)
+    }
+
+    pub fn image(&self) -> Image {
+        let bgra_pixels = self.pixels().iter().map(|pixel| pixel | OPAQUE).collect();
+
+        Image {
+            width: self.size.width,
+            height: self.size.height,
+            bgra_pixels,
+        }
+    }
+
+    pub fn pixmap(&mut self) -> Option<PixmapMut<'_>> {
+        let (width, height) = (self.size.width as u32, self.size.height as u32);
+        let pixels = self.pixels_mut();
+        let bytes = unsafe { slice::from_raw_parts_mut(pixels.as_mut_ptr().cast::<u8>(), size_of_val(pixels)) };
+
+        PixmapMut::from_bytes(bytes, width, height)
+    }
+
+    pub fn dc(&self) -> HDC {
+        self.dc
+    }
+
+    fn pixel_count(&self) -> usize {
+        (self.size.width * self.size.height) as usize
+    }
+
+    fn pixels(&self) -> &[u32] {
+        let _ = unsafe { GdiFlush() };
+
+        unsafe { slice::from_raw_parts(self.pixels, self.pixel_count()) }
+    }
+
+    fn pixels_mut(&mut self) -> &mut [u32] {
+        let _ = unsafe { GdiFlush() };
+
+        unsafe { slice::from_raw_parts_mut(self.pixels, self.pixel_count()) }
+    }
+}
+
+impl Drop for Frame {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.previous);
+            let _ = DeleteDC(self.dc);
+            let _ = DeleteObject(self.bitmap.into());
+        }
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    pub fn frame_of(width: i32, pixels: &[u32]) -> Frame {
+        let mut frame = Frame::blank(Size { width, height: pixels.len() as i32 / width }).unwrap();
+        frame.pixels_mut().copy_from_slice(pixels);
+
+        frame
+    }
+
+    pub fn pixel_at(frame: &Frame, at: Point) -> u32 {
+        frame.pixels()[(at.y * frame.size.width + at.x) as usize]
+    }
+
+    #[test]
+    fn dimming_halves_every_channel_and_stays_opaque() {
+        assert_eq!(dim(0x00FF_8040), OPAQUE | 0x007F_4020);
+    }
+
+    #[test]
+    fn a_region_is_cut_from_its_place_and_its_image_is_opaque() {
+        let frame = frame_of(3, &[0, 1, 2, 3, 4, 0x0010_2030]);
+        let region = frame.region(Rect { left: 1, top: 1, right: 3, bottom: 2 }).unwrap();
+
+        assert_eq!(region.image().bgra_pixels, vec![OPAQUE | 4, OPAQUE | 0x0010_2030]);
+    }
+
+    #[test]
+    fn copying_an_area_lands_where_this_frame_sits_in_the_source() {
+        let source = frame_of(3, &[0, 1, 2, 3, 4, 5]);
+        let mut target = Frame::blank(Size { width: 2, height: 2 }).unwrap();
+        target.copy_area(&source, Rect { left: 2, top: 0, right: 3, bottom: 2 }, Point { x: 1, y: 0 }, dim);
+
+        assert_eq!(target.pixels(), &[0, dim(2), 0, dim(5)]);
+    }
+
+    #[test]
+    #[ignore]
+    fn capturing_the_screen_is_fast() {
+        let _ = unsafe {
+            windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
+                windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+            )
+        };
+
+        for _ in 0..5 {
+            let started = std::time::Instant::now();
+            let (frame, origin) = Frame::capture_screen().unwrap();
+            println!("{:?} at {origin:?}: {:?}", frame.size(), started.elapsed());
+        }
+    }
+}

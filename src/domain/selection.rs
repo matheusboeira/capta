@@ -1,0 +1,222 @@
+use super::{
+    geometry::{Point, Rect, Size},
+    input::Cursor,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Start,
+    End,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Handle {
+    pub horizontal: Option<Side>,
+    pub vertical: Option<Side>,
+}
+
+impl Handle {
+    pub const BODY: Handle = Handle { horizontal: None, vertical: None };
+
+    pub fn cursor(self) -> Cursor {
+        match (self.horizontal, self.vertical) {
+            (None, None) => Cursor::Move,
+            (Some(_), None) => Cursor::ResizeHorizontal,
+            (None, Some(_)) => Cursor::ResizeVertical,
+            (Some(horizontal), Some(vertical)) if horizontal == vertical => Cursor::ResizeDiagonal,
+            (Some(_), Some(_)) => Cursor::ResizeAntiDiagonal,
+        }
+    }
+}
+
+pub fn handle_at(selection: Rect, at: Point, reach: i32) -> Option<Handle> {
+    let outer = selection.inflated(reach);
+    let is_around = at.x >= outer.left && at.x <= outer.right && at.y >= outer.top && at.y <= outer.bottom;
+
+    is_around.then(|| Handle {
+        horizontal: nearest_side(selection.left, selection.right, at.x, reach),
+        vertical: nearest_side(selection.top, selection.bottom, at.y, reach),
+    })
+}
+
+fn nearest_side(start: i32, end: i32, at: i32, reach: i32) -> Option<Side> {
+    let to_start = (at - start).abs();
+    let to_end = (at - end).abs();
+
+    match (to_start.min(to_end) <= reach, to_start < to_end) {
+        (false, _) => None,
+        (true, true) => Some(Side::Start),
+        (true, false) => Some(Side::End),
+    }
+}
+
+pub fn handle_squares(selection: Rect, size: i32) -> Vec<Rect> {
+    let middle = Point {
+        x: (selection.left + selection.right) / 2,
+        y: (selection.top + selection.bottom) / 2,
+    };
+
+    let columns = [selection.left, middle.x, selection.right];
+    let rows = [selection.top, middle.y, selection.bottom];
+    let centers = columns.into_iter().flat_map(|x| rows.into_iter().map(move |y| Point { x, y }));
+
+    centers.filter(|center| *center != middle).map(|center| square_around(center, size)).collect()
+}
+
+fn square_around(center: Point, size: i32) -> Rect {
+    Rect::sized(Point { x: center.x - size / 2, y: center.y - size / 2 }, Size { width: size, height: size })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Drag {
+    Draw { anchor: Point },
+    Move { grab: Point, start: Rect },
+    Resize { handle: Handle, start: Rect },
+}
+
+impl Drag {
+    pub fn begin(selection: Option<Rect>, at: Point, reach: i32) -> Drag {
+        let target = selection.and_then(|area| Some((area, handle_at(area, at, reach)?)));
+
+        match target {
+            None => Drag::Draw { anchor: at },
+            Some((start, Handle::BODY)) => Drag::Move { grab: at, start },
+            Some((start, handle)) => Drag::Resize { handle, start },
+        }
+    }
+
+    pub fn cursor(self) -> Cursor {
+        match self {
+            Drag::Draw { .. } => Cursor::Crosshair,
+            Drag::Move { .. } => Cursor::Move,
+            Drag::Resize { handle, .. } => handle.cursor(),
+        }
+    }
+
+    pub fn selection(self, to: Point, bounds: Rect) -> Rect {
+        let to = to.clamped(bounds);
+
+        match self {
+            Drag::Draw { anchor } => Rect::spanning(anchor, to),
+            Drag::Move { grab, start } => {
+                start.translated(Point { x: to.x - grab.x, y: to.y - grab.y }).moved_inside(bounds)
+            }
+            Drag::Resize { handle, start } => resized(start, handle, to),
+        }
+    }
+}
+
+fn resized(start: Rect, handle: Handle, to: Point) -> Rect {
+    let (left, right) = moved_span(start.left, start.right, handle.horizontal, to.x);
+    let (top, bottom) = moved_span(start.top, start.bottom, handle.vertical, to.y);
+
+    Rect::spanning(Point { x: left, y: top }, Point { x: right, y: bottom })
+}
+
+fn moved_span(start: i32, end: i32, side: Option<Side>, to: i32) -> (i32, i32) {
+    match side {
+        None => (start, end),
+        Some(Side::Start) => (to, end),
+        Some(Side::End) => (start, to),
+    }
+}
+
+pub fn label_origin(selection: Rect, label: Size, gap: i32, bounds: Rect) -> Point {
+    let above = selection.top - gap - label.height;
+    let y = if above >= bounds.top { above } else { selection.top + gap };
+    let x = selection.left.min(bounds.right - label.width).max(bounds.left);
+
+    Point { x, y }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCREEN: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
+    const AREA: Rect = Rect { left: 100, top: 100, right: 300, bottom: 200 };
+    const REACH: i32 = 4;
+    const LABEL: Size = Size { width: 80, height: 20 };
+
+    fn point(x: i32, y: i32) -> Point {
+        Point { x, y }
+    }
+
+    #[test]
+    fn drawing_backwards_gives_the_same_rect() {
+        let drag = Drag::begin(None, point(300, 200), REACH);
+
+        assert_eq!(drag.selection(point(100, 100), SCREEN), AREA);
+    }
+
+    #[test]
+    fn drawing_stops_at_the_screen_edge() {
+        let drag = Drag::begin(None, point(1900, 1000), REACH);
+
+        assert_eq!(
+            drag.selection(point(5000, 5000), SCREEN),
+            Rect { left: 1900, top: 1000, right: 1920, bottom: 1080 }
+        );
+    }
+
+    #[test]
+    fn grips_are_found_by_edge_and_corner() {
+        let at = |x, y| handle_at(AREA, point(x, y), REACH);
+
+        assert_eq!(at(200, 150), Some(Handle::BODY));
+        assert_eq!(at(98, 150), Some(Handle { horizontal: Some(Side::Start), vertical: None }));
+        assert_eq!(at(302, 203), Some(Handle { horizontal: Some(Side::End), vertical: Some(Side::End) }));
+        assert_eq!(at(50, 150), None);
+    }
+
+    #[test]
+    fn a_click_outside_starts_a_new_selection() {
+        assert_eq!(Drag::begin(Some(AREA), point(500, 500), REACH), Drag::Draw { anchor: point(500, 500) });
+    }
+
+    #[test]
+    fn resizing_past_the_opposite_edge_flips_the_selection() {
+        let drag = Drag::begin(Some(AREA), point(300, 150), REACH);
+
+        assert_eq!(drag.selection(point(50, 150), SCREEN), Rect { left: 50, top: 100, right: 100, bottom: 200 });
+    }
+
+    #[test]
+    fn an_edge_grip_keeps_the_other_axis() {
+        let drag = Drag::begin(Some(AREA), point(200, 100), REACH);
+
+        assert_eq!(drag.selection(point(999, 40), SCREEN), Rect { top: 40, ..AREA });
+    }
+
+    #[test]
+    fn moving_keeps_the_size_and_stays_on_screen() {
+        let drag = Drag::begin(Some(AREA), point(200, 150), REACH);
+
+        assert_eq!(drag.selection(point(150, 120), SCREEN), Rect { left: 50, top: 70, right: 250, bottom: 170 });
+        assert_eq!(drag.selection(point(0, 0), SCREEN), Rect { left: 0, top: 0, right: 200, bottom: 100 });
+    }
+
+    #[test]
+    fn each_grip_shows_its_own_cursor() {
+        assert_eq!(Drag::begin(None, point(1, 1), REACH).cursor(), Cursor::Crosshair);
+        assert_eq!(Drag::begin(Some(AREA), point(200, 150), REACH).cursor(), Cursor::Move);
+        assert_eq!(Drag::begin(Some(AREA), point(300, 100), REACH).cursor(), Cursor::ResizeAntiDiagonal);
+        assert_eq!(Drag::begin(Some(AREA), point(300, 200), REACH).cursor(), Cursor::ResizeDiagonal);
+    }
+
+    #[test]
+    fn there_are_eight_handles_centered_on_the_edges() {
+        let squares = handle_squares(AREA, 6);
+
+        assert_eq!(squares.len(), 8);
+        assert_eq!(squares[0], Rect { left: 97, top: 97, right: 103, bottom: 103 });
+        assert!(!squares.contains(&Rect { left: 197, top: 147, right: 203, bottom: 153 }));
+    }
+
+    #[test]
+    fn the_label_goes_inside_when_there_is_no_room_above() {
+        assert_eq!(label_origin(AREA, LABEL, 6, SCREEN), point(100, 74));
+        assert_eq!(label_origin(Rect { top: 0, ..AREA }, LABEL, 6, SCREEN), point(100, 6));
+        assert_eq!(label_origin(Rect { left: 1900, right: 1920, ..AREA }, LABEL, 6, SCREEN).x, 1840);
+    }
+}

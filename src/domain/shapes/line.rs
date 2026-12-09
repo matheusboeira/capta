@@ -1,0 +1,54 @@
+use super::{Canvas, Ink, Shape, reach, span::Span};
+use crate::domain::geometry::{Point, Rect};
+
+pub struct Line {
+    span: Span,
+    ink: Ink,
+}
+
+impl Line {
+    pub fn new(at: Point, ink: Ink) -> Line {
+        Line { span: Span::starting_at(at), ink }
+    }
+}
+
+impl Shape for Line {
+    fn extend(&mut self, to: Point) -> Rect {
+        let before = self.bounds();
+        self.span.to = to;
+
+        before.union(self.bounds())
+    }
+
+    fn bounds(&self) -> Rect {
+        self.span.area().inflated(reach(self.ink))
+    }
+
+    fn is_visible(&self) -> bool {
+        self.span.has_length()
+    }
+
+    fn draw(&self, canvas: &mut dyn Canvas) {
+        canvas.stroke(&[self.span.from, self.span.to], self.ink);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::shapes::tests::{ink, point};
+
+    #[test]
+    fn a_line_repaints_where_it_was_and_where_it_is() {
+        let mut line = Line::new(point(0, 0), ink(2));
+        line.extend(point(100, 0));
+        let repainted = line.extend(point(0, 100));
+
+        assert_eq!(repainted, Rect { left: 0, top: 0, right: 100, bottom: 100 }.inflated(3));
+    }
+
+    #[test]
+    fn a_line_without_length_is_not_kept() {
+        assert!(!Line::new(point(3, 3), ink(2)).is_visible());
+    }
+}

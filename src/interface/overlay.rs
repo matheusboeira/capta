@@ -1,0 +1,326 @@
+use std::{cell::RefCell, rc::Rc};
+
+use windows::{
+    Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+        Graphics::Gdi::{BeginPaint, BitBlt, EndPaint, HDC, InvalidateRect, PAINTSTRUCT, SRCCOPY, UpdateWindow},
+        System::LibraryLoader::GetModuleHandleW,
+        UI::{
+            HiDpi::GetDpiForWindow,
+            Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
+            WindowsAndMessaging::{
+                CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW, GWLP_USERDATA, GetWindowLongPtrW,
+                IDC_CROSS, LoadCursorW, PostMessageW, RegisterClassExW, SW_SHOW, SetCursor, SetForegroundWindow,
+                SetWindowLongPtrW, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDOWN,
+                WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR,
+                WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+            },
+        },
+    },
+    core::{Error, PCWSTR, Result, w},
+};
+
+use super::{
+    CaptureKit,
+    chrome_painter::ChromePainter,
+    messages::{cursor_position, cursor_resource, held_modifiers, key_from, low_word, point_from, wheel_steps},
+};
+use crate::{
+    application::{
+        ports::Destination,
+        session::{CaptureSession, Ending, Reaction},
+    },
+    domain::{
+        geometry::{Point, Rect, Scale, Size},
+        image::Image,
+        shapes::Shape,
+    },
+    infrastructure::{
+        frame::{Frame, dim},
+        gdi::{from_win_rect, win_rect},
+        renderer::FrameCanvas,
+        tray,
+    },
+};
+
+const CLASS_NAME: PCWSTR = w!("capta.overlay");
+const CURSOR_WAS_SET: LRESULT = LRESULT(1);
+
+pub fn register_class() -> Result<()> {
+    let class = WNDCLASSEXW {
+        cbSize: size_of::<WNDCLASSEXW>() as u32,
+        lpfnWndProc: Some(overlay_proc),
+        hInstance: unsafe { GetModuleHandleW(None)?.into() },
+        hCursor: unsafe { LoadCursorW(None, IDC_CROSS)? },
+        lpszClassName: CLASS_NAME,
+        ..Default::default()
+    };
+
+    match unsafe { RegisterClassExW(&class) } {
+        0 => Err(Error::from_thread()),
+        _ => Ok(()),
+    }
+}
+
+pub fn open(app_window: HWND, kit: Rc<CaptureKit>) -> Result<()> {
+    if unsafe { FindWindowW(CLASS_NAME, PCWSTR::null()) }.is_ok() {
+        return Ok(());
+    }
+
+    let (screen, origin) = Frame::capture_screen()?;
+    let window = create_window(origin, screen.size())?;
+    let overlay = Overlay::new(app_window, kit, screen, Scale::from_dpi(unsafe { GetDpiForWindow(window) } as i32));
+
+    unsafe {
+        SetWindowLongPtrW(window, GWLP_USERDATA, Box::into_raw(Box::new(overlay)) as isize);
+        let _ = ShowWindow(window, SW_SHOW);
+        let _ = UpdateWindow(window);
+        let _ = SetForegroundWindow(window);
+    }
+
+    Ok(())
+}
+
+fn create_window(origin: Point, size: Size) -> Result<HWND> {
+    unsafe {
+        let instance = GetModuleHandleW(None)?;
+
+        CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            CLASS_NAME,
+            w!(""),
+            WS_POPUP,
+            origin.x,
+            origin.y,
+            size.width,
+            size.height,
+            None,
+            None,
+            Some(instance.into()),
+            None,
+        )
+    }
+}
+
+enum Outcome {
+    Handled,
+    Value(LRESULT),
+    Default,
+    Finish(Ending),
+}
+
+struct Overlay {
+    app_window: HWND,
+    kit: Rc<CaptureKit>,
+    screen: Frame,
+    painter: ChromePainter,
+    session: RefCell<CaptureSession>,
+}
+
+struct Handover {
+    app_window: HWND,
+    destination: Rc<dyn Destination>,
+    image: Result<Image>,
+}
+
+unsafe extern "system" fn overlay_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let overlay = unsafe { GetWindowLongPtrW(window, GWLP_USERDATA) } as *mut Overlay;
+
+    if overlay.is_null() {
+        return unsafe { DefWindowProcW(window, message, wparam, lparam) };
+    }
+
+    if message == WM_NCDESTROY {
+        unsafe {
+            SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+            drop(Box::from_raw(overlay));
+            return DefWindowProcW(window, message, wparam, lparam);
+        }
+    }
+
+    match unsafe { (*overlay).handle(window, message, wparam, lparam) } {
+        Outcome::Handled => LRESULT(0),
+        Outcome::Value(value) => value,
+        Outcome::Default => unsafe { DefWindowProcW(window, message, wparam, lparam) },
+        Outcome::Finish(ending) => finish(window, overlay, ending),
+    }
+}
+
+fn finish(window: HWND, overlay: *mut Overlay, ending: Ending) -> LRESULT {
+    let handover = unsafe { (*overlay).hand_over(ending) };
+    let _ = unsafe { DestroyWindow(window) };
+
+    if let Some(handover) = handover {
+        deliver(handover);
+    }
+
+    LRESULT(0)
+}
+
+fn deliver(handover: Handover) {
+    let Ok(image) = handover.image else {
+        tray::announce_capture_failure(handover.app_window);
+        return;
+    };
+
+    tray::announce(handover.app_window, &handover.destination.deliver(&image));
+}
+
+impl Overlay {
+    fn new(app_window: HWND, kit: Rc<CaptureKit>, screen: Frame, scale: Scale) -> Overlay {
+        let painter = ChromePainter::new(Rc::clone(&kit.text_fonts), scale);
+        let session = CaptureSession::new(screen.bounds(), scale, kit.text_fonts.clone());
+
+        Overlay {
+            app_window,
+            kit,
+            screen,
+            painter,
+            session: RefCell::new(session),
+        }
+    }
+
+    fn handle(&self, window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Outcome {
+        match message {
+            WM_PAINT => self.paint(window),
+            WM_LBUTTONDOWN => self.press(window, point_from(lparam)),
+            WM_MOUSEMOVE => self.change(window, |session| session.move_to(point_from(lparam))),
+            WM_LBUTTONUP => self.release(window),
+            WM_KEYDOWN => self.react(window, |session| session.key(key_from(wparam), held_modifiers())),
+            WM_CHAR => self.change(window, |session| session.type_unit(wparam.0 as u16)),
+            WM_MOUSEWHEEL => self.change(window, |session| session.wheel(wheel_steps(wparam))),
+            WM_SETCURSOR => self.set_cursor(window),
+            WM_ACTIVATE => close_when_inactive(window, wparam),
+            WM_RBUTTONUP | WM_CLOSE => Outcome::Finish(Ending::Cancel),
+            _ => Outcome::Default,
+        }
+    }
+
+    fn press(&self, window: HWND, at: Point) -> Outcome {
+        unsafe { SetCapture(window) };
+
+        self.react(window, |session| session.press(at))
+    }
+
+    fn release(&self, window: HWND) -> Outcome {
+        let outcome = self.change(window, CaptureSession::release);
+        let _ = unsafe { ReleaseCapture() };
+
+        outcome
+    }
+
+    fn change(&self, window: HWND, change: impl FnOnce(&mut CaptureSession)) -> Outcome {
+        self.react(window, |session| {
+            change(session);
+
+            Reaction::Continue
+        })
+    }
+
+    fn react(&self, window: HWND, act: impl FnOnce(&mut CaptureSession) -> Reaction) -> Outcome {
+        let (reaction, dirty) = {
+            let mut session = self.session.borrow_mut();
+            let reaction = act(&mut session);
+
+            (reaction, session.take_dirty())
+        };
+
+        for area in dirty {
+            let _ = unsafe { InvalidateRect(Some(window), Some(&win_rect(area)), false) };
+        }
+
+        match reaction {
+            Reaction::Continue => Outcome::Handled,
+            Reaction::Finish(ending) => Outcome::Finish(ending),
+        }
+    }
+
+    fn set_cursor(&self, window: HWND) -> Outcome {
+        let cursor = self.session.borrow().cursor_at(cursor_position(window));
+
+        if let Ok(loaded) = unsafe { LoadCursorW(None, cursor_resource(cursor)) } {
+            unsafe { SetCursor(Some(loaded)) };
+        }
+
+        Outcome::Value(CURSOR_WAS_SET)
+    }
+
+    fn paint(&self, window: HWND) -> Outcome {
+        let mut paint = PAINTSTRUCT::default();
+        let dc = unsafe { BeginPaint(window, &mut paint) };
+        let dirty = from_win_rect(paint.rcPaint);
+
+        if let Ok(scene) = self.compose(dirty) {
+            show(dc, &scene, dirty);
+        }
+
+        let _ = unsafe { EndPaint(window, &paint) };
+
+        Outcome::Handled
+    }
+
+    fn compose(&self, dirty: Rect) -> Result<Frame> {
+        let mut scene = Frame::blank(dirty.size())?;
+        let session = self.session.borrow();
+        let nothing = Rect::sized(dirty.origin(), Size::default());
+        let hole = session.selection().and_then(|area| area.intersection(dirty)).unwrap_or(nothing);
+        scene.copy_area(&self.screen, hole, dirty.origin(), std::convert::identity);
+        self.draw_shapes(&mut scene, dirty.origin(), hole, session.shapes());
+
+        for band in dirty.around_hole(hole) {
+            scene.copy_area(&self.screen, band, dirty.origin(), dim);
+        }
+
+        if let Some(chrome) = session.chrome() {
+            self.painter.paint(&mut scene, dirty.origin(), &chrome);
+        }
+
+        Ok(scene)
+    }
+
+    fn draw_shapes<'a>(
+        &self,
+        frame: &mut Frame,
+        origin: Point,
+        area: Rect,
+        shapes: impl Iterator<Item = &'a (dyn Shape + 'static)>,
+    ) {
+        let mut canvas = FrameCanvas::new(frame, origin, &self.kit.text_fonts);
+        let touching = shapes.filter(|shape| shape.bounds().intersection(area).is_some());
+
+        for shape in touching {
+            shape.draw(&mut canvas);
+        }
+    }
+
+    fn hand_over(&self, ending: Ending) -> Option<Handover> {
+        let destination = self.kit.destinations.for_ending(ending)?;
+
+        Some(Handover {
+            app_window: self.app_window,
+            destination,
+            image: self.export(),
+        })
+    }
+
+    fn export(&self) -> Result<Image> {
+        let session = self.session.borrow();
+        let area = session.selection().ok_or_else(Error::empty)?;
+        let mut region = self.screen.region(area)?;
+        self.draw_shapes(&mut region, area.origin(), area, session.shapes());
+
+        Ok(region.image())
+    }
+}
+
+fn close_when_inactive(window: HWND, wparam: WPARAM) -> Outcome {
+    if low_word(wparam.0) == WA_INACTIVE {
+        let _ = unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+    }
+
+    Outcome::Default
+}
+
+fn show(dc: HDC, scene: &Frame, area: Rect) {
+    let _ = unsafe { BitBlt(dc, area.left, area.top, area.width(), area.height(), Some(scene.dc()), 0, 0, SRCCOPY) };
+}

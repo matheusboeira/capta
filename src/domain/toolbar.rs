@@ -1,0 +1,154 @@
+use super::{
+    geometry::{Point, Rect, Size},
+    shapes::{PALETTE, Stroke, Tool},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Button {
+    Tool(Tool),
+    Color(usize),
+    Undo,
+    Redo,
+    Copy,
+    Save,
+    Close,
+}
+
+const TOOLS: [Button; 6] = [
+    Button::Tool(Tool::Stroke(Stroke::Pen)),
+    Button::Tool(Tool::Stroke(Stroke::Line)),
+    Button::Tool(Tool::Stroke(Stroke::Arrow)),
+    Button::Tool(Tool::Stroke(Stroke::Rectangle)),
+    Button::Tool(Tool::Stroke(Stroke::Marker)),
+    Button::Tool(Tool::Text),
+];
+
+const COLORS: [Button; PALETTE.len()] =
+    [Button::Color(0), Button::Color(1), Button::Color(2), Button::Color(3), Button::Color(4), Button::Color(5)];
+
+const HISTORY: [Button; 2] = [Button::Undo, Button::Redo];
+const ACTIONS: [Button; 3] = [Button::Copy, Button::Save, Button::Close];
+const GROUPS: [&[Button]; 4] = [&TOOLS, &COLORS, &HISTORY, &ACTIONS];
+
+pub struct Metrics {
+    pub button: i32,
+    pub swatch: i32,
+    pub group_gap: i32,
+    pub distance: i32,
+    pub padding: i32,
+}
+
+pub fn layout(selection: Rect, bounds: Rect, metrics: &Metrics) -> Vec<(Button, Rect)> {
+    let size = Size {
+        width: total_width(metrics) + 2 * metrics.padding,
+        height: metrics.button + 2 * metrics.padding,
+    };
+
+    let left = (selection.right - size.width).min(bounds.right - size.width).max(bounds.left);
+    let mut x = left + metrics.padding;
+    let y = top_edge(selection, bounds, size.height, metrics.distance) + metrics.padding;
+    let mut placed = Vec::new();
+
+    for group in GROUPS {
+        for button in group {
+            let width = width_of(*button, metrics);
+            placed.push((*button, Rect::sized(Point { x, y }, Size { width, height: metrics.button })));
+            x += width;
+        }
+
+        x += metrics.group_gap;
+    }
+
+    placed
+}
+
+fn width_of(button: Button, metrics: &Metrics) -> i32 {
+    match button {
+        Button::Color(_) => metrics.swatch,
+        _ => metrics.button,
+    }
+}
+
+fn total_width(metrics: &Metrics) -> i32 {
+    let buttons: i32 = GROUPS.iter().flat_map(|group| group.iter()).map(|button| width_of(*button, metrics)).sum();
+
+    buttons + metrics.group_gap * (GROUPS.len() as i32 - 1)
+}
+
+fn top_edge(selection: Rect, bounds: Rect, height: i32, distance: i32) -> i32 {
+    let below = selection.bottom + distance;
+    let above = selection.top - distance - height;
+
+    match (below + height <= bounds.bottom, above >= bounds.top) {
+        (true, _) => below,
+        (false, true) => above,
+        (false, false) => selection.bottom - distance - height,
+    }
+}
+
+pub fn button_at(layout: &[(Button, Rect)], at: Point) -> Option<Button> {
+    layout.iter().find(|(_, area)| area.contains(at)).map(|(button, _)| *button)
+}
+
+pub fn panel(layout: &[(Button, Rect)], padding: i32) -> Option<Rect> {
+    let buttons = layout.iter().map(|(_, area)| *area).reduce(Rect::union)?;
+
+    Some(buttons.inflated(padding))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCREEN: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
+
+    const METRICS: Metrics = Metrics {
+        button: 30,
+        swatch: 20,
+        group_gap: 8,
+        distance: 6,
+        padding: 3,
+    };
+
+    const WIDTH: i32 = 11 * 30 + 6 * 20 + 3 * 8 + 2 * 3;
+
+    const SELECTION: Rect = Rect { left: 400, top: 100, right: 1000, bottom: 500 };
+    const PEN: Button = Button::Tool(Tool::Stroke(Stroke::Pen));
+
+    #[test]
+    fn it_sits_under_the_selection_aligned_to_its_right_edge() {
+        let placed = layout(SELECTION, SCREEN, &METRICS);
+        let left = 1000 - WIDTH;
+
+        assert_eq!(panel(&placed, 3), Some(Rect { left, top: 506, right: 1000, bottom: 542 }));
+        assert_eq!(placed[0], (PEN, Rect { left: left + 3, top: 509, right: left + 33, bottom: 539 }));
+    }
+
+    #[test]
+    fn it_moves_above_then_inside_when_the_screen_ends() {
+        let near_bottom = layout(Rect { bottom: 1070, ..SELECTION }, SCREEN, &METRICS);
+        let whole_screen = layout(SCREEN, SCREEN, &METRICS);
+
+        assert_eq!(panel(&near_bottom, 3).map(|area| area.top), Some(58));
+        assert_eq!(panel(&whole_screen, 3), Some(Rect { left: 1920 - WIDTH, top: 1038, right: 1920, bottom: 1074 }));
+    }
+
+    #[test]
+    fn a_narrow_selection_at_the_left_edge_keeps_it_on_screen() {
+        let placed = layout(Rect { left: 0, top: 100, right: 50, bottom: 150 }, SCREEN, &METRICS);
+
+        assert_eq!(panel(&placed, 3).map(|area| area.left), Some(0));
+    }
+
+    #[test]
+    fn clicks_find_their_button_and_gaps_find_none() {
+        let placed = layout(SELECTION, SCREEN, &METRICS);
+        let left = 1000 - WIDTH + 3;
+
+        assert_eq!(button_at(&placed, Point { x: left + 1, y: 510 }), Some(PEN));
+        assert_eq!(button_at(&placed, Point { x: left + 6 * 30 + 4, y: 510 }), None);
+        assert_eq!(button_at(&placed, Point { x: left + 6 * 30 + 8 + 25, y: 510 }), Some(Button::Color(1)));
+        assert_eq!(button_at(&placed, Point { x: 996, y: 530 }), Some(Button::Close));
+        assert_eq!(button_at(&placed, Point { x: 998, y: 530 }), None);
+    }
+}

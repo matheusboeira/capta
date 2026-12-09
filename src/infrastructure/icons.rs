@@ -1,0 +1,135 @@
+use tiny_skia::{Path, PathBuilder};
+
+use super::renderer::push_rounded;
+use crate::domain::geometry::Vector;
+
+pub const GRID: f32 = 24.0;
+pub const STROKE_WIDTH: f32 = 2.0;
+
+#[derive(Clone, Copy)]
+pub struct Icon(fn(&mut PathBuilder));
+
+pub const PEN: Icon = Icon(pen);
+pub const LINE: Icon = Icon(line);
+pub const ARROW: Icon = Icon(arrow);
+pub const RECTANGLE: Icon = Icon(rectangle);
+pub const MARKER: Icon = Icon(marker);
+pub const TEXT: Icon = Icon(text);
+pub const UNDO: Icon = Icon(undo);
+pub const REDO: Icon = Icon(redo);
+pub const COPY: Icon = Icon(copy);
+pub const SAVE: Icon = Icon(save);
+pub const CLOSE: Icon = Icon(close);
+
+impl Icon {
+    pub fn path(self) -> Option<Path> {
+        let mut path = PathBuilder::new();
+        (self.0)(&mut path);
+
+        path.finish()
+    }
+}
+
+fn pen(path: &mut PathBuilder) {
+    closed(path, &[at(4.0, 20.0), at(4.0, 16.0), at(15.0, 5.0), at(19.0, 9.0), at(8.0, 20.0)]);
+    lines(path, &[at(4.0, 16.0), at(8.0, 20.0)]);
+    lines(path, &[at(12.5, 7.5), at(16.5, 11.5)]);
+}
+
+fn line(path: &mut PathBuilder) {
+    lines(path, &[at(5.0, 19.0), at(19.0, 5.0)]);
+}
+
+fn arrow(path: &mut PathBuilder) {
+    lines(path, &[at(5.0, 19.0), at(18.0, 6.0)]);
+    lines(path, &[at(9.0, 6.0), at(18.0, 6.0), at(18.0, 15.0)]);
+}
+
+fn rectangle(path: &mut PathBuilder) {
+    push_rounded(path, at(4.0, 5.0), at(20.0, 19.0), 2.5);
+}
+
+fn marker(path: &mut PathBuilder) {
+    closed(path, &[at(17.1, 2.7), at(21.3, 6.9), at(14.6, 13.6), at(10.4, 9.4)]);
+    lines(path, &[at(10.4, 9.4), at(7.9, 14.0), at(11.1, 15.0), at(14.6, 13.6)]);
+    lines(path, &[at(4.0, 20.0), at(13.0, 20.0)]);
+}
+
+fn text(path: &mut PathBuilder) {
+    lines(path, &[at(6.0, 7.0), at(6.0, 5.0), at(18.0, 5.0), at(18.0, 7.0)]);
+    lines(path, &[at(12.0, 5.0), at(12.0, 19.0)]);
+    lines(path, &[at(9.5, 19.0), at(14.5, 19.0)]);
+}
+
+fn undo(path: &mut PathBuilder) {
+    turning_arrow(path, |x| x);
+}
+
+fn redo(path: &mut PathBuilder) {
+    turning_arrow(path, |x| GRID - x);
+}
+
+fn turning_arrow(path: &mut PathBuilder, x: impl Fn(f32) -> f32) {
+    lines(path, &[at(x(9.0), 14.0), at(x(5.0), 10.0), at(x(9.0), 6.0)]);
+    path.move_to(x(5.0), 10.0);
+    path.line_to(x(15.0), 10.0);
+    path.cubic_to(x(17.5), 10.0, x(19.5), 12.0, x(19.5), 14.5);
+    path.cubic_to(x(19.5), 17.0, x(17.5), 19.0, x(15.0), 19.0);
+    path.line_to(x(11.0), 19.0);
+}
+
+fn copy(path: &mut PathBuilder) {
+    lines(path, &[at(16.0, 8.0), at(16.0, 4.0), at(4.0, 4.0), at(4.0, 16.0), at(8.0, 16.0)]);
+    push_rounded(path, at(8.0, 8.0), at(20.0, 20.0), 2.0);
+}
+
+fn save(path: &mut PathBuilder) {
+    closed(path, &[at(4.0, 4.0), at(16.0, 4.0), at(20.0, 8.0), at(20.0, 20.0), at(4.0, 20.0)]);
+    lines(path, &[at(8.0, 4.0), at(8.0, 8.0), at(15.0, 8.0), at(15.0, 4.0)]);
+    path.push_circle(12.0, 14.5, 2.5);
+}
+
+fn close(path: &mut PathBuilder) {
+    lines(path, &[at(6.0, 6.0), at(18.0, 18.0)]);
+    lines(path, &[at(18.0, 6.0), at(6.0, 18.0)]);
+}
+
+fn at(x: f32, y: f32) -> Vector {
+    Vector { x, y }
+}
+
+fn lines(path: &mut PathBuilder, points: &[Vector]) {
+    let Some((first, rest)) = points.split_first() else {
+        return;
+    };
+
+    path.move_to(first.x, first.y);
+
+    for point in rest {
+        path.line_to(point.x, point.y);
+    }
+}
+
+fn closed(path: &mut PathBuilder, points: &[Vector]) {
+    lines(path, points);
+    path.close();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL: [Icon; 11] = [PEN, LINE, ARROW, RECTANGLE, MARKER, TEXT, UNDO, REDO, COPY, SAVE, CLOSE];
+
+    #[test]
+    fn every_icon_keeps_its_stroke_inside_the_grid() {
+        let margin = STROKE_WIDTH / 2.0;
+
+        for icon in ALL {
+            let bounds = icon.path().unwrap().bounds();
+
+            assert!(bounds.left() >= margin && bounds.top() >= margin);
+            assert!(bounds.right() <= GRID - margin && bounds.bottom() <= GRID - margin);
+        }
+    }
+}

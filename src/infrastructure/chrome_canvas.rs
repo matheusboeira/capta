@@ -1,0 +1,150 @@
+use tiny_skia::{FillRule, LineCap, LineJoin, Path, PathBuilder, Stroke, Transform};
+
+use super::{
+    frame::Frame,
+    icons::{self, Icon},
+    renderer::{paint_of, push_rounded},
+};
+use crate::domain::{
+    geometry::{Point, Rect, Vector},
+    shapes::{Color, FULL_OPACITY},
+};
+
+pub const CIRCLE: f32 = f32::MAX;
+
+#[derive(Clone, Copy)]
+pub struct Tint {
+    pub color: Color,
+    pub opacity: u8,
+}
+
+impl Tint {
+    pub const fn opaque(color: Color) -> Tint {
+        Tint { color, opacity: FULL_OPACITY }
+    }
+}
+
+pub struct ChromeCanvas<'a> {
+    frame: &'a mut Frame,
+    origin: Point,
+}
+
+impl<'a> ChromeCanvas<'a> {
+    pub fn new(frame: &'a mut Frame, origin: Point) -> ChromeCanvas<'a> {
+        ChromeCanvas { frame, origin }
+    }
+
+    pub fn fill_rounded(&mut self, area: Rect, radius: f32, tint: Tint) {
+        let Some(path) = self.rounded(area, radius, 0.0) else {
+            return;
+        };
+
+        let Some(mut pixmap) = self.frame.pixmap() else {
+            return;
+        };
+
+        pixmap.fill_path(&path, &paint_of(tint.color, tint.opacity), FillRule::Winding, Transform::identity(), None);
+    }
+
+    pub fn outline_rounded(&mut self, area: Rect, radius: f32, tint: Tint, width: f32) {
+        let Some(path) = self.rounded(area, radius, width / 2.0) else {
+            return;
+        };
+
+        let stroke = Stroke { width, ..Default::default() };
+        self.stroke(&path, &stroke, tint, Transform::identity());
+    }
+
+    pub fn icon(&mut self, icon: Icon, area: Rect, tint: Tint) {
+        let Some(path) = icon.path() else {
+            return;
+        };
+
+        let size = area.width() as f32 / icons::GRID;
+        let corner = self.local(area.origin());
+        let transform = Transform::from_row(size, 0.0, 0.0, size, corner.x, corner.y);
+
+        let stroke = Stroke {
+            width: icons::STROKE_WIDTH,
+            line_cap: LineCap::Round,
+            line_join: LineJoin::Round,
+            ..Default::default()
+        };
+
+        self.stroke(&path, &stroke, tint, transform);
+    }
+
+    fn stroke(&mut self, path: &Path, stroke: &Stroke, tint: Tint, transform: Transform) {
+        let Some(mut pixmap) = self.frame.pixmap() else {
+            return;
+        };
+
+        pixmap.stroke_path(path, &paint_of(tint.color, tint.opacity), stroke, transform, None);
+    }
+
+    fn rounded(&self, area: Rect, radius: f32, inset: f32) -> Option<Path> {
+        let from = self.local(area.origin());
+        let to = self.local(Point { x: area.right, y: area.bottom });
+        let mut path = PathBuilder::new();
+        let corner = Vector { x: from.x + inset, y: from.y + inset };
+        let opposite = Vector { x: to.x - inset, y: to.y - inset };
+        push_rounded(&mut path, corner, opposite, radius - inset);
+
+        path.finish()
+    }
+
+    fn local(&self, point: Point) -> Vector {
+        Vector {
+            x: (point.x - self.origin.x) as f32,
+            y: (point.y - self.origin.y) as f32,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        domain::{geometry::Size, shapes::PALETTE},
+        infrastructure::frame::tests::pixel_at,
+    };
+
+    const ORIGIN: Point = Point { x: 100, y: 200 };
+    const WHITE: Tint = Tint::opaque(PALETTE[4]);
+    const SQUARE: Rect = Rect { left: 100, top: 200, right: 124, bottom: 224 };
+
+    fn blank() -> Frame {
+        Frame::blank(Size { width: 30, height: 30 }).unwrap()
+    }
+
+    #[test]
+    fn a_rounded_fill_leaves_its_corners_untouched() {
+        let mut frame = blank();
+        ChromeCanvas::new(&mut frame, ORIGIN).fill_rounded(SQUARE, 8.0, WHITE);
+
+        assert_eq!(pixel_at(&frame, Point { x: 0, y: 0 }), 0);
+        assert_eq!(pixel_at(&frame, Point { x: 12, y: 0 }), 0xFFFF_FFFF);
+        assert_eq!(pixel_at(&frame, Point { x: 12, y: 12 }), 0xFFFF_FFFF);
+    }
+
+    #[test]
+    fn an_outline_stays_inside_its_area() {
+        let mut frame = blank();
+        ChromeCanvas::new(&mut frame, ORIGIN).outline_rounded(SQUARE, 0.0, WHITE, 1.0);
+
+        assert_eq!(pixel_at(&frame, Point { x: 0, y: 12 }), 0xFFFF_FFFF);
+        assert_eq!(pixel_at(&frame, Point { x: 23, y: 12 }), 0xFFFF_FFFF);
+        assert_eq!(pixel_at(&frame, Point { x: 24, y: 12 }), 0);
+        assert_eq!(pixel_at(&frame, Point { x: 12, y: 12 }), 0);
+    }
+
+    #[test]
+    fn an_icon_is_drawn_inside_its_square() {
+        let mut frame = blank();
+        ChromeCanvas::new(&mut frame, ORIGIN).icon(icons::CLOSE, SQUARE, WHITE);
+        let lit = frame.image().bgra_pixels.iter().filter(|pixel| **pixel != 0).count();
+
+        assert!(lit > 0);
+        assert_eq!(pixel_at(&frame, Point { x: 26, y: 26 }), 0);
+    }
+}
