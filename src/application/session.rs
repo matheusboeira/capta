@@ -39,6 +39,8 @@ const MAXIMUM_THICKNESS: i32 = 20;
 const TEXT_HEIGHT_BASE: i32 = 10;
 const TEXT_HEIGHT_PER_THICKNESS: i32 = 3;
 const DRAGGED_AREAS: [fn(Drag, Point, Rect) -> Rect; 2] = [Drag::selection, Drag::proportional];
+const STROKE_ENDS: [fn(&dyn Shape, Point) -> Point; 2] = [|_, at| at, |stroke, at| stroke.constrained(at)];
+const PICKED_NUDGES: [i32; 2] = [1, 10];
 
 const TOOL_KEYS: [(Key, Tool); 7] = [
     (Key::P, Tool::Stroke(Stroke::Pen)),
@@ -164,7 +166,13 @@ impl CaptureSession {
         }
 
         self.drag_picked(at, dragged_area);
-        let changed = self.stroke.as_mut().map(|stroke| stroke.extend(at));
+        let stroke_end = STROKE_ENDS[usize::from(modifiers.is_shift)];
+
+        let changed = self.stroke.as_mut().map(|stroke| {
+            let end = stroke_end(stroke.as_ref(), at);
+            stroke.extend(end)
+        });
+
         self.dirty.extend(changed);
     }
 
@@ -650,7 +658,8 @@ impl CaptureSession {
 
     fn step(&mut self, by: Point, modifiers: Modifiers) {
         if self.picking.picked().is_some() {
-            self.nudge_picked(by);
+            let distance = PICKED_NUDGES[usize::from(modifiers.is_shift)];
+            self.nudge_picked(Point { x: by.x * distance, y: by.y * distance });
             return;
         }
 
@@ -1452,6 +1461,35 @@ mod tests {
         drag(&mut session, point(500, 350), point(700, 350));
 
         assert_eq!(shape_bounds(&session)[1], Rect::spanning(point(500, 350), point(700, 350)).inflated(4));
+    }
+
+    fn drag_holding_shift(session: &mut CaptureSession, from: Point, to: Point) {
+        session.press(from, SHIFT);
+        session.move_to(to, SHIFT);
+        session.release();
+    }
+
+    #[test]
+    fn shift_squares_a_rectangle_and_lays_a_line_on_the_nearest_eighth_of_a_turn() {
+        let mut session = selected();
+        click(&mut session, Button::Tool(Tool::Stroke(Stroke::Rectangle)));
+        drag_holding_shift(&mut session, point(500, 200), point(600, 250));
+        click(&mut session, LINE);
+        drag_holding_shift(&mut session, point(500, 400), point(700, 420));
+        let [square, line] = shape_bounds(&session)[..] else { panic!("two shapes") };
+
+        assert_eq!(square, Rect::spanning(point(500, 200), point(600, 300)).inflated(4));
+        assert_eq!(line, Rect::spanning(point(500, 400), point(700, 400)).inflated(4));
+    }
+
+    #[test]
+    fn shift_with_an_arrow_key_nudges_the_picked_shape_ten_pixels() {
+        let mut session = with_line();
+        drag(&mut session, point(600, 200), point(600, 200));
+        let drawn = shape_bounds(&session);
+        session.key(Key::Left, SHIFT);
+
+        assert_eq!(shape_bounds(&session), vec![drawn[0].translated(point(-10, 0))]);
     }
 
     #[test]

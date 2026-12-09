@@ -73,8 +73,8 @@ pub fn key_from(wparam: WPARAM) -> Key {
     }
 }
 
-pub fn is_control_key(wparam: WPARAM) -> bool {
-    VIRTUAL_KEY(wparam.0 as u16) == VK_CONTROL
+pub fn is_modifier_key(wparam: WPARAM) -> bool {
+    [VK_CONTROL, VK_SHIFT].contains(&VIRTUAL_KEY(wparam.0 as u16))
 }
 
 pub fn pointer_modifiers(wparam: WPARAM) -> Modifiers {

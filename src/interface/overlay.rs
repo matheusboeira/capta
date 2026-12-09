@@ -27,7 +27,7 @@ use super::{
     CaptureKit,
     chrome_painter::ChromePainter,
     messages::{
-        client_origin, cursor_position, cursor_resource, held_modifiers, is_control_key, key_from, low_word,
+        client_origin, cursor_position, cursor_resource, held_modifiers, is_modifier_key, key_from, low_word,
         point_from, pointer_modifiers, wheel_delta, whole_notches,
     },
     window_state::{self, Message},
@@ -206,7 +206,7 @@ impl Overlay {
             WM_MOUSEMOVE => self.move_pointer(window, point_from(lparam), pointer_modifiers(wparam)),
             WM_TIMER => self.show_tip(window),
             WM_LBUTTONUP => self.release(window),
-            WM_KEYDOWN | WM_KEYUP if is_control_key(wparam) => self.follow_control(window),
+            WM_KEYDOWN | WM_KEYUP if is_modifier_key(wparam) => self.follow_modifiers(window),
             WM_KEYDOWN => self.react(window, |session| session.key(key_from(wparam), held_modifiers())),
             WM_CHAR => self.change(window, |session| session.type_unit(wparam.0 as u16)),
             WM_MOUSEWHEEL => self.turn_wheel(window, wheel_delta(wparam)),
@@ -229,7 +229,7 @@ impl Overlay {
         self.react(window, |session| session.double_press(at, modifiers))
     }
 
-    fn follow_control(&self, window: HWND) -> Outcome {
+    fn follow_modifiers(&self, window: HWND) -> Outcome {
         let at = cursor_position(window);
         let outcome = self.change(window, |session| session.move_to(at, held_modifiers()));
         self.set_cursor(window);

@@ -92,6 +92,10 @@ pub trait Shape {
     fn color(&self) -> Option<Color>;
     fn thickened(&self, by: Thickening, measure: Measure<'_>) -> Box<dyn Shape>;
 
+    fn constrained(&self, to: Point) -> Point {
+        to
+    }
+
     fn ends(&self) -> Option<[Point; 2]> {
         None
     }

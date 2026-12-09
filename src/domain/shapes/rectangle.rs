@@ -21,6 +21,10 @@ impl Shape for Rectangle {
         before.union(self.bounds())
     }
 
+    fn constrained(&self, to: Point) -> Point {
+        self.span.squared(to)
+    }
+
     fn bounds(&self) -> Rect {
         self.span.area().inflated(reach(self.ink))
     }

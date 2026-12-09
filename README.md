@@ -20,6 +20,8 @@ A small, fast screen capture tool for Windows, written in Rust. It waits in the 
 | Ctrl+S                | Save                                                     |
 | Ctrl+Z / Ctrl+Y       | Undo / redo                                              |
 | Arrows / Shift+arrows | Move / resize by 1 pixel                                 |
+| Shift while drawing   | Square rectangle, lines and arrows at 45°                |
+| Shift+arrows on shape | Move the picked shape by 10 pixels                       |
 | P L A R M X T         | Pen, line, arrow, rectangle, highlighter, pixelate, text |
 | U                     | Bring back the last area copied or saved                 |
 | Mouse wheel           | Thickness                                                |

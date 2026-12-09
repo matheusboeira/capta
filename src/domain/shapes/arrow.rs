@@ -37,6 +37,10 @@ impl Shape for Arrow {
         before.union(self.bounds())
     }
 
+    fn constrained(&self, to: Point) -> Point {
+        self.span.angled(to)
+    }
+
     fn bounds(&self) -> Rect {
         self.span.area().inflated(self.margin())
     }
