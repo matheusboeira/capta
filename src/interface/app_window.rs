@@ -1,23 +1,25 @@
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, WPARAM},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
+            HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey},
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetMessageW,
                 GetWindowLongPtrW, MB_ICONERROR, MB_ICONWARNING, MSG, MessageBoxW, PostQuitMessage, RegisterClassExW,
                 RegisterWindowMessageW, SetWindowLongPtrW, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
-                WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_NCDESTROY, WM_RBUTTONUP, WNDCLASSEXW,
+                WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_LBUTTONUP, WM_NCDESTROY, WM_RBUTTONUP,
+                WM_SETTINGCHANGE, WNDCLASSEXW,
             },
         },
     },
     core::{Error, HSTRING, PCWSTR, Result, w},
 };
 
-use super::{AREA_HOTKEY, CaptureKit, PLACEHOLDER, overlay, settings_window};
+use super::{AREA_HOTKEY, CaptureKit, PLACEHOLDER, messages::low_word, overlay, settings_window};
 use crate::{
     domain::{
         geometry::Rect,
@@ -39,7 +41,7 @@ const HOTKEY_IDS: [i32; 3] = [AREA_HOTKEY_ID, SCREEN_HOTKEY_ID, WINDOW_HOTKEY_ID
 struct App {
     taskbar_created: u32,
     kit: Rc<CaptureKit>,
-    tray_icon: Option<AppIcon>,
+    tray_icon: RefCell<Option<AppIcon>>,
 }
 
 pub fn create() -> Result<HWND> {
@@ -82,7 +84,11 @@ pub fn start(window: HWND, kit: CaptureKit) -> Result<()> {
     tray::add(window, icon, &kit.tray_tooltip())?;
     let settings = kit.settings.load();
     let texts = kit.texts();
-    let app = Box::new(App { taskbar_created, kit: Rc::new(kit), tray_icon });
+    let app = Box::new(App {
+        taskbar_created,
+        kit: Rc::new(kit),
+        tray_icon: RefCell::new(tray_icon),
+    });
     unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, Box::into_raw(app) as isize) };
     let failures = register_hotkeys(window, &settings.hotkeys);
 
@@ -144,11 +150,14 @@ impl App {
         match message {
             WM_HOTKEY => self.capture(window, preset_for(wparam.0 as i32)),
             tray::TRAY_MESSAGE => self.on_tray(window, lparam.0 as u32),
+            WM_DPICHANGED => self.fit_tray_icon(window, low_word(wparam.0)),
+            WM_DISPLAYCHANGE | WM_SETTINGCHANGE => self.fit_tray_icon(window, unsafe { GetDpiForWindow(window) }),
             PAUSE_HOTKEYS => unregister_hotkeys(window),
             RESUME_HOTKEYS => return Some(LRESULT(self.resume_hotkeys(window) as isize)),
             WM_DESTROY => quit(window),
             _ if message == self.taskbar_created => {
-                let _ = tray::add(window, self.tray_icon.as_ref().map(AppIcon::handle), &self.kit.tray_tooltip());
+                let icon = self.tray_icon.borrow().as_ref().map(AppIcon::handle);
+                let _ = tray::add(window, icon, &self.kit.tray_tooltip());
             }
             _ => return None,
         }
@@ -190,11 +199,22 @@ impl App {
     }
 
     fn open_settings(&self, window: HWND) {
-        let icon = self.tray_icon.as_ref().map(AppIcon::handle);
-
-        if let Err(error) = settings_window::open(window, Rc::clone(&self.kit), icon) {
+        if let Err(error) = settings_window::open(window, Rc::clone(&self.kit)) {
             show_error(&error);
         }
+    }
+
+    fn fit_tray_icon(&self, window: HWND, dpi: u32) {
+        if self.tray_icon.borrow().as_ref().is_some_and(|icon| icon.fits(dpi)) {
+            return;
+        }
+
+        let Ok(icon) = AppIcon::for_dpi(dpi) else {
+            return;
+        };
+
+        tray::change_icon(window, icon.handle());
+        self.tray_icon.replace(Some(icon));
     }
 }
 

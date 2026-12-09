@@ -19,14 +19,14 @@ use windows::{
             },
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW, GWLP_USERDATA, GetParent,
-                GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, HICON, ICON_BIG, ICON_SMALL, IDC_ARROW,
-                LoadCursorW, MB_ICONERROR, MB_ICONWARNING, MSG, MessageBoxW, MoveWindow, RegisterClassExW, SW_HIDE,
-                SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow,
-                SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE,
-                WINDOW_STYLE, WM_ACTIVATE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
-                WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_PAINT, WM_SETFONT,
-                WM_SETICON, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN,
-                WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP,
+                GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, IDC_ARROW, LoadCursorW, MB_ICONERROR,
+                MB_ICONWARNING, MSG, MessageBoxW, MoveWindow, RegisterClassExW, SW_HIDE, SW_RESTORE, SW_SHOW,
+                SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+                SetWindowTextW, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_COMMAND,
+                WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
+                WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_PAINT, WM_SETFONT, WM_SYSKEYDOWN, WM_SYSKEYUP,
+                WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+                WS_TABSTOP,
             },
         },
     },
@@ -50,6 +50,7 @@ use crate::{
         texts::{Texts, texts},
     },
     infrastructure::{
+        app_icon::executable_icon,
         folder_picker,
         fonts::{Fonts, HEADING_FACE},
         frame::Frame,
@@ -102,6 +103,7 @@ pub fn register_class() -> Result<()> {
         lpfnWndProc: Some(settings_proc),
         hInstance: unsafe { GetModuleHandleW(None)?.into() },
         hCursor: unsafe { LoadCursorW(None, IDC_ARROW)? },
+        hIcon: executable_icon().unwrap_or_default(),
         lpszClassName: CLASS_NAME,
         ..Default::default()
     };
@@ -112,7 +114,7 @@ pub fn register_class() -> Result<()> {
     }
 }
 
-pub fn open(app_window: HWND, kit: Rc<CaptureKit>, icon: Option<HICON>) -> Result<()> {
+pub fn open(app_window: HWND, kit: Rc<CaptureKit>) -> Result<()> {
     if let Ok(existing) = unsafe { FindWindowW(CLASS_NAME, PCWSTR::null()) } {
         unsafe {
             let _ = ShowWindow(existing, SW_RESTORE);
@@ -131,7 +133,7 @@ pub fn open(app_window: HWND, kit: Rc<CaptureKit>, icon: Option<HICON>) -> Resul
         return attached;
     }
 
-    show(window, icon);
+    show(window);
 
     Ok(())
 }
@@ -241,7 +243,7 @@ fn create_edit(parent: HWND) -> Result<HWND> {
     }
 }
 
-fn show(window: HWND, icon: Option<HICON>) {
+fn show(window: HWND) {
     let is_dark = BOOL::from(true);
 
     unsafe {
@@ -251,11 +253,6 @@ fn show(window: HWND, icon: Option<HICON>) {
             (&raw const is_dark).cast(),
             size_of::<BOOL>() as u32,
         );
-
-        if let Some(icon) = icon {
-            SendMessageW(window, WM_SETICON, Some(WPARAM(ICON_SMALL as usize)), Some(LPARAM(icon.0 as isize)));
-            SendMessageW(window, WM_SETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(icon.0 as isize)));
-        }
 
         let _ = ShowWindow(window, SW_SHOW);
         let _ = SetForegroundWindow(window);

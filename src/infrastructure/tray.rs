@@ -50,6 +50,11 @@ pub fn retitle(window: HWND, tooltip: &str) {
     let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
 }
 
+pub fn change_icon(window: HWND, icon: HICON) {
+    let data = NOTIFYICONDATAW { uFlags: NIF_ICON, hIcon: icon, ..icon_data(window) };
+    let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
+}
+
 fn stock_icon() -> Result<HICON> {
     unsafe { LoadIconW(None, IDI_APPLICATION) }
 }

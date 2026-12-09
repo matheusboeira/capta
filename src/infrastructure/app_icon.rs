@@ -2,12 +2,13 @@ use windows::{
     Win32::{
         Foundation::HWND,
         Graphics::Gdi::{CreateBitmap, DeleteObject, HBITMAP},
+        System::LibraryLoader::GetModuleHandleW,
         UI::{
             HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi},
-            WindowsAndMessaging::{CreateIconIndirect, DestroyIcon, HICON, ICONINFO, SM_CXSMICON},
+            WindowsAndMessaging::{CreateIconIndirect, DestroyIcon, HICON, ICONINFO, LoadIconW, SM_CXSMICON},
         },
     },
-    core::Result,
+    core::{PCWSTR, Result},
 };
 
 use super::{
@@ -29,16 +30,24 @@ const PLANES: u32 = 1;
 const ALPHA_SHIFT: u32 = 24;
 const CHANNEL_MAX: u32 = 0xFF;
 const COLOR_SHIFTS: [u32; 3] = [0, 8, 16];
+const EXECUTABLE_ICON_ID: usize = 1;
 
 pub struct AppIcon {
     handle: HICON,
+    side: i32,
 }
 
 impl AppIcon {
     pub fn for_window(window: HWND) -> Result<AppIcon> {
-        let dpi = unsafe { GetDpiForWindow(window) };
+        AppIcon::for_dpi(unsafe { GetDpiForWindow(window) })
+    }
 
-        AppIcon::sized(unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) })
+    pub fn for_dpi(dpi: u32) -> Result<AppIcon> {
+        AppIcon::sized(small_icon_side(dpi))
+    }
+
+    pub fn fits(&self, dpi: u32) -> bool {
+        self.side == small_icon_side(dpi)
     }
 
     fn sized(side: i32) -> Result<AppIcon> {
@@ -53,7 +62,7 @@ impl AppIcon {
             let _ = DeleteObject(mask.into());
         }
 
-        Ok(AppIcon { handle: handle? })
+        Ok(AppIcon { handle: handle?, side })
     }
 
     pub fn handle(&self) -> HICON {
@@ -65,6 +74,16 @@ impl Drop for AppIcon {
     fn drop(&mut self) {
         let _ = unsafe { DestroyIcon(self.handle) };
     }
+}
+
+pub fn executable_icon() -> Result<HICON> {
+    let instance = unsafe { GetModuleHandleW(None)? };
+
+    unsafe { LoadIconW(Some(instance.into()), PCWSTR(EXECUTABLE_ICON_ID as *const u16)) }
+}
+
+fn small_icon_side(dpi: u32) -> i32 {
+    unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }
 }
 
 fn drawn(side: i32) -> Result<Vec<u32>> {
@@ -113,7 +132,7 @@ mod tests {
         infrastructure::screenshots::{PngLayout, write_png},
     };
 
-    const EXECUTABLE_ICON: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/capta.ico");
+    const ICON_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/capta.ico");
     const BITMAP_SIDES: [i32; 7] = [16, 20, 24, 32, 40, 48, 64];
     const PNG_SIDES: [i32; 3] = [96, 128, 256];
     const ICON_TYPE: u16 = 1;
@@ -174,7 +193,7 @@ mod tests {
         let pngs = PNG_SIDES.map(|side| (side, png_image(side)));
         let images: Vec<(i32, Vec<u8>)> = bitmaps.into_iter().chain(pngs).collect();
 
-        std::fs::write(EXECUTABLE_ICON, icon_file(&images)).unwrap();
+        std::fs::write(ICON_FILE, icon_file(&images)).unwrap();
     }
 
     #[test]
