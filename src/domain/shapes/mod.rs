@@ -79,6 +79,12 @@ pub enum Stroke {
     Pixelate,
 }
 
+impl Tool {
+    pub fn repeats(self) -> bool {
+        matches!(self, Tool::Stroke(Stroke::Pen | Stroke::Marker))
+    }
+}
+
 impl Stroke {
     pub fn start(self, at: Point, ink: Ink) -> Box<dyn Shape> {
         match self {

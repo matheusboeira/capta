@@ -139,8 +139,15 @@ impl CaptureSession {
             return;
         }
 
-        if let Some(stroke) = self.stroke.take() {
-            self.keep(stroke);
+        let Some(stroke) = self.stroke.take() else {
+            return;
+        };
+
+        let puts_tool_down = stroke.is_visible() && !self.tool.is_some_and(Tool::repeats);
+        self.keep(stroke);
+
+        if puts_tool_down {
+            self.put_tool_down();
         }
     }
 
@@ -360,6 +367,7 @@ impl CaptureSession {
     }
 
     fn start_text(&mut self, at: Point) {
+        self.put_tool_down();
         let mut text = Text::new(at, self.font());
         text.set_extent(measured(self.text_measure.as_ref(), &text));
         self.dirty.push(text.editing_box());
@@ -430,6 +438,11 @@ impl CaptureSession {
         self.refresh_toolbar();
 
         Reaction::Continue
+    }
+
+    fn put_tool_down(&mut self) {
+        self.changing_label(|session| session.tool = None);
+        self.refresh_toolbar();
     }
 
     fn choose_color(&mut self, index: usize) -> Reaction {
@@ -833,6 +846,8 @@ mod tests {
         session.press(point(500, 200));
         session.release();
 
+        assert_eq!(label_text(&session), "600 × 400");
+
         for unit in "hi".encode_utf16() {
             session.type_unit(unit);
         }
@@ -854,6 +869,24 @@ mod tests {
 
         assert_eq!(thickest, "600 × 400 · 20 px");
         assert_eq!(label_text(&session), "600 × 400 · 1 px");
+    }
+
+    #[test]
+    fn placing_a_shape_puts_its_tool_down_but_pen_strokes_keep_it() {
+        let mut session = selected();
+        click(&mut session, Button::Tool(Tool::Stroke(Stroke::Arrow)));
+        drag(&mut session, point(500, 200), point(500, 200));
+
+        assert_eq!(label_text(&session), "600 × 400 · 3 px");
+
+        drag(&mut session, point(500, 200), point(700, 300));
+
+        assert_eq!(label_text(&session), "600 × 400");
+
+        click(&mut session, PEN);
+        drag(&mut session, point(500, 200), point(700, 300));
+
+        assert_eq!(label_text(&session), "600 × 400 · 3 px");
     }
 
     #[test]
@@ -922,7 +955,6 @@ mod tests {
         let mut session = selected();
         click(&mut session, Button::Tool(Tool::Stroke(Stroke::Line)));
         drag(&mut session, point(500, 200), point(700, 200));
-        click(&mut session, Button::Tool(Tool::Stroke(Stroke::Line)));
 
         session
     }
