@@ -300,7 +300,7 @@ impl Overlay {
         area: Rect,
         shapes: impl Iterator<Item = &'a (dyn Shape + 'static)>,
     ) {
-        let mut canvas = FrameCanvas::new(frame, origin, &self.kit.text_fonts);
+        let mut canvas = FrameCanvas::new(frame, origin, &self.screen, &self.kit.text_fonts);
         let touching = shapes.filter(|shape| shape.bounds().intersection(area).is_some());
 
         for shape in touching {

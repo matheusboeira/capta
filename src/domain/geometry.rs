@@ -150,6 +150,25 @@ impl Rect {
         }
     }
 
+    pub fn blocks(self, side: i32, within: Rect) -> Vec<Rect> {
+        let Some(visible) = self.intersection(within) else {
+            return Vec::new();
+        };
+
+        let columns = (visible.left - self.left) / side..=(visible.right - 1 - self.left) / side;
+        let rows = (visible.top - self.top) / side..=(visible.bottom - 1 - self.top) / side;
+        let corners = rows.flat_map(|row| columns.clone().map(move |column| (column, row)));
+        let blocks = corners.map(|(column, row)| self.block(side, column, row));
+
+        blocks.filter_map(|block| block.intersection(self)).collect()
+    }
+
+    fn block(self, side: i32, column: i32, row: i32) -> Rect {
+        let corner = Point { x: self.left + column * side, y: self.top + row * side };
+
+        Rect::sized(corner, Size { width: side, height: side })
+    }
+
     pub fn union(self, other: Rect) -> Rect {
         Rect {
             left: self.left.min(other.left),
@@ -296,6 +315,17 @@ mod tests {
     fn deflating_past_the_middle_collapses_to_the_center() {
         assert_eq!(AREA.deflated(10), Rect { left: 110, top: 110, right: 290, bottom: 190 });
         assert_eq!(AREA.deflated(80), Rect { left: 180, top: 150, right: 220, bottom: 150 });
+    }
+
+    #[test]
+    fn blocks_are_laid_from_the_corner_cut_at_the_edges_and_only_where_visible() {
+        let area = Rect { left: 10, top: 10, right: 35, bottom: 20 };
+        let all = area.blocks(10, SCREEN);
+        let seen = area.blocks(10, Rect { left: 22, top: 0, right: 40, bottom: 40 });
+
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[2], Rect { left: 30, top: 10, right: 35, bottom: 20 });
+        assert_eq!(seen, all[1..].to_vec());
     }
 
     #[test]

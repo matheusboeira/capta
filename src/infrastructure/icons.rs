@@ -14,6 +14,7 @@ pub const LINE: Icon = Icon(line);
 pub const ARROW: Icon = Icon(arrow);
 pub const RECTANGLE: Icon = Icon(rectangle);
 pub const MARKER: Icon = Icon(marker);
+pub const PIXELATE: Icon = Icon(pixelate);
 pub const TEXT: Icon = Icon(text);
 pub const UNDO: Icon = Icon(undo);
 pub const REDO: Icon = Icon(redo);
@@ -54,6 +55,14 @@ fn marker(path: &mut PathBuilder) {
     closed(path, &[at(17.1, 2.7), at(21.3, 6.9), at(14.6, 13.6), at(10.4, 9.4)]);
     lines(path, &[at(10.4, 9.4), at(7.9, 14.0), at(11.1, 15.0), at(14.6, 13.6)]);
     lines(path, &[at(4.0, 20.0), at(13.0, 20.0)]);
+}
+
+fn pixelate(path: &mut PathBuilder) {
+    push_rounded(path, at(4.0, 4.0), at(20.0, 20.0), 2.5);
+    lines(path, &[at(9.5, 4.0), at(9.5, 20.0)]);
+    lines(path, &[at(14.5, 4.0), at(14.5, 20.0)]);
+    lines(path, &[at(4.0, 9.5), at(20.0, 9.5)]);
+    lines(path, &[at(4.0, 14.5), at(20.0, 14.5)]);
 }
 
 fn text(path: &mut PathBuilder) {
@@ -128,7 +137,8 @@ fn closed(path: &mut PathBuilder, points: &[Vector]) {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 12] = [PEN, LINE, ARROW, RECTANGLE, MARKER, TEXT, UNDO, REDO, COPY, SAVE, CLOSE, VIEWFINDER];
+    const ALL: [Icon; 13] =
+        [PEN, LINE, ARROW, RECTANGLE, MARKER, PIXELATE, TEXT, UNDO, REDO, COPY, SAVE, CLOSE, VIEWFINDER];
 
     #[test]
     fn every_icon_keeps_its_stroke_inside_the_grid() {

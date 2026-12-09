@@ -16,12 +16,13 @@ const CIRCLE_CONTROL: f32 = 0.552_284_7;
 pub struct FrameCanvas<'a> {
     frame: &'a mut Frame,
     origin: Point,
+    screen: &'a Frame,
     fonts: &'a Fonts,
 }
 
 impl<'a> FrameCanvas<'a> {
-    pub fn new(frame: &'a mut Frame, origin: Point, fonts: &'a Fonts) -> FrameCanvas<'a> {
-        FrameCanvas { frame, origin, fonts }
+    pub fn new(frame: &'a mut Frame, origin: Point, screen: &'a Frame, fonts: &'a Fonts) -> FrameCanvas<'a> {
+        FrameCanvas { frame, origin, screen, fonts }
     }
 
     fn transform(&self) -> Transform {
@@ -90,6 +91,19 @@ impl Canvas for FrameCanvas<'_> {
         with_selected(dc, self.fonts.font(font.height).into(), || {
             draw_text(dc, text, &mut area, DT_NOCLIP | DT_NOPREFIX)
         });
+    }
+
+    fn pixelate(&mut self, area: Rect, block: i32) {
+        let visible = Rect::sized(self.origin, self.frame.size());
+
+        for tile in area.blocks(block, visible) {
+            let color = self.screen.average(tile);
+            let Some(shown) = tile.intersection(visible) else {
+                continue;
+            };
+
+            self.frame.fill(shown, self.origin, color);
+        }
     }
 }
 
@@ -167,9 +181,10 @@ mod tests {
 
     fn draw(frame: &mut Frame, stroke: Stroke, from: Point, to: Point) {
         let fonts = Fonts::new(TEXT_FACE).unwrap();
+        let screen = white_frame();
         let mut shape = stroke.start(from, Ink { color: RED, width: 4, opacity: FULL_OPACITY });
         shape.extend(to);
-        shape.draw(&mut FrameCanvas::new(frame, ORIGIN, &fonts));
+        shape.draw(&mut FrameCanvas::new(frame, ORIGIN, &screen, &fonts));
     }
 
     #[test]
@@ -193,11 +208,24 @@ mod tests {
     }
 
     #[test]
+    fn pixelating_paints_each_block_with_the_screen_average_where_this_frame_sits() {
+        let screen = frame_of(4, &[0x10, 0x30, 0x50, 0x50, 0x10, 0x30, 0x50, 0x50]);
+        let mut scene = Frame::blank(Size { width: 2, height: 2 }).unwrap();
+        let fonts = Fonts::new(TEXT_FACE).unwrap();
+        let area = Rect { left: 0, top: 0, right: 4, bottom: 2 };
+        FrameCanvas::new(&mut scene, Point { x: 1, y: 0 }, &screen, &fonts).pixelate(area, 2);
+        let (first_block, second_block) = (0xFF00_0020, 0xFF00_0050);
+
+        assert_eq!(scene.pixels(), &[first_block, second_block, first_block, second_block]);
+    }
+
+    #[test]
     fn written_text_changes_pixels_near_its_corner_only() {
         let mut frame = Frame::blank(Size { width: 60, height: 30 }).unwrap();
         let fonts = Fonts::new(TEXT_FACE).unwrap();
         let font = Font { color: PALETTE[4], height: 20 };
-        FrameCanvas::new(&mut frame, ORIGIN, &fonts).write(Point { x: 100, y: 200 }, "W", font);
+        let screen = white_frame();
+        FrameCanvas::new(&mut frame, ORIGIN, &screen, &fonts).write(Point { x: 100, y: 200 }, "W", font);
         let lit = frame.image().bgra_pixels.iter().filter(|pixel| **pixel & 0x00FF_FFFF != 0).count();
 
         assert!(lit > 0);

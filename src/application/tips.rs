@@ -12,6 +12,7 @@ pub fn tip_text(button: Button) -> &'static str {
         Button::Tool(Tool::Stroke(Stroke::Arrow)) => "Seta",
         Button::Tool(Tool::Stroke(Stroke::Rectangle)) => "Retângulo",
         Button::Tool(Tool::Stroke(Stroke::Marker)) => "Marca-texto",
+        Button::Tool(Tool::Stroke(Stroke::Pixelate)) => "Pixelar",
         Button::Tool(Tool::Text) => "Texto",
         Button::Color(index) => COLOR_NAMES.get(index).copied().unwrap_or_default(),
         Button::Undo => "Desfazer (Ctrl+Z)",

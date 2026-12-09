@@ -130,6 +130,31 @@ impl Frame {
         }
     }
 
+    pub fn average(&self, area: Rect) -> u32 {
+        let Some(inside) = area.intersection(self.bounds()) else {
+            return OPAQUE;
+        };
+
+        let width = self.size.width;
+        let pixels = self.pixels();
+        let rows = (inside.top..inside.bottom).map(|row| (row * width + inside.left) as usize);
+        let values = rows.flat_map(|start| &pixels[start..start + inside.width() as usize]);
+        let (sums, count) = values.fold(([0u64; 3], 0u64), |(sums, count), pixel| (added(sums, *pixel), count + 1));
+
+        OPAQUE | sums.iter().enumerate().map(|(channel, sum)| ((sum / count) as u32) << (8 * channel)).sum::<u32>()
+    }
+
+    pub fn fill(&mut self, area: Rect, origin: Point, pixel: u32) {
+        let width = area.width() as usize;
+        let target_width = self.size.width;
+        let to = self.pixels_mut();
+
+        for row in area.top..area.bottom {
+            let write = ((row - origin.y) * target_width + area.left - origin.x) as usize;
+            to[write..write + width].fill(pixel);
+        }
+    }
+
     pub fn region(&self, area: Rect) -> Result<Frame> {
         let mut region = Frame::blank(area.size())?;
         region.copy_area(self, area, area.origin(), std::convert::identity);
@@ -174,6 +199,12 @@ impl Frame {
 
         unsafe { slice::from_raw_parts_mut(self.pixels, self.pixel_count()) }
     }
+}
+
+fn added(sums: [u64; 3], pixel: u32) -> [u64; 3] {
+    let channel = |index: usize| u64::from((pixel >> (8 * index)) & 0xFF);
+
+    [sums[0] + channel(0), sums[1] + channel(1), sums[2] + channel(2)]
 }
 
 impl Drop for Frame {
@@ -221,6 +252,14 @@ pub mod tests {
         target.copy_area(&source, Rect { left: 2, top: 0, right: 3, bottom: 2 }, Point { x: 1, y: 0 }, dim);
 
         assert_eq!(target.pixels(), &[0, dim(2), 0, dim(5)]);
+    }
+
+    #[test]
+    fn the_average_mixes_each_channel_and_ignores_what_lies_outside() {
+        let frame = frame_of(2, &[0x0000_0010, 0x0000_0030, 0x0020_0000, 0x0040_0000]);
+        let whole = Rect { left: -5, top: 0, right: 2, bottom: 2 };
+
+        assert_eq!(frame.average(whole), OPAQUE | 0x0018_0010);
     }
 
     #[test]

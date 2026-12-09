@@ -1,13 +1,14 @@
 mod arrow;
 mod freehand;
 mod line;
+mod pixelation;
 mod rectangle;
 mod span;
 mod text;
 
 pub use text::Text;
 
-use self::{arrow::Arrow, freehand::Freehand, line::Line, rectangle::Rectangle};
+use self::{arrow::Arrow, freehand::Freehand, line::Line, pixelation::Pixelation, rectangle::Rectangle};
 use super::geometry::{Point, Rect, Size, Vector};
 
 pub const FULL_OPACITY: u8 = u8::MAX;
@@ -47,6 +48,7 @@ pub trait Canvas {
     fn stroke_rectangle(&mut self, area: Rect, ink: Ink);
     fn fill_triangle(&mut self, corners: [Vector; 3], color: Color);
     fn write(&mut self, at: Point, text: &str, font: Font);
+    fn pixelate(&mut self, area: Rect, block: i32);
 }
 
 pub type Measure<'a> = &'a dyn Fn(&str, i32) -> Size;
@@ -74,6 +76,7 @@ pub enum Stroke {
     Arrow,
     Rectangle,
     Marker,
+    Pixelate,
 }
 
 impl Stroke {
@@ -84,6 +87,7 @@ impl Stroke {
             Stroke::Line => Box::new(Line::new(at, ink)),
             Stroke::Arrow => Box::new(Arrow::new(at, ink)),
             Stroke::Rectangle => Box::new(Rectangle::new(at, ink)),
+            Stroke::Pixelate => Box::new(Pixelation::new(at, ink)),
         }
     }
 }
@@ -111,6 +115,7 @@ pub mod tests {
         Rectangle(Rect, Ink),
         Triangle([Vector; 3], Color),
         Text(Point, String, Font),
+        Pixelated(Rect, i32),
     }
 
     #[derive(Default)]
@@ -134,6 +139,10 @@ pub mod tests {
         fn write(&mut self, at: Point, text: &str, font: Font) {
             self.drawn.push(Drawn::Text(at, text.to_owned(), font));
         }
+
+        fn pixelate(&mut self, area: Rect, block: i32) {
+            self.drawn.push(Drawn::Pixelated(area, block));
+        }
     }
 
     pub fn ink(width: i32) -> Ink {
@@ -145,10 +154,11 @@ pub mod tests {
     }
 
     pub fn colors_of(shape: &(dyn Shape + 'static)) -> Vec<Color> {
-        let colors = drawing_of(shape).into_iter().map(|drawn| match drawn {
-            Drawn::Stroke(_, ink) | Drawn::Rectangle(_, ink) => ink.color,
-            Drawn::Triangle(_, color) => color,
-            Drawn::Text(_, _, font) => font.color,
+        let colors = drawing_of(shape).into_iter().filter_map(|drawn| match drawn {
+            Drawn::Stroke(_, ink) | Drawn::Rectangle(_, ink) => Some(ink.color),
+            Drawn::Triangle(_, color) => Some(color),
+            Drawn::Text(_, _, font) => Some(font.color),
+            Drawn::Pixelated(_, _) => None,
         });
 
         colors.collect()
@@ -167,7 +177,7 @@ pub mod tests {
 
     #[test]
     fn every_stroke_tool_is_hit_on_its_line_and_fills_the_box_it_is_reshaped_to() {
-        let tools = [Stroke::Pen, Stroke::Line, Stroke::Arrow, Stroke::Rectangle, Stroke::Marker];
+        let tools = [Stroke::Pen, Stroke::Line, Stroke::Arrow, Stroke::Rectangle, Stroke::Marker, Stroke::Pixelate];
 
         for tool in tools {
             let mut shape = tool.start(point(10, 10), ink(2));
@@ -186,7 +196,7 @@ pub mod tests {
 
     #[test]
     fn every_stroke_tool_starts_a_shape_that_draws_itself() {
-        let tools = [Stroke::Pen, Stroke::Line, Stroke::Arrow, Stroke::Rectangle, Stroke::Marker];
+        let tools = [Stroke::Pen, Stroke::Line, Stroke::Arrow, Stroke::Rectangle, Stroke::Marker, Stroke::Pixelate];
 
         for tool in tools {
             let mut shape = tool.start(point(10, 10), ink(2));
