@@ -221,6 +221,15 @@ mod tests {
     }
 
     #[test]
+    fn an_icon_fits_only_the_scale_it_was_drawn_for() {
+        let icon = AppIcon::for_dpi(96).unwrap();
+
+        assert!(icon.fits(96));
+        assert!(!icon.fits(144));
+        assert_eq!(AppIcon::for_dpi(144).unwrap().side, 24);
+    }
+
+    #[test]
     fn half_covered_pixels_get_their_full_color_back() {
         assert_eq!(straight_alpha(0x8040_2010), 0x807F_3F1F);
         assert_eq!(straight_alpha(0xFF3B_82F6), 0xFF3B_82F6);
