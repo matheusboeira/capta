@@ -1,9 +1,10 @@
-use super::{Canvas, Ink, Shape, reach};
+use super::{Canvas, Color, Ink, Measure, Shape, is_near_path, reach};
 use crate::domain::geometry::{Point, Rect};
 
 const MARKER_WIDTH_FACTOR: i32 = 4;
 const MARKER_OPACITY: u8 = 0x66;
 
+#[derive(Clone)]
 pub struct Freehand {
     points: Vec<Point>,
     ink: Ink,
@@ -50,6 +51,21 @@ impl Shape for Freehand {
 
     fn draw(&self, canvas: &mut dyn Canvas) {
         canvas.stroke(&self.points, self.ink);
+    }
+
+    fn is_hit(&self, at: Point, slop: i32) -> bool {
+        is_near_path(&self.points, at, reach(self.ink) + slop)
+    }
+
+    fn recolored(&self, color: Color) -> Box<dyn Shape> {
+        Box::new(Freehand { points: self.points.clone(), ink: Ink { color, ..self.ink } })
+    }
+
+    fn reshaped(&self, to: Rect, _measure: Measure<'_>) -> Box<dyn Shape> {
+        let (area, onto) = (Rect::around(&self.points), to.deflated(reach(self.ink)));
+        let points = self.points.iter().map(|point| area.carry(*point, onto)).collect();
+
+        Box::new(Freehand { points, ink: self.ink })
     }
 }
 

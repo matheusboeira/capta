@@ -8,7 +8,7 @@ mod text;
 pub use text::Text;
 
 use self::{arrow::Arrow, freehand::Freehand, line::Line, rectangle::Rectangle};
-use super::geometry::{Point, Rect, Vector};
+use super::geometry::{Point, Rect, Size, Vector};
 
 pub const FULL_OPACITY: u8 = u8::MAX;
 const ANTIALIAS_MARGIN: i32 = 2;
@@ -49,11 +49,16 @@ pub trait Canvas {
     fn write(&mut self, at: Point, text: &str, font: Font);
 }
 
+pub type Measure<'a> = &'a dyn Fn(&str, i32) -> Size;
+
 pub trait Shape {
     fn extend(&mut self, to: Point) -> Rect;
     fn bounds(&self) -> Rect;
     fn is_visible(&self) -> bool;
     fn draw(&self, canvas: &mut dyn Canvas);
+    fn is_hit(&self, at: Point, slop: i32) -> bool;
+    fn reshaped(&self, to: Rect, measure: Measure<'_>) -> Box<dyn Shape>;
+    fn recolored(&self, color: Color) -> Box<dyn Shape>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +90,13 @@ impl Stroke {
 
 fn reach(ink: Ink) -> i32 {
     ink.width / 2 + ANTIALIAS_MARGIN
+}
+
+fn is_near_path(points: &[Point], at: Point, distance: i32) -> bool {
+    let single = points.iter().take(1).map(|point| (*point, *point));
+    let segments = points.windows(2).map(|pair| (pair[0], pair[1]));
+
+    single.chain(segments).any(|(from, to)| at.is_near_segment(from, to, distance))
 }
 
 #[cfg(test)]
@@ -132,11 +144,44 @@ pub mod tests {
         Point { x, y }
     }
 
+    pub fn colors_of(shape: &(dyn Shape + 'static)) -> Vec<Color> {
+        let colors = drawing_of(shape).into_iter().map(|drawn| match drawn {
+            Drawn::Stroke(_, ink) | Drawn::Rectangle(_, ink) => ink.color,
+            Drawn::Triangle(_, color) => color,
+            Drawn::Text(_, _, font) => font.color,
+        });
+
+        colors.collect()
+    }
+
     pub fn drawing_of(shape: &dyn Shape) -> Vec<Drawn> {
         let mut canvas = RecordingCanvas::default();
         shape.draw(&mut canvas);
 
         canvas.drawn
+    }
+
+    pub fn no_measure(_text: &str, _height: i32) -> Size {
+        Size::default()
+    }
+
+    #[test]
+    fn every_stroke_tool_is_hit_on_its_line_and_fills_the_box_it_is_reshaped_to() {
+        let tools = [Stroke::Pen, Stroke::Line, Stroke::Arrow, Stroke::Rectangle, Stroke::Marker];
+
+        for tool in tools {
+            let mut shape = tool.start(point(10, 10), ink(2));
+            shape.extend(point(60, 40));
+            let moved = shape.reshaped(shape.bounds().translated(point(100, 5)), &no_measure);
+            let grown = Rect { right: shape.bounds().right + 50, ..shape.bounds() };
+
+            assert!(shape.is_hit(point(60, 41), 2));
+            assert!(!shape.is_hit(point(300, 300), 2));
+            assert!(moved.is_hit(point(160, 46), 2));
+            assert_eq!(moved.bounds(), shape.bounds().translated(point(100, 5)));
+            assert_eq!(shape.reshaped(grown, &no_measure).bounds(), grown);
+            assert!(colors_of(shape.recolored(PALETTE[3]).as_ref()).iter().all(|color| *color == PALETTE[3]));
+        }
     }
 
     #[test]

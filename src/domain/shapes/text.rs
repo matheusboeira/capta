@@ -1,10 +1,12 @@
-use super::{Canvas, Font, Shape};
+use super::{Canvas, Color, Font, Measure, Shape};
 use crate::domain::geometry::{Point, Rect, Size};
 
 const BACKSPACE: u16 = 0x08;
 const CARRIAGE_RETURN: u16 = 0x0D;
 const EDITING_BOX_MARGIN: i32 = 3;
+const MINIMUM_HEIGHT: i32 = 4;
 
+#[derive(Clone)]
 pub struct Text {
     at: Point,
     content: String,
@@ -73,6 +75,22 @@ impl Shape for Text {
 
         canvas.write(self.at, &self.content, self.font);
     }
+
+    fn is_hit(&self, at: Point, slop: i32) -> bool {
+        self.bounds().inflated(slop).contains(at)
+    }
+
+    fn recolored(&self, color: Color) -> Box<dyn Shape> {
+        Box::new(Text { font: Font { color, ..self.font }, ..self.clone() })
+    }
+
+    fn reshaped(&self, to: Rect, measure: Measure<'_>) -> Box<dyn Shape> {
+        let height = (self.font.height * to.height() / self.extent.height.max(1)).max(MINIMUM_HEIGHT);
+        let font = Font { height, ..self.font };
+        let extent = measure(&self.content, height);
+
+        Box::new(Text { at: to.origin(), content: self.content.clone(), font, extent })
+    }
 }
 
 #[cfg(test)]
@@ -112,6 +130,32 @@ mod tests {
         let text = typed("hi".encode_utf16());
 
         assert_eq!(drawing_of(&text), vec![Drawn::Text(point(10, 10), "hi".to_owned(), FONT)]);
+    }
+
+    fn half_height_per_character(text: &str, height: i32) -> Size {
+        Size { width: text.chars().count() as i32 * height / 2, height }
+    }
+
+    #[test]
+    fn text_is_hit_anywhere_in_its_box_and_moves_by_its_corner() {
+        let mut text = typed("hi".encode_utf16());
+        text.set_extent(Size { width: 20, height: 20 });
+        let moved = text.reshaped(text.bounds().translated(point(5, 0)), &half_height_per_character);
+
+        assert!(text.is_hit(point(31, 15), 2));
+        assert!(!text.is_hit(point(33, 15), 2));
+        assert_eq!(drawing_of(moved.as_ref()), vec![Drawn::Text(point(15, 10), "hi".to_owned(), FONT)]);
+    }
+
+    #[test]
+    fn a_taller_box_makes_the_text_taller_and_measures_it_again() {
+        let mut text = typed("hi".encode_utf16());
+        text.set_extent(Size { width: 20, height: 20 });
+        let grown = text.reshaped(Rect { left: 10, top: 10, right: 30, bottom: 50 }, &half_height_per_character);
+        let taller = Font { height: 40, ..FONT };
+
+        assert_eq!(drawing_of(grown.as_ref()), vec![Drawn::Text(point(10, 10), "hi".to_owned(), taller)]);
+        assert_eq!(grown.bounds(), Rect { left: 10, top: 10, right: 50, bottom: 50 });
     }
 
     #[test]

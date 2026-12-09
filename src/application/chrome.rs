@@ -7,6 +7,9 @@ pub struct Chrome {
     pub toolbar_panel: Option<Rect>,
     pub toolbar: Vec<ToolbarItem>,
     pub tip: Option<Label>,
+    pub picked_outline: Option<Rect>,
+    pub picked_handles: Vec<Rect>,
+    pub hovered_outline: Option<Rect>,
     pub editing_box: Option<Rect>,
 }
 

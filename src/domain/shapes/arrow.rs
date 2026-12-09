@@ -1,10 +1,11 @@
-use super::{Canvas, Ink, Shape, reach, span::Span};
+use super::{Canvas, Color, Ink, Measure, Shape, is_near_path, reach, span::Span};
 use crate::domain::geometry::{Point, Rect, Vector};
 
 const HEAD_LENGTH_PER_WIDTH: f32 = 2.0;
 const HEAD_MINIMUM_LENGTH: f32 = 6.0;
 const SHAFT_DEPTH_INTO_HEAD: f32 = 0.25;
 
+#[derive(Clone)]
 pub struct Arrow {
     span: Span,
     ink: Ink,
@@ -22,6 +23,12 @@ impl Arrow {
     }
 }
 
+impl Arrow {
+    fn margin(&self) -> i32 {
+        reach(self.ink) + head_length(self.ink.width).ceil() as i32
+    }
+}
+
 impl Shape for Arrow {
     fn extend(&mut self, to: Point) -> Rect {
         let before = self.bounds();
@@ -31,9 +38,7 @@ impl Shape for Arrow {
     }
 
     fn bounds(&self) -> Rect {
-        let head = head_length(self.ink.width).ceil() as i32;
-
-        self.span.area().inflated(reach(self.ink) + head)
+        self.span.area().inflated(self.margin())
     }
 
     fn is_visible(&self) -> bool {
@@ -47,6 +52,20 @@ impl Shape for Arrow {
 
         canvas.stroke(&[self.span.from, head.shaft_end.rounded()], self.ink);
         canvas.fill_triangle(head.corners, self.ink.color);
+    }
+    fn is_hit(&self, at: Point, slop: i32) -> bool {
+        is_near_path(&[self.span.from, self.span.to], at, reach(self.ink) + slop)
+    }
+
+    fn recolored(&self, color: Color) -> Box<dyn Shape> {
+        Box::new(Arrow { ink: Ink { color, ..self.ink }, ..self.clone() })
+    }
+
+    fn reshaped(&self, to: Rect, _measure: Measure<'_>) -> Box<dyn Shape> {
+        Box::new(Arrow {
+            span: self.span.carried(to.deflated(self.margin())),
+            ..self.clone()
+        })
     }
 }
 

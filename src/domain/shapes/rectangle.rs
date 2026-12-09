@@ -1,6 +1,7 @@
-use super::{Canvas, Ink, Shape, reach, span::Span};
+use super::{Canvas, Color, Ink, Measure, Shape, is_near_path, reach, span::Span};
 use crate::domain::geometry::{Point, Rect};
 
+#[derive(Clone)]
 pub struct Rectangle {
     span: Span,
     ink: Ink,
@@ -30,6 +31,24 @@ impl Shape for Rectangle {
 
     fn draw(&self, canvas: &mut dyn Canvas) {
         canvas.stroke_rectangle(self.span.area(), self.ink);
+    }
+
+    fn is_hit(&self, at: Point, slop: i32) -> bool {
+        let [top_left, top_right, bottom_right, bottom_left] = self.span.area().corners();
+        let outline = [top_left, top_right, bottom_right, bottom_left, top_left];
+
+        is_near_path(&outline, at, reach(self.ink) + slop)
+    }
+
+    fn recolored(&self, color: Color) -> Box<dyn Shape> {
+        Box::new(Rectangle { ink: Ink { color, ..self.ink }, ..self.clone() })
+    }
+
+    fn reshaped(&self, to: Rect, _measure: Measure<'_>) -> Box<dyn Shape> {
+        Box::new(Rectangle {
+            span: self.span.carried(to.deflated(reach(self.ink))),
+            ..self.clone()
+        })
     }
 }
 

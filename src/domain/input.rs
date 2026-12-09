@@ -4,6 +4,7 @@ use super::geometry::Point;
 pub enum Key {
     Escape,
     Enter,
+    Delete,
     Left,
     Right,
     Up,

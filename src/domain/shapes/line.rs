@@ -1,6 +1,7 @@
-use super::{Canvas, Ink, Shape, reach, span::Span};
+use super::{Canvas, Color, Ink, Measure, Shape, is_near_path, reach, span::Span};
 use crate::domain::geometry::{Point, Rect};
 
+#[derive(Clone)]
 pub struct Line {
     span: Span,
     ink: Ink,
@@ -30,6 +31,20 @@ impl Shape for Line {
 
     fn draw(&self, canvas: &mut dyn Canvas) {
         canvas.stroke(&[self.span.from, self.span.to], self.ink);
+    }
+    fn is_hit(&self, at: Point, slop: i32) -> bool {
+        is_near_path(&[self.span.from, self.span.to], at, reach(self.ink) + slop)
+    }
+
+    fn recolored(&self, color: Color) -> Box<dyn Shape> {
+        Box::new(Line { ink: Ink { color, ..self.ink }, ..self.clone() })
+    }
+
+    fn reshaped(&self, to: Rect, _measure: Measure<'_>) -> Box<dyn Shape> {
+        Box::new(Line {
+            span: self.span.carried(to.deflated(reach(self.ink))),
+            ..self.clone()
+        })
     }
 }
 

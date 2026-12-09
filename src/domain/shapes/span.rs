@@ -18,4 +18,13 @@ impl Span {
     pub fn area(self) -> Rect {
         Rect::spanning(self.from, self.to)
     }
+
+    pub fn carried(self, onto: Rect) -> Span {
+        let area = self.area();
+
+        Span {
+            from: area.carry(self.from, onto),
+            to: area.carry(self.to, onto),
+        }
+    }
 }

@@ -31,6 +31,7 @@ const DISABLED: Color = Color { red: 0x6B, green: 0x6B, blue: 0x6B };
 const EDGE: Tint = Tint { color: LIGHT, opacity: 0x1F };
 const DIVIDER: Tint = Tint { color: LIGHT, opacity: 0x24 };
 const HOVER: Tint = Tint { color: LIGHT, opacity: 0x24 };
+const HOVERED_OUTLINE: Tint = Tint { color: ACCENT, opacity: 0x99 };
 const SWATCH_EDGE: Tint = Tint { color: LIGHT, opacity: 0x4D };
 const PANEL_RADIUS: f32 = 10.0;
 const BUTTON_RADIUS: f32 = 6.0;
@@ -38,6 +39,9 @@ const LABEL_RADIUS: f32 = 6.0;
 const HAIRLINE: f32 = 1.0;
 const RING_WIDTH: f32 = 1.5;
 const HANDLE_EDGE: f32 = 1.5;
+const OUTLINE_RADIUS: f32 = 4.0;
+const PICKED_OUTLINE_WIDTH: f32 = 2.0;
+const HOVERED_OUTLINE_WIDTH: f32 = 1.0;
 const ICON_SIZE: i32 = 18;
 const SWATCH_SIZE: i32 = 14;
 const RING_SIZE: i32 = 20;
@@ -68,6 +72,7 @@ impl ChromePainter {
     }
 
     fn paint_parts(&self, dc: HDC, canvas: &mut ChromeCanvas, chrome: &Chrome) {
+        self.paint_outlines(canvas, chrome);
         outline(dc, chrome.border, colorref(ACCENT));
 
         for handle in &chrome.handles {
@@ -83,6 +88,22 @@ impl ChromePainter {
 
         if let Some(area) = chrome.editing_box {
             let _ = unsafe { DrawFocusRect(dc, &win_rect(area)) };
+        }
+    }
+
+    fn paint_outlines(&self, canvas: &mut ChromeCanvas, chrome: &Chrome) {
+        let radius = self.scale.exact_px(OUTLINE_RADIUS);
+
+        if let Some(area) = chrome.hovered_outline {
+            canvas.outline_rounded(area, radius, HOVERED_OUTLINE, self.scale.exact_px(HOVERED_OUTLINE_WIDTH));
+        }
+
+        if let Some(area) = chrome.picked_outline {
+            canvas.outline_rounded(area, radius, Tint::opaque(ACCENT), self.scale.exact_px(PICKED_OUTLINE_WIDTH));
+        }
+
+        for handle in &chrome.picked_handles {
+            self.paint_handle(canvas, *handle);
         }
     }
 
@@ -233,6 +254,9 @@ mod tests {
             toolbar_panel: Some(area),
             toolbar: Vec::new(),
             tip: None,
+            picked_outline: None,
+            picked_handles: Vec::new(),
+            hovered_outline: None,
             editing_box: None,
         };
 

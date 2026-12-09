@@ -4,8 +4,8 @@ use windows::{
         Graphics::Gdi::ScreenToClient,
         UI::{
             Input::KeyboardAndMouse::{
-                GetKeyState, VIRTUAL_KEY, VK_C, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_S,
-                VK_SHIFT, VK_UP, VK_Y, VK_Z,
+                GetKeyState, VIRTUAL_KEY, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN,
+                VK_RIGHT, VK_S, VK_SHIFT, VK_UP, VK_Y, VK_Z,
             },
             WindowsAndMessaging::{
                 GetCursorPos, IDC_ARROW, IDC_CROSS, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE,
@@ -47,6 +47,7 @@ pub fn key_from(wparam: WPARAM) -> Key {
     match VIRTUAL_KEY(wparam.0 as u16) {
         VK_ESCAPE => Key::Escape,
         VK_RETURN => Key::Enter,
+        VK_DELETE => Key::Delete,
         VK_LEFT => Key::Left,
         VK_RIGHT => Key::Right,
         VK_UP => Key::Up,

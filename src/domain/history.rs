@@ -1,44 +1,49 @@
+use std::mem;
+
 pub struct History<T> {
-    done: Vec<T>,
-    undone: Vec<T>,
+    current: T,
+    past: Vec<T>,
+    future: Vec<T>,
 }
 
-impl<T> Default for History<T> {
+impl<T: Default> Default for History<T> {
     fn default() -> Self {
-        History { done: Vec::new(), undone: Vec::new() }
+        History { current: T::default(), past: Vec::new(), future: Vec::new() }
     }
 }
 
 impl<T> History<T> {
-    pub fn record(&mut self, item: T) {
-        self.done.push(item);
-        self.undone.clear();
+    pub fn current(&self) -> &T {
+        &self.current
     }
 
-    pub fn undo(&mut self) -> Option<&T> {
-        let item = self.done.pop()?;
-        self.undone.push(item);
-
-        self.undone.last()
+    pub fn record(&mut self, next: T) {
+        self.past.push(mem::replace(&mut self.current, next));
+        self.future.clear();
     }
 
-    pub fn redo(&mut self) -> Option<&T> {
-        let item = self.undone.pop()?;
-        self.done.push(item);
+    pub fn undo(&mut self) {
+        let Some(previous) = self.past.pop() else {
+            return;
+        };
 
-        self.done.last()
+        self.future.push(mem::replace(&mut self.current, previous));
     }
 
-    pub fn items(&self) -> &[T] {
-        &self.done
+    pub fn redo(&mut self) {
+        let Some(next) = self.future.pop() else {
+            return;
+        };
+
+        self.past.push(mem::replace(&mut self.current, next));
     }
 
     pub fn can_undo(&self) -> bool {
-        !self.done.is_empty()
+        !self.past.is_empty()
     }
 
     pub fn can_redo(&self) -> bool {
-        !self.undone.is_empty()
+        !self.future.is_empty()
     }
 }
 
@@ -51,11 +56,13 @@ mod tests {
         let mut history = History::default();
         history.record('a');
         history.record('b');
+        history.undo();
 
-        assert_eq!(history.undo(), Some(&'b'));
-        assert_eq!(history.items(), &['a']);
-        assert_eq!(history.redo(), Some(&'b'));
-        assert_eq!(history.items(), &['a', 'b']);
+        assert_eq!(history.current(), &'a');
+
+        history.redo();
+
+        assert_eq!(history.current(), &'b');
         assert!(!history.can_redo());
     }
 
@@ -65,9 +72,18 @@ mod tests {
         history.record(1);
         history.undo();
         history.record(2);
+        history.redo();
 
         assert!(!history.can_redo());
-        assert_eq!(history.redo(), None);
-        assert_eq!(history.items(), &[2]);
+        assert_eq!(history.current(), &2);
+    }
+
+    #[test]
+    fn undoing_past_the_start_keeps_the_first_state() {
+        let mut history: History<i32> = History::default();
+        history.undo();
+
+        assert!(!history.can_undo());
+        assert_eq!(history.current(), &0);
     }
 }

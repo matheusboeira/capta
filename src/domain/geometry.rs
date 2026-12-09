@@ -7,6 +7,20 @@ pub struct Point {
 }
 
 impl Point {
+    pub fn is_near_segment(self, from: Point, to: Point, distance: i32) -> bool {
+        let (point, start, end) = (Vector::from(self), Vector::from(from), Vector::from(to));
+        let along = Vector { x: end.x - start.x, y: end.y - start.y };
+        let length_squared = along.x * along.x + along.y * along.y;
+        let projected = ((point.x - start.x) * along.x + (point.y - start.y) * along.y) / length_squared.max(1.0);
+        let fraction = projected.clamp(0.0, 1.0);
+        let nearest = Vector {
+            x: start.x + along.x * fraction,
+            y: start.y + along.y * fraction,
+        };
+
+        (point.x - nearest.x).hypot(point.y - nearest.y) <= distance as f32
+    }
+
     pub fn clamped(self, bounds: Rect) -> Point {
         Point {
             x: self.x.clamp(bounds.left, bounds.right),
@@ -115,6 +129,27 @@ impl Rect {
         }
     }
 
+    pub fn deflated(self, by: i32) -> Rect {
+        let center = Point {
+            x: (self.left + self.right) / 2,
+            y: (self.top + self.bottom) / 2,
+        };
+
+        Rect {
+            left: (self.left + by).min(center.x),
+            top: (self.top + by).min(center.y),
+            right: (self.right - by).max(center.x),
+            bottom: (self.bottom - by).max(center.y),
+        }
+    }
+
+    pub fn carry(self, point: Point, onto: Rect) -> Point {
+        Point {
+            x: carry_along(point.x - self.left, self.width(), onto.left, onto.width()),
+            y: carry_along(point.y - self.top, self.height(), onto.top, onto.height()),
+        }
+    }
+
     pub fn union(self, other: Rect) -> Rect {
         Rect {
             left: self.left.min(other.left),
@@ -175,6 +210,12 @@ impl Rect {
     }
 }
 
+fn carry_along(offset: i32, length: i32, onto_start: i32, onto_length: i32) -> i32 {
+    let fraction = offset as f32 / length.max(1) as f32;
+
+    onto_start + (fraction * onto_length as f32).round() as i32
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Scale {
     dpi: i32,
@@ -231,6 +272,30 @@ mod tests {
         let points = [Point { x: 5, y: 9 }, Point { x: -2, y: 3 }, Point { x: 7, y: 4 }];
 
         assert_eq!(Rect::around(&points), Rect { left: -2, top: 3, right: 7, bottom: 9 });
+    }
+
+    #[test]
+    fn a_point_is_near_a_segment_within_the_distance_of_its_closest_part() {
+        let (from, to) = (Point { x: 0, y: 0 }, Point { x: 100, y: 0 });
+
+        assert!(Point { x: 50, y: 4 }.is_near_segment(from, to, 4));
+        assert!(!Point { x: 50, y: 5 }.is_near_segment(from, to, 4));
+        assert!(!Point { x: 104, y: 4 }.is_near_segment(from, to, 4));
+        assert!(Point { x: 2, y: 2 }.is_near_segment(from, from, 3));
+    }
+
+    #[test]
+    fn carrying_a_point_keeps_its_place_inside_the_box() {
+        let onto = Rect { left: 1000, top: 0, right: 1400, bottom: 50 };
+
+        assert_eq!(AREA.carry(Point { x: 150, y: 150 }, onto), Point { x: 1100, y: 25 });
+        assert_eq!(AREA.carry(Point { x: 300, y: 100 }, onto), Point { x: 1400, y: 0 });
+    }
+
+    #[test]
+    fn deflating_past_the_middle_collapses_to_the_center() {
+        assert_eq!(AREA.deflated(10), Rect { left: 110, top: 110, right: 290, bottom: 190 });
+        assert_eq!(AREA.deflated(80), Rect { left: 180, top: 150, right: 220, bottom: 150 });
     }
 
     #[test]

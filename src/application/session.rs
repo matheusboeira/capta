@@ -2,13 +2,14 @@ use std::rc::Rc;
 
 use super::{
     chrome::{Chrome, Label, ToolbarItem},
+    picking::Picking,
     ports::TextMeasure,
     tips::tip_text,
 };
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
-    history::History,
     input::{Cursor, Key, Modifiers},
+    layers::{Layer, Layers},
     selection::{Drag, Handle, handle_at, handle_squares, label_origin},
     shapes::{Color, FULL_OPACITY, Font, Ink, PALETTE, Shape, Stroke, Text, Tool},
     toolbar::{self, Button, Metrics},
@@ -22,6 +23,8 @@ const LABEL_PADDING_X: i32 = 6;
 const LABEL_PADDING_Y: i32 = 3;
 const LABEL_TEXT_HEIGHT: i32 = 12;
 const TIP_GAP: i32 = 6;
+const HIT_SLOP: i32 = 4;
+const OUTLINE_GAP: i32 = 4;
 const TOOLBAR_BUTTON: i32 = 30;
 const TOOLBAR_SWATCH: i32 = 20;
 const TOOLBAR_GROUP_GAP: i32 = 8;
@@ -56,10 +59,11 @@ pub struct CaptureSession {
     tool: Option<Tool>,
     color: Color,
     thickness: i32,
-    history: History<Box<dyn Shape>>,
+    layers: Layers,
+    picking: Picking,
     stroke: Option<Box<dyn Shape>>,
     editing: Option<Text>,
-    hovered: Option<Button>,
+    hovered_button: Option<Button>,
     is_tip_shown: bool,
     dirty: Vec<Rect>,
 }
@@ -81,10 +85,11 @@ impl CaptureSession {
             tool: None,
             color: PALETTE[0],
             thickness: DEFAULT_THICKNESS,
-            history: History::default(),
+            layers: Layers::default(),
+            picking: Picking::default(),
             stroke: None,
             editing: None,
-            hovered: None,
+            hovered_button: None,
             is_tip_shown: false,
             dirty: Vec::new(),
         }
@@ -100,6 +105,7 @@ impl CaptureSession {
 
         match (self.tool, self.chosen_area()) {
             (Some(tool), Some(area)) => self.press_with_tool(tool, area, at),
+            (None, Some(_)) => self.press_without_tool(at),
             _ => self.begin_drag(at),
         }
 
@@ -114,6 +120,7 @@ impl CaptureSession {
             return;
         }
 
+        self.drag_picked(at);
         let changed = self.stroke.as_mut().map(|stroke| stroke.extend(at));
         self.dirty.extend(changed);
     }
@@ -121,6 +128,12 @@ impl CaptureSession {
     pub fn release(&mut self) {
         if self.drag.take().is_some() {
             self.forget_empty_selection();
+            return;
+        }
+
+        if let Some((original, moved)) = self.picking.drop() {
+            self.layers.replace(&original, moved);
+            self.refresh_toolbar();
             return;
         }
 
@@ -140,7 +153,9 @@ impl CaptureSession {
         }
 
         match (key, modifiers.is_control, modifiers.is_shift) {
+            (Key::Escape, _, _) if self.picking.picked().is_some() => self.clear_picking(),
             (Key::Escape, _, _) => Reaction::Finish(Ending::Cancel),
+            (Key::Delete, _, _) => self.delete_picked(),
             (Key::Enter, _, _) | (Key::C, true, _) => self.finish(Ending::Copy),
             (Key::S, true, _) => self.finish(Ending::Save),
             (Key::Z, true, false) => self.undo(),
@@ -163,7 +178,7 @@ impl CaptureSession {
     }
 
     pub fn show_tip(&mut self) {
-        self.is_tip_shown = self.hovered.is_some();
+        self.is_tip_shown = self.hovered_button.is_some();
         self.refresh_tip();
     }
 
@@ -176,12 +191,20 @@ impl CaptureSession {
             return drag.cursor();
         }
 
+        if let Some(cursor) = self.picking.cursor() {
+            return cursor;
+        }
+
         if self.stroke.is_some() {
             return Cursor::Crosshair;
         }
 
         if self.button_at(at).is_some() {
             return Cursor::Arrow;
+        }
+
+        if let Some(resize) = self.picked_resize(at) {
+            return resize.cursor();
         }
 
         let handle = self.chosen_area().and_then(|area| handle_at(area, at, self.scale.px(GRIP_REACH)));
@@ -201,7 +224,7 @@ impl CaptureSession {
     }
 
     pub fn shapes(&self) -> impl Iterator<Item = &(dyn Shape + 'static)> {
-        let kept = self.history.items().iter().map(Box::as_ref);
+        let kept = self.layers.shapes().iter().map(|layer| self.picking.shown(layer));
         let editing = self.editing.iter().map(|text| text as &(dyn Shape + 'static));
 
         kept.chain(self.stroke.as_deref()).chain(editing)
@@ -217,6 +240,12 @@ impl CaptureSession {
             toolbar_panel: self.toolbar_panel(area),
             toolbar: self.toolbar_items(area),
             tip: self.tip(area),
+            picked_outline: self.picked_frame(),
+            picked_handles: self
+                .picked_frame()
+                .map(|frame| handle_squares(frame, self.scale.px(HANDLE_SIZE)))
+                .unwrap_or_default(),
+            hovered_outline: self.picking.hovered_bounds().map(|bounds| self.outline(bounds)),
             editing_box: self.editing.as_ref().map(Text::editing_box),
         })
     }
@@ -235,6 +264,82 @@ impl CaptureSession {
             Tool::Text => self.start_text(at),
             Tool::Stroke(stroke) => self.start_stroke(stroke, at),
         }
+    }
+
+    fn press_without_tool(&mut self, at: Point) {
+        if let Some(resize) = self.picked_resize(at) {
+            self.picking.grab(resize);
+            return;
+        }
+
+        let Some(layer) = self.layer_at(at) else {
+            self.clear_picking();
+            self.begin_drag(at);
+            return;
+        };
+
+        let start = self.outline(layer.bounds());
+        let changed = self.picking.pick(layer);
+        self.extend_outlines(changed);
+        self.picking.grab(Drag::Move { grab: at, start });
+    }
+
+    fn drag_picked(&mut self, at: Point) {
+        let (bounds, gap, text_measure) = (self.bounds, self.scale.px(OUTLINE_GAP), Rc::clone(&self.text_measure));
+        let fit =
+            |layer: &Layer, drag: Drag| refit(layer, drag.selection(at, bounds).deflated(gap), text_measure.as_ref());
+        let dragged = self.picking.drag_to(fit);
+        self.extend_outlines(dragged);
+    }
+
+    fn picked_frame(&self) -> Option<Rect> {
+        let bounds = self.picking.picked_bounds().filter(|_| self.tool.is_none())?;
+
+        Some(self.outline(bounds))
+    }
+
+    fn picked_resize(&self, at: Point) -> Option<Drag> {
+        let frame = self.picked_frame()?;
+        let handle = handle_at(frame, at, self.scale.px(GRIP_REACH)).filter(|handle| *handle != Handle::BODY)?;
+
+        Some(Drag::Resize { handle, start: frame })
+    }
+
+    fn clear_picking(&mut self) -> Reaction {
+        let changed = self.picking.clear();
+        self.extend_outlines(changed);
+
+        Reaction::Continue
+    }
+
+    fn delete_picked(&mut self) -> Reaction {
+        let Some(layer) = self.picking.picked().cloned() else {
+            return Reaction::Continue;
+        };
+
+        self.clear_picking();
+        self.layers.remove(&layer);
+        self.refresh_toolbar();
+
+        Reaction::Continue
+    }
+
+    fn layer_at(&self, at: Point) -> Option<Layer> {
+        let area = self.chosen_area().filter(|_| self.tool.is_none())?;
+        let is_inside = handle_at(area, at, self.scale.px(GRIP_REACH)) == Some(Handle::BODY);
+
+        is_inside.then(|| self.layers.at(at, self.scale.px(HIT_SLOP))).flatten()
+    }
+
+    fn extend_outlines(&mut self, bounds: Vec<Rect>) {
+        let handle_reach = self.scale.px(HANDLE_SIZE);
+        let outlines: Vec<Rect> =
+            bounds.into_iter().map(|bounds| self.outline(bounds).inflated(handle_reach)).collect();
+        self.dirty.extend(outlines);
+    }
+
+    fn outline(&self, bounds: Rect) -> Rect {
+        bounds.inflated(self.scale.px(OUTLINE_GAP))
     }
 
     fn begin_drag(&mut self, at: Point) {
@@ -291,7 +396,7 @@ impl CaptureSession {
         self.dirty.push(shape.bounds());
 
         if shape.is_visible() {
-            self.history.record(shape);
+            self.layers.add(Rc::from(shape));
             self.refresh_toolbar();
         }
     }
@@ -318,6 +423,7 @@ impl CaptureSession {
     }
 
     fn choose_tool(&mut self, tool: Tool) -> Reaction {
+        self.clear_picking();
         self.changing_label(|session| session.tool = (session.tool != Some(tool)).then_some(tool));
         self.refresh_toolbar();
 
@@ -326,14 +432,27 @@ impl CaptureSession {
 
     fn choose_color(&mut self, index: usize) -> Reaction {
         self.color = PALETTE.get(index).copied().unwrap_or(self.color);
+        self.recolor_picked();
         self.refresh_toolbar();
 
         Reaction::Continue
     }
 
+    fn recolor_picked(&mut self) {
+        let Some(layer) = self.picking.picked().cloned() else {
+            return;
+        };
+
+        let recolored: Layer = Rc::from(layer.recolored(self.color));
+        self.layers.replace(&layer, Rc::clone(&recolored));
+        let changed = self.picking.pick(recolored);
+        self.extend_outlines(changed);
+    }
+
     fn undo(&mut self) -> Reaction {
         self.finish_editing();
-        let undone = self.history.undo().map(|shape| shape.bounds());
+        self.clear_picking();
+        let undone = self.layers.undo();
         self.dirty.extend(undone);
         self.refresh_toolbar();
 
@@ -342,7 +461,8 @@ impl CaptureSession {
 
     fn redo(&mut self) -> Reaction {
         self.finish_editing();
-        let redone = self.history.redo().map(|shape| shape.bounds());
+        self.clear_picking();
+        let redone = self.layers.redo();
         self.dirty.extend(redone);
         self.refresh_toolbar();
 
@@ -366,10 +486,13 @@ impl CaptureSession {
     }
 
     fn hover(&mut self, at: Point) {
-        let is_pointer_free = self.drag.is_none() && self.stroke.is_none();
+        let is_pointer_free = self.drag.is_none() && self.stroke.is_none() && !self.picking.is_editing();
         let hovered = self.button_at(at).filter(|_| is_pointer_free);
+        let layer = self.layer_at(at).filter(|_| is_pointer_free && hovered.is_none());
+        let changed = self.picking.hover(layer);
+        self.extend_outlines(changed);
 
-        if hovered == self.hovered {
+        if hovered == self.hovered_button {
             return;
         }
 
@@ -379,7 +502,7 @@ impl CaptureSession {
     fn set_hover(&mut self, hovered: Option<Button>) {
         self.hide_tip();
         self.refresh_hovered_button();
-        self.hovered = hovered;
+        self.hovered_button = hovered;
         self.refresh_hovered_button();
     }
 
@@ -447,13 +570,13 @@ impl CaptureSession {
     }
 
     fn hovered_area(&self, area: Rect) -> Option<Rect> {
-        let hovered = self.hovered?;
+        let hovered = self.hovered_button?;
 
         toolbar::area_of(&self.toolbar_layout(area), hovered)
     }
 
     fn tip(&self, area: Rect) -> Option<Label> {
-        let button = self.hovered.filter(|_| self.is_tip_shown)?;
+        let button = self.hovered_button.filter(|_| self.is_tip_shown)?;
         let layout = self.toolbar_layout(area);
         let place = toolbar::area_of(&layout, button)?;
         let panel = toolbar::panel(&layout, self.metrics().padding)?;
@@ -484,7 +607,7 @@ impl CaptureSession {
             area,
             is_active: self.is_active(button),
             is_enabled: self.is_enabled(button),
-            is_hovered: self.hovered == Some(button),
+            is_hovered: self.hovered_button == Some(button),
         }
     }
 
@@ -498,8 +621,8 @@ impl CaptureSession {
 
     fn is_enabled(&self, button: Button) -> bool {
         match button {
-            Button::Undo => self.history.can_undo(),
-            Button::Redo => self.history.can_redo(),
+            Button::Undo => self.layers.can_undo(),
+            Button::Redo => self.layers.can_redo(),
             _ => true,
         }
     }
@@ -560,6 +683,12 @@ impl CaptureSession {
     }
 }
 
+fn refit(layer: &Layer, bounds: Rect, text_measure: &dyn TextMeasure) -> Layer {
+    let measure = |text: &str, height: i32| text_measure.measure(text, height);
+
+    Rc::from(layer.reshaped(bounds, &measure))
+}
+
 fn measured(text_measure: &dyn TextMeasure, text: &Text) -> Size {
     text_measure.measure(text.content(), text.font().height)
 }
@@ -567,6 +696,7 @@ fn measured(text_measure: &dyn TextMeasure, text: &Text) -> Size {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::shapes::tests::colors_of;
 
     const SCREEN: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
     const AREA: Rect = Rect { left: 400, top: 100, right: 1000, bottom: 500 };
@@ -767,5 +897,98 @@ mod tests {
         session.press(center_of(&session, PEN));
 
         assert_eq!(tip(&session), None);
+    }
+
+    fn with_line() -> CaptureSession {
+        let mut session = selected();
+        click(&mut session, Button::Tool(Tool::Stroke(Stroke::Line)));
+        drag(&mut session, point(500, 200), point(700, 200));
+        click(&mut session, Button::Tool(Tool::Stroke(Stroke::Line)));
+
+        session
+    }
+
+    fn shape_bounds(session: &CaptureSession) -> Vec<Rect> {
+        session.shapes().map(|shape| shape.bounds()).collect()
+    }
+
+    fn colors(session: &CaptureSession) -> Vec<Color> {
+        session.shapes().flat_map(colors_of).collect()
+    }
+
+    fn outlines(session: &CaptureSession) -> (Option<Rect>, Option<Rect>) {
+        let chrome = session.chrome();
+
+        (chrome.as_ref().and_then(|chrome| chrome.picked_outline), chrome.and_then(|chrome| chrome.hovered_outline))
+    }
+
+    #[test]
+    fn without_a_tool_a_drawn_shape_is_dragged_instead_of_the_selection() {
+        let mut session = with_line();
+        let drawn = shape_bounds(&session);
+        drag(&mut session, point(600, 201), point(650, 301));
+
+        assert_eq!(session.selection(), Some(AREA));
+        assert_eq!(shape_bounds(&session), vec![drawn[0].translated(point(50, 100))]);
+        assert_eq!(session.key(Key::Z, CONTROL), Reaction::Continue);
+        assert_eq!(shape_bounds(&session), drawn);
+    }
+
+    #[test]
+    fn delete_removes_the_picked_shape_and_escape_lets_it_go_before_closing() {
+        let mut session = with_line();
+        drag(&mut session, point(600, 200), point(600, 200));
+
+        assert!(outlines(&session).0.is_some());
+        assert_eq!(session.key(Key::Escape, NO_MODIFIERS), Reaction::Continue);
+        assert_eq!(outlines(&session).0, None);
+
+        drag(&mut session, point(600, 200), point(600, 200));
+        session.key(Key::Delete, NO_MODIFIERS);
+
+        assert_eq!(session.shapes().count(), 0);
+        assert_eq!(session.key(Key::Escape, NO_MODIFIERS), Reaction::Finish(Ending::Cancel));
+    }
+
+    #[test]
+    fn a_shape_is_outlined_on_hover_only_while_no_tool_is_chosen() {
+        let mut session = with_line();
+        session.move_to(point(600, 202));
+
+        assert!(outlines(&session).1.is_some());
+
+        click(&mut session, PEN);
+        session.move_to(point(600, 203));
+
+        assert_eq!(outlines(&session), (None, None));
+    }
+
+    #[test]
+    fn dragging_a_corner_of_the_picked_shape_stretches_it_and_undo_restores_it() {
+        let mut session = with_line();
+        drag(&mut session, point(600, 200), point(600, 200));
+        let drawn = shape_bounds(&session);
+        let corner = outlines(&session).0.map(|frame| point(frame.right, frame.bottom)).unwrap_or_default();
+        drag(&mut session, corner, point(corner.x + 100, corner.y + 100));
+
+        assert_eq!(shape_bounds(&session), vec![Rect { right: drawn[0].right + 100, ..drawn[0] }]);
+        assert_eq!(session.selection(), Some(AREA));
+
+        session.key(Key::Z, CONTROL);
+
+        assert_eq!(shape_bounds(&session), drawn);
+    }
+
+    #[test]
+    fn a_swatch_recolors_the_picked_shape_and_undo_brings_its_color_back() {
+        let mut session = with_line();
+        drag(&mut session, point(600, 200), point(600, 200));
+        click(&mut session, Button::Color(3));
+
+        assert_eq!(colors(&session), vec![PALETTE[3]]);
+
+        session.key(Key::Z, CONTROL);
+
+        assert_eq!(colors(&session), vec![PALETTE[0]]);
     }
 }
