@@ -69,6 +69,14 @@ impl Shape for Arrow {
         Box::new(Arrow { ink: thicker(self.ink, by), ..self.clone() })
     }
 
+    fn ends(&self) -> Option<[Point; 2]> {
+        Some(self.span.ends())
+    }
+
+    fn with_end(&self, end: usize, at: Point) -> Option<Box<dyn Shape>> {
+        Some(Box::new(Arrow { span: self.span.with_end(end, at), ..self.clone() }))
+    }
+
     fn reshaped(&self, to: Rect, _measure: Measure<'_>) -> Box<dyn Shape> {
         Box::new(Arrow {
             span: self.span.carried(to.deflated(self.margin())),

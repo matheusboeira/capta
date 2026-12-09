@@ -8,6 +8,21 @@ use crate::domain::{
     shapes::Shape,
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Grab {
+    Frame(Drag),
+    End(usize),
+}
+
+impl Grab {
+    pub fn cursor(self) -> Cursor {
+        match self {
+            Grab::Frame(drag) => drag.cursor(),
+            Grab::End(_) => Cursor::Crosshair,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Picking {
     picked: Option<Layer>,
@@ -16,7 +31,7 @@ pub struct Picking {
 }
 
 struct Editing {
-    drag: Drag,
+    grab: Grab,
     preview: Layer,
 }
 
@@ -30,7 +45,7 @@ impl Picking {
     }
 
     pub fn cursor(&self) -> Option<Cursor> {
-        self.editing.as_ref().map(|editing| editing.drag.cursor())
+        self.editing.as_ref().map(|editing| editing.grab.cursor())
     }
 
     pub fn hover(&mut self, layer: Option<Layer>) -> Vec<Rect> {
@@ -49,17 +64,17 @@ impl Picking {
         before.iter().chain([&layer]).map(|layer| layer.bounds()).collect()
     }
 
-    pub fn grab(&mut self, drag: Drag) {
-        self.editing = self.picked.clone().map(|preview| Editing { drag, preview });
+    pub fn grab(&mut self, grab: Grab) {
+        self.editing = self.picked.clone().map(|preview| Editing { grab, preview });
     }
 
-    pub fn drag_to(&mut self, reshape: impl FnOnce(&Layer, Drag) -> Layer) -> Vec<Rect> {
+    pub fn drag_to(&mut self, reshape: impl FnOnce(&Layer, Grab) -> Layer) -> Vec<Rect> {
         let (Some(editing), Some(picked)) = (self.editing.as_mut(), self.picked.as_ref()) else {
             return Vec::new();
         };
 
         let before = editing.preview.bounds();
-        editing.preview = reshape(picked, editing.drag);
+        editing.preview = reshape(picked, editing.grab);
 
         vec![before, editing.preview.bounds()]
     }
@@ -84,10 +99,14 @@ impl Picking {
         editing.map_or(layer.as_ref(), |editing| editing.preview.as_ref())
     }
 
-    pub fn picked_bounds(&self) -> Option<Rect> {
+    pub fn current(&self) -> Option<&Layer> {
         let preview = self.editing.as_ref().map(|editing| &editing.preview);
 
-        preview.or(self.picked.as_ref()).map(|layer| layer.bounds())
+        preview.or(self.picked.as_ref())
+    }
+
+    pub fn picked_bounds(&self) -> Option<Rect> {
+        self.current().map(|layer| layer.bounds())
     }
 
     pub fn hovered_bounds(&self) -> Option<Rect> {
@@ -108,10 +127,10 @@ mod tests {
         },
     };
 
-    const GRAB: Drag = Drag::Move {
+    const GRAB: Grab = Grab::Frame(Drag::Move {
         grab: Point { x: 50, y: 0 },
         start: Rect { left: 0, top: 0, right: 0, bottom: 0 },
-    };
+    });
 
     fn line() -> Layer {
         let mut shape = Stroke::Line.start(point(0, 0), ink(2));

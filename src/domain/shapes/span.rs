@@ -19,6 +19,20 @@ impl Span {
         Rect::spanning(self.from, self.to)
     }
 
+    pub fn ends(self) -> [Point; 2] {
+        [self.from, self.to]
+    }
+
+    pub fn with_end(self, end: usize, at: Point) -> Span {
+        let mut ends = self.ends();
+
+        if let Some(point) = ends.get_mut(end) {
+            *point = at;
+        }
+
+        Span { from: ends[0], to: ends[1] }
+    }
+
     pub fn carried(self, onto: Rect) -> Span {
         let area = self.area();
 

@@ -63,7 +63,7 @@ pub fn handle_squares(selection: Rect, size: i32) -> Vec<Rect> {
     centers.filter(|center| *center != middle).map(|center| square_around(center, size)).collect()
 }
 
-fn square_around(center: Point, size: i32) -> Rect {
+pub fn square_around(center: Point, size: i32) -> Rect {
     Rect::sized(Point { x: center.x - size / 2, y: center.y - size / 2 }, Size { width: size, height: size })
 }
 

@@ -91,6 +91,14 @@ pub trait Shape {
     fn recolored(&self, color: Color) -> Box<dyn Shape>;
     fn color(&self) -> Option<Color>;
     fn thickened(&self, by: Thickening, measure: Measure<'_>) -> Box<dyn Shape>;
+
+    fn ends(&self) -> Option<[Point; 2]> {
+        None
+    }
+
+    fn with_end(&self, _end: usize, _at: Point) -> Option<Box<dyn Shape>> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

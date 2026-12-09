@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use super::{
     chrome::{Chrome, ChromeText, Label, ToolbarItem},
-    picking::Picking,
+    picking::{Grab, Picking},
     ports::TextMeasure,
     tips::tip_text,
 };
@@ -10,7 +10,7 @@ use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
     input::{Cursor, Key, Modifiers},
     layers::{Layer, Layers},
-    selection::{Drag, Handle, handle_at, handle_squares, label_origin},
+    selection::{Drag, Handle, handle_at, handle_squares, label_origin, square_around},
     shapes::{Color, FULL_OPACITY, Font, Ink, PALETTE, Shape, Sizes, Stroke, Text, Thickening, Tool},
     texts::Texts,
     toolbar::{self, Button, Metrics},
@@ -221,8 +221,8 @@ impl CaptureSession {
             return Cursor::Arrow;
         }
 
-        if let Some(resize) = self.picked_resize(at) {
-            return resize.cursor();
+        if let Some(grab) = self.picked_grab(at) {
+            return grab.cursor();
         }
 
         let handle = self.chosen_area().and_then(|area| handle_at(area, at, self.scale.px(GRIP_REACH)));
@@ -259,10 +259,7 @@ impl CaptureSession {
             toolbar: self.toolbar_items(area),
             tip: self.tip(area),
             picked_outline: self.picked_frame(),
-            picked_handles: self
-                .picked_frame()
-                .map(|frame| handle_squares(frame, self.scale.px(HANDLE_SIZE)))
-                .unwrap_or_default(),
+            picked_handles: self.picked_handles(),
             hovered_outline: self.picking.hovered_bounds().map(|bounds| self.outline(bounds)),
             editing_box: self.editing.as_ref().map(Text::editing_box),
         })
@@ -285,8 +282,8 @@ impl CaptureSession {
     }
 
     fn press_without_tool(&mut self, at: Point) {
-        if let Some(resize) = self.picked_resize(at) {
-            self.picking.grab(resize);
+        if let Some(grab) = self.picked_grab(at) {
+            self.picking.grab(grab);
             return;
         }
 
@@ -300,29 +297,53 @@ impl CaptureSession {
         let changed = self.picking.pick(layer);
         self.extend_outlines(changed);
         self.refresh_toolbar();
-        self.picking.grab(Drag::Move { grab: at, start });
+        self.picking.grab(Grab::Frame(Drag::Move { grab: at, start }));
     }
 
     fn drag_picked(&mut self, at: Point, dragged_area: fn(Drag, Point, Rect) -> Rect) {
         let (bounds, gap, text_measure) = (self.bounds, self.scale.px(OUTLINE_GAP), Rc::clone(&self.text_measure));
-        let fit = |layer: &Layer, drag: Drag| {
-            refit(layer, dragged_area(drag, at, bounds).deflated(gap), text_measure.as_ref())
+
+        let fit = |layer: &Layer, grab: Grab| match grab {
+            Grab::Frame(drag) => refit(layer, dragged_area(drag, at, bounds).deflated(gap), text_measure.as_ref()),
+            Grab::End(end) => layer.with_end(end, at.clamped(bounds)).map_or_else(|| Rc::clone(layer), Rc::from),
         };
+
         let dragged = self.picking.drag_to(fit);
         self.extend_outlines(dragged);
     }
 
-    fn picked_frame(&self) -> Option<Rect> {
-        let bounds = self.picking.picked_bounds().filter(|_| self.tool.is_none())?;
-
-        Some(self.outline(bounds))
+    fn shown_picked(&self) -> Option<&Layer> {
+        self.picking.current().filter(|_| self.tool.is_none())
     }
 
-    fn picked_resize(&self, at: Point) -> Option<Drag> {
-        let frame = self.picked_frame()?;
-        let handle = handle_at(frame, at, self.scale.px(GRIP_REACH)).filter(|handle| *handle != Handle::BODY)?;
+    fn picked_frame(&self) -> Option<Rect> {
+        let layer = self.shown_picked().filter(|layer| layer.ends().is_none())?;
 
-        Some(Drag::Resize { handle, start: frame })
+        Some(self.outline(layer.bounds()))
+    }
+
+    fn picked_ends(&self) -> Option<[Point; 2]> {
+        self.shown_picked()?.ends()
+    }
+
+    fn picked_handles(&self) -> Vec<Rect> {
+        let size = self.scale.px(HANDLE_SIZE);
+        let ends = self.picked_ends().map(|ends| ends.map(|end| square_around(end, size)).to_vec());
+
+        ends.or_else(|| self.picked_frame().map(|frame| handle_squares(frame, size))).unwrap_or_default()
+    }
+
+    fn picked_grab(&self, at: Point) -> Option<Grab> {
+        let reach = self.scale.px(GRIP_REACH);
+
+        if let Some(ends) = self.picked_ends() {
+            return ends.iter().position(|end| at.is_near_segment(*end, *end, reach)).map(Grab::End);
+        }
+
+        let frame = self.picked_frame()?;
+        let handle = handle_at(frame, at, reach).filter(|handle| *handle != Handle::BODY)?;
+
+        Some(Grab::Frame(Drag::Resize { handle, start: frame }))
     }
 
     fn clear_picking(&mut self) -> Reaction {
@@ -1034,6 +1055,18 @@ mod tests {
         session.shapes().flat_map(colors_of).collect()
     }
 
+    fn with_rectangle() -> CaptureSession {
+        let mut session = selected();
+        click(&mut session, Button::Tool(Tool::Stroke(Stroke::Rectangle)));
+        drag(&mut session, point(500, 200), point(700, 300));
+
+        session
+    }
+
+    fn picked_handles(session: &CaptureSession) -> Vec<Rect> {
+        session.chrome().map(|chrome| chrome.picked_handles).unwrap_or_default()
+    }
+
     fn outlines(session: &CaptureSession) -> (Option<Rect>, Option<Rect>) {
         let chrome = session.chrome();
 
@@ -1057,9 +1090,9 @@ mod tests {
         let mut session = with_line();
         drag(&mut session, point(600, 200), point(600, 200));
 
-        assert!(outlines(&session).0.is_some());
+        assert!(!picked_handles(&session).is_empty());
         assert_eq!(session.key(Key::Escape, NO_MODIFIERS), Reaction::Continue);
-        assert_eq!(outlines(&session).0, None);
+        assert!(picked_handles(&session).is_empty());
 
         drag(&mut session, point(600, 200), point(600, 200));
         session.key(Key::Delete, NO_MODIFIERS);
@@ -1083,13 +1116,20 @@ mod tests {
 
     #[test]
     fn dragging_a_corner_of_the_picked_shape_stretches_it_and_undo_restores_it() {
-        let mut session = with_line();
+        let mut session = with_rectangle();
         drag(&mut session, point(600, 200), point(600, 200));
         let drawn = shape_bounds(&session);
         let corner = outlines(&session).0.map(|frame| point(frame.right, frame.bottom)).unwrap_or_default();
         drag(&mut session, corner, point(corner.x + 100, corner.y + 100));
 
-        assert_eq!(shape_bounds(&session), vec![Rect { right: drawn[0].right + 100, ..drawn[0] }]);
+        assert_eq!(
+            shape_bounds(&session),
+            vec![Rect {
+                right: drawn[0].right + 100,
+                bottom: drawn[0].bottom + 100,
+                ..drawn[0]
+            }]
+        );
         assert_eq!(session.selection(), Some(AREA));
 
         session.key(Key::Z, CONTROL);
@@ -1145,6 +1185,24 @@ mod tests {
 
         assert_eq!(shape_bounds(&session), vec![drawn[0].translated(point(1, 1))]);
         assert_eq!(session.selection(), Some(AREA));
+    }
+
+    #[test]
+    fn a_picked_line_has_a_handle_on_each_end_and_dragging_one_moves_only_that_end() {
+        let mut session = with_line();
+        drag(&mut session, point(600, 200), point(600, 200));
+        let drawn = shape_bounds(&session);
+
+        assert_eq!(outlines(&session).0, None);
+        assert_eq!(picked_handles(&session).len(), 2);
+
+        drag(&mut session, point(701, 199), point(700, 300));
+
+        assert_eq!(shape_bounds(&session), vec![Rect::spanning(point(500, 200), point(700, 300)).inflated(3)]);
+
+        session.key(Key::Z, CONTROL);
+
+        assert_eq!(shape_bounds(&session), drawn);
     }
 
     #[test]
