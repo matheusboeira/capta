@@ -12,7 +12,7 @@ use windows::{Win32::Foundation::HWND, core::Result};
 use application::delivery::Destinations;
 use infrastructure::{
     clipboard::Clipboard,
-    fonts::{Fonts, TEXT_FACE},
+    fonts::{CHROME_FACE, Fonts, TEXT_FACE},
     process::{self, SingleInstance},
     screenshots::ScreenshotsFolder,
 };
@@ -44,5 +44,9 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         file: Rc::new(ScreenshotsFolder),
     };
 
-    Ok(CaptureKit { destinations, text_fonts: Rc::new(Fonts::new(TEXT_FACE)?) })
+    Ok(CaptureKit {
+        destinations,
+        text_fonts: Rc::new(Fonts::new(TEXT_FACE)?),
+        chrome_fonts: Rc::new(Fonts::new(CHROME_FACE)?),
+    })
 }

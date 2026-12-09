@@ -6,9 +6,11 @@ pub struct Chrome {
     pub label: Label,
     pub toolbar_panel: Option<Rect>,
     pub toolbar: Vec<ToolbarItem>,
+    pub tip: Option<Label>,
     pub editing_box: Option<Rect>,
 }
 
+#[derive(Debug, PartialEq)]
 pub struct Label {
     pub text: String,
     pub area: Rect,
@@ -20,4 +22,5 @@ pub struct ToolbarItem {
     pub area: Rect,
     pub is_active: bool,
     pub is_enabled: bool,
+    pub is_hovered: bool,
 }

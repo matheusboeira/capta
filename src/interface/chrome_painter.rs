@@ -30,6 +30,7 @@ const LIGHT: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
 const DISABLED: Color = Color { red: 0x6B, green: 0x6B, blue: 0x6B };
 const EDGE: Tint = Tint { color: LIGHT, opacity: 0x1F };
 const DIVIDER: Tint = Tint { color: LIGHT, opacity: 0x24 };
+const HOVER: Tint = Tint { color: LIGHT, opacity: 0x24 };
 const SWATCH_EDGE: Tint = Tint { color: LIGHT, opacity: 0x4D };
 const PANEL_RADIUS: f32 = 10.0;
 const BUTTON_RADIUS: f32 = 6.0;
@@ -75,6 +76,10 @@ impl ChromePainter {
 
         self.paint_label(dc, canvas, &chrome.label);
         self.paint_toolbar(canvas, chrome);
+
+        if let Some(tip) = &chrome.tip {
+            self.paint_label(dc, canvas, tip);
+        }
 
         if let Some(area) = chrome.editing_box {
             let _ = unsafe { DrawFocusRect(dc, &win_rect(area)) };
@@ -129,6 +134,10 @@ impl ChromePainter {
     }
 
     fn paint_item(&self, canvas: &mut ChromeCanvas, item: &ToolbarItem) {
+        if item.is_hovered && item.is_enabled && !item.is_active {
+            canvas.fill_rounded(item.area, self.scale.exact_px(BUTTON_RADIUS), HOVER);
+        }
+
         match icon(item.button) {
             Some(icon) => self.paint_button(canvas, item, icon),
             None => self.paint_swatch(canvas, item),
@@ -223,6 +232,7 @@ mod tests {
             label,
             toolbar_panel: Some(area),
             toolbar: Vec::new(),
+            tip: None,
             editing_box: None,
         };
 

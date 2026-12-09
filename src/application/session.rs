@@ -3,6 +3,7 @@ use std::rc::Rc;
 use super::{
     chrome::{Chrome, Label, ToolbarItem},
     ports::TextMeasure,
+    tips::tip_text,
 };
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
@@ -20,6 +21,7 @@ const LABEL_GAP: i32 = 6;
 const LABEL_PADDING_X: i32 = 6;
 const LABEL_PADDING_Y: i32 = 3;
 const LABEL_TEXT_HEIGHT: i32 = 12;
+const TIP_GAP: i32 = 6;
 const TOOLBAR_BUTTON: i32 = 30;
 const TOOLBAR_SWATCH: i32 = 20;
 const TOOLBAR_GROUP_GAP: i32 = 8;
@@ -48,6 +50,7 @@ pub struct CaptureSession {
     bounds: Rect,
     scale: Scale,
     text_measure: Rc<dyn TextMeasure>,
+    chrome_measure: Rc<dyn TextMeasure>,
     selection: Option<Rect>,
     drag: Option<Drag>,
     tool: Option<Tool>,
@@ -56,15 +59,23 @@ pub struct CaptureSession {
     history: History<Box<dyn Shape>>,
     stroke: Option<Box<dyn Shape>>,
     editing: Option<Text>,
+    hovered: Option<Button>,
+    is_tip_shown: bool,
     dirty: Vec<Rect>,
 }
 
 impl CaptureSession {
-    pub fn new(bounds: Rect, scale: Scale, text_measure: Rc<dyn TextMeasure>) -> CaptureSession {
+    pub fn new(
+        bounds: Rect,
+        scale: Scale,
+        text_measure: Rc<dyn TextMeasure>,
+        chrome_measure: Rc<dyn TextMeasure>,
+    ) -> CaptureSession {
         CaptureSession {
             bounds,
             scale,
             text_measure,
+            chrome_measure,
             selection: None,
             drag: None,
             tool: None,
@@ -73,11 +84,14 @@ impl CaptureSession {
             history: History::default(),
             stroke: None,
             editing: None,
+            hovered: None,
+            is_tip_shown: false,
             dirty: Vec::new(),
         }
     }
 
     pub fn press(&mut self, at: Point) -> Reaction {
+        self.hide_tip();
         self.finish_editing();
 
         if let Some(button) = self.button_at(at) {
@@ -93,6 +107,8 @@ impl CaptureSession {
     }
 
     pub fn move_to(&mut self, at: Point) {
+        self.hover(at);
+
         if let Some(drag) = self.drag {
             self.select(Some(drag.selection(at, self.bounds)));
             return;
@@ -146,6 +162,11 @@ impl CaptureSession {
         self.edit_text(|text| text.set_font(font));
     }
 
+    pub fn show_tip(&mut self) {
+        self.is_tip_shown = self.hovered.is_some();
+        self.refresh_tip();
+    }
+
     pub fn take_dirty(&mut self) -> Vec<Rect> {
         std::mem::take(&mut self.dirty)
     }
@@ -195,6 +216,7 @@ impl CaptureSession {
             label: self.label(area),
             toolbar_panel: self.toolbar_panel(area),
             toolbar: self.toolbar_items(area),
+            tip: self.tip(area),
             editing_box: self.editing.as_ref().map(Text::editing_box),
         })
     }
@@ -337,9 +359,43 @@ impl CaptureSession {
     }
 
     fn select(&mut self, selection: Option<Rect>) {
+        self.set_hover(None);
         self.refresh_chrome();
         self.selection = selection;
         self.refresh_chrome();
+    }
+
+    fn hover(&mut self, at: Point) {
+        let is_pointer_free = self.drag.is_none() && self.stroke.is_none();
+        let hovered = self.button_at(at).filter(|_| is_pointer_free);
+
+        if hovered == self.hovered {
+            return;
+        }
+
+        self.set_hover(hovered);
+    }
+
+    fn set_hover(&mut self, hovered: Option<Button>) {
+        self.hide_tip();
+        self.refresh_hovered_button();
+        self.hovered = hovered;
+        self.refresh_hovered_button();
+    }
+
+    fn hide_tip(&mut self) {
+        self.refresh_tip();
+        self.is_tip_shown = false;
+    }
+
+    fn refresh_hovered_button(&mut self) {
+        let button = self.chosen_area().and_then(|area| self.hovered_area(area));
+        self.dirty.extend(button);
+    }
+
+    fn refresh_tip(&mut self) {
+        let tip = self.chosen_area().and_then(|area| self.tip(area));
+        self.dirty.extend(tip.map(|tip| tip.area));
     }
 
     fn forget_empty_selection(&mut self) {
@@ -390,6 +446,28 @@ impl CaptureSession {
         toolbar::layout(area, self.bounds, &self.metrics())
     }
 
+    fn hovered_area(&self, area: Rect) -> Option<Rect> {
+        let hovered = self.hovered?;
+
+        toolbar::area_of(&self.toolbar_layout(area), hovered)
+    }
+
+    fn tip(&self, area: Rect) -> Option<Label> {
+        let button = self.hovered.filter(|_| self.is_tip_shown)?;
+        let layout = self.toolbar_layout(area);
+        let place = toolbar::area_of(&layout, button)?;
+        let panel = toolbar::panel(&layout, self.metrics().padding)?;
+        let text = tip_text(button).to_string();
+        let size = self.label_size(&text);
+        let origin = toolbar::tip_origin(place, panel, size, self.scale.px(TIP_GAP), self.bounds);
+
+        Some(Label {
+            text,
+            area: Rect::sized(origin, size),
+            text_height: self.scale.px(LABEL_TEXT_HEIGHT),
+        })
+    }
+
     fn toolbar_panel(&self, area: Rect) -> Option<Rect> {
         toolbar::panel(&self.toolbar_layout(area), self.metrics().padding)
     }
@@ -406,6 +484,7 @@ impl CaptureSession {
             area,
             is_active: self.is_active(button),
             is_enabled: self.is_enabled(button),
+            is_hovered: self.hovered == Some(button),
         }
     }
 
@@ -427,14 +506,23 @@ impl CaptureSession {
 
     fn label(&self, area: Rect) -> Label {
         let text = self.label_text(area);
-        let text_height = self.scale.px(LABEL_TEXT_HEIGHT);
-        let measured = self.text_measure.measure(&text, text_height);
-        let width = measured.width + 2 * self.scale.px(LABEL_PADDING_X);
-        let height = measured.height + 2 * self.scale.px(LABEL_PADDING_Y);
-        let size = Size { width, height };
+        let size = self.label_size(&text);
         let origin = label_origin(area, size, self.scale.px(LABEL_GAP), self.bounds);
 
-        Label { text, area: Rect::sized(origin, size), text_height }
+        Label {
+            text,
+            area: Rect::sized(origin, size),
+            text_height: self.scale.px(LABEL_TEXT_HEIGHT),
+        }
+    }
+
+    fn label_size(&self, text: &str) -> Size {
+        let measured = self.chrome_measure.measure(text, self.scale.px(LABEL_TEXT_HEIGHT));
+
+        Size {
+            width: measured.width + 2 * self.scale.px(LABEL_PADDING_X),
+            height: measured.height + 2 * self.scale.px(LABEL_PADDING_Y),
+        }
     }
 
     fn label_text(&self, area: Rect) -> String {
@@ -505,20 +593,41 @@ mod tests {
         session.release();
     }
 
+    fn fresh() -> CaptureSession {
+        let measure = Rc::new(HalfHeightPerCharacter);
+
+        CaptureSession::new(SCREEN, Scale::from_dpi(96), measure.clone(), measure)
+    }
+
     fn selected() -> CaptureSession {
-        let mut session = CaptureSession::new(SCREEN, Scale::from_dpi(96), Rc::new(HalfHeightPerCharacter));
+        let mut session = fresh();
         drag(&mut session, AREA.origin(), point(AREA.right, AREA.bottom));
 
         session
     }
 
     fn click(session: &mut CaptureSession, button: Button) -> Reaction {
-        let toolbar = session.chrome().map(|chrome| chrome.toolbar).unwrap_or_default();
-        let area = toolbar.iter().find(|item| item.button == button).map(|item| item.area).unwrap_or_default();
-        let reaction = session.press(point((area.left + area.right) / 2, (area.top + area.bottom) / 2));
+        let reaction = session.press(center_of(session, button));
         session.release();
 
         reaction
+    }
+
+    fn center_of(session: &CaptureSession, button: Button) -> Point {
+        let toolbar = session.chrome().map(|chrome| chrome.toolbar).unwrap_or_default();
+        let area = toolbar.iter().find(|item| item.button == button).map(|item| item.area).unwrap_or_default();
+
+        point((area.left + area.right) / 2, (area.top + area.bottom) / 2)
+    }
+
+    fn area_of(session: &CaptureSession, button: Button) -> Rect {
+        let toolbar = session.chrome().map(|chrome| chrome.toolbar).unwrap_or_default();
+
+        toolbar.iter().find(|item| item.button == button).map(|item| item.area).unwrap_or_default()
+    }
+
+    fn tip(session: &CaptureSession) -> Option<Label> {
+        session.chrome().and_then(|chrome| chrome.tip)
     }
 
     fn label_text(session: &CaptureSession) -> String {
@@ -536,7 +645,7 @@ mod tests {
 
     #[test]
     fn a_click_without_dragging_selects_nothing() {
-        let mut session = CaptureSession::new(SCREEN, Scale::from_dpi(96), Rc::new(HalfHeightPerCharacter));
+        let mut session = fresh();
         session.press(point(50, 50));
         session.release();
 
@@ -615,5 +724,48 @@ mod tests {
         assert_eq!(session.key(Key::S, CONTROL), Reaction::Finish(Ending::Save));
         assert_eq!(click(&mut session, Button::Save), Reaction::Finish(Ending::Save));
         assert_eq!(click(&mut session, Button::Close), Reaction::Finish(Ending::Cancel));
+    }
+
+    #[test]
+    fn hovering_a_button_repaints_only_the_buttons_it_leaves_and_enters() {
+        let mut session = selected();
+        session.take_dirty();
+        session.move_to(center_of(&session, PEN));
+        let entered = session.take_dirty();
+        session.move_to(center_of(&session, TEXT));
+
+        assert_eq!(entered, vec![area_of(&session, PEN)]);
+        assert_eq!(session.take_dirty(), vec![area_of(&session, PEN), area_of(&session, TEXT)]);
+    }
+
+    #[test]
+    fn the_tip_names_the_hovered_button_until_the_pointer_leaves_it() {
+        let mut session = selected();
+        session.move_to(center_of(&session, Button::Undo));
+        session.show_tip();
+
+        assert_eq!(tip(&session).map(|tip| tip.text), Some("Desfazer (Ctrl+Z)".into()));
+
+        let shown = tip(&session).map(|tip| tip.area);
+        session.take_dirty();
+        session.move_to(point(10, 10));
+
+        assert_eq!(tip(&session), None);
+        assert!(session.take_dirty().contains(&shown.unwrap_or_default()));
+    }
+
+    #[test]
+    fn no_tip_shows_away_from_the_toolbar_or_after_a_press() {
+        let mut session = selected();
+        session.move_to(point(10, 10));
+        session.show_tip();
+
+        assert_eq!(tip(&session), None);
+
+        session.move_to(center_of(&session, PEN));
+        session.show_tip();
+        session.press(center_of(&session, PEN));
+
+        assert_eq!(tip(&session), None);
     }
 }

@@ -90,6 +90,19 @@ pub fn button_at(layout: &[(Button, Rect)], at: Point) -> Option<Button> {
     layout.iter().find(|(_, area)| area.contains(at)).map(|(button, _)| *button)
 }
 
+pub fn area_of(layout: &[(Button, Rect)], wanted: Button) -> Option<Rect> {
+    layout.iter().find(|(button, _)| *button == wanted).map(|(_, area)| *area)
+}
+
+pub fn tip_origin(button: Rect, panel: Rect, tip: Size, gap: i32, bounds: Rect) -> Point {
+    let below = panel.bottom + gap;
+    let y = if below + tip.height <= bounds.bottom { below } else { panel.top - gap - tip.height };
+    let centered = button.left + (button.width() - tip.width) / 2;
+    let x = centered.min(bounds.right - tip.width).max(bounds.left);
+
+    Point { x, y }
+}
+
 pub fn panel(layout: &[(Button, Rect)], padding: i32) -> Option<Rect> {
     let buttons = layout.iter().map(|(_, area)| *area).reduce(Rect::union)?;
 
@@ -150,5 +163,23 @@ mod tests {
         assert_eq!(button_at(&placed, Point { x: left + 6 * 30 + 8 + 25, y: 510 }), Some(Button::Color(1)));
         assert_eq!(button_at(&placed, Point { x: 996, y: 530 }), Some(Button::Close));
         assert_eq!(button_at(&placed, Point { x: 998, y: 530 }), None);
+    }
+
+    #[test]
+    fn a_tip_sits_centered_under_its_button_and_stays_on_screen() {
+        let button = Rect { left: 500, top: 509, right: 530, bottom: 539 };
+        let panel = Rect { left: 400, top: 506, right: 1000, bottom: 542 };
+        let tip = Size { width: 60, height: 20 };
+
+        assert_eq!(tip_origin(button, panel, tip, 6, SCREEN), Point { x: 485, y: 548 });
+        assert_eq!(tip_origin(Rect { left: 0, right: 30, ..button }, panel, tip, 6, SCREEN).x, 0);
+    }
+
+    #[test]
+    fn a_tip_goes_above_the_toolbar_when_the_screen_ends_below() {
+        let button = Rect { left: 500, top: 1043, right: 530, bottom: 1073 };
+        let panel = Rect { left: 400, top: 1040, right: 1000, bottom: 1076 };
+
+        assert_eq!(tip_origin(button, panel, Size { width: 60, height: 20 }, 6, SCREEN).y, 1014);
     }
 }

@@ -10,10 +10,10 @@ use windows::{
             Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW, GWLP_USERDATA, GetWindowLongPtrW,
-                IDC_CROSS, LoadCursorW, PostMessageW, RegisterClassExW, SW_SHOW, SetCursor, SetForegroundWindow,
-                SetWindowLongPtrW, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDOWN,
-                WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR,
-                WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                IDC_CROSS, KillTimer, LoadCursorW, PostMessageW, RegisterClassExW, SW_SHOW, SetCursor,
+                SetForegroundWindow, SetTimer, SetWindowLongPtrW, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_CHAR,
+                WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
+                WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -45,6 +45,8 @@ use crate::{
 
 const CLASS_NAME: PCWSTR = w!("capta.overlay");
 const CURSOR_WAS_SET: LRESULT = LRESULT(1);
+const TIP_TIMER: usize = 1;
+const TIP_DELAY_MS: u32 = 500;
 
 pub fn register_class() -> Result<()> {
     let class = WNDCLASSEXW {
@@ -168,8 +170,8 @@ fn deliver(handover: Handover) {
 
 impl Overlay {
     fn new(app_window: HWND, kit: Rc<CaptureKit>, screen: Frame, scale: Scale) -> Overlay {
-        let painter = ChromePainter::new(Rc::clone(&kit.text_fonts), scale);
-        let session = CaptureSession::new(screen.bounds(), scale, kit.text_fonts.clone());
+        let painter = ChromePainter::new(Rc::clone(&kit.chrome_fonts), scale);
+        let session = CaptureSession::new(screen.bounds(), scale, kit.text_fonts.clone(), kit.chrome_fonts.clone());
 
         Overlay {
             app_window,
@@ -184,7 +186,8 @@ impl Overlay {
         match message {
             WM_PAINT => self.paint(window),
             WM_LBUTTONDOWN => self.press(window, point_from(lparam)),
-            WM_MOUSEMOVE => self.change(window, |session| session.move_to(point_from(lparam))),
+            WM_MOUSEMOVE => self.move_pointer(window, point_from(lparam)),
+            WM_TIMER => self.show_tip(window),
             WM_LBUTTONUP => self.release(window),
             WM_KEYDOWN => self.react(window, |session| session.key(key_from(wparam), held_modifiers())),
             WM_CHAR => self.change(window, |session| session.type_unit(wparam.0 as u16)),
@@ -200,6 +203,18 @@ impl Overlay {
         unsafe { SetCapture(window) };
 
         self.react(window, |session| session.press(at))
+    }
+
+    fn move_pointer(&self, window: HWND, at: Point) -> Outcome {
+        unsafe { SetTimer(Some(window), TIP_TIMER, TIP_DELAY_MS, None) };
+
+        self.change(window, |session| session.move_to(at))
+    }
+
+    fn show_tip(&self, window: HWND) -> Outcome {
+        let _ = unsafe { KillTimer(Some(window), TIP_TIMER) };
+
+        self.change(window, CaptureSession::show_tip)
     }
 
     fn release(&self, window: HWND) -> Outcome {

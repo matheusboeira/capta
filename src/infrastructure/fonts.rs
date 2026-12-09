@@ -4,8 +4,9 @@ use windows::{
     Win32::{
         Foundation::RECT,
         Graphics::Gdi::{
-            ANTIALIASED_QUALITY, CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateFontW, DEFAULT_CHARSET, DT_CALCRECT,
-            DT_NOPREFIX, DeleteDC, DeleteObject, FW_SEMIBOLD, HDC, HFONT, OUT_DEFAULT_PRECIS,
+            ANTIALIASED_QUALITY, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateFontW,
+            DEFAULT_CHARSET, DT_CALCRECT, DT_NOPREFIX, DeleteDC, DeleteObject, FONT_QUALITY, FW_NORMAL, FW_SEMIBOLD,
+            HDC, HFONT, OUT_DEFAULT_PRECIS,
         },
     },
     core::{Error, PCWSTR, Result, w},
@@ -18,9 +19,20 @@ use crate::{application::ports::TextMeasure, domain::geometry::Size};
 pub struct Typeface {
     name: PCWSTR,
     weight: i32,
+    quality: FONT_QUALITY,
 }
 
-pub const TEXT_FACE: Typeface = Typeface { name: w!("Segoe UI"), weight: FW_SEMIBOLD.0 as i32 };
+pub const TEXT_FACE: Typeface = Typeface {
+    name: w!("Segoe UI"),
+    weight: FW_SEMIBOLD.0 as i32,
+    quality: ANTIALIASED_QUALITY,
+};
+
+pub const CHROME_FACE: Typeface = Typeface {
+    name: w!("Segoe UI"),
+    weight: FW_NORMAL.0 as i32,
+    quality: CLEARTYPE_QUALITY,
+};
 
 pub struct Fonts {
     typeface: Typeface,
@@ -59,7 +71,7 @@ impl Fonts {
                 DEFAULT_CHARSET,
                 OUT_DEFAULT_PRECIS,
                 CLIP_DEFAULT_PRECIS,
-                ANTIALIASED_QUALITY,
+                self.typeface.quality,
                 0,
                 self.typeface.name,
             )
