@@ -18,7 +18,7 @@ use windows::{
 };
 
 use super::{CaptureKit, overlay};
-use crate::infrastructure::tray;
+use crate::infrastructure::{app_icon::AppIcon, tray};
 
 const CLASS_NAME: PCWSTR = w!("capta.app");
 const TITLE: PCWSTR = w!("capta");
@@ -31,6 +31,7 @@ const HOTKEY_TAKEN: PCWSTR = w!(
 struct App {
     taskbar_created: u32,
     kit: Rc<CaptureKit>,
+    tray_icon: Option<AppIcon>,
 }
 
 pub fn create() -> Result<HWND> {
@@ -68,9 +69,11 @@ pub fn create() -> Result<HWND> {
 
 pub fn start(window: HWND, kit: CaptureKit) -> Result<()> {
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
-    let app = Box::new(App { taskbar_created, kit: Rc::new(kit) });
+    let tray_icon = AppIcon::for_window(window).ok();
+    let icon = tray_icon.as_ref().map(AppIcon::handle);
+    let app = Box::new(App { taskbar_created, kit: Rc::new(kit), tray_icon });
     unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, Box::into_raw(app) as isize) };
-    tray::add(window)?;
+    tray::add(window, icon)?;
     let is_hotkey_free = unsafe { RegisterHotKey(Some(window), CAPTURE_HOTKEY, MOD_NOREPEAT, VK_SNAPSHOT.0.into()) };
 
     if is_hotkey_free.is_err() {
@@ -125,7 +128,7 @@ impl App {
             tray::TRAY_MESSAGE => self.on_tray(window, lparam.0 as u32),
             WM_DESTROY => quit(window),
             _ if message == self.taskbar_created => {
-                let _ = tray::add(window);
+                let _ = tray::add(window, self.tray_icon.as_ref().map(AppIcon::handle));
             }
             _ => return false,
         }

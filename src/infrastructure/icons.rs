@@ -20,6 +20,7 @@ pub const REDO: Icon = Icon(redo);
 pub const COPY: Icon = Icon(copy);
 pub const SAVE: Icon = Icon(save);
 pub const CLOSE: Icon = Icon(close);
+pub const VIEWFINDER: Icon = Icon(viewfinder);
 
 impl Icon {
     pub fn path(self) -> Option<Path> {
@@ -94,6 +95,14 @@ fn close(path: &mut PathBuilder) {
     lines(path, &[at(18.0, 6.0), at(6.0, 18.0)]);
 }
 
+fn viewfinder(path: &mut PathBuilder) {
+    lines(path, &[at(6.0, 9.6), at(6.0, 6.0), at(9.6, 6.0)]);
+    lines(path, &[at(14.4, 6.0), at(18.0, 6.0), at(18.0, 9.6)]);
+    lines(path, &[at(18.0, 14.4), at(18.0, 18.0), at(14.4, 18.0)]);
+    lines(path, &[at(9.6, 18.0), at(6.0, 18.0), at(6.0, 14.4)]);
+    path.push_circle(12.0, 12.0, 1.0);
+}
+
 fn at(x: f32, y: f32) -> Vector {
     Vector { x, y }
 }
@@ -119,7 +128,7 @@ fn closed(path: &mut PathBuilder, points: &[Vector]) {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 11] = [PEN, LINE, ARROW, RECTANGLE, MARKER, TEXT, UNDO, REDO, COPY, SAVE, CLOSE];
+    const ALL: [Icon; 12] = [PEN, LINE, ARROW, RECTANGLE, MARKER, TEXT, UNDO, REDO, COPY, SAVE, CLOSE, VIEWFINDER];
 
     #[test]
     fn every_icon_keeps_its_stroke_inside_the_grid() {

@@ -163,7 +163,7 @@ impl Frame {
         (self.size.width * self.size.height) as usize
     }
 
-    fn pixels(&self) -> &[u32] {
+    pub fn pixels(&self) -> &[u32] {
         let _ = unsafe { GdiFlush() };
 
         unsafe { slice::from_raw_parts(self.pixels, self.pixel_count()) }

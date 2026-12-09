@@ -7,7 +7,7 @@ use windows::{
                 NOTIFY_ICON_INFOTIP_FLAGS, NOTIFYICONDATAW, Shell_NotifyIconW,
             },
             WindowsAndMessaging::{
-                AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, IDI_APPLICATION, LoadIconW, MF_STRING,
+                AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, HICON, IDI_APPLICATION, LoadIconW, MF_STRING,
                 PostMessageW, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
             },
         },
@@ -28,16 +28,20 @@ struct Balloon {
     flags: NOTIFY_ICON_INFOTIP_FLAGS,
 }
 
-pub fn add(window: HWND) -> Result<()> {
+pub fn add(window: HWND, icon: Option<HICON>) -> Result<()> {
     let data = NOTIFYICONDATAW {
         uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
         uCallbackMessage: TRAY_MESSAGE,
-        hIcon: unsafe { LoadIconW(None, IDI_APPLICATION)? },
+        hIcon: icon.map_or_else(stock_icon, Ok)?,
         szTip: filled(TOOLTIP),
         ..icon_data(window)
     };
 
     unsafe { Shell_NotifyIconW(NIM_ADD, &data).ok() }
+}
+
+fn stock_icon() -> Result<HICON> {
+    unsafe { LoadIconW(None, IDI_APPLICATION) }
 }
 
 pub fn remove(window: HWND) {
