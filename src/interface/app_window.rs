@@ -32,10 +32,6 @@ const SCREEN_HOTKEY: i32 = 2;
 const WINDOW_HOTKEY: i32 = 3;
 const PRESET_HOTKEYS: [(i32, HOT_KEY_MODIFIERS); 2] = [(SCREEN_HOTKEY, MOD_SHIFT), (WINDOW_HOTKEY, MOD_ALT)];
 
-const HOTKEY_TAKEN: PCWSTR = w!(
-    "A tecla Print Screen já está em uso por outro programa.\n\nNo Windows, desligue Configurações > Acessibilidade > Teclado > \"Usar a tecla Print Screen para abrir a captura de tela\" e abra o capta de novo.\n\nAté lá, clique no ícone dele na bandeja para capturar."
-);
-
 struct App {
     taskbar_created: u32,
     kit: Rc<CaptureKit>,
@@ -79,13 +75,14 @@ pub fn start(window: HWND, kit: CaptureKit) -> Result<()> {
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     let tray_icon = AppIcon::for_window(window).ok();
     let icon = tray_icon.as_ref().map(AppIcon::handle);
+    let texts = kit.texts();
     let app = Box::new(App { taskbar_created, kit: Rc::new(kit), tray_icon });
     unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, Box::into_raw(app) as isize) };
-    tray::add(window, icon)?;
+    tray::add(window, icon, texts)?;
     let is_hotkey_free = unsafe { RegisterHotKey(Some(window), CAPTURE_HOTKEY, MOD_NOREPEAT, VK_SNAPSHOT.0.into()) };
 
     if is_hotkey_free.is_err() {
-        unsafe { MessageBoxW(None, HOTKEY_TAKEN, TITLE, MB_ICONWARNING) };
+        unsafe { MessageBoxW(None, &HSTRING::from(texts.hotkey_taken), TITLE, MB_ICONWARNING) };
     }
 
     for (hotkey, modifiers) in PRESET_HOTKEYS {
@@ -144,7 +141,7 @@ impl App {
             tray::TRAY_MESSAGE => self.on_tray(window, lparam.0 as u32),
             WM_DESTROY => quit(window),
             _ if message == self.taskbar_created => {
-                let _ = tray::add(window, self.tray_icon.as_ref().map(AppIcon::handle));
+                let _ = tray::add(window, self.tray_icon.as_ref().map(AppIcon::handle), self.kit.texts());
             }
             _ => return false,
         }
@@ -154,7 +151,7 @@ impl App {
 
     fn capture(&self, window: HWND, preset: Option<Rect>) {
         if overlay::open(window, Rc::clone(&self.kit), preset).is_err() {
-            tray::announce_capture_failure(window);
+            tray::announce_capture_failure(window, self.kit.texts());
         }
     }
 
@@ -167,7 +164,7 @@ impl App {
     }
 
     fn show_menu(&self, window: HWND) {
-        match tray::show_menu(window) {
+        match tray::show_menu(window, self.kit.texts()) {
             Ok(tray::CAPTURE_COMMAND) => self.capture(window, None),
             Ok(tray::SETTINGS_COMMAND) => self.open_settings(window),
             Ok(tray::EXIT_COMMAND) => {

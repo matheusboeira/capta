@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use super::{
-    chrome::{Chrome, Label, ToolbarItem},
+    chrome::{Chrome, ChromeText, Label, ToolbarItem},
     picking::Picking,
     ports::TextMeasure,
     tips::tip_text,
@@ -12,6 +12,7 @@ use crate::domain::{
     layers::{Layer, Layers},
     selection::{Drag, Handle, handle_at, handle_squares, label_origin},
     shapes::{Color, FULL_OPACITY, Font, Ink, PALETTE, Shape, Stroke, Text, Tool},
+    texts::Texts,
     toolbar::{self, Button, Metrics},
 };
 
@@ -54,6 +55,7 @@ pub struct CaptureSession {
     scale: Scale,
     text_measure: Rc<dyn TextMeasure>,
     chrome_measure: Rc<dyn TextMeasure>,
+    texts: &'static Texts,
     selection: Option<Rect>,
     drag: Option<Drag>,
     tool: Option<Tool>,
@@ -69,17 +71,13 @@ pub struct CaptureSession {
 }
 
 impl CaptureSession {
-    pub fn new(
-        bounds: Rect,
-        scale: Scale,
-        text_measure: Rc<dyn TextMeasure>,
-        chrome_measure: Rc<dyn TextMeasure>,
-    ) -> CaptureSession {
+    pub fn new(bounds: Rect, scale: Scale, text_measure: Rc<dyn TextMeasure>, chrome: ChromeText) -> CaptureSession {
         CaptureSession {
             bounds,
             scale,
             text_measure,
-            chrome_measure,
+            chrome_measure: chrome.measure,
+            texts: chrome.texts,
             selection: None,
             drag: None,
             tool: None,
@@ -584,7 +582,7 @@ impl CaptureSession {
         let layout = self.toolbar_layout(area);
         let place = toolbar::area_of(&layout, button)?;
         let panel = toolbar::panel(&layout, self.metrics().padding)?;
-        let text = tip_text(button).to_string();
+        let text = tip_text(button, self.texts).to_string();
         let size = self.label_size(&text);
         let origin = toolbar::tip_origin(place, panel, size, self.scale.px(TIP_GAP), self.bounds);
 
@@ -700,7 +698,7 @@ fn measured(text_measure: &dyn TextMeasure, text: &Text) -> Size {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::shapes::tests::colors_of;
+    use crate::domain::{shapes::tests::colors_of, texts::PORTUGUESE};
 
     const SCREEN: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
     const AREA: Rect = Rect { left: 400, top: 100, right: 1000, bottom: 500 };
@@ -730,7 +728,7 @@ mod tests {
     fn fresh() -> CaptureSession {
         let measure = Rc::new(HalfHeightPerCharacter);
 
-        CaptureSession::new(SCREEN, Scale::from_dpi(96), measure.clone(), measure)
+        CaptureSession::new(SCREEN, Scale::from_dpi(96), measure.clone(), ChromeText { measure, texts: &PORTUGUESE })
     }
 
     fn selected() -> CaptureSession {

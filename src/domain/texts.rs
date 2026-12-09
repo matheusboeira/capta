@@ -1,4 +1,32 @@
+use super::settings::Language;
+
 pub struct Texts {
+    pub pen: &'static str,
+    pub line: &'static str,
+    pub arrow: &'static str,
+    pub rectangle: &'static str,
+    pub marker: &'static str,
+    pub pixelate: &'static str,
+    pub text: &'static str,
+    pub colors: [&'static str; 6],
+    pub undo: &'static str,
+    pub redo: &'static str,
+    pub copy: &'static str,
+    pub save: &'static str,
+    pub close: &'static str,
+    pub tray_tooltip: &'static str,
+    pub capture_menu: &'static str,
+    pub settings_menu: &'static str,
+    pub exit_menu: &'static str,
+    pub saved: &'static str,
+    pub copy_failed: &'static str,
+    pub clipboard_busy: &'static str,
+    pub save_failed: &'static str,
+    pub check_folder: &'static str,
+    pub capture_failed: &'static str,
+    pub try_again: &'static str,
+    pub startup_failed: &'static str,
+    pub hotkey_taken: &'static str,
     pub settings_title: &'static str,
     pub settings_heading: &'static str,
     pub tabs: [&'static str; 3],
@@ -19,6 +47,32 @@ pub struct Texts {
 }
 
 pub const PORTUGUESE: Texts = Texts {
+    pen: "Caneta",
+    line: "Linha",
+    arrow: "Seta",
+    rectangle: "Retângulo",
+    marker: "Marca-texto",
+    pixelate: "Pixelar",
+    text: "Texto",
+    colors: ["Vermelho", "Amarelo", "Verde", "Azul", "Branco", "Preto"],
+    undo: "Desfazer (Ctrl+Z)",
+    redo: "Refazer (Ctrl+Y)",
+    copy: "Copiar (Ctrl+C)",
+    save: "Salvar (Ctrl+S)",
+    close: "Fechar (Esc)",
+    tray_tooltip: "capta: PrtSc ou clique para capturar",
+    capture_menu: "Capturar tela",
+    settings_menu: "Configurações",
+    exit_menu: "Sair",
+    saved: "Captura salva",
+    copy_failed: "Não foi possível copiar",
+    clipboard_busy: "Outro programa está usando a área de transferência.",
+    save_failed: "Não foi possível salvar",
+    check_folder: "Verifique a pasta escolhida nas configurações.",
+    capture_failed: "Não foi possível capturar a tela",
+    try_again: "Tente de novo.",
+    startup_failed: "Não foi possível mudar o início com o Windows",
+    hotkey_taken: "A tecla Print Screen já está em uso por outro programa.\n\nNo Windows, desligue Configurações > Acessibilidade > Teclado > \"Usar a tecla Print Screen para abrir a captura de tela\" e abra o capta de novo.\n\nAté lá, clique no ícone dele na bandeja para capturar.",
     settings_title: "capta: Configurações",
     settings_heading: "Configurações",
     tabs: ["Geral", "Atalhos", "Salvar"],
@@ -37,3 +91,66 @@ pub const PORTUGUESE: Texts = Texts {
     preview: "Fica assim:",
     settings_not_saved: "Não foi possível guardar as configurações.",
 };
+
+pub const ENGLISH: Texts = Texts {
+    pen: "Pen",
+    line: "Line",
+    arrow: "Arrow",
+    rectangle: "Rectangle",
+    marker: "Highlighter",
+    pixelate: "Pixelate",
+    text: "Text",
+    colors: ["Red", "Yellow", "Green", "Blue", "White", "Black"],
+    undo: "Undo (Ctrl+Z)",
+    redo: "Redo (Ctrl+Y)",
+    copy: "Copy (Ctrl+C)",
+    save: "Save (Ctrl+S)",
+    close: "Close (Esc)",
+    tray_tooltip: "capta: PrtSc or click to capture",
+    capture_menu: "Capture screen",
+    settings_menu: "Settings",
+    exit_menu: "Exit",
+    saved: "Capture saved",
+    copy_failed: "Could not copy",
+    clipboard_busy: "Another program is using the clipboard.",
+    save_failed: "Could not save",
+    check_folder: "Check the folder chosen in Settings.",
+    capture_failed: "Could not capture the screen",
+    try_again: "Try again.",
+    startup_failed: "Could not change starting with Windows",
+    hotkey_taken: "The Print Screen key is already taken by another program.\n\nIn Windows, turn off Settings > Accessibility > Keyboard > \"Use the Print screen key to open screen capture\" and open capta again.\n\nUntil then, click its icon in the tray to capture.",
+    settings_title: "capta: Settings",
+    settings_heading: "Settings",
+    tabs: ["General", "Hotkeys", "Saving"],
+    language: "Language",
+    language_hint: "Toolbar, menu and notifications",
+    startup: "Start with Windows",
+    startup_hint: "Waits in the tray once the PC is on",
+    notifies: "Notify when saving",
+    notifies_hint: "A short notice near the tray with the file name",
+    hotkeys: ["Capture an area", "Capture the whole screen", "Capture the active window"],
+    hotkey_hint: "Hotkeys work in any program while capta is in the tray.",
+    folder: "Folder",
+    change_folder: "Change…",
+    file_name: "File name",
+    file_name_hint: "Use {date} and {time} anywhere",
+    preview: "Looks like:",
+    settings_not_saved: "Could not keep the settings.",
+};
+
+const BY_LANGUAGE: [&Texts; 2] = [&PORTUGUESE, &ENGLISH];
+
+pub fn texts(language: Language) -> &'static Texts {
+    BY_LANGUAGE[language as usize]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_language_has_its_own_texts() {
+        assert_eq!(texts(Language::Portuguese).settings_heading, "Configurações");
+        assert_eq!(texts(Language::English).settings_heading, "Settings");
+    }
+}

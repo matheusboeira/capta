@@ -1,24 +1,38 @@
 use crate::domain::{
-    shapes::{PALETTE, Stroke, Tool},
+    shapes::{Stroke, Tool},
+    texts::Texts,
     toolbar::Button,
 };
 
-const COLOR_NAMES: [&str; PALETTE.len()] = ["Vermelho", "Amarelo", "Verde", "Azul", "Branco", "Preto"];
-
-pub fn tip_text(button: Button) -> &'static str {
+pub fn tip_text(button: Button, texts: &'static Texts) -> &'static str {
     match button {
-        Button::Tool(Tool::Stroke(Stroke::Pen)) => "Caneta",
-        Button::Tool(Tool::Stroke(Stroke::Line)) => "Linha",
-        Button::Tool(Tool::Stroke(Stroke::Arrow)) => "Seta",
-        Button::Tool(Tool::Stroke(Stroke::Rectangle)) => "Retângulo",
-        Button::Tool(Tool::Stroke(Stroke::Marker)) => "Marca-texto",
-        Button::Tool(Tool::Stroke(Stroke::Pixelate)) => "Pixelar",
-        Button::Tool(Tool::Text) => "Texto",
-        Button::Color(index) => COLOR_NAMES.get(index).copied().unwrap_or_default(),
-        Button::Undo => "Desfazer (Ctrl+Z)",
-        Button::Redo => "Refazer (Ctrl+Y)",
-        Button::Copy => "Copiar (Ctrl+C)",
-        Button::Save => "Salvar (Ctrl+S)",
-        Button::Close => "Fechar (Esc)",
+        Button::Tool(Tool::Stroke(Stroke::Pen)) => texts.pen,
+        Button::Tool(Tool::Stroke(Stroke::Line)) => texts.line,
+        Button::Tool(Tool::Stroke(Stroke::Arrow)) => texts.arrow,
+        Button::Tool(Tool::Stroke(Stroke::Rectangle)) => texts.rectangle,
+        Button::Tool(Tool::Stroke(Stroke::Marker)) => texts.marker,
+        Button::Tool(Tool::Stroke(Stroke::Pixelate)) => texts.pixelate,
+        Button::Tool(Tool::Text) => texts.text,
+        Button::Color(index) => texts.colors.get(index).copied().unwrap_or_default(),
+        Button::Undo => texts.undo,
+        Button::Redo => texts.redo,
+        Button::Copy => texts.copy,
+        Button::Save => texts.save,
+        Button::Close => texts.close,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::texts::{ENGLISH, PORTUGUESE};
+
+    #[test]
+    fn tips_follow_the_language() {
+        let pen = Button::Tool(Tool::Stroke(Stroke::Pen));
+
+        assert_eq!(tip_text(pen, &PORTUGUESE), "Caneta");
+        assert_eq!(tip_text(pen, &ENGLISH), "Pen");
+        assert_eq!(tip_text(Button::Color(3), &ENGLISH), "Blue");
     }
 }

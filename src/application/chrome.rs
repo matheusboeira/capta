@@ -1,4 +1,12 @@
-use crate::domain::{geometry::Rect, toolbar::Button};
+use std::rc::Rc;
+
+use super::ports::TextMeasure;
+use crate::domain::{geometry::Rect, texts::Texts, toolbar::Button};
+
+pub struct ChromeText {
+    pub measure: Rc<dyn TextMeasure>,
+    pub texts: &'static Texts,
+}
 
 pub struct Chrome {
     pub border: Rect,

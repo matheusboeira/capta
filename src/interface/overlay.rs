@@ -27,6 +27,7 @@ use super::{
 };
 use crate::{
     application::{
+        chrome::ChromeText,
         ports::Destination,
         session::{CaptureSession, Ending, Reaction},
     },
@@ -34,6 +35,7 @@ use crate::{
         geometry::{Point, Rect, Scale, Size},
         image::Image,
         shapes::Shape,
+        texts::{Texts, texts},
     },
     infrastructure::{
         frame::{Frame, dim},
@@ -126,6 +128,7 @@ struct Overlay {
 struct Handover {
     app_window: HWND,
     notifies: bool,
+    texts: &'static Texts,
     destination: Rc<dyn Destination>,
     image: Result<Image>,
 }
@@ -166,7 +169,7 @@ fn finish(window: HWND, overlay: *mut Overlay, ending: Ending) -> LRESULT {
 
 fn deliver(handover: Handover) {
     let Ok(image) = handover.image else {
-        tray::announce_capture_failure(handover.app_window);
+        tray::announce_capture_failure(handover.app_window, handover.texts);
         return;
     };
 
@@ -176,13 +179,14 @@ fn deliver(handover: Handover) {
         return;
     }
 
-    tray::announce(handover.app_window, &delivery);
+    tray::announce(handover.app_window, &delivery, handover.texts);
 }
 
 impl Overlay {
     fn new(app_window: HWND, kit: Rc<CaptureKit>, screen: Frame, scale: Scale) -> Overlay {
         let painter = ChromePainter::new(Rc::clone(&kit.chrome_fonts), scale);
-        let session = CaptureSession::new(screen.bounds(), scale, kit.text_fonts.clone(), kit.chrome_fonts.clone());
+        let chrome = ChromeText { measure: kit.chrome_fonts.clone(), texts: kit.texts() };
+        let session = CaptureSession::new(screen.bounds(), scale, kit.text_fonts.clone(), chrome);
 
         Overlay {
             app_window,
@@ -321,10 +325,12 @@ impl Overlay {
 
     fn hand_over(&self, ending: Ending) -> Option<Handover> {
         let destination = self.kit.destinations.for_ending(ending)?;
+        let settings = self.kit.settings.load();
 
         Some(Handover {
             app_window: self.app_window,
-            notifies: self.kit.settings.load().notifies,
+            notifies: settings.notifies,
+            texts: texts(settings.language),
             destination,
             image: self.export(),
         })

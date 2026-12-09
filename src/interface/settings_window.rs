@@ -45,7 +45,7 @@ use crate::{
     domain::{
         geometry::{Point, Scale},
         settings::{Settings, file_name},
-        texts::{PORTUGUESE, Texts},
+        texts::{Texts, texts},
     },
     infrastructure::{
         folder_picker,
@@ -79,11 +79,11 @@ struct SettingsWindow {
     kit: Rc<CaptureKit>,
     heading_fonts: Fonts,
     field_brush: HBRUSH,
-    texts: &'static Texts,
     view: RefCell<View>,
 }
 
 struct View {
+    texts: &'static Texts,
     scale: Scale,
     tab: Tab,
     settings: Settings,
@@ -119,7 +119,7 @@ pub fn open(app_window: HWND, kit: Rc<CaptureKit>, icon: Option<HICON>) -> Resul
         return Ok(());
     }
 
-    let texts = &PORTUGUESE;
+    let texts = kit.texts();
     let window = create_window(texts)?;
     let attached = attach(window, app_window, kit, texts);
 
@@ -184,6 +184,7 @@ fn attach(window: HWND, app_window: HWND, kit: Rc<CaptureKit>, texts: &'static T
     let file_name_text = HSTRING::from(settings.file_name.as_str());
 
     let view = View {
+        texts,
         scale: Scale::from_dpi(unsafe { GetDpiForWindow(window) } as i32),
         tab: Tab::General,
         settings,
@@ -199,7 +200,6 @@ fn attach(window: HWND, app_window: HWND, kit: Rc<CaptureKit>, texts: &'static T
         kit,
         heading_fonts: Fonts::new(HEADING_FACE)?,
         field_brush: unsafe { CreateSolidBrush(colorref(FIELD)) },
-        texts,
         view: RefCell::new(view),
     };
 
@@ -322,7 +322,7 @@ impl SettingsWindow {
             preview: &preview,
         };
 
-        pieces(&state, self.texts, view.scale, self.kit.chrome_fonts.as_ref())
+        pieces(&state, view.texts, view.scale, self.kit.chrome_fonts.as_ref())
     }
 
     fn paint(&self, window: HWND) {
@@ -483,23 +483,30 @@ impl SettingsWindow {
     }
 
     fn change(&self, window: HWND, change: impl FnOnce(&mut Settings)) {
-        let saved = {
+        let (saved, texts) = {
             let mut view = self.view.borrow_mut();
             change(&mut view.settings);
-            self.kit.settings.save(&view.settings)
+            view.texts = texts(view.settings.language);
+            (self.kit.settings.save(&view.settings), view.texts)
         };
 
+        self.retitle(window, texts);
         Self::invalidate(window);
 
         if saved.is_err() {
-            let message = HSTRING::from(self.texts.settings_not_saved);
-            unsafe { MessageBoxW(Some(window), &message, &HSTRING::from(self.texts.settings_title), MB_ICONERROR) };
+            let message = HSTRING::from(texts.settings_not_saved);
+            unsafe { MessageBoxW(Some(window), &message, &HSTRING::from(texts.settings_title), MB_ICONERROR) };
         }
+    }
+
+    fn retitle(&self, window: HWND, texts: &'static Texts) {
+        let _ = unsafe { SetWindowTextW(window, &HSTRING::from(texts.settings_title)) };
+        tray::retitle(self.app_window, texts);
     }
 
     fn toggle_startup(&self, window: HWND) {
         if startup::toggle().is_err() {
-            tray::announce_startup_failure(self.app_window);
+            tray::announce_startup_failure(self.app_window, self.view.borrow().texts);
         }
 
         self.view.borrow_mut().starts_with_windows = startup::is_on();

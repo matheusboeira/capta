@@ -13,17 +13,19 @@ use windows::{
             },
         },
     },
-    core::{Result, w},
+    core::{HSTRING, Result},
 };
 
-use crate::application::ports::{DeliveryFailure, Receipt};
+use crate::{
+    application::ports::{DeliveryFailure, Receipt},
+    domain::texts::Texts,
+};
 
 pub const TRAY_MESSAGE: u32 = WM_APP + 1;
 pub const CAPTURE_COMMAND: i32 = 1;
 pub const SETTINGS_COMMAND: i32 = 2;
 pub const EXIT_COMMAND: i32 = 3;
 const ICON_ID: u32 = 1;
-const TOOLTIP: &str = "capta: PrtSc ou clique para capturar";
 
 struct Balloon {
     title: &'static str,
@@ -31,16 +33,25 @@ struct Balloon {
     flags: NOTIFY_ICON_INFOTIP_FLAGS,
 }
 
-pub fn add(window: HWND, icon: Option<HICON>) -> Result<()> {
+pub fn add(window: HWND, icon: Option<HICON>, texts: &Texts) -> Result<()> {
     let data = NOTIFYICONDATAW {
         uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
         uCallbackMessage: TRAY_MESSAGE,
         hIcon: icon.map_or_else(stock_icon, Ok)?,
-        szTip: filled(TOOLTIP),
+        szTip: filled(texts.tray_tooltip),
         ..icon_data(window)
     };
 
     unsafe { Shell_NotifyIconW(NIM_ADD, &data).ok() }
+}
+
+pub fn retitle(window: HWND, texts: &Texts) {
+    let data = NOTIFYICONDATAW {
+        uFlags: NIF_TIP,
+        szTip: filled(texts.tray_tooltip),
+        ..icon_data(window)
+    };
+    let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
 }
 
 fn stock_icon() -> Result<HICON> {
@@ -51,22 +62,22 @@ pub fn remove(window: HWND) {
     let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &icon_data(window)) };
 }
 
-pub fn announce(window: HWND, delivery: &std::result::Result<Receipt, DeliveryFailure>) {
+pub fn announce(window: HWND, delivery: &std::result::Result<Receipt, DeliveryFailure>, texts: &'static Texts) {
     let balloon = match delivery {
         Ok(Receipt::Copied) => return,
         Ok(Receipt::Saved(path)) => Balloon {
-            title: "Captura salva",
+            title: texts.saved,
             text: path.display().to_string(),
             flags: NIIF_INFO,
         },
         Err(DeliveryFailure::ClipboardBusy) => Balloon {
-            title: "Não foi possível copiar",
-            text: "Outro programa está usando a área de transferência.".into(),
+            title: texts.copy_failed,
+            text: texts.clipboard_busy.into(),
             flags: NIIF_ERROR,
         },
         Err(DeliveryFailure::NotSaved) => Balloon {
-            title: "Não foi possível salvar",
-            text: "Verifique a pasta Capturas de Tela.".into(),
+            title: texts.save_failed,
+            text: texts.check_folder.into(),
             flags: NIIF_ERROR,
         },
     };
@@ -74,40 +85,44 @@ pub fn announce(window: HWND, delivery: &std::result::Result<Receipt, DeliveryFa
     show(window, balloon);
 }
 
-pub fn announce_capture_failure(window: HWND) {
-    let balloon = Balloon {
-        title: "Não foi possível capturar a tela",
-        text: "Tente de novo.".into(),
-        flags: NIIF_ERROR,
-    };
-
-    show(window, balloon);
+pub fn announce_capture_failure(window: HWND, texts: &'static Texts) {
+    show(
+        window,
+        Balloon {
+            title: texts.capture_failed,
+            text: texts.try_again.into(),
+            flags: NIIF_ERROR,
+        },
+    );
 }
 
-pub fn announce_startup_failure(window: HWND) {
-    let balloon = Balloon {
-        title: "Não foi possível mudar o início com o Windows",
-        text: "Tente de novo.".into(),
-        flags: NIIF_ERROR,
-    };
-
-    show(window, balloon);
+pub fn announce_startup_failure(window: HWND, texts: &'static Texts) {
+    show(
+        window,
+        Balloon {
+            title: texts.startup_failed,
+            text: texts.try_again.into(),
+            flags: NIIF_ERROR,
+        },
+    );
 }
 
-pub fn show_menu(window: HWND) -> Result<i32> {
+pub fn show_menu(window: HWND, texts: &Texts) -> Result<i32> {
     let menu = unsafe { CreatePopupMenu()? };
-    let picked = fill_menu(menu).map(|_| track(window, menu));
+    let picked = fill_menu(menu, texts).map(|_| track(window, menu));
     let _ = unsafe { DestroyMenu(menu) };
 
     picked
 }
 
-fn fill_menu(menu: HMENU) -> Result<()> {
+fn fill_menu(menu: HMENU, texts: &Texts) -> Result<()> {
+    let capture = HSTRING::from(format!("{}	PrtSc", texts.capture_menu));
+
     unsafe {
-        AppendMenuW(menu, MF_STRING, CAPTURE_COMMAND as usize, w!("Capturar tela	PrtSc"))?;
-        AppendMenuW(menu, MF_STRING, SETTINGS_COMMAND as usize, w!("Configurações"))?;
+        AppendMenuW(menu, MF_STRING, CAPTURE_COMMAND as usize, &capture)?;
+        AppendMenuW(menu, MF_STRING, SETTINGS_COMMAND as usize, &HSTRING::from(texts.settings_menu))?;
         AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
-        AppendMenuW(menu, MF_STRING, EXIT_COMMAND as usize, w!("Sair"))
+        AppendMenuW(menu, MF_STRING, EXIT_COMMAND as usize, &HSTRING::from(texts.exit_menu))
     }
 }
 

@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use crate::{
     application::{delivery::Destinations, ports::SettingsStore},
+    domain::texts::{Texts, texts},
     infrastructure::fonts::Fonts,
 };
 
@@ -17,4 +18,10 @@ pub struct CaptureKit {
     pub destinations: Destinations,
     pub text_fonts: Rc<Fonts>,
     pub chrome_fonts: Rc<Fonts>,
+}
+
+impl CaptureKit {
+    pub fn texts(&self) -> &'static Texts {
+        texts(self.settings.load().language)
+    }
 }
