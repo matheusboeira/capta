@@ -723,12 +723,13 @@ impl CaptureSession {
     }
 
     fn select(&mut self, selection: Option<Rect>) {
-        let window = self.hovered_window.filter(|_| self.is_pending_click());
-        self.show_window(window);
+        let window = self.hovered_window;
+        self.show_window(None);
         self.set_hover(None);
         self.refresh_chrome();
         self.selection = selection;
         self.refresh_chrome();
+        self.show_window(window.filter(|_| self.is_pending_click()));
     }
 
     fn hover(&mut self, at: Point, modifiers: Modifiers) {
@@ -1356,6 +1357,22 @@ mod tests {
         session.release();
 
         assert_eq!(session.selection(), Some(BIG_WINDOW));
+    }
+
+    #[test]
+    fn once_a_press_becomes_a_drag_the_lit_window_goes_dark_and_stays_unmarked() {
+        let mut session = with_windows();
+        session.press(point(600, 350), NO_MODIFIERS);
+        session.move_to(point(606, 356), NO_MODIFIERS);
+
+        assert_eq!(window_outline(&session), None);
+        assert!(session.take_dirty().iter().any(|area| area.intersection(SMALL_WINDOW) == Some(SMALL_WINDOW)));
+
+        session.move_to(point(1200, 700), NO_MODIFIERS);
+        session.release();
+
+        assert_eq!(window_outline(&session), None);
+        assert_eq!(session.lit_area(), Some(Rect { left: 600, top: 350, right: 1200, bottom: 700 }));
     }
 
     #[test]
