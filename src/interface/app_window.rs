@@ -19,10 +19,10 @@ use windows::{
     core::{Error, HSTRING, PCWSTR, Result, w},
 };
 
-use super::{CaptureKit, overlay};
+use super::{CaptureKit, overlay, settings_window};
 use crate::{
     domain::geometry::Rect,
-    infrastructure::{app_icon::AppIcon, screen_areas, startup, tray},
+    infrastructure::{app_icon::AppIcon, screen_areas, tray},
 };
 
 const CLASS_NAME: PCWSTR = w!("capta.app");
@@ -99,6 +99,10 @@ pub fn pump_messages() {
     let mut message = MSG::default();
 
     while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
+        if settings_window::forward_key(&message) {
+            continue;
+        }
+
         unsafe {
             let _ = TranslateMessage(&message);
             DispatchMessageW(&message);
@@ -157,8 +161,27 @@ impl App {
     fn on_tray(&self, window: HWND, event: u32) {
         match event {
             WM_LBUTTONUP => self.capture(window, None),
-            WM_RBUTTONUP => show_menu(window),
+            WM_RBUTTONUP => self.show_menu(window),
             _ => {}
+        }
+    }
+
+    fn show_menu(&self, window: HWND) {
+        match tray::show_menu(window) {
+            Ok(tray::CAPTURE_COMMAND) => self.capture(window, None),
+            Ok(tray::SETTINGS_COMMAND) => self.open_settings(window),
+            Ok(tray::EXIT_COMMAND) => {
+                let _ = unsafe { DestroyWindow(window) };
+            }
+            _ => {}
+        }
+    }
+
+    fn open_settings(&self, window: HWND) {
+        let icon = self.tray_icon.as_ref().map(AppIcon::handle);
+
+        if let Err(error) = settings_window::open(window, Rc::clone(&self.kit), icon) {
+            show_error(&error);
         }
     }
 }
@@ -168,22 +191,6 @@ fn preset_for(hotkey: i32) -> Option<Rect> {
         SCREEN_HOTKEY => screen_areas::monitor_under_cursor(),
         WINDOW_HOTKEY => screen_areas::active_window(),
         _ => None,
-    }
-}
-
-fn show_menu(window: HWND) {
-    match tray::show_menu(window, startup::is_on()) {
-        Ok(tray::EXIT_COMMAND) => {
-            let _ = unsafe { DestroyWindow(window) };
-        }
-        Ok(tray::STARTUP_COMMAND) => toggle_startup(window),
-        _ => {}
-    }
-}
-
-fn toggle_startup(window: HWND) {
-    if startup::toggle().is_err() {
-        tray::announce_startup_failure(window);
     }
 }
 

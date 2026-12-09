@@ -1,13 +1,16 @@
 pub mod app_icon;
 pub mod chrome_canvas;
 pub mod clipboard;
+pub mod folder_picker;
 pub mod fonts;
 pub mod frame;
 pub mod gdi;
 pub mod icons;
 pub mod process;
+pub mod registry;
 pub mod renderer;
 pub mod screen_areas;
 pub mod screenshots;
+pub mod settings_store;
 pub mod startup;
 pub mod tray;

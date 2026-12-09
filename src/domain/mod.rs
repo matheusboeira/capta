@@ -4,5 +4,7 @@ pub mod image;
 pub mod input;
 pub mod layers;
 pub mod selection;
+pub mod settings;
 pub mod shapes;
+pub mod texts;
 pub mod toolbar;

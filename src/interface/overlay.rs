@@ -125,6 +125,7 @@ struct Overlay {
 
 struct Handover {
     app_window: HWND,
+    notifies: bool,
     destination: Rc<dyn Destination>,
     image: Result<Image>,
 }
@@ -169,7 +170,13 @@ fn deliver(handover: Handover) {
         return;
     };
 
-    tray::announce(handover.app_window, &handover.destination.deliver(&image));
+    let delivery = handover.destination.deliver(&image);
+
+    if delivery.is_ok() && !handover.notifies {
+        return;
+    }
+
+    tray::announce(handover.app_window, &delivery);
 }
 
 impl Overlay {
@@ -317,6 +324,7 @@ impl Overlay {
 
         Some(Handover {
             app_window: self.app_window,
+            notifies: self.kit.settings.load().notifies,
             destination,
             image: self.export(),
         })

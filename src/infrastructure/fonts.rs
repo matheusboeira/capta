@@ -34,6 +34,12 @@ pub const CHROME_FACE: Typeface = Typeface {
     quality: CLEARTYPE_QUALITY,
 };
 
+pub const HEADING_FACE: Typeface = Typeface {
+    name: w!("Segoe UI"),
+    weight: FW_SEMIBOLD.0 as i32,
+    quality: CLEARTYPE_QUALITY,
+};
+
 pub struct Fonts {
     typeface: Typeface,
     measure_dc: HDC,

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crate::domain::{geometry::Size, image::Image};
+use crate::domain::{geometry::Size, image::Image, settings::Settings};
 
 pub trait TextMeasure {
     fn measure(&self, text: &str, height: i32) -> Size;
@@ -16,6 +16,14 @@ pub enum Receipt {
 pub enum DeliveryFailure {
     ClipboardBusy,
     NotSaved,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct SettingsNotSaved;
+
+pub trait SettingsStore {
+    fn load(&self) -> Settings;
+    fn save(&self, settings: &Settings) -> Result<(), SettingsNotSaved>;
 }
 
 pub trait Destination {

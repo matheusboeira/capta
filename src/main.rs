@@ -15,8 +15,9 @@ use infrastructure::{
     fonts::{CHROME_FACE, Fonts, TEXT_FACE},
     process::{self, SingleInstance},
     screenshots::ScreenshotsFolder,
+    settings_store::RegistrySettings,
 };
-use interface::{CaptureKit, app_window, overlay};
+use interface::{CaptureKit, app_window, overlay, settings_window};
 
 fn main() {
     if let Err(error) = run() {
@@ -31,6 +32,7 @@ fn run() -> Result<()> {
 
     process::use_physical_pixels_and_com()?;
     overlay::register_class()?;
+    settings_window::register_class()?;
     let window = app_window::create()?;
     app_window::start(window, capture_kit(window)?)?;
     app_window::pump_messages();
@@ -39,12 +41,15 @@ fn run() -> Result<()> {
 }
 
 fn capture_kit(window: HWND) -> Result<CaptureKit> {
+    let settings = Rc::new(RegistrySettings::new());
+
     let destinations = Destinations {
         clipboard: Rc::new(Clipboard::new(window)),
-        file: Rc::new(ScreenshotsFolder),
+        file: Rc::new(ScreenshotsFolder::new(settings.clone())),
     };
 
     Ok(CaptureKit {
+        settings,
         destinations,
         text_fonts: Rc::new(Fonts::new(TEXT_FACE)?),
         chrome_fonts: Rc::new(Fonts::new(CHROME_FACE)?),

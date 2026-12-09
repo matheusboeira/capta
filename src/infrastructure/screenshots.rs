@@ -1,6 +1,8 @@
 use std::{
     path::{Path, PathBuf},
-    ptr, slice,
+    ptr,
+    rc::Rc,
+    slice,
 };
 
 use windows::{
@@ -20,29 +22,42 @@ use windows::{
 };
 
 use crate::{
-    application::ports::{DeliveryFailure, Destination, Receipt},
-    domain::image::Image,
+    application::ports::{DeliveryFailure, Destination, Receipt, SettingsStore},
+    domain::{
+        image::Image,
+        settings::{Moment, file_name},
+    },
 };
 
 const BYTES_PER_PIXEL: u32 = 4;
 const SCREEN_HAS_NO_TRANSPARENCY: windows::core::GUID = GUID_WICPixelFormat24bppBGR;
 
-pub struct ScreenshotsFolder;
+pub struct ScreenshotsFolder {
+    settings: Rc<dyn SettingsStore>,
+}
 
-impl Destination for ScreenshotsFolder {
-    fn deliver(&self, image: &Image) -> std::result::Result<Receipt, DeliveryFailure> {
-        save(image).map(Receipt::Saved).map_err(|_| DeliveryFailure::NotSaved)
+impl ScreenshotsFolder {
+    pub fn new(settings: Rc<dyn SettingsStore>) -> ScreenshotsFolder {
+        ScreenshotsFolder { settings }
+    }
+
+    fn save(&self, image: &Image) -> Result<PathBuf> {
+        let settings = self.settings.load();
+        let folder = settings.folder.map_or_else(default_folder, Ok)?;
+        let path = free_path(&folder, &file_name(&settings.file_name, now()));
+        save_png(image, &path)?;
+
+        Ok(path)
     }
 }
 
-fn save(image: &Image) -> Result<PathBuf> {
-    let path = free_path(&folder()?, &timestamp());
-    save_png(image, &path)?;
-
-    Ok(path)
+impl Destination for ScreenshotsFolder {
+    fn deliver(&self, image: &Image) -> std::result::Result<Receipt, DeliveryFailure> {
+        self.save(image).map(Receipt::Saved).map_err(|_| DeliveryFailure::NotSaved)
+    }
 }
 
-fn folder() -> Result<PathBuf> {
+pub fn default_folder() -> Result<PathBuf> {
     unsafe {
         let path = SHGetKnownFolderPath(&FOLDERID_Screenshots, KF_FLAG_CREATE, None)?;
         let folder = PathBuf::from(String::from_utf16_lossy(path.as_wide()));
@@ -52,13 +67,17 @@ fn folder() -> Result<PathBuf> {
     }
 }
 
-fn timestamp() -> String {
+pub fn now() -> Moment {
     let now = unsafe { GetLocalTime() };
 
-    format!(
-        "Captura {:04}-{:02}-{:02} {:02}-{:02}-{:02}",
-        now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond
-    )
+    Moment {
+        year: now.wYear,
+        month: now.wMonth,
+        day: now.wDay,
+        hour: now.wHour,
+        minute: now.wMinute,
+        second: now.wSecond,
+    }
 }
 
 fn free_path(folder: &Path, stem: &str) -> PathBuf {

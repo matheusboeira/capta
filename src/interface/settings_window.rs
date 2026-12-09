@@ -1,0 +1,555 @@
+use std::{cell::RefCell, rc::Rc};
+
+use windows::{
+    Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Graphics::{
+            Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
+            Gdi::{
+                BeginPaint, BitBlt, CreateSolidBrush, DeleteObject, EndPaint, HBRUSH, HDC, InvalidateRect, PAINTSTRUCT,
+                SRCCOPY, SetBkColor, SetTextColor,
+            },
+        },
+        System::LibraryLoader::GetModuleHandleW,
+        UI::{
+            HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow},
+            Input::KeyboardAndMouse::{
+                GetFocus, GetKeyState, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_ESCAPE,
+                VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB,
+            },
+            WindowsAndMessaging::{
+                CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW, GWLP_USERDATA, GetParent,
+                GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, HICON, ICON_BIG, ICON_SMALL, IDC_ARROW,
+                LoadCursorW, MB_ICONERROR, MSG, MessageBoxW, MoveWindow, RegisterClassExW, SW_HIDE, SW_RESTORE,
+                SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
+                SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_COMMAND, WM_CTLCOLOREDIT,
+                WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY,
+                WM_PAINT, WM_SETFONT, WM_SETICON, WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_MINIMIZEBOX,
+                WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP,
+            },
+        },
+    },
+    core::{BOOL, Error, HSTRING, PCWSTR, Result, w},
+};
+
+use super::{
+    CaptureKit,
+    messages::{low_word, point_from},
+    settings_painter::{FIELD, Highlight, LIGHT, SettingsPainter},
+};
+use crate::{
+    application::{
+        ports::TextMeasure,
+        settings_page::{Control, PageState, Piece, Tab, area_of, client_size, control_at, controls, pieces},
+    },
+    domain::{
+        geometry::{Point, Scale},
+        settings::{Settings, file_name},
+        texts::{PORTUGUESE, Texts},
+    },
+    infrastructure::{
+        folder_picker,
+        fonts::{Fonts, HEADING_FACE},
+        frame::Frame,
+        gdi::colorref,
+        screen_areas,
+        screenshots::{default_folder, now},
+        startup, tray,
+    },
+};
+
+const CLASS_NAME: PCWSTR = w!("capta.settings");
+const STYLE: WINDOW_STYLE =
+    WINDOW_STYLE(WS_OVERLAPPED.0 | WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_CLIPCHILDREN.0);
+const EDIT_STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_CHILD.0 | WS_TABSTOP.0 | AUTO_SCROLL_SIDEWAYS);
+const AUTO_SCROLL_SIDEWAYS: u32 = 0x0080;
+const SET_TEXT_LIMIT: u32 = 0x00C5;
+const TEXT_CHANGED: u32 = 0x0300;
+const POINTER_LEFT: u32 = 0x02A3;
+const FILE_NAME_LIMIT: usize = 120;
+const EDIT_TEXT_SIZE: i32 = 13;
+const EDIT_INSET: i32 = 10;
+const LEAVING_KEYS: [VIRTUAL_KEY; 3] = [VK_TAB, VK_ESCAPE, VK_RETURN];
+const FOCUS_STEPS: [isize; 2] = [1, -1];
+const PNG_EXTENSION: &str = ".png";
+
+struct SettingsWindow {
+    app_window: HWND,
+    edit: HWND,
+    kit: Rc<CaptureKit>,
+    heading_fonts: Fonts,
+    field_brush: HBRUSH,
+    texts: &'static Texts,
+    view: RefCell<View>,
+}
+
+struct View {
+    scale: Scale,
+    tab: Tab,
+    settings: Settings,
+    starts_with_windows: bool,
+    hovered: Option<Control>,
+    focused: Option<Control>,
+    is_tracking_leave: bool,
+}
+
+pub fn register_class() -> Result<()> {
+    let class = WNDCLASSEXW {
+        cbSize: size_of::<WNDCLASSEXW>() as u32,
+        lpfnWndProc: Some(settings_proc),
+        hInstance: unsafe { GetModuleHandleW(None)?.into() },
+        hCursor: unsafe { LoadCursorW(None, IDC_ARROW)? },
+        lpszClassName: CLASS_NAME,
+        ..Default::default()
+    };
+
+    match unsafe { RegisterClassExW(&class) } {
+        0 => Err(Error::from_thread()),
+        _ => Ok(()),
+    }
+}
+
+pub fn open(app_window: HWND, kit: Rc<CaptureKit>, icon: Option<HICON>) -> Result<()> {
+    if let Ok(existing) = unsafe { FindWindowW(CLASS_NAME, PCWSTR::null()) } {
+        unsafe {
+            let _ = ShowWindow(existing, SW_RESTORE);
+            let _ = SetForegroundWindow(existing);
+        }
+
+        return Ok(());
+    }
+
+    let texts = &PORTUGUESE;
+    let window = create_window(texts)?;
+    let attached = attach(window, app_window, kit, texts);
+
+    if attached.is_err() {
+        let _ = unsafe { DestroyWindow(window) };
+        return attached;
+    }
+
+    show(window, icon);
+
+    Ok(())
+}
+
+pub fn forward_key(message: &MSG) -> bool {
+    let is_leaving_key = LEAVING_KEYS.contains(&VIRTUAL_KEY(message.wParam.0 as u16));
+
+    if message.message != WM_KEYDOWN || !is_leaving_key {
+        return false;
+    }
+
+    let Ok(parent) = (unsafe { GetParent(message.hwnd) }) else {
+        return false;
+    };
+
+    if unsafe { FindWindowW(CLASS_NAME, PCWSTR::null()) } != Ok(parent) {
+        return false;
+    }
+
+    unsafe { SendMessageW(parent, WM_KEYDOWN, Some(message.wParam), Some(message.lParam)) };
+
+    true
+}
+
+fn create_window(texts: &Texts) -> Result<HWND> {
+    let work = screen_areas::work_area_under_cursor().unwrap_or_default();
+    let center = Point {
+        x: (work.left + work.right) / 2,
+        y: (work.top + work.bottom) / 2,
+    };
+
+    unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            CLASS_NAME,
+            &HSTRING::from(texts.settings_title),
+            STYLE,
+            center.x,
+            center.y,
+            0,
+            0,
+            None,
+            None,
+            Some(GetModuleHandleW(None)?.into()),
+            None,
+        )
+    }
+}
+
+fn attach(window: HWND, app_window: HWND, kit: Rc<CaptureKit>, texts: &'static Texts) -> Result<()> {
+    let edit = create_edit(window)?;
+    let settings = kit.settings.load();
+    let file_name_text = HSTRING::from(settings.file_name.as_str());
+
+    let view = View {
+        scale: Scale::from_dpi(unsafe { GetDpiForWindow(window) } as i32),
+        tab: Tab::General,
+        settings,
+        starts_with_windows: startup::is_on(),
+        hovered: None,
+        focused: None,
+        is_tracking_leave: false,
+    };
+
+    let state = SettingsWindow {
+        app_window,
+        edit,
+        kit,
+        heading_fonts: Fonts::new(HEADING_FACE)?,
+        field_brush: unsafe { CreateSolidBrush(colorref(FIELD)) },
+        texts,
+        view: RefCell::new(view),
+    };
+
+    unsafe {
+        SendMessageW(edit, SET_TEXT_LIMIT, Some(WPARAM(FILE_NAME_LIMIT)), None);
+        SetWindowTextW(edit, &file_name_text)?;
+        SetWindowLongPtrW(window, GWLP_USERDATA, Box::into_raw(Box::new(state)) as isize);
+    }
+
+    let Some(state) = state_of(window) else {
+        return Err(Error::empty());
+    };
+
+    state.fit(window);
+
+    Ok(())
+}
+
+fn create_edit(parent: HWND) -> Result<HWND> {
+    unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            w!("EDIT"),
+            PCWSTR::null(),
+            EDIT_STYLE,
+            0,
+            0,
+            0,
+            0,
+            Some(parent),
+            None,
+            Some(GetModuleHandleW(None)?.into()),
+            None,
+        )
+    }
+}
+
+fn show(window: HWND, icon: Option<HICON>) {
+    let is_dark = BOOL::from(true);
+
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            window,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            (&raw const is_dark).cast(),
+            size_of::<BOOL>() as u32,
+        );
+
+        if let Some(icon) = icon {
+            SendMessageW(window, WM_SETICON, Some(WPARAM(ICON_SMALL as usize)), Some(LPARAM(icon.0 as isize)));
+            SendMessageW(window, WM_SETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(icon.0 as isize)));
+        }
+
+        let _ = ShowWindow(window, SW_SHOW);
+        let _ = SetForegroundWindow(window);
+    }
+}
+
+fn state_of<'a>(window: HWND) -> Option<&'a SettingsWindow> {
+    let state = unsafe { GetWindowLongPtrW(window, GWLP_USERDATA) } as *const SettingsWindow;
+
+    unsafe { state.as_ref() }
+}
+
+unsafe extern "system" fn settings_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if message == WM_NCDESTROY {
+        let state = unsafe { GetWindowLongPtrW(window, GWLP_USERDATA) } as *mut SettingsWindow;
+
+        unsafe {
+            SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+            drop((!state.is_null()).then(|| Box::from_raw(state)));
+        }
+    }
+
+    let Some(state) = state_of(window) else {
+        return unsafe { DefWindowProcW(window, message, wparam, lparam) };
+    };
+
+    state
+        .handle(window, message, wparam, lparam)
+        .unwrap_or_else(|| unsafe { DefWindowProcW(window, message, wparam, lparam) })
+}
+
+impl Drop for SettingsWindow {
+    fn drop(&mut self) {
+        let _ = unsafe { DeleteObject(self.field_brush.into()) };
+    }
+}
+
+impl SettingsWindow {
+    fn handle(&self, window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+        match message {
+            WM_PAINT => self.paint(window),
+            WM_ERASEBKGND => return Some(LRESULT(1)),
+            WM_MOUSEMOVE => self.hover(window, Some(point_from(lparam))),
+            POINTER_LEFT => self.leave(window),
+            WM_LBUTTONDOWN => self.view.borrow_mut().focused = None,
+            WM_LBUTTONUP => self.click(window, point_from(lparam)),
+            WM_KEYDOWN => self.key(window, VIRTUAL_KEY(wparam.0 as u16)),
+            WM_CTLCOLOREDIT => return Some(self.color_field(HDC(wparam.0 as _))),
+            WM_COMMAND if wparam.0 >> 16 == TEXT_CHANGED as usize => self.file_name_changed(window),
+            WM_DPICHANGED => self.rescale(window, low_word(wparam.0), lparam),
+            _ => return None,
+        }
+
+        Some(LRESULT(0))
+    }
+
+    fn pieces(&self) -> Vec<Piece> {
+        let view = self.view.borrow();
+        let folder = view.settings.folder.clone().or_else(|| default_folder().ok());
+        let folder = folder.map(|path| path.display().to_string()).unwrap_or_default();
+        let preview = file_name(&view.settings.file_name, now()) + PNG_EXTENSION;
+
+        let state = PageState {
+            tab: view.tab,
+            settings: &view.settings,
+            starts_with_windows: view.starts_with_windows,
+            folder: &folder,
+            preview: &preview,
+        };
+
+        pieces(&state, self.texts, view.scale, self.kit.chrome_fonts.as_ref())
+    }
+
+    fn paint(&self, window: HWND) {
+        let mut paint = PAINTSTRUCT::default();
+        let dc = unsafe { BeginPaint(window, &mut paint) };
+        let pieces = self.pieces();
+        let view = self.view.borrow();
+        let size = client_size(view.scale);
+        let painter = SettingsPainter {
+            fonts: &self.kit.chrome_fonts,
+            heading_fonts: &self.heading_fonts,
+            scale: view.scale,
+        };
+        let highlight = Highlight { hovered: view.hovered, focused: view.focused };
+
+        if let Ok(mut frame) = Frame::blank(size) {
+            painter.paint(&mut frame, &pieces, &highlight);
+            let _ = unsafe { BitBlt(dc, 0, 0, size.width, size.height, Some(frame.dc()), 0, 0, SRCCOPY) };
+        }
+
+        let _ = unsafe { EndPaint(window, &paint) };
+    }
+
+    fn fit(&self, window: HWND) {
+        let scale = self.view.borrow().scale;
+        let client = client_size(scale);
+        let mut outer = RECT { left: 0, top: 0, right: client.width, bottom: client.height };
+        let dpi = unsafe { GetDpiForWindow(window) };
+        let _ = unsafe { AdjustWindowRectExForDpi(&mut outer, STYLE, false, WINDOW_EX_STYLE::default(), dpi) };
+        let (width, height) = (outer.right - outer.left, outer.bottom - outer.top);
+        let work = screen_areas::work_area_under_cursor().unwrap_or_default();
+        let corner = Point {
+            x: work.left + (work.width() - width) / 2,
+            y: work.top + (work.height() - height) / 2,
+        };
+        let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+        let _ = unsafe { SetWindowPos(window, None, corner.x, corner.y, width, height, flags) };
+        self.place_edit();
+    }
+
+    fn place_edit(&self) {
+        let pieces = self.pieces();
+        let view = self.view.borrow();
+        let field = area_of(&pieces, Control::FileName);
+        let font = self.kit.chrome_fonts.font(view.scale.px(EDIT_TEXT_SIZE));
+        let line = self.kit.chrome_fonts.measure("Ag", view.scale.px(EDIT_TEXT_SIZE)).height;
+
+        unsafe {
+            SendMessageW(self.edit, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+            let _ = ShowWindow(self.edit, [SW_HIDE, SW_SHOW][usize::from(field.is_some())]);
+        }
+
+        let Some(field) = field else {
+            return;
+        };
+
+        let inset = view.scale.px(EDIT_INSET);
+        let top = field.top + (field.height() - line) / 2;
+        let _ = unsafe { MoveWindow(self.edit, field.left + inset, top, field.width() - 2 * inset, line, true) };
+    }
+
+    fn invalidate(window: HWND) {
+        let _ = unsafe { InvalidateRect(Some(window), None, false) };
+    }
+
+    fn hover(&self, window: HWND, at: Option<Point>) {
+        let pieces = self.pieces();
+        let hovered = at.and_then(|at| control_at(&pieces, at));
+        let mut view = self.view.borrow_mut();
+
+        if !view.is_tracking_leave {
+            let mut tracking = TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: window,
+                ..Default::default()
+            };
+
+            view.is_tracking_leave = unsafe { TrackMouseEvent(&mut tracking) }.is_ok();
+        }
+
+        if view.hovered != hovered {
+            view.hovered = hovered;
+            Self::invalidate(window);
+        }
+    }
+
+    fn leave(&self, window: HWND) {
+        self.view.borrow_mut().is_tracking_leave = false;
+        self.hover(window, None);
+    }
+
+    fn click(&self, window: HWND, at: Point) {
+        let Some(control) = control_at(&self.pieces(), at) else {
+            return;
+        };
+
+        self.activate(window, control);
+    }
+
+    fn key(&self, window: HWND, key: VIRTUAL_KEY) {
+        match key {
+            VK_ESCAPE => {
+                let _ = unsafe { DestroyWindow(window) };
+            }
+            VK_TAB => self.move_focus(window, FOCUS_STEPS[usize::from(is_shift_held())]),
+            VK_RETURN | VK_SPACE => self.activate_focused(window),
+            _ => {}
+        }
+    }
+
+    fn activate_focused(&self, window: HWND) {
+        let Some(control) = self.view.borrow().focused else {
+            return;
+        };
+
+        self.activate(window, control);
+    }
+
+    fn move_focus(&self, window: HWND, step: isize) {
+        let order = controls(&self.pieces());
+        let is_typing = unsafe { GetFocus() } == self.edit;
+        let current = [self.view.borrow().focused, Some(Control::FileName)][usize::from(is_typing)];
+        let index = current.and_then(|control| order.iter().position(|candidate| *candidate == control));
+        let next = index.map_or(0, |index| (index as isize + step).rem_euclid(order.len() as isize) as usize);
+        let Some(control) = order.get(next).copied() else {
+            return;
+        };
+
+        self.view.borrow_mut().focused = Some(control);
+        let target = [window, self.edit][usize::from(control == Control::FileName)];
+        let _ = unsafe { SetFocus(Some(target)) };
+        Self::invalidate(window);
+    }
+
+    fn activate(&self, window: HWND, control: Control) {
+        match control {
+            Control::Tab(tab) => self.choose_tab(window, tab),
+            Control::Language(language) => self.change(window, |settings| settings.language = language),
+            Control::Notifies => self.change(window, |settings| settings.notifies = !settings.notifies),
+            Control::Startup => self.toggle_startup(window),
+            Control::Folder => self.pick_folder(window),
+            Control::FileName => {
+                let _ = unsafe { SetFocus(Some(self.edit)) };
+            }
+        }
+    }
+
+    fn choose_tab(&self, window: HWND, tab: Tab) {
+        self.view.borrow_mut().tab = tab;
+
+        if unsafe { GetFocus() } == self.edit {
+            let _ = unsafe { SetFocus(Some(window)) };
+        }
+
+        self.place_edit();
+        Self::invalidate(window);
+    }
+
+    fn change(&self, window: HWND, change: impl FnOnce(&mut Settings)) {
+        let saved = {
+            let mut view = self.view.borrow_mut();
+            change(&mut view.settings);
+            self.kit.settings.save(&view.settings)
+        };
+
+        Self::invalidate(window);
+
+        if saved.is_err() {
+            let message = HSTRING::from(self.texts.settings_not_saved);
+            unsafe { MessageBoxW(Some(window), &message, &HSTRING::from(self.texts.settings_title), MB_ICONERROR) };
+        }
+    }
+
+    fn toggle_startup(&self, window: HWND) {
+        if startup::toggle().is_err() {
+            tray::announce_startup_failure(self.app_window);
+        }
+
+        self.view.borrow_mut().starts_with_windows = startup::is_on();
+        Self::invalidate(window);
+    }
+
+    fn pick_folder(&self, window: HWND) {
+        let Some(folder) = folder_picker::pick_folder(window) else {
+            return;
+        };
+
+        self.change(window, |settings| settings.folder = Some(folder));
+    }
+
+    fn file_name_changed(&self, window: HWND) {
+        let length = unsafe { GetWindowTextLengthW(self.edit) } as usize;
+        let mut text = vec![0u16; length + 1];
+        let copied = unsafe { GetWindowTextW(self.edit, &mut text) } as usize;
+        let typed = String::from_utf16_lossy(&text[..copied]);
+
+        if typed == self.view.borrow().settings.file_name {
+            return;
+        }
+
+        self.change(window, |settings| settings.file_name = typed);
+    }
+
+    fn color_field(&self, dc: HDC) -> LRESULT {
+        unsafe {
+            SetTextColor(dc, colorref(LIGHT));
+            SetBkColor(dc, colorref(FIELD));
+        }
+
+        LRESULT(self.field_brush.0 as isize)
+    }
+
+    fn rescale(&self, window: HWND, dpi: u32, lparam: LPARAM) {
+        self.view.borrow_mut().scale = Scale::from_dpi(dpi as i32);
+        let Some(suggested) = (unsafe { (lparam.0 as *const RECT).as_ref() }) else {
+            return;
+        };
+
+        let (width, height) = (suggested.right - suggested.left, suggested.bottom - suggested.top);
+        let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+        let _ = unsafe { SetWindowPos(window, None, suggested.left, suggested.top, width, height, flags) };
+        self.place_edit();
+        Self::invalidate(window);
+    }
+}
+
+fn is_shift_held() -> bool {
+    unsafe { GetKeyState(VK_SHIFT.0.into()) < 0 }
+}

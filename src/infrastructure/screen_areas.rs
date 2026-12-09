@@ -11,6 +11,14 @@ use super::gdi::from_win_rect;
 use crate::domain::geometry::Rect;
 
 pub fn monitor_under_cursor() -> Option<Rect> {
+    monitor_info_under_cursor().map(|info| from_win_rect(info.rcMonitor))
+}
+
+pub fn work_area_under_cursor() -> Option<Rect> {
+    monitor_info_under_cursor().map(|info| from_win_rect(info.rcWork))
+}
+
+fn monitor_info_under_cursor() -> Option<MONITORINFO> {
     let mut cursor = POINT::default();
     unsafe { GetCursorPos(&mut cursor) }.ok()?;
     let monitor = unsafe { MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST) };
@@ -20,7 +28,7 @@ pub fn monitor_under_cursor() -> Option<Rect> {
     };
     unsafe { GetMonitorInfoW(monitor, &mut info) }.ok().ok()?;
 
-    Some(from_win_rect(info.rcMonitor))
+    Some(info)
 }
 
 pub fn active_window() -> Option<Rect> {
