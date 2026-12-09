@@ -130,6 +130,34 @@ impl Frame {
         }
     }
 
+    pub fn magnify(&mut self, source: &Frame, from: Rect, to: Rect, origin: Point) {
+        let Some(visible) = to.intersection(self.bounds().translated(origin)) else {
+            return;
+        };
+
+        let zoom = to.width() / from.width();
+        let width = self.size.width;
+        let read = |at: Point| source.bounds().contains(at).then(|| at.y * source.size.width + at.x);
+        let (colors, pixels) = (source.pixels(), self.pixels_mut());
+
+        for y in visible.top..visible.bottom {
+            for x in visible.left..visible.right {
+                let at = Point {
+                    x: from.left + (x - to.left) / zoom,
+                    y: from.top + (y - to.top) / zoom,
+                };
+                let color = read(at).map_or(OPAQUE, |index| colors[index as usize]);
+                pixels[((y - origin.y) * width + x - origin.x) as usize] = color;
+            }
+        }
+    }
+
+    pub fn pixel(&self, at: Point) -> Option<u32> {
+        let is_inside = self.bounds().contains(at);
+
+        is_inside.then(|| self.pixels()[(at.y * self.size.width + at.x) as usize])
+    }
+
     pub fn average(&self, area: Rect) -> u32 {
         let Some(inside) = area.intersection(self.bounds()) else {
             return OPAQUE;
@@ -230,6 +258,21 @@ pub mod tests {
 
     pub fn pixel_at(frame: &Frame, at: Point) -> u32 {
         frame.pixels()[(at.y * frame.size.width + at.x) as usize]
+    }
+
+    #[test]
+    fn magnifying_repeats_each_source_pixel_and_paints_outside_the_screen_black() {
+        let source = frame_of(2, &[1, 2, 3, 4]);
+        let mut scene = frame_of(4, &[0; 16]);
+        let from = Rect { left: 1, top: 0, right: 3, bottom: 2 };
+        let to = Rect { left: 10, top: 10, right: 14, bottom: 14 };
+        scene.magnify(&source, from, to, Point { x: 10, y: 10 });
+
+        assert_eq!(
+            scene.pixels(),
+            [2, 2, OPAQUE, OPAQUE, 2, 2, OPAQUE, OPAQUE, 4, 4, OPAQUE, OPAQUE, 4, 4, OPAQUE, OPAQUE]
+        );
+        assert_eq!(source.pixel(Point { x: 2, y: 0 }), None);
     }
 
     #[test]

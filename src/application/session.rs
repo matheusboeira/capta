@@ -1,7 +1,8 @@
 use std::rc::Rc;
 
 use super::{
-    chrome::{Chrome, ChromeText, Label, SizePreview, ToolbarItem},
+    chrome::{Chrome, ChromeText, Label, Loupe, SizePreview, ToolbarItem},
+    loupe::loupe_at,
     picking::{Grab, Picking},
     ports::TextMeasure,
     tips::tip_text,
@@ -43,6 +44,7 @@ const TEXT_HEIGHT_PER_THICKNESS: i32 = 3;
 const DRAGGED_AREAS: [fn(Drag, Point, Rect) -> Rect; 2] = [Drag::selection, Drag::proportional];
 const STROKE_ENDS: [fn(&dyn Shape, Point) -> Point; 2] = [|_, at| at, |stroke, at| stroke.constrained(at)];
 const PICKED_NUDGES: [i32; 2] = [1, 10];
+const ONE_PIXEL: Size = Size { width: 1, height: 1 };
 
 const TOOL_KEYS: [(Key, Tool); 7] = [
     (Key::P, Tool::Stroke(Stroke::Pen)),
@@ -59,6 +61,7 @@ pub enum Ending {
     Cancel,
     Copy,
     Save,
+    CopyColor,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,6 +80,9 @@ pub struct CaptureSession {
     last_area: Option<Rect>,
     windows: Vec<Rect>,
     hovered_window: Option<Rect>,
+    pointer: Option<Point>,
+    shows_loupe: bool,
+    shown_loupe: Option<Loupe>,
     drag: Option<Drag>,
     tool: Option<Tool>,
     color: Color,
@@ -103,6 +109,9 @@ impl CaptureSession {
             last_area: None,
             windows: Vec::new(),
             hovered_window: None,
+            pointer: None,
+            shows_loupe: true,
+            shown_loupe: None,
             drag: None,
             tool: None,
             color: PALETTE[0],
@@ -131,6 +140,10 @@ impl CaptureSession {
         self.lit_window().or(self.chosen_area())
     }
 
+    pub fn turn_off_loupe(&mut self) {
+        self.shows_loupe = false;
+    }
+
     pub fn keep_last_area(&mut self, area: Rect) {
         self.last_area = Some(area);
     }
@@ -144,6 +157,7 @@ impl CaptureSession {
     }
 
     pub fn press(&mut self, at: Point, modifiers: Modifiers) -> Reaction {
+        self.pointer = Some(at);
         self.hide_tip();
         self.finish_editing();
 
@@ -176,6 +190,7 @@ impl CaptureSession {
     }
 
     pub fn move_to(&mut self, at: Point, modifiers: Modifiers) {
+        self.pointer = Some(at);
         self.hover(at, modifiers);
         let dragged_area = DRAGGED_AREAS[usize::from(modifiers.is_shift)];
 
@@ -234,6 +249,7 @@ impl CaptureSession {
             (Key::Z, true, false) => self.undo(),
             (Key::Z, true, true) | (Key::Y, true, _) => self.redo(),
             (Key::U, false, false) => self.bring_back_last_area(),
+            (Key::C, false, false) if self.loupe().is_some() => Reaction::Finish(Ending::CopyColor),
             (_, false, false) => self.choose_tool_by_key(key),
             _ => Reaction::Continue,
         }
@@ -267,7 +283,23 @@ impl CaptureSession {
     }
 
     pub fn take_dirty(&mut self) -> Vec<Rect> {
+        self.refresh_loupe();
+
         std::mem::take(&mut self.dirty)
+    }
+
+    pub fn loupe(&self) -> Option<Loupe> {
+        let is_sizing = self.drag.map_or(self.chosen_area().is_none(), Drag::is_sizing);
+        let at = self.pointer.filter(|_| self.shows_loupe && is_sizing)?;
+
+        Some(loupe_at(at, self.scale, self.bounds, self.chrome_measure.as_ref()))
+    }
+
+    pub fn exported_area(&self, ending: Ending) -> Option<Rect> {
+        match ending {
+            Ending::CopyColor => self.loupe().map(|loupe| Rect::sized(loupe.pixel, ONE_PIXEL)),
+            Ending::Cancel | Ending::Copy | Ending::Save => self.selection,
+        }
     }
 
     pub fn cursor_at(&self, at: Point, modifiers: Modifiers) -> Cursor {
@@ -849,6 +881,18 @@ impl CaptureSession {
         window.inflated(reach).around_hole(window.inflated(-reach))
     }
 
+    fn refresh_loupe(&mut self) {
+        let loupe = self.loupe();
+
+        if loupe == self.shown_loupe {
+            return;
+        }
+
+        let panels = [&self.shown_loupe, &loupe].map(|shown| shown.as_ref().map(|loupe| loupe.panel));
+        self.dirty.extend(panels.into_iter().flatten());
+        self.shown_loupe = loupe;
+    }
+
     fn forget_empty_selection(&mut self) {
         if self.chosen_area().is_none() {
             self.select(None);
@@ -1394,6 +1438,59 @@ mod tests {
         session.move_to(point(1200, 700), NO_MODIFIERS);
 
         assert_eq!(window_outline(&session), None);
+    }
+
+    #[test]
+    fn the_loupe_follows_the_pointer_while_an_area_is_picked_and_leaves_once_it_is_chosen() {
+        let mut session = fresh();
+
+        assert_eq!(session.loupe(), None);
+
+        session.move_to(point(300, 200), NO_MODIFIERS);
+        let first = session.loupe().map(|loupe| loupe.panel).unwrap();
+
+        assert!(session.take_dirty().contains(&first));
+
+        session.move_to(point(310, 200), NO_MODIFIERS);
+        let second = session.loupe().map(|loupe| loupe.panel).unwrap();
+
+        assert!(session.take_dirty().starts_with(&[first, second]));
+
+        session.press(point(310, 200), NO_MODIFIERS);
+        session.move_to(point(600, 500), NO_MODIFIERS);
+
+        assert_eq!(session.loupe().map(|loupe| loupe.pixel), Some(point(600, 500)));
+
+        session.release();
+
+        assert_eq!(session.loupe(), None);
+    }
+
+    #[test]
+    fn c_copies_the_color_under_the_loupe_and_is_ignored_once_an_area_is_chosen() {
+        let mut session = fresh();
+        session.move_to(point(300, 200), NO_MODIFIERS);
+
+        assert_eq!(session.key(Key::C, NO_MODIFIERS), Reaction::Finish(Ending::CopyColor));
+        assert_eq!(
+            session.exported_area(Ending::CopyColor),
+            Some(Rect { left: 300, top: 200, right: 301, bottom: 201 })
+        );
+
+        let mut session = selected();
+
+        assert_eq!(session.key(Key::C, NO_MODIFIERS), Reaction::Continue);
+        assert_eq!(session.exported_area(Ending::Copy), Some(AREA));
+    }
+
+    #[test]
+    fn with_the_loupe_turned_off_nothing_follows_the_pointer_and_c_does_nothing() {
+        let mut session = fresh();
+        session.turn_off_loupe();
+        session.move_to(point(300, 200), NO_MODIFIERS);
+
+        assert_eq!(session.loupe(), None);
+        assert_eq!(session.key(Key::C, NO_MODIFIERS), Reaction::Continue);
     }
 
     #[test]

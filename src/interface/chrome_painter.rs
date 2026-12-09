@@ -9,7 +9,7 @@ use windows::Win32::{
 };
 
 use crate::{
-    application::chrome::{Chrome, Label, SizePreview, ToolbarItem},
+    application::chrome::{Chrome, Label, Loupe, SizePreview, ToolbarItem},
     domain::{
         geometry::{Point, Rect, Scale},
         shapes::{Color, PALETTE, Stroke, Tool},
@@ -57,6 +57,7 @@ const SWATCH_SIZE: f32 = 14.0;
 const RING_SIZE: f32 = 20.0;
 const DIVIDER_INSET: i32 = 6;
 const DIVIDER_WIDTH: i32 = 1;
+const PICKED_CELL_RING: i32 = 1;
 
 pub struct ChromePainter {
     fonts: Rc<Fonts>,
@@ -70,15 +71,25 @@ impl ChromePainter {
 
     pub fn paint(&self, scene: &mut Frame, origin: Point, chrome: &Chrome) {
         let dc = scene.dc();
-        let saved = unsafe { SaveDC(dc) };
+        with_viewport(dc, origin, || self.paint_parts(dc, &mut ChromeCanvas::new(scene, origin), chrome));
+    }
 
-        unsafe {
-            let _ = SetViewportOrgEx(dc, -origin.x, -origin.y, None);
-            SetBkMode(dc, TRANSPARENT);
-        }
+    pub fn paint_loupe(&self, scene: &mut Frame, origin: Point, loupe: &Loupe, screen: &Frame) {
+        let radius = self.scale.exact_px(LABEL_RADIUS);
+        let mut canvas = ChromeCanvas::new(scene, origin);
+        canvas.fill_rounded(loupe.panel, radius, Tint::opaque(PANEL));
+        canvas.outline_rounded(loupe.panel, radius, EDGE, self.scale.exact_px(HAIRLINE));
+        scene.magnify(screen, loupe.source, loupe.view, origin);
+        let hex = screen.pixel(loupe.pixel).map(|pixel| Color::from_bgra(pixel).hex()).unwrap_or_default();
+        let font = self.fonts.font(loupe.text_height);
+        let dc = scene.dc();
 
-        self.paint_parts(dc, &mut ChromeCanvas::new(scene, origin), chrome);
-        let _ = unsafe { RestoreDC(dc, saved) };
+        with_viewport(dc, origin, || {
+            outline(dc, loupe.picked_cell.inflated(PICKED_CELL_RING), colorref(PANEL));
+            outline(dc, loupe.picked_cell, colorref(LIGHT));
+            write_centered(dc, &loupe.position, loupe.lines[0], font, colorref(LIGHT));
+            write_centered(dc, &hex, loupe.lines[1], font, colorref(LIGHT));
+        });
     }
 
     fn paint_parts(&self, dc: HDC, canvas: &mut ChromeCanvas, chrome: &Chrome) {
@@ -285,6 +296,18 @@ fn centered_square(area: Rect, side: i32) -> Rect {
     let top = area.top + (area.height() - side) / 2;
 
     Rect { left, top, right: left + side, bottom: top + side }
+}
+
+fn with_viewport(dc: HDC, origin: Point, paint: impl FnOnce()) {
+    let saved = unsafe { SaveDC(dc) };
+
+    unsafe {
+        let _ = SetViewportOrgEx(dc, -origin.x, -origin.y, None);
+        SetBkMode(dc, TRANSPARENT);
+    }
+
+    paint();
+    let _ = unsafe { RestoreDC(dc, saved) };
 }
 
 fn outline(dc: HDC, area: Rect, color: COLORREF) {

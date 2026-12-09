@@ -453,6 +453,7 @@ impl SettingsWindow {
             Control::RemembersArea => {
                 self.change(window, |settings| settings.remembers_area = !settings.remembers_area)
             }
+            Control::ShowsLoupe => self.change(window, |settings| settings.shows_loupe = !settings.shows_loupe),
             Control::Startup => self.toggle_startup(window),
             Control::Folder => self.pick_folder(window),
             Control::FileName => {
@@ -687,7 +688,11 @@ mod tests {
         CaptureKit {
             settings: Rc::new(DefaultSettings),
             last_area: Rc::new(NoArea),
-            destinations: Destinations { clipboard: Rc::new(Nowhere), file: Rc::new(Nowhere) },
+            destinations: Destinations {
+                clipboard: Rc::new(Nowhere),
+                file: Rc::new(Nowhere),
+                color: Rc::new(Nowhere),
+            },
             text_fonts: Rc::clone(&fonts),
             chrome_fonts: fonts,
         }

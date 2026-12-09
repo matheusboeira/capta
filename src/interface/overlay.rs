@@ -84,7 +84,7 @@ pub fn open(app_window: HWND, kit: Rc<CaptureKit>, preset: Option<Rect>) -> Resu
     let window = create_window(origin, screen.size())?;
     let overlay = Overlay::new(app_window, kit, screen, Scale::from_dpi(unsafe { GetDpiForWindow(window) } as i32));
     overlay.start_on(preset, Point { x: -origin.x, y: -origin.y });
-    overlay.session.borrow_mut().move_to(cursor_position(window), held_modifiers());
+    overlay.change(window, |session| session.move_to(cursor_position(window), held_modifiers()));
     window_state::attach(window, overlay);
 
     unsafe {
@@ -334,6 +334,12 @@ impl Overlay {
             self.painter.paint(&mut scene, dirty.origin(), &chrome);
         }
 
+        let loupe = session.loupe().filter(|loupe| loupe.panel.intersection(dirty).is_some());
+
+        if let Some(loupe) = loupe {
+            self.painter.paint_loupe(&mut scene, dirty.origin(), &loupe, &self.screen);
+        }
+
         Ok(scene)
     }
 
@@ -361,8 +367,14 @@ impl Overlay {
             session.keep_last_area(area.translated(to_window));
         }
 
-        if self.kit.settings.load().remembers_area {
+        let settings = self.kit.settings.load();
+
+        if settings.remembers_area {
             session.select_last_area();
+        }
+
+        if !settings.shows_loupe {
+            session.turn_off_loupe();
         }
 
         if let Some(area) = preset {
@@ -380,7 +392,7 @@ impl Overlay {
             notifies: settings.notifies,
             texts: texts(settings.language),
             destination,
-            image: self.export(),
+            image: self.export(ending),
         })
     }
 
@@ -392,9 +404,9 @@ impl Overlay {
         self.kit.last_area.remember(area.translated(client_origin(window)));
     }
 
-    fn export(&self) -> Result<Image> {
+    fn export(&self, ending: Ending) -> Result<Image> {
         let session = self.session.borrow();
-        let area = session.selection().ok_or_else(Error::empty)?;
+        let area = session.exported_area(ending).ok_or_else(Error::empty)?;
         let mut region = self.screen.region(area)?;
         self.draw_shapes(&mut region, area.origin(), area, session.shapes());
 

@@ -18,6 +18,7 @@ const FOLDER: PCWSTR = w!("Folder");
 const FILE_NAME: PCWSTR = w!("FileName");
 const HOTKEYS: [PCWSTR; 3] = [w!("AreaHotkey"), w!("ScreenHotkey"), w!("WindowHotkey")];
 const REMEMBERS_AREA: PCWSTR = w!("RemembersArea");
+const SHOWS_LOUPE: PCWSTR = w!("ShowsLoupe");
 const LAST_AREA: [PCWSTR; 4] = [w!("LastAreaLeft"), w!("LastAreaTop"), w!("LastAreaRight"), w!("LastAreaBottom")];
 const LANGUAGES: [Language; 2] = [Language::Portuguese, Language::English];
 const KEY_BITS: u32 = 0xFFFF;
@@ -38,6 +39,7 @@ impl RegistrySettings {
         registry::write_number(self.key, LANGUAGE, settings.language as u32)?;
         registry::write_number(self.key, NOTIFIES, u32::from(settings.notifies))?;
         registry::write_number(self.key, REMEMBERS_AREA, u32::from(settings.remembers_area))?;
+        registry::write_number(self.key, SHOWS_LOUPE, u32::from(settings.shows_loupe))?;
         registry::write_text(self.key, FILE_NAME, &settings.file_name)?;
 
         for (name, hotkey) in HOTKEYS.into_iter().zip(settings.hotkeys) {
@@ -84,6 +86,8 @@ impl SettingsStore for RegistrySettings {
             notifies: registry::read_number(self.key, NOTIFIES).map_or(defaults.notifies, |number| number != 0),
             remembers_area: registry::read_number(self.key, REMEMBERS_AREA)
                 .map_or(defaults.remembers_area, |number| number != 0),
+            shows_loupe: registry::read_number(self.key, SHOWS_LOUPE)
+                .map_or(defaults.shows_loupe, |number| number != 0),
             folder: registry::read_text(self.key, FOLDER).map(PathBuf::from),
             file_name: registry::read_text(self.key, FILE_NAME)
                 .map_or(defaults.file_name, |name| with_english_tokens(&name)),
@@ -132,6 +136,7 @@ mod tests {
             language: Language::English,
             notifies: false,
             remembers_area: true,
+            shows_loupe: false,
             folder: Some(PathBuf::from("C:\\Capturas")),
             file_name: "tela {time}".into(),
             hotkeys: [

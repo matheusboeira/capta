@@ -5,6 +5,7 @@ A small, fast screen capture tool for Windows, written in Rust. It waits in the 
 ## Features
 
 - Freezes every monitor, then lets you select, move and resize an area, or click a window to take it whole
+- A magnifier beside the pointer while you pick the area, with the pixel position and its color: press C to copy it as hex (it can be turned off in the settings)
 - Remembers the last area copied or saved: press U to bring it back, or start every capture on it
 - Pen, line, arrow, rectangle, marker and text
 - Six colors, three sizes (fine-tuned with the mouse wheel), undo and redo
@@ -25,6 +26,7 @@ A small, fast screen capture tool for Windows, written in Rust. It waits in the 
 | Shift+arrows on shape | Move the picked shape by 10 pixels                       |
 | P L A R M X T         | Pen, line, arrow, rectangle, highlighter, pixelate, text |
 | U                     | Bring back the last area copied or saved                 |
+| C while picking       | Copy the color under the pointer as hex                  |
 | Mouse wheel           | Thickness                                                |
 | Double click a text   | Edit it                                                  |
 | Ctrl+drag with a tool | Draw over a kept shape                                   |

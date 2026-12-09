@@ -75,6 +75,10 @@ pub enum Drag {
 }
 
 impl Drag {
+    pub fn is_sizing(self) -> bool {
+        !matches!(self, Drag::Move { .. })
+    }
+
     pub fn begin(selection: Option<Rect>, at: Point, reach: i32) -> Drag {
         let target = selection.and_then(|area| Some((area, handle_at(area, at, reach)?)));
 

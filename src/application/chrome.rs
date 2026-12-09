@@ -1,7 +1,12 @@
 use std::rc::Rc;
 
 use super::ports::TextMeasure;
-use crate::domain::{geometry::Rect, shapes::Color, texts::Texts, toolbar::Button};
+use crate::domain::{
+    geometry::{Point, Rect},
+    shapes::Color,
+    texts::Texts,
+    toolbar::Button,
+};
 
 pub struct ChromeText {
     pub measure: Rc<dyn TextMeasure>,
@@ -21,6 +26,18 @@ pub struct Chrome {
     pub hovered_outline: Option<Rect>,
     pub editing_box: Option<Rect>,
     pub window_outline: Option<Rect>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Loupe {
+    pub panel: Rect,
+    pub view: Rect,
+    pub source: Rect,
+    pub pixel: Point,
+    pub picked_cell: Rect,
+    pub lines: [Rect; 2],
+    pub position: String,
+    pub text_height: i32,
 }
 
 #[derive(Debug, PartialEq)]

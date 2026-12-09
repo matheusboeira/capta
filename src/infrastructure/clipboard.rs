@@ -7,7 +7,7 @@ use windows::{
         System::{
             DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData},
             Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
-            Ole::CF_DIB,
+            Ole::{CF_DIB, CF_UNICODETEXT},
         },
     },
     core::{Error, Result},
@@ -15,7 +15,7 @@ use windows::{
 
 use crate::{
     application::ports::{DeliveryFailure, Destination, Receipt},
-    domain::image::Image,
+    domain::{image::Image, shapes::Color},
 };
 
 const OPEN_ATTEMPTS: u32 = 10;
@@ -39,12 +39,51 @@ impl Destination for Clipboard {
     }
 }
 
-fn copy(owner: HWND, image: &Image) -> Result<()> {
-    let memory = bottom_up_dib(image)?;
+pub struct ColorClipboard {
+    owner: HWND,
+}
 
+impl ColorClipboard {
+    pub fn new(owner: HWND) -> ColorClipboard {
+        ColorClipboard { owner }
+    }
+}
+
+impl Destination for ColorClipboard {
+    fn deliver(&self, image: &Image) -> std::result::Result<Receipt, DeliveryFailure> {
+        let hex = image.bgra_pixels.first().map(|pixel| Color::from_bgra(*pixel).hex());
+        let copied = hex.ok_or_else(Error::empty).and_then(|hex| copy_text(self.owner, &hex));
+
+        copied.map(|_| Receipt::Copied).map_err(|_| DeliveryFailure::ClipboardBusy)
+    }
+}
+
+fn copy(owner: HWND, image: &Image) -> Result<()> {
+    place(owner, bottom_up_dib(image)?, CF_DIB.0)
+}
+
+fn copy_text(owner: HWND, text: &str) -> Result<()> {
+    let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, size_of_val(units.as_slice()))? };
+    let target = unsafe { GlobalLock(memory).cast::<u16>() };
+
+    if target.is_null() {
+        let _ = unsafe { GlobalFree(Some(memory)) };
+        return Err(Error::from_thread());
+    }
+
+    unsafe {
+        ptr::copy_nonoverlapping(units.as_ptr(), target, units.len());
+        let _ = GlobalUnlock(memory);
+    }
+
+    place(owner, memory, CF_UNICODETEXT.0)
+}
+
+fn place(owner: HWND, memory: HGLOBAL, format: u16) -> Result<()> {
     let placed = with_clipboard(owner, || unsafe {
         EmptyClipboard()?;
-        SetClipboardData(CF_DIB.0.into(), Some(HANDLE(memory.0))).map(|_| ())
+        SetClipboardData(format.into(), Some(HANDLE(memory.0))).map(|_| ())
     });
 
     if placed.is_err() {

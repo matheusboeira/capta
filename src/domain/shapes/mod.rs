@@ -21,6 +21,18 @@ pub struct Color {
     pub blue: u8,
 }
 
+impl Color {
+    pub fn from_bgra(pixel: u32) -> Color {
+        let [blue, green, red, _] = pixel.to_le_bytes();
+
+        Color { red, green, blue }
+    }
+
+    pub fn hex(self) -> String {
+        format!("#{:02X}{:02X}{:02X}", self.red, self.green, self.blue)
+    }
+}
+
 pub const PALETTE: [Color; 6] = [
     Color { red: 0xE5, green: 0x39, blue: 0x35 },
     Color { red: 0xFD, green: 0xD8, blue: 0x35 },
@@ -158,6 +170,11 @@ pub mod tests {
     use super::*;
 
     pub const RED: Color = PALETTE[0];
+
+    #[test]
+    fn a_screen_pixel_reads_as_an_uppercase_hex_color() {
+        assert_eq!(Color::from_bgra(0xFF12_34AB).hex(), "#1234AB");
+    }
 
     #[derive(Debug, PartialEq)]
     pub enum Drawn {

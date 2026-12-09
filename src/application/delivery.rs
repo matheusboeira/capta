@@ -5,6 +5,7 @@ use super::{ports::Destination, session::Ending};
 pub struct Destinations {
     pub clipboard: Rc<dyn Destination>,
     pub file: Rc<dyn Destination>,
+    pub color: Rc<dyn Destination>,
 }
 
 impl Destinations {
@@ -13,6 +14,7 @@ impl Destinations {
             Ending::Cancel => None,
             Ending::Copy => Some(Rc::clone(&self.clipboard)),
             Ending::Save => Some(Rc::clone(&self.file)),
+            Ending::CopyColor => Some(Rc::clone(&self.color)),
         }
     }
 }

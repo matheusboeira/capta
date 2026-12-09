@@ -11,7 +11,7 @@ use windows::{Win32::Foundation::HWND, core::Result};
 
 use application::delivery::Destinations;
 use infrastructure::{
-    clipboard::Clipboard,
+    clipboard::{Clipboard, ColorClipboard},
     fonts::{CHROME_FACE, Fonts, TEXT_FACE},
     process::{self, SingleInstance},
     screenshots::ScreenshotsFolder,
@@ -47,6 +47,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
     let destinations = Destinations {
         clipboard: Rc::new(Clipboard::new(window)),
         file: Rc::new(ScreenshotsFolder::new(settings.clone())),
+        color: Rc::new(ColorClipboard::new(window)),
     };
 
     Ok(CaptureKit {
