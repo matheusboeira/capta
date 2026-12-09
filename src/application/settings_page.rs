@@ -43,7 +43,6 @@ const PREVIEW_TOP: i32 = 98;
 const SMALL_TEXT: i32 = 12;
 const BODY_TEXT: i32 = 14;
 const LANGUAGES: [(Language, &str); 2] = [(Language::Portuguese, "Português"), (Language::English, "English")];
-const HOTKEY_LABELS: [&str; 3] = ["PrtSc", "Shift + PrtSc", "Alt + PrtSc"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -62,6 +61,7 @@ pub enum Control {
     Notifies,
     Folder,
     FileName,
+    ChangeHotkey(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,7 +84,7 @@ pub enum Look {
     Segment(String, bool),
     Switch(bool),
     Button(String),
-    Key(String),
+    Key(String, bool),
     Field,
 }
 
@@ -101,6 +101,8 @@ pub struct PageState<'a> {
     pub starts_with_windows: bool,
     pub folder: &'a str,
     pub preview: &'a str,
+    pub hotkeys: &'a [String; 3],
+    pub recording: Option<usize>,
 }
 
 pub fn client_size(scale: Scale) -> Size {
@@ -116,7 +118,7 @@ pub fn pieces(state: &PageState, texts: &Texts, scale: Scale, measure: &dyn Text
 
     match state.tab {
         Tab::General => page.general(state, texts),
-        Tab::Hotkeys => page.hotkeys(texts),
+        Tab::Hotkeys => page.hotkeys(state, texts),
         Tab::Saving => page.saving(state, texts),
     }
 
@@ -133,6 +135,14 @@ pub fn controls(pieces: &[Piece]) -> Vec<Control> {
 
 pub fn area_of(pieces: &[Piece], control: Control) -> Option<Rect> {
     pieces.iter().find(|piece| piece.control == Some(control)).map(|piece| piece.area)
+}
+
+struct HotkeyRow<'a> {
+    top: i32,
+    index: usize,
+    name: &'a str,
+    keys: &'a str,
+    is_recording: bool,
 }
 
 struct Page<'a> {
@@ -287,13 +297,16 @@ impl Page<'_> {
         }
     }
 
-    fn hotkeys(&mut self, texts: &Texts) {
+    fn hotkeys(&mut self, state: &PageState, texts: &Texts) {
         let height = 2 * HOTKEY_LIST_PADDING + HOTKEY_ROW_HEIGHT * texts.hotkeys.len() as i32;
         let card = self.card(self.px(PANEL_TOP), height);
         let mut top = card.top + self.px(HOTKEY_LIST_PADDING);
 
-        for (index, (name, keys)) in texts.hotkeys.into_iter().zip(HOTKEY_LABELS).enumerate() {
-            self.hotkey_row(card, top, index, name, keys);
+        for (index, name) in texts.hotkeys.into_iter().enumerate() {
+            let is_recording = state.recording == Some(index);
+            let keys = [state.hotkeys[index].as_str(), texts.press_keys][usize::from(is_recording)];
+            let row = HotkeyRow { top, index, name, keys, is_recording };
+            self.hotkey_row(card, &row, texts);
             top += self.px(HOTKEY_ROW_HEIGHT);
         }
 
@@ -305,10 +318,11 @@ impl Page<'_> {
         self.text(Rect { bottom: hint.top + self.px(HINT_HEIGHT), ..hint }, texts.hotkey_hint, TextStyle::Hint);
     }
 
-    fn hotkey_row(&mut self, card: Rect, top: i32, index: usize, name: &str, keys: &str) {
+    fn hotkey_row(&mut self, card: Rect, hotkey: &HotkeyRow, texts: &Texts) {
+        let top = hotkey.top;
         let row = Rect { top, bottom: top + self.px(HOTKEY_ROW_HEIGHT), ..card };
 
-        if index > 0 {
+        if hotkey.index > 0 {
             let line = Rect {
                 left: row.left + self.px(CARD_PADDING),
                 right: row.right - self.px(CARD_PADDING),
@@ -317,15 +331,23 @@ impl Page<'_> {
             self.add(Rect { bottom: top + self.px(DIVIDER_HEIGHT), ..line }, Look::Divider, None);
         }
 
-        let key_width = self.width_of(keys, SMALL_TEXT) + 2 * self.px(KEY_PADDING);
-        let key = self.trailing(row, Size { width: key_width, height: self.px(KEY_HEIGHT) });
-        self.add(key, Look::Key(keys.into()), None);
+        let button_width = self.width_of(texts.change_hotkey, SMALL_TEXT) + 2 * self.px(BUTTON_PADDING);
+        let button = self.trailing(row, Size { width: button_width, height: self.px(BUTTON_HEIGHT) });
+        let control = Some(Control::ChangeHotkey(hotkey.index));
+        self.add(button, Look::Button(texts.change_hotkey.into()), control);
+        let key_width = self.width_of(hotkey.keys, SMALL_TEXT) + 2 * self.px(KEY_PADDING);
+        let key_row = Rect {
+            right: button.left - self.px(TRAILING_GAP) + self.px(CARD_PADDING),
+            ..row
+        };
+        let key = self.trailing(key_row, Size { width: key_width, height: self.px(KEY_HEIGHT) });
+        self.add(key, Look::Key(hotkey.keys.into(), hotkey.is_recording), None);
         let label = Rect {
             left: row.left + self.px(CARD_PADDING),
             right: key.left - self.px(TRAILING_GAP),
             ..row
         };
-        self.text(label, name, TextStyle::Title);
+        self.text(label, hotkey.name, TextStyle::Title);
     }
 
     fn saving(&mut self, state: &PageState, texts: &Texts) {
@@ -370,12 +392,20 @@ mod tests {
     }
 
     fn page_of(tab: Tab, settings: &Settings) -> Vec<Piece> {
+        page_recording(tab, settings, None)
+    }
+
+    fn page_recording(tab: Tab, settings: &Settings, recording: Option<usize>) -> Vec<Piece> {
+        let hotkeys = ["PrtSc".into(), "Shift + PrtSc".into(), "Alt + PrtSc".into()];
+
         let state = PageState {
             tab,
             settings,
             starts_with_windows: true,
             folder: "C:\\Fotos",
             preview: "x.png",
+            hotkeys: &hotkeys,
+            recording,
         };
 
         pieces(&state, &PORTUGUESE, scale(), &TenPixelsPerCharacter)
@@ -432,6 +462,16 @@ mod tests {
         assert!(looks(&page).contains(&&Look::Text("C:\\Fotos".into(), TextStyle::Path)));
         assert!(looks(&page).contains(&&Look::Text("Fica assim: x.png".into(), TextStyle::Hint)));
         assert_eq!(controls(&page)[3..], [Control::Folder, Control::FileName]);
+    }
+
+    #[test]
+    fn the_hotkey_being_recorded_asks_for_keys_and_the_others_keep_theirs() {
+        let page = page_recording(Tab::Hotkeys, &Settings::default(), Some(1));
+
+        assert!(looks(&page).contains(&&Look::Key("PrtSc".into(), false)));
+        assert!(looks(&page).contains(&&Look::Key("Aperte as teclas…".into(), true)));
+        assert!(looks(&page).contains(&&Look::Key("Alt + PrtSc".into(), false)));
+        assert_eq!(controls(&page)[3..], [0, 1, 2].map(Control::ChangeHotkey));
     }
 
     #[test]

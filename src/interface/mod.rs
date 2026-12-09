@@ -10,8 +10,11 @@ use std::rc::Rc;
 use crate::{
     application::{delivery::Destinations, ports::SettingsStore},
     domain::texts::{Texts, texts},
-    infrastructure::fonts::Fonts,
+    infrastructure::{fonts::Fonts, keys},
 };
+
+pub const AREA_HOTKEY: usize = 0;
+pub const PLACEHOLDER: &str = "{}";
 
 pub struct CaptureKit {
     pub settings: Rc<dyn SettingsStore>,
@@ -23,5 +26,13 @@ pub struct CaptureKit {
 impl CaptureKit {
     pub fn texts(&self) -> &'static Texts {
         texts(self.settings.load().language)
+    }
+
+    pub fn capture_shortcut(&self) -> String {
+        keys::label(self.settings.load().hotkeys[AREA_HOTKEY])
+    }
+
+    pub fn tray_tooltip(&self) -> String {
+        self.texts().tray_tooltip.replace(PLACEHOLDER, &self.capture_shortcut())
     }
 }

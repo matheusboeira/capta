@@ -97,7 +97,7 @@ impl SettingsPainter<'_> {
             Look::Segment(label, is_chosen) => self.paint_segment(frame, area, label, *is_chosen, is_hovered),
             Look::Switch(is_on) => self.paint_switch(frame, area, *is_on),
             Look::Button(label) => self.paint_button(frame, area, label, is_hovered),
-            Look::Key(label) => self.paint_key(frame, area, label),
+            Look::Key(label, is_recording) => self.paint_key(frame, area, label, *is_recording),
             Look::Field => self.paint_field(frame, area),
         }
     }
@@ -172,9 +172,9 @@ impl SettingsPainter<'_> {
         self.small_centered(frame, area, label);
     }
 
-    fn paint_key(&self, frame: &mut Frame, area: Rect, label: &str) {
+    fn paint_key(&self, frame: &mut Frame, area: Rect, label: &str, is_recording: bool) {
         self.fill(frame, area, KEY_RADIUS, Tint::opaque(FIELD));
-        self.outline(frame, area, KEY_RADIUS, KEY_EDGE);
+        self.outline(frame, area, KEY_RADIUS, [KEY_EDGE, Tint::opaque(ACCENT)][usize::from(is_recording)]);
         self.small_centered(frame, area, label);
     }
 

@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{ops::RangeInclusive, path::PathBuf};
 
 pub const DEFAULT_FILE_NAME: &str = "Captura {data} {hora}";
 const FALLBACK_FILE_NAME: &str = "capta";
@@ -6,6 +6,51 @@ const FORBIDDEN_IN_FILE_NAMES: &[char] = &['\\', '/', ':', '*', '?', '"', '<', '
 const REPLACEMENT: char = '-';
 const DATE_TOKENS: [&str; 2] = ["{data}", "{date}"];
 const TIME_TOKENS: [&str; 2] = ["{hora}", "{time}"];
+const FUNCTION_KEYS: RangeInclusive<u16> = 0x70..=0x87;
+const KEY_SEPARATOR: &str = " + ";
+pub const PRINT_SCREEN: u16 = 0x2C;
+
+pub const DEFAULT_HOTKEYS: [Hotkey; 3] = [
+    Hotkey {
+        key: PRINT_SCREEN,
+        is_control: false,
+        is_alt: false,
+        is_shift: false,
+    },
+    Hotkey {
+        key: PRINT_SCREEN,
+        is_control: false,
+        is_alt: false,
+        is_shift: true,
+    },
+    Hotkey {
+        key: PRINT_SCREEN,
+        is_control: false,
+        is_alt: true,
+        is_shift: false,
+    },
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hotkey {
+    pub key: u16,
+    pub is_control: bool,
+    pub is_alt: bool,
+    pub is_shift: bool,
+}
+
+impl Hotkey {
+    pub fn is_usable(self) -> bool {
+        self.is_control || self.is_alt || self.key == PRINT_SCREEN || FUNCTION_KEYS.contains(&self.key)
+    }
+
+    pub fn label(self, key_name: &str) -> String {
+        let held = [(self.is_control, "Ctrl"), (self.is_alt, "Alt"), (self.is_shift, "Shift")];
+        let modifiers = held.into_iter().filter(|(is_held, _)| *is_held).map(|(_, name)| name);
+
+        modifiers.chain([key_name]).collect::<Vec<_>>().join(KEY_SEPARATOR)
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Language {
@@ -20,6 +65,7 @@ pub struct Settings {
     pub notifies: bool,
     pub folder: Option<PathBuf>,
     pub file_name: String,
+    pub hotkeys: [Hotkey; 3],
 }
 
 impl Default for Settings {
@@ -29,6 +75,7 @@ impl Default for Settings {
             notifies: true,
             folder: None,
             file_name: DEFAULT_FILE_NAME.into(),
+            hotkeys: DEFAULT_HOTKEYS,
         }
     }
 }
@@ -87,6 +134,25 @@ mod tests {
     #[test]
     fn characters_windows_refuses_in_names_are_replaced() {
         assert_eq!(file_name("a/b:c?{hora}", MOMENT), "a-b-c-14-32-05");
+    }
+
+    #[test]
+    fn a_hotkey_reads_with_its_modifiers_first() {
+        let hotkey = Hotkey { key: 0x41, is_control: true, is_alt: false, is_shift: true };
+
+        assert_eq!(hotkey.label("A"), "Ctrl + Shift + A");
+        assert_eq!(DEFAULT_HOTKEYS[0].label("PrtSc"), "PrtSc");
+    }
+
+    #[test]
+    fn a_hotkey_that_would_eat_typing_is_not_usable() {
+        let plain = |key| Hotkey { key, is_control: false, is_alt: false, is_shift: false };
+
+        assert!(!plain(0x41).is_usable());
+        assert!(!Hotkey { is_shift: true, ..plain(0x41) }.is_usable());
+        assert!(Hotkey { is_control: true, ..plain(0x41) }.is_usable());
+        assert!(plain(0x74).is_usable());
+        assert!(DEFAULT_HOTKEYS.iter().all(|hotkey| hotkey.is_usable()));
     }
 
     #[test]

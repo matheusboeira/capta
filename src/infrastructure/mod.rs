@@ -6,6 +6,7 @@ pub mod fonts;
 pub mod frame;
 pub mod gdi;
 pub mod icons;
+pub mod keys;
 pub mod process;
 pub mod registry;
 pub mod renderer;

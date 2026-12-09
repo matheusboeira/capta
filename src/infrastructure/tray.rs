@@ -33,24 +33,20 @@ struct Balloon {
     flags: NOTIFY_ICON_INFOTIP_FLAGS,
 }
 
-pub fn add(window: HWND, icon: Option<HICON>, texts: &Texts) -> Result<()> {
+pub fn add(window: HWND, icon: Option<HICON>, tooltip: &str) -> Result<()> {
     let data = NOTIFYICONDATAW {
         uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
         uCallbackMessage: TRAY_MESSAGE,
         hIcon: icon.map_or_else(stock_icon, Ok)?,
-        szTip: filled(texts.tray_tooltip),
+        szTip: filled(tooltip),
         ..icon_data(window)
     };
 
     unsafe { Shell_NotifyIconW(NIM_ADD, &data).ok() }
 }
 
-pub fn retitle(window: HWND, texts: &Texts) {
-    let data = NOTIFYICONDATAW {
-        uFlags: NIF_TIP,
-        szTip: filled(texts.tray_tooltip),
-        ..icon_data(window)
-    };
+pub fn retitle(window: HWND, tooltip: &str) {
+    let data = NOTIFYICONDATAW { uFlags: NIF_TIP, szTip: filled(tooltip), ..icon_data(window) };
     let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
 }
 
@@ -107,16 +103,16 @@ pub fn announce_startup_failure(window: HWND, texts: &'static Texts) {
     );
 }
 
-pub fn show_menu(window: HWND, texts: &Texts) -> Result<i32> {
+pub fn show_menu(window: HWND, texts: &Texts, shortcut: &str) -> Result<i32> {
     let menu = unsafe { CreatePopupMenu()? };
-    let picked = fill_menu(menu, texts).map(|_| track(window, menu));
+    let picked = fill_menu(menu, texts, shortcut).map(|_| track(window, menu));
     let _ = unsafe { DestroyMenu(menu) };
 
     picked
 }
 
-fn fill_menu(menu: HMENU, texts: &Texts) -> Result<()> {
-    let capture = HSTRING::from(format!("{}	PrtSc", texts.capture_menu));
+fn fill_menu(menu: HMENU, texts: &Texts, shortcut: &str) -> Result<()> {
+    let capture = HSTRING::from(format!("{}	{shortcut}", texts.capture_menu));
 
     unsafe {
         AppendMenuW(menu, MF_STRING, CAPTURE_COMMAND as usize, &capture)?;

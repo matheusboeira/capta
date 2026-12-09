@@ -20,12 +20,13 @@ use windows::{
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW, GWLP_USERDATA, GetParent,
                 GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, HICON, ICON_BIG, ICON_SMALL, IDC_ARROW,
-                LoadCursorW, MB_ICONERROR, MSG, MessageBoxW, MoveWindow, RegisterClassExW, SW_HIDE, SW_RESTORE,
-                SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
-                SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_COMMAND, WM_CTLCOLOREDIT,
-                WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY,
-                WM_PAINT, WM_SETFONT, WM_SETICON, WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_MINIMIZEBOX,
-                WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP,
+                LoadCursorW, MB_ICONERROR, MB_ICONWARNING, MSG, MessageBoxW, MoveWindow, RegisterClassExW, SW_HIDE,
+                SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow,
+                SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE,
+                WINDOW_STYLE, WM_ACTIVATE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
+                WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_PAINT, WM_SETFONT,
+                WM_SETICON, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN,
+                WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP,
             },
         },
     },
@@ -33,7 +34,8 @@ use windows::{
 };
 
 use super::{
-    CaptureKit,
+    AREA_HOTKEY, CaptureKit, PLACEHOLDER,
+    app_window::{PAUSE_HOTKEYS, RESUME_HOTKEYS, has_failed},
     messages::{low_word, point_from},
     settings_painter::{FIELD, Highlight, LIGHT, SettingsPainter},
 };
@@ -44,7 +46,7 @@ use crate::{
     },
     domain::{
         geometry::{Point, Scale},
-        settings::{Settings, file_name},
+        settings::{Hotkey, PRINT_SCREEN, Settings, file_name},
         texts::{Texts, texts},
     },
     infrastructure::{
@@ -52,7 +54,7 @@ use crate::{
         fonts::{Fonts, HEADING_FACE},
         frame::Frame,
         gdi::colorref,
-        screen_areas,
+        keys, screen_areas,
         screenshots::{default_folder, now},
         startup, tray,
     },
@@ -91,6 +93,7 @@ struct View {
     hovered: Option<Control>,
     focused: Option<Control>,
     is_tracking_leave: bool,
+    recording: Option<usize>,
 }
 
 pub fn register_class() -> Result<()> {
@@ -192,6 +195,7 @@ fn attach(window: HWND, app_window: HWND, kit: Rc<CaptureKit>, texts: &'static T
         hovered: None,
         focused: None,
         is_tracking_leave: false,
+        recording: None,
     };
 
     let state = SettingsWindow {
@@ -298,7 +302,11 @@ impl SettingsWindow {
             POINTER_LEFT => self.leave(window),
             WM_LBUTTONDOWN => self.view.borrow_mut().focused = None,
             WM_LBUTTONUP => self.click(window, point_from(lparam)),
-            WM_KEYDOWN => self.key(window, VIRTUAL_KEY(wparam.0 as u16)),
+            WM_KEYDOWN | WM_SYSKEYDOWN if self.is_recording() => self.record_press(window, key_of(wparam)),
+            WM_KEYUP | WM_SYSKEYUP if self.is_recording() => self.record_release(window, key_of(wparam)),
+            WM_KEYDOWN => self.key(window, key_of(wparam)),
+            WM_ACTIVATE if low_word(wparam.0) == WA_INACTIVE => self.stop_recording(window),
+            WM_DESTROY => self.stop_recording(window),
             WM_CTLCOLOREDIT => return Some(self.color_field(HDC(wparam.0 as _))),
             WM_COMMAND if wparam.0 >> 16 == TEXT_CHANGED as usize => self.file_name_changed(window),
             WM_DPICHANGED => self.rescale(window, low_word(wparam.0), lparam),
@@ -313,6 +321,7 @@ impl SettingsWindow {
         let folder = view.settings.folder.clone().or_else(|| default_folder().ok());
         let folder = folder.map(|path| path.display().to_string()).unwrap_or_default();
         let preview = file_name(&view.settings.file_name, now()) + PNG_EXTENSION;
+        let hotkeys = view.settings.hotkeys.map(keys::label);
 
         let state = PageState {
             tab: view.tab,
@@ -320,6 +329,8 @@ impl SettingsWindow {
             starts_with_windows: view.starts_with_windows,
             folder: &folder,
             preview: &preview,
+            hotkeys: &hotkeys,
+            recording: view.recording,
         };
 
         pieces(&state, view.texts, view.scale, self.kit.chrome_fonts.as_ref())
@@ -416,6 +427,7 @@ impl SettingsWindow {
     }
 
     fn click(&self, window: HWND, at: Point) {
+        self.stop_recording(window);
         let Some(control) = control_at(&self.pieces(), at) else {
             return;
         };
@@ -468,10 +480,77 @@ impl SettingsWindow {
             Control::FileName => {
                 let _ = unsafe { SetFocus(Some(self.edit)) };
             }
+            Control::ChangeHotkey(index) => self.start_recording(window, index),
         }
     }
 
+    fn is_recording(&self) -> bool {
+        self.view.borrow().recording.is_some()
+    }
+
+    fn start_recording(&self, window: HWND, index: usize) {
+        self.view.borrow_mut().recording = Some(index);
+
+        unsafe {
+            SendMessageW(self.app_window, PAUSE_HOTKEYS, None, None);
+            let _ = SetFocus(Some(window));
+        }
+
+        Self::invalidate(window);
+    }
+
+    fn stop_recording(&self, window: HWND) {
+        if self.view.borrow_mut().recording.take().is_none() {
+            return;
+        }
+
+        self.resume_hotkeys();
+        Self::invalidate(window);
+    }
+
+    fn resume_hotkeys(&self) -> usize {
+        unsafe { SendMessageW(self.app_window, RESUME_HOTKEYS, None, None) }.0 as usize
+    }
+
+    fn record_press(&self, window: HWND, key: VIRTUAL_KEY) {
+        match key {
+            VK_ESCAPE => self.stop_recording(window),
+            _ if keys::is_modifier(key.0) => {}
+            _ => self.try_hotkey(window, keys::held_with(key.0)),
+        }
+    }
+
+    fn record_release(&self, window: HWND, key: VIRTUAL_KEY) {
+        if key.0 == PRINT_SCREEN {
+            self.try_hotkey(window, keys::held_with(key.0));
+        }
+    }
+
+    fn try_hotkey(&self, window: HWND, hotkey: Hotkey) {
+        if !hotkey.is_usable() {
+            return;
+        }
+
+        let Some(index) = self.view.borrow_mut().recording.take() else {
+            return;
+        };
+
+        let previous = self.view.borrow().settings.hotkeys[index];
+        self.change(window, |settings| settings.hotkeys[index] = hotkey);
+
+        if !has_failed(self.resume_hotkeys(), index) {
+            return;
+        }
+
+        self.change(window, |settings| settings.hotkeys[index] = previous);
+        self.resume_hotkeys();
+        let texts = self.view.borrow().texts;
+        let warning = HSTRING::from(texts.hotkey_in_use.replace(PLACEHOLDER, &keys::label(hotkey)));
+        unsafe { MessageBoxW(Some(window), &warning, &HSTRING::from(texts.settings_title), MB_ICONWARNING) };
+    }
+
     fn choose_tab(&self, window: HWND, tab: Tab) {
+        self.stop_recording(window);
         self.view.borrow_mut().tab = tab;
 
         if unsafe { GetFocus() } == self.edit {
@@ -501,7 +580,8 @@ impl SettingsWindow {
 
     fn retitle(&self, window: HWND, texts: &'static Texts) {
         let _ = unsafe { SetWindowTextW(window, &HSTRING::from(texts.settings_title)) };
-        tray::retitle(self.app_window, texts);
+        let shortcut = keys::label(self.view.borrow().settings.hotkeys[AREA_HOTKEY]);
+        tray::retitle(self.app_window, &texts.tray_tooltip.replace(PLACEHOLDER, &shortcut));
     }
 
     fn toggle_startup(&self, window: HWND) {
@@ -555,6 +635,10 @@ impl SettingsWindow {
         self.place_edit();
         Self::invalidate(window);
     }
+}
+
+fn key_of(wparam: WPARAM) -> VIRTUAL_KEY {
+    VIRTUAL_KEY(wparam.0 as u16)
 }
 
 fn is_shift_held() -> bool {
