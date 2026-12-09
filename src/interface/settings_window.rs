@@ -46,7 +46,7 @@ use crate::{
     },
     domain::{
         geometry::{Point, Scale},
-        settings::{Hotkey, PRINT_SCREEN, Settings, file_name},
+        settings::{Hotkey, Moment, PRINT_SCREEN, Settings, file_name},
         texts::{Texts, texts},
     },
     infrastructure::{
@@ -95,6 +95,7 @@ struct View {
     focused: Option<Control>,
     is_tracking_leave: bool,
     recording: Option<usize>,
+    example_moment: Moment,
 }
 
 pub fn register_class() -> Result<()> {
@@ -198,6 +199,7 @@ fn attach(window: HWND, app_window: HWND, kit: Rc<CaptureKit>, texts: &'static T
         focused: None,
         is_tracking_leave: false,
         recording: None,
+        example_moment: now(),
     };
 
     let state = SettingsWindow {
@@ -317,7 +319,7 @@ impl SettingsWindow {
         let view = self.view.borrow();
         let folder = view.settings.folder.clone().or_else(|| default_folder().ok());
         let folder = folder.map(|path| path.display().to_string()).unwrap_or_default();
-        let preview = file_name(&view.settings.file_name, now()) + PNG_EXTENSION;
+        let preview = file_name(&view.settings.file_name, view.example_moment) + PNG_EXTENSION;
         let hotkeys = view.settings.hotkeys.map(keys::label);
 
         let state = PageState {
