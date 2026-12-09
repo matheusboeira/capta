@@ -16,7 +16,8 @@ const TAB_GAP: i32 = 4;
 const UNDERLINE: Size = Size { width: 20, height: 3 };
 const DIVIDER_HEIGHT: i32 = 1;
 const PANEL_TOP: i32 = 98;
-const PANEL_HEIGHT: i32 = 200;
+const GENERAL_CARDS: i32 = 4;
+const PANEL_HEIGHT: i32 = GENERAL_CARDS * ROW_CARD_HEIGHT + (GENERAL_CARDS - 1) * CARD_GAP;
 const CARD_GAP: i32 = 4;
 const CARD_PADDING: i32 = 16;
 const ROW_CARD_HEIGHT: i32 = 62;
@@ -61,6 +62,7 @@ pub enum Control {
     Language(Language),
     Startup,
     Notifies,
+    RemembersArea,
     Folder,
     FileName,
     ChangeHotkey(usize),
@@ -282,6 +284,8 @@ impl Page<'_> {
         self.switch(startup, Control::Startup, state.starts_with_windows);
         let notifies = self.row_card(self.next_card_top(startup), texts.notifies, texts.notifies_hint);
         self.switch(notifies, Control::Notifies, state.settings.notifies);
+        let remembers = self.row_card(self.next_card_top(notifies), texts.remembers_area, texts.remembers_area_hint);
+        self.switch(remembers, Control::RemembersArea, state.settings.remembers_area);
     }
 
     fn switch(&mut self, card: Rect, control: Control, is_on: bool) {
@@ -475,10 +479,11 @@ mod tests {
     }
 
     #[test]
-    fn the_general_tab_marks_the_chosen_language_and_shows_both_switches() {
+    fn the_general_tab_marks_the_chosen_language_and_shows_every_switch() {
         let settings = Settings {
             language: Language::English,
             notifies: false,
+            remembers_area: true,
             ..Settings::default()
         };
         let page = page_of(Tab::General, &settings);
@@ -486,7 +491,7 @@ mod tests {
         assert!(looks(&page).contains(&&Look::Segment("English".into(), true)));
         assert!(looks(&page).contains(&&Look::Segment("Português".into(), false)));
         assert!(looks(&page).contains(&&Look::Text("Geral".into(), TextStyle::ChosenTab)));
-        assert_eq!(page.iter().filter(|piece| piece.look == Look::Switch(true)).count(), 1);
+        assert_eq!(page.iter().filter(|piece| piece.look == Look::Switch(true)).count(), 2);
         assert_eq!(page.iter().filter(|piece| piece.look == Look::Switch(false)).count(), 1);
     }
 
@@ -510,6 +515,7 @@ mod tests {
                 Control::Language(Language::English),
                 Control::Startup,
                 Control::Notifies,
+                Control::RemembersArea,
             ]
         );
     }

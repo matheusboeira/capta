@@ -1,11 +1,11 @@
 use windows::{
     Win32::{
         Foundation::{LPARAM, POINT, WPARAM},
-        Graphics::Gdi::ScreenToClient,
+        Graphics::Gdi::{ClientToScreen, ScreenToClient},
         UI::{
             Input::KeyboardAndMouse::{
                 GetKeyState, VIRTUAL_KEY, VK_A, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_L, VK_LEFT, VK_M,
-                VK_P, VK_R, VK_RETURN, VK_RIGHT, VK_S, VK_SHIFT, VK_T, VK_UP, VK_X, VK_Y, VK_Z,
+                VK_P, VK_R, VK_RETURN, VK_RIGHT, VK_S, VK_SHIFT, VK_T, VK_U, VK_UP, VK_X, VK_Y, VK_Z,
             },
             WindowsAndMessaging::{
                 GetCursorPos, IDC_ARROW, IDC_CROSS, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE,
@@ -63,6 +63,7 @@ pub fn key_from(wparam: WPARAM) -> Key {
         VK_P => Key::P,
         VK_R => Key::R,
         VK_T => Key::T,
+        VK_U => Key::U,
         VK_X => Key::X,
         VK_C => Key::C,
         VK_S => Key::S,
@@ -89,6 +90,13 @@ pub fn held_modifiers() -> Modifiers {
 
 fn is_held(key: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(key.0.into()) < 0 }
+}
+
+pub fn client_origin(window: windows::Win32::Foundation::HWND) -> Point {
+    let mut origin = POINT::default();
+    let _ = unsafe { ClientToScreen(window, &mut origin) };
+
+    Point { x: origin.x, y: origin.y }
 }
 
 pub fn cursor_position(window: windows::Win32::Foundation::HWND) -> Point {

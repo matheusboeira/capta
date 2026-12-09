@@ -50,6 +50,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
     };
 
     Ok(CaptureKit {
+        last_area: settings.clone(),
         settings,
         destinations,
         text_fonts: Rc::new(Fonts::new(TEXT_FACE)?),

@@ -1,6 +1,10 @@
 use std::path::PathBuf;
 
-use crate::domain::{geometry::Size, image::Image, settings::Settings};
+use crate::domain::{
+    geometry::{Rect, Size},
+    image::Image,
+    settings::Settings,
+};
 
 pub trait TextMeasure {
     fn measure(&self, text: &str, height: i32) -> Size;
@@ -24,6 +28,11 @@ pub struct SettingsNotSaved;
 pub trait SettingsStore {
     fn load(&self) -> Settings;
     fn save(&self, settings: &Settings) -> Result<(), SettingsNotSaved>;
+}
+
+pub trait AreaMemory {
+    fn recall(&self) -> Option<Rect>;
+    fn remember(&self, area: Rect);
 }
 
 pub trait Destination {

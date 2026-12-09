@@ -9,7 +9,10 @@ mod window_state;
 use std::rc::Rc;
 
 use crate::{
-    application::{delivery::Destinations, ports::SettingsStore},
+    application::{
+        delivery::Destinations,
+        ports::{AreaMemory, SettingsStore},
+    },
     domain::texts::{Texts, texts},
     infrastructure::{fonts::Fonts, keys},
 };
@@ -19,6 +22,7 @@ pub const PLACEHOLDER: &str = "{}";
 
 pub struct CaptureKit {
     pub settings: Rc<dyn SettingsStore>,
+    pub last_area: Rc<dyn AreaMemory>,
     pub destinations: Destinations,
     pub text_fonts: Rc<Fonts>,
     pub chrome_fonts: Rc<Fonts>,

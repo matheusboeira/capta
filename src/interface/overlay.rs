@@ -27,8 +27,8 @@ use super::{
     CaptureKit,
     chrome_painter::ChromePainter,
     messages::{
-        cursor_position, cursor_resource, held_modifiers, is_control_key, key_from, low_word, point_from,
-        pointer_modifiers, wheel_delta, whole_notches,
+        client_origin, cursor_position, cursor_resource, held_modifiers, is_control_key, key_from, low_word,
+        point_from, pointer_modifiers, wheel_delta, whole_notches,
     },
     window_state::{self, Message},
 };
@@ -83,11 +83,7 @@ pub fn open(app_window: HWND, kit: Rc<CaptureKit>, preset: Option<Rect>) -> Resu
     let (screen, origin) = Frame::capture_screen()?;
     let window = create_window(origin, screen.size())?;
     let overlay = Overlay::new(app_window, kit, screen, Scale::from_dpi(unsafe { GetDpiForWindow(window) } as i32));
-
-    if let Some(area) = preset {
-        overlay.session.borrow_mut().preselect(area.translated(Point { x: -origin.x, y: -origin.y }));
-    }
-
+    overlay.start_on(preset, Point { x: -origin.x, y: -origin.y });
     window_state::attach(window, overlay);
 
     unsafe {
@@ -161,7 +157,7 @@ unsafe extern "system" fn overlay_proc(window: HWND, id: u32, wparam: WPARAM, lp
 }
 
 fn finish(window: HWND, ending: Ending) -> LRESULT {
-    let handover = window_state::state_of::<Overlay>(window).and_then(|overlay| overlay.hand_over(ending));
+    let handover = window_state::state_of::<Overlay>(window).and_then(|overlay| overlay.hand_over(window, ending));
     let _ = unsafe { DestroyWindow(window) };
 
     if let Some(handover) = handover {
@@ -355,9 +351,26 @@ impl Overlay {
         }
     }
 
-    fn hand_over(&self, ending: Ending) -> Option<Handover> {
+    fn start_on(&self, preset: Option<Rect>, to_window: Point) {
+        let mut session = self.session.borrow_mut();
+
+        if let Some(area) = self.kit.last_area.recall() {
+            session.keep_last_area(area.translated(to_window));
+        }
+
+        if self.kit.settings.load().remembers_area {
+            session.select_last_area();
+        }
+
+        if let Some(area) = preset {
+            session.preselect(area.translated(to_window));
+        }
+    }
+
+    fn hand_over(&self, window: HWND, ending: Ending) -> Option<Handover> {
         let destination = self.kit.destinations.for_ending(ending)?;
         let settings = self.kit.settings.load();
+        self.remember_area(window);
 
         Some(Handover {
             app_window: self.app_window,
@@ -366,6 +379,14 @@ impl Overlay {
             destination,
             image: self.export(),
         })
+    }
+
+    fn remember_area(&self, window: HWND) {
+        let Some(area) = self.session.borrow().selection() else {
+            return;
+        };
+
+        self.kit.last_area.remember(area.translated(client_origin(window)));
     }
 
     fn export(&self) -> Result<Image> {

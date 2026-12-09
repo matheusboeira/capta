@@ -70,6 +70,7 @@ pub struct CaptureSession {
     chrome_measure: Rc<dyn TextMeasure>,
     texts: &'static Texts,
     selection: Option<Rect>,
+    last_area: Option<Rect>,
     drag: Option<Drag>,
     tool: Option<Tool>,
     color: Color,
@@ -93,6 +94,7 @@ impl CaptureSession {
             chrome_measure: chrome.measure,
             texts: chrome.texts,
             selection: None,
+            last_area: None,
             drag: None,
             tool: None,
             color: PALETTE[0],
@@ -109,7 +111,19 @@ impl CaptureSession {
     }
 
     pub fn preselect(&mut self, area: Rect) {
-        self.select(area.intersection(self.bounds).filter(|area| !area.is_empty()));
+        self.select(self.on_screen(area));
+    }
+
+    pub fn keep_last_area(&mut self, area: Rect) {
+        self.last_area = Some(area);
+    }
+
+    pub fn select_last_area(&mut self) {
+        let Some(area) = self.last_area.and_then(|area| self.on_screen(area)) else {
+            return;
+        };
+
+        self.select(Some(area));
     }
 
     pub fn press(&mut self, at: Point, modifiers: Modifiers) -> Reaction {
@@ -192,6 +206,7 @@ impl CaptureSession {
             (Key::S, true, _) => self.finish(Ending::Save),
             (Key::Z, true, false) => self.undo(),
             (Key::Z, true, true) | (Key::Y, true, _) => self.redo(),
+            (Key::U, false, false) => self.bring_back_last_area(),
             (_, false, false) => self.choose_tool_by_key(key),
             _ => Reaction::Continue,
         }
@@ -645,6 +660,16 @@ impl CaptureSession {
 
         let stepped = if modifiers.is_shift { area.grown(by, self.bounds) } else { area.nudged(by, self.bounds) };
         self.select(Some(stepped));
+    }
+
+    fn bring_back_last_area(&mut self) -> Reaction {
+        self.select_last_area();
+
+        Reaction::Continue
+    }
+
+    fn on_screen(&self, area: Rect) -> Option<Rect> {
+        area.intersection(self.bounds).filter(|area| !area.is_empty())
     }
 
     fn select(&mut self, selection: Option<Rect>) {
@@ -1117,6 +1142,28 @@ mod tests {
             shape_bounds(&session),
             vec![drawn[0], Rect::spanning(point(500, 350), point(700, 350)).inflated(6)]
         );
+    }
+
+    #[test]
+    fn u_brings_back_the_last_area_and_does_nothing_without_one() {
+        let mut session = fresh();
+        session.key(Key::U, NO_MODIFIERS);
+
+        assert_eq!(session.selection(), None);
+
+        session.keep_last_area(AREA);
+        session.key(Key::U, NO_MODIFIERS);
+
+        assert_eq!(session.selection(), Some(AREA));
+    }
+
+    #[test]
+    fn a_last_area_off_the_screen_keeps_the_current_selection() {
+        let mut session = selected();
+        session.keep_last_area(Rect { left: -500, top: 0, right: -10, bottom: 100 });
+        session.key(Key::U, NO_MODIFIERS);
+
+        assert_eq!(session.selection(), Some(AREA));
     }
 
     #[test]

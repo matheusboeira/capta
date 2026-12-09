@@ -450,6 +450,9 @@ impl SettingsWindow {
             Control::Tab(tab) => self.choose_tab(window, tab),
             Control::Language(language) => self.change(window, |settings| settings.language = language),
             Control::Notifies => self.change(window, |settings| settings.notifies = !settings.notifies),
+            Control::RemembersArea => {
+                self.change(window, |settings| settings.remembers_area = !settings.remembers_area)
+            }
             Control::Startup => self.toggle_startup(window),
             Control::Folder => self.pick_folder(window),
             Control::FileName => {
@@ -640,9 +643,9 @@ mod tests {
     use crate::{
         application::{
             delivery::Destinations,
-            ports::{DeliveryFailure, Destination, Receipt, SettingsNotSaved, SettingsStore},
+            ports::{AreaMemory, DeliveryFailure, Destination, Receipt, SettingsNotSaved, SettingsStore},
         },
-        domain::image::Image,
+        domain::{geometry::Rect, image::Image},
         infrastructure::fonts::CHROME_FACE,
     };
 
@@ -660,6 +663,16 @@ mod tests {
         }
     }
 
+    struct NoArea;
+
+    impl AreaMemory for NoArea {
+        fn recall(&self) -> Option<Rect> {
+            None
+        }
+
+        fn remember(&self, _area: Rect) {}
+    }
+
     struct Nowhere;
 
     impl Destination for Nowhere {
@@ -673,6 +686,7 @@ mod tests {
 
         CaptureKit {
             settings: Rc::new(DefaultSettings),
+            last_area: Rc::new(NoArea),
             destinations: Destinations { clipboard: Rc::new(Nowhere), file: Rc::new(Nowhere) },
             text_fonts: Rc::clone(&fonts),
             chrome_fonts: fonts,

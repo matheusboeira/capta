@@ -68,6 +68,7 @@ pub enum Language {
 pub struct Settings {
     pub language: Language,
     pub notifies: bool,
+    pub remembers_area: bool,
     pub folder: Option<PathBuf>,
     pub file_name: String,
     pub hotkeys: [Hotkey; 3],
@@ -78,6 +79,7 @@ impl Default for Settings {
         Settings {
             language: Language::default(),
             notifies: true,
+            remembers_area: false,
             folder: None,
             file_name: DEFAULT_FILE_NAME.into(),
             hotkeys: DEFAULT_HOTKEYS,

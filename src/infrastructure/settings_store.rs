@@ -4,8 +4,11 @@ use windows::core::{PCWSTR, w};
 
 use super::registry;
 use crate::{
-    application::ports::{SettingsNotSaved, SettingsStore},
-    domain::settings::{DEFAULT_HOTKEYS, Hotkey, Language, Settings, with_english_tokens},
+    application::ports::{AreaMemory, SettingsNotSaved, SettingsStore},
+    domain::{
+        geometry::Rect,
+        settings::{DEFAULT_HOTKEYS, Hotkey, Language, Settings, with_english_tokens},
+    },
 };
 
 const SETTINGS_KEY: PCWSTR = w!("Software\\capta");
@@ -14,6 +17,8 @@ const NOTIFIES: PCWSTR = w!("Notifies");
 const FOLDER: PCWSTR = w!("Folder");
 const FILE_NAME: PCWSTR = w!("FileName");
 const HOTKEYS: [PCWSTR; 3] = [w!("AreaHotkey"), w!("ScreenHotkey"), w!("WindowHotkey")];
+const REMEMBERS_AREA: PCWSTR = w!("RemembersArea");
+const LAST_AREA: [PCWSTR; 4] = [w!("LastAreaLeft"), w!("LastAreaTop"), w!("LastAreaRight"), w!("LastAreaBottom")];
 const LANGUAGES: [Language; 2] = [Language::Portuguese, Language::English];
 const KEY_BITS: u32 = 0xFFFF;
 const CONTROL_BIT: u32 = 1 << 16;
@@ -32,6 +37,7 @@ impl RegistrySettings {
     fn write(&self, settings: &Settings) -> windows::core::Result<()> {
         registry::write_number(self.key, LANGUAGE, settings.language as u32)?;
         registry::write_number(self.key, NOTIFIES, u32::from(settings.notifies))?;
+        registry::write_number(self.key, REMEMBERS_AREA, u32::from(settings.remembers_area))?;
         registry::write_text(self.key, FILE_NAME, &settings.file_name)?;
 
         for (name, hotkey) in HOTKEYS.into_iter().zip(settings.hotkeys) {
@@ -76,6 +82,8 @@ impl SettingsStore for RegistrySettings {
         Settings {
             language: language.copied().unwrap_or(defaults.language),
             notifies: registry::read_number(self.key, NOTIFIES).map_or(defaults.notifies, |number| number != 0),
+            remembers_area: registry::read_number(self.key, REMEMBERS_AREA)
+                .map_or(defaults.remembers_area, |number| number != 0),
             folder: registry::read_text(self.key, FOLDER).map(PathBuf::from),
             file_name: registry::read_text(self.key, FILE_NAME)
                 .map_or(defaults.file_name, |name| with_english_tokens(&name)),
@@ -85,6 +93,27 @@ impl SettingsStore for RegistrySettings {
 
     fn save(&self, settings: &Settings) -> Result<(), SettingsNotSaved> {
         self.write(settings).map_err(|_| SettingsNotSaved)
+    }
+}
+
+impl AreaMemory for RegistrySettings {
+    fn recall(&self) -> Option<Rect> {
+        let [left, top, right, bottom] = LAST_AREA.map(|name| registry::read_number(self.key, name));
+
+        Some(Rect {
+            left: left? as i32,
+            top: top? as i32,
+            right: right? as i32,
+            bottom: bottom? as i32,
+        })
+    }
+
+    fn remember(&self, area: Rect) {
+        let sides = [area.left, area.top, area.right, area.bottom];
+
+        for (name, side) in LAST_AREA.into_iter().zip(sides) {
+            let _ = registry::write_number(self.key, name, side as u32);
+        }
     }
 }
 
@@ -102,6 +131,7 @@ mod tests {
         let changed = Settings {
             language: Language::English,
             notifies: false,
+            remembers_area: true,
             folder: Some(PathBuf::from("C:\\Capturas")),
             file_name: "tela {time}".into(),
             hotkeys: [
@@ -120,5 +150,19 @@ mod tests {
         assert_eq!(first, Settings::default());
         assert_eq!(loaded, changed);
         assert_eq!(without_folder, None);
+    }
+
+    #[test]
+    fn the_last_area_comes_back_also_on_a_monitor_left_of_the_main_one() {
+        let key = w!("Software\\capta-tests\\last-area");
+        let store = RegistrySettings { key };
+        let area = Rect { left: -1920, top: -200, right: -100, bottom: 900 };
+        let nothing = store.recall();
+        store.remember(area);
+        let recalled = store.recall();
+        clean_up(key);
+
+        assert_eq!(nothing, None);
+        assert_eq!(recalled, Some(area));
     }
 }
