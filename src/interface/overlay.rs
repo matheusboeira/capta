@@ -213,7 +213,8 @@ impl Overlay {
             WM_MOUSEWHEEL => self.turn_wheel(window, wheel_delta(wparam)),
             WM_SETCURSOR => self.set_cursor(window),
             WM_ACTIVATE => close_when_inactive(window, wparam),
-            WM_RBUTTONUP | WM_CLOSE => Outcome::Finish(Ending::Cancel),
+            WM_RBUTTONUP => self.react(window, CaptureSession::step_back),
+            WM_CLOSE => Outcome::Finish(Ending::Cancel),
             _ => Outcome::Default,
         }
     }

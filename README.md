@@ -31,6 +31,7 @@ A small, fast screen capture tool for Windows, written in Rust. It waits in the 
 | Double click a text   | Edit it                                                  |
 | Ctrl+drag with a tool | Draw over a kept shape                                   |
 | Esc                   | Drop the tool, then cancel                               |
+| Right click           | Clear the area, then cancel                              |
 
 On Windows 11, PrtSc opens the Snipping Tool by default. Turn off Settings > Accessibility > Keyboard > "Use the Print screen key to open screen capture" to let capta take it.
 

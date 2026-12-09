@@ -255,6 +255,23 @@ impl CaptureSession {
         }
     }
 
+    pub fn step_back(&mut self) -> Reaction {
+        if self.drag.is_some() || self.stroke.is_some() {
+            return Reaction::Continue;
+        }
+
+        if self.chosen_area().is_none() {
+            return Reaction::Finish(Ending::Cancel);
+        }
+
+        self.finish_editing();
+        self.clear_picking();
+        self.put_tool_down();
+        self.select(None);
+
+        Reaction::Continue
+    }
+
     pub fn type_unit(&mut self, unit: u16) {
         self.edit_text(|text| text.type_unit(unit));
     }
@@ -1491,6 +1508,37 @@ mod tests {
 
         assert_eq!(session.loupe(), None);
         assert_eq!(session.key(Key::C, NO_MODIFIERS), Reaction::Continue);
+    }
+
+    #[test]
+    fn stepping_back_clears_the_area_keeps_the_drawings_and_closes_only_with_nothing_selected() {
+        let mut session = selected();
+        session.keep_last_area(AREA);
+        click(&mut session, PEN);
+        drag(&mut session, point(500, 200), point(600, 300));
+
+        assert_eq!(session.step_back(), Reaction::Continue);
+        assert_eq!(session.selection(), None);
+        assert!(session.loupe().is_some());
+
+        session.key(Key::U, NO_MODIFIERS);
+
+        assert_eq!(session.selection(), Some(AREA));
+        assert_eq!(session.shapes().count(), 1);
+
+        session.step_back();
+
+        assert_eq!(session.step_back(), Reaction::Finish(Ending::Cancel));
+    }
+
+    #[test]
+    fn stepping_back_while_the_left_button_drags_does_nothing() {
+        let mut session = fresh();
+        session.press(point(300, 200), NO_MODIFIERS);
+        session.move_to(point(600, 500), NO_MODIFIERS);
+
+        assert_eq!(session.step_back(), Reaction::Continue);
+        assert!(session.selection().is_some());
     }
 
     #[test]
