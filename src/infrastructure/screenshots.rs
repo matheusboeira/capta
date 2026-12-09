@@ -18,7 +18,7 @@ use windows::{
         },
         UI::Shell::{FOLDERID_Screenshots, KF_FLAG_CREATE, SHGetKnownFolderPath},
     },
-    core::{Error, HSTRING, Result},
+    core::{Error, GUID, HSTRING, Result},
 };
 
 use crate::{
@@ -30,7 +30,15 @@ use crate::{
 };
 
 const BYTES_PER_PIXEL: u32 = 4;
-const SCREEN_HAS_NO_TRANSPARENCY: windows::core::GUID = GUID_WICPixelFormat24bppBGR;
+const SCREENSHOT: PngLayout = PngLayout {
+    source: GUID_WICPixelFormat32bppBGR,
+    stored: GUID_WICPixelFormat24bppBGR,
+};
+
+pub struct PngLayout {
+    pub source: GUID,
+    pub stored: GUID,
+}
 
 pub struct ScreenshotsFolder {
     settings: Rc<dyn SettingsStore>,
@@ -45,7 +53,7 @@ impl ScreenshotsFolder {
         let settings = self.settings.load();
         let folder = settings.folder.map_or_else(default_folder, Ok)?;
         let path = free_path(&folder, &file_name(&settings.file_name, now()));
-        save_png(image, &path)?;
+        write_png(image, &path, SCREENSHOT)?;
 
         Ok(path)
     }
@@ -92,7 +100,7 @@ fn free_path(folder: &Path, stem: &str) -> PathBuf {
     path
 }
 
-fn save_png(image: &Image, path: &Path) -> Result<()> {
+pub fn write_png(image: &Image, path: &Path, layout: PngLayout) -> Result<()> {
     let (width, height) = (image.width as u32, image.height as u32);
     let pixels = image.bgra_pixels.as_slice();
     let bytes = unsafe { slice::from_raw_parts(pixels.as_ptr().cast::<u8>(), size_of_val(pixels)) };
@@ -108,10 +116,10 @@ fn save_png(image: &Image, path: &Path) -> Result<()> {
         let frame = frame.ok_or_else(Error::empty)?;
         frame.Initialize(None)?;
         frame.SetSize(width, height)?;
-        let mut format = SCREEN_HAS_NO_TRANSPARENCY;
+        let mut format = layout.stored;
         frame.SetPixelFormat(&mut format)?;
         let stride = width * BYTES_PER_PIXEL;
-        let source = factory.CreateBitmapFromMemory(width, height, &GUID_WICPixelFormat32bppBGR, stride, bytes)?;
+        let source = factory.CreateBitmapFromMemory(width, height, &layout.source, stride, bytes)?;
         frame.WriteSource(&source, ptr::null())?;
         frame.Commit()?;
         encoder.Commit()
@@ -151,7 +159,7 @@ mod tests {
         let bgra_pixels = vec![0xFFFF_0000, 0xFF00_FF00, 0xFF00_00FF, 0xFFFF_FFFF];
         let image = Image { width: 2, height: 2, bgra_pixels };
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        save_png(&image, &path).unwrap();
+        write_png(&image, &path, SCREENSHOT).unwrap();
 
         assert!(std::fs::read(&path).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
         std::fs::remove_dir_all(folder).unwrap();

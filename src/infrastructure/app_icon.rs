@@ -102,7 +102,104 @@ fn straight_alpha(pixel: u32) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::{
+        Graphics::Imaging::GUID_WICPixelFormat32bppBGRA,
+        System::Com::{COINIT_MULTITHREADED, CoInitializeEx},
+    };
+
     use super::*;
+    use crate::{
+        domain::image::Image,
+        infrastructure::screenshots::{PngLayout, write_png},
+    };
+
+    const EXECUTABLE_ICON: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/capta.ico");
+    const BITMAP_SIDES: [i32; 7] = [16, 20, 24, 32, 40, 48, 64];
+    const PNG_SIDES: [i32; 3] = [96, 128, 256];
+    const ICON_TYPE: u16 = 1;
+    const DIRECTORY_SIZE: usize = 6;
+    const ENTRY_SIZE: usize = 16;
+    const BITMAP_HEADER_SIZE: i32 = 40;
+    const BITMAP_HEADER_ZEROS: usize = 6;
+    const COLOR_AND_MASK: i32 = 2;
+    const WITH_ALPHA: PngLayout = PngLayout {
+        source: GUID_WICPixelFormat32bppBGRA,
+        stored: GUID_WICPixelFormat32bppBGRA,
+    };
+
+    fn icon_file(images: &[(i32, Vec<u8>)]) -> Vec<u8> {
+        let mut file: Vec<u8> = [0, ICON_TYPE, images.len() as u16].into_iter().flat_map(u16::to_le_bytes).collect();
+        let mut offset = DIRECTORY_SIZE + ENTRY_SIZE * images.len();
+
+        for (side, image) in images {
+            let side = u8::try_from(*side).unwrap_or(0);
+            file.extend([side, side, 0, 0]);
+            file.extend([PLANES as u16, COLOR_BITS as u16].into_iter().flat_map(u16::to_le_bytes));
+            file.extend([image.len() as u32, offset as u32].into_iter().flat_map(u32::to_le_bytes));
+            offset += image.len();
+        }
+
+        images.iter().for_each(|(_, image)| file.extend(image));
+
+        file
+    }
+
+    fn bitmap_image(side: i32) -> Vec<u8> {
+        let header = [BITMAP_HEADER_SIZE, side, COLOR_AND_MASK * side].into_iter().flat_map(i32::to_le_bytes);
+        let planes_and_bits = [PLANES as u16, COLOR_BITS as u16].into_iter().flat_map(u16::to_le_bytes);
+        let zeros = [0_u32; BITMAP_HEADER_ZEROS].into_iter().flat_map(u32::to_le_bytes);
+        let pixels = drawn(side).unwrap();
+        let bottom_up = pixels.chunks(side as usize).rev().flatten().flat_map(|pixel| pixel.to_le_bytes());
+        let mask_row = (side as usize).div_ceil(u32::BITS as usize) * size_of::<u32>();
+        let mask = vec![0_u8; mask_row * side as usize];
+
+        header.chain(planes_and_bits).chain(zeros).chain(bottom_up).chain(mask).collect()
+    }
+
+    fn png_image(side: i32) -> Vec<u8> {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let image = Image { width: side, height: side, bgra_pixels: drawn(side).unwrap() };
+        let path = std::env::temp_dir().join(format!("capta-icon-{}.png", std::process::id()));
+        write_png(&image, &path, WITH_ALPHA).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+
+        bytes
+    }
+
+    #[test]
+    #[ignore]
+    fn writes_the_executable_icon() {
+        let bitmaps = BITMAP_SIDES.map(|side| (side, bitmap_image(side)));
+        let pngs = PNG_SIDES.map(|side| (side, png_image(side)));
+        let images: Vec<(i32, Vec<u8>)> = bitmaps.into_iter().chain(pngs).collect();
+
+        std::fs::write(EXECUTABLE_ICON, icon_file(&images)).unwrap();
+    }
+
+    #[test]
+    fn an_icon_file_points_each_entry_at_its_image() {
+        let file = icon_file(&[(16, vec![1; 10]), (256, vec![2; 5])]);
+        let entry = |index: usize| file[DIRECTORY_SIZE + index * ENTRY_SIZE..][..ENTRY_SIZE].to_vec();
+
+        assert_eq!(file[..DIRECTORY_SIZE], [0, 0, 1, 0, 2, 0]);
+        assert_eq!(entry(0), [16, 16, 0, 0, 1, 0, 32, 0, 10, 0, 0, 0, 38, 0, 0, 0]);
+        assert_eq!(entry(1), [0, 0, 0, 0, 1, 0, 32, 0, 5, 0, 0, 0, 48, 0, 0, 0]);
+        assert_eq!(file[38..], [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2]);
+    }
+
+    #[test]
+    fn a_bitmap_image_holds_its_header_its_pixels_bottom_up_and_an_empty_mask() {
+        let side = 20;
+        let image = bitmap_image(side);
+        let top_left = drawn(side).unwrap()[0].to_le_bytes();
+        let last_row = 40 + (side * (side - 1) * 4) as usize;
+
+        assert_eq!(image.len(), 40 + 20 * 20 * 4 + 20 * 4);
+        assert_eq!(image[4..12], [20, 0, 0, 0, 40, 0, 0, 0]);
+        assert_eq!(image[last_row..last_row + 4], top_left);
+        assert!(image[40 + 20 * 20 * 4..].iter().all(|byte| *byte == 0));
+    }
 
     #[test]
     fn half_covered_pixels_get_their_full_color_back() {

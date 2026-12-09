@@ -15,3 +15,6 @@ strip = true
 
 [lints.clippy]
 all = "warn"
+
+[build-dependencies]
+embed-resource = "3.0.12"

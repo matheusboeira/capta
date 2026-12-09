@@ -30,4 +30,4 @@ On Windows 11, PrtSc opens the Snipping Tool by default. Turn off Settings > Acc
 cargo build --release
 ```
 
-Needs Rust 1.85 or later. The binary is `target/release/capta.exe`.
+Needs Rust 1.85 or later and the Windows SDK (it comes with the Visual Studio Build Tools), whose resource compiler puts the icon into the binary. The binary is `target/release/capta.exe`.
