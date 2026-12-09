@@ -1,4 +1,4 @@
-use super::{Canvas, Color, Ink, Measure, Shape, is_near_path, reach, span::Span};
+use super::{Canvas, Color, Ink, Measure, Shape, Thickening, is_near_path, reach, span::Span, thicker};
 use crate::domain::geometry::{Point, Rect};
 
 #[derive(Clone)]
@@ -38,6 +38,14 @@ impl Shape for Line {
 
     fn recolored(&self, color: Color) -> Box<dyn Shape> {
         Box::new(Line { ink: Ink { color, ..self.ink }, ..self.clone() })
+    }
+
+    fn color(&self) -> Option<Color> {
+        Some(self.ink.color)
+    }
+
+    fn thickened(&self, by: Thickening, _measure: Measure<'_>) -> Box<dyn Shape> {
+        Box::new(Line { ink: thicker(self.ink, by), ..self.clone() })
     }
 
     fn reshaped(&self, to: Rect, _measure: Measure<'_>) -> Box<dyn Shape> {

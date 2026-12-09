@@ -1,4 +1,4 @@
-use super::{Canvas, Color, Font, Measure, Shape};
+use super::{Canvas, Color, Font, Measure, Shape, Thickening};
 use crate::domain::geometry::{Point, Rect, Size};
 
 const BACKSPACE: u16 = 0x08;
@@ -82,6 +82,17 @@ impl Shape for Text {
 
     fn recolored(&self, color: Color) -> Box<dyn Shape> {
         Box::new(Text { font: Font { color, ..self.font }, ..self.clone() })
+    }
+
+    fn color(&self) -> Option<Color> {
+        Some(self.font.color)
+    }
+
+    fn thickened(&self, by: Thickening, measure: Measure<'_>) -> Box<dyn Shape> {
+        let height = by.text.stepped(self.font.height, by.steps);
+        let extent = measure(&self.content, height);
+
+        Box::new(Text { font: Font { height, ..self.font }, extent, ..self.clone() })
     }
 
     fn reshaped(&self, to: Rect, measure: Measure<'_>) -> Box<dyn Shape> {

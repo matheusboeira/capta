@@ -1,6 +1,7 @@
-use super::{Canvas, Color, Ink, Measure, Shape, is_near_path, reach};
+use super::{Canvas, Color, Ink, Measure, Shape, Thickening, is_near_path, reach};
 use crate::domain::geometry::{Point, Rect};
 
+const PEN_WIDTH_FACTOR: i32 = 1;
 const MARKER_WIDTH_FACTOR: i32 = 4;
 const MARKER_OPACITY: u8 = 0x66;
 
@@ -8,11 +9,12 @@ const MARKER_OPACITY: u8 = 0x66;
 pub struct Freehand {
     points: Vec<Point>,
     ink: Ink,
+    widening: i32,
 }
 
 impl Freehand {
     pub fn pen(at: Point, ink: Ink) -> Freehand {
-        Freehand { points: vec![at, at], ink }
+        Freehand { points: vec![at, at], ink, widening: PEN_WIDTH_FACTOR }
     }
 
     pub fn marker(at: Point, ink: Ink) -> Freehand {
@@ -22,7 +24,7 @@ impl Freehand {
             ..ink
         };
 
-        Freehand { points: vec![at, at], ink }
+        Freehand { points: vec![at, at], ink, widening: MARKER_WIDTH_FACTOR }
     }
 
     fn last_point(&self) -> Point {
@@ -58,14 +60,24 @@ impl Shape for Freehand {
     }
 
     fn recolored(&self, color: Color) -> Box<dyn Shape> {
-        Box::new(Freehand { points: self.points.clone(), ink: Ink { color, ..self.ink } })
+        Box::new(Freehand { ink: Ink { color, ..self.ink }, ..self.clone() })
+    }
+
+    fn color(&self) -> Option<Color> {
+        Some(self.ink.color)
+    }
+
+    fn thickened(&self, by: Thickening, _measure: Measure<'_>) -> Box<dyn Shape> {
+        let width = by.stroke.times(self.widening).stepped(self.ink.width, by.steps);
+
+        Box::new(Freehand { ink: Ink { width, ..self.ink }, ..self.clone() })
     }
 
     fn reshaped(&self, to: Rect, _measure: Measure<'_>) -> Box<dyn Shape> {
         let (area, onto) = (Rect::around(&self.points), to.deflated(reach(self.ink)));
         let points = self.points.iter().map(|point| area.carry(*point, onto)).collect();
 
-        Box::new(Freehand { points, ink: self.ink })
+        Box::new(Freehand { points, ..self.clone() })
     }
 }
 

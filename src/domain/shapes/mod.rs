@@ -43,6 +43,34 @@ pub struct Font {
     pub height: i32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sizes {
+    pub step: i32,
+    pub least: i32,
+    pub most: i32,
+}
+
+impl Sizes {
+    pub fn stepped(self, size: i32, steps: i32) -> i32 {
+        (size + steps * self.step).clamp(self.least.min(size), self.most.max(size))
+    }
+
+    pub fn times(self, factor: i32) -> Sizes {
+        Sizes {
+            step: self.step * factor,
+            least: self.least * factor,
+            most: self.most * factor,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Thickening {
+    pub steps: i32,
+    pub stroke: Sizes,
+    pub text: Sizes,
+}
+
 pub trait Canvas {
     fn stroke(&mut self, points: &[Point], ink: Ink);
     fn stroke_rectangle(&mut self, area: Rect, ink: Ink);
@@ -61,6 +89,8 @@ pub trait Shape {
     fn is_hit(&self, at: Point, slop: i32) -> bool;
     fn reshaped(&self, to: Rect, measure: Measure<'_>) -> Box<dyn Shape>;
     fn recolored(&self, color: Color) -> Box<dyn Shape>;
+    fn color(&self) -> Option<Color>;
+    fn thickened(&self, by: Thickening, measure: Measure<'_>) -> Box<dyn Shape>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +126,10 @@ impl Stroke {
             Stroke::Pixelate => Box::new(Pixelation::new(at, ink)),
         }
     }
+}
+
+fn thicker(ink: Ink, by: Thickening) -> Ink {
+    Ink { width: by.stroke.stepped(ink.width, by.steps), ..ink }
 }
 
 fn reach(ink: Ink) -> i32 {
@@ -175,6 +209,18 @@ pub mod tests {
         shape.draw(&mut canvas);
 
         canvas.drawn
+    }
+
+    #[test]
+    fn stepping_stays_within_the_limits_but_lets_a_size_beyond_them_come_back() {
+        let sizes = Sizes { step: 2, least: 2, most: 10 };
+
+        assert_eq!(sizes.stepped(4, 1), 6);
+        assert_eq!(sizes.stepped(10, 1), 10);
+        assert_eq!(sizes.stepped(2, -1), 2);
+        assert_eq!(sizes.stepped(30, 1), 30);
+        assert_eq!(sizes.stepped(30, -1), 28);
+        assert_eq!(sizes.times(4), Sizes { step: 8, least: 8, most: 40 });
     }
 
     pub fn no_measure(_text: &str, _height: i32) -> Size {

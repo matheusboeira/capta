@@ -11,7 +11,7 @@ use crate::domain::{
     input::{Cursor, Key, Modifiers},
     layers::{Layer, Layers},
     selection::{Drag, Handle, handle_at, handle_squares, label_origin},
-    shapes::{Color, FULL_OPACITY, Font, Ink, PALETTE, Shape, Stroke, Text, Tool},
+    shapes::{Color, FULL_OPACITY, Font, Ink, PALETTE, Shape, Sizes, Stroke, Text, Thickening, Tool},
     texts::Texts,
     toolbar::{self, Button, Metrics},
 };
@@ -33,6 +33,7 @@ const TOOLBAR_DISTANCE: i32 = 6;
 const TOOLBAR_PADDING: i32 = 3;
 const DEFAULT_THICKNESS: i32 = 3;
 const MINIMUM_THICKNESS: i32 = 1;
+const THICKNESS_STEP: i32 = 1;
 const MAXIMUM_THICKNESS: i32 = 20;
 const TEXT_HEIGHT_BASE: i32 = 10;
 const TEXT_HEIGHT_PER_THICKNESS: i32 = 3;
@@ -178,8 +179,14 @@ impl CaptureSession {
     }
 
     pub fn wheel(&mut self, steps: i32) {
+        if self.picking.picked().is_some() {
+            self.thicken_picked(steps);
+            return;
+        }
+
         self.changing_label(|session| {
-            session.thickness = (session.thickness + steps).clamp(MINIMUM_THICKNESS, MAXIMUM_THICKNESS);
+            session.thickness =
+                (session.thickness + steps * THICKNESS_STEP).clamp(MINIMUM_THICKNESS, MAXIMUM_THICKNESS);
         });
 
         let font = self.font();
@@ -290,6 +297,7 @@ impl CaptureSession {
         let start = self.outline(layer.bounds());
         let changed = self.picking.pick(layer);
         self.extend_outlines(changed);
+        self.refresh_toolbar();
         self.picking.grab(Drag::Move { grab: at, start });
     }
 
@@ -317,6 +325,7 @@ impl CaptureSession {
     fn clear_picking(&mut self) -> Reaction {
         let changed = self.picking.clear();
         self.extend_outlines(changed);
+        self.refresh_toolbar();
 
         Reaction::Continue
     }
@@ -454,14 +463,25 @@ impl CaptureSession {
     }
 
     fn recolor_picked(&mut self) {
-        let Some(layer) = self.picking.picked().cloned() else {
+        let color = self.color;
+        self.change_picked(|layer| Rc::from(layer.recolored(color)));
+    }
+
+    fn thicken_picked(&mut self, steps: i32) {
+        let (by, text_measure) = (self.thickening(steps), Rc::clone(&self.text_measure));
+        let measure = |text: &str, height: i32| text_measure.measure(text, height);
+        self.change_picked(|layer| Rc::from(layer.thickened(by, &measure)));
+    }
+
+    fn change_picked(&mut self, change: impl FnOnce(&Layer) -> Layer) {
+        let Some(layer) = self.picking.picked().cloned().filter(|_| !self.picking.is_editing()) else {
             return;
         };
 
-        let recolored: Layer = Rc::from(layer.recolored(self.color));
-        self.layers.replace(&layer, Rc::clone(&recolored));
-        let changed = self.picking.pick(recolored);
-        self.extend_outlines(changed);
+        let changed = change(&layer);
+        self.layers.replace(&layer, Rc::clone(&changed));
+        let bounds = self.picking.pick(changed);
+        self.extend_outlines(bounds);
     }
 
     fn undo(&mut self) -> Reaction {
@@ -629,9 +649,13 @@ impl CaptureSession {
     fn is_active(&self, button: Button) -> bool {
         match button {
             Button::Tool(tool) => self.tool == Some(tool),
-            Button::Color(index) => PALETTE.get(index) == Some(&self.color),
+            Button::Color(index) => PALETTE.get(index) == Some(&self.shown_color()),
             _ => false,
         }
+    }
+
+    fn shown_color(&self) -> Color {
+        self.picking.picked().and_then(|layer| layer.color()).unwrap_or(self.color)
     }
 
     fn is_enabled(&self, button: Button) -> bool {
@@ -687,6 +711,25 @@ impl CaptureSession {
             color: self.color,
             width: self.scale.px(self.thickness).max(MINIMUM_THICKNESS),
             opacity: FULL_OPACITY,
+        }
+    }
+
+    fn thickening(&self, steps: i32) -> Thickening {
+        let px = |logical| self.scale.px(logical);
+        let text_height = |thickness| px(TEXT_HEIGHT_BASE + thickness * TEXT_HEIGHT_PER_THICKNESS);
+
+        Thickening {
+            steps,
+            stroke: Sizes {
+                step: px(THICKNESS_STEP),
+                least: px(MINIMUM_THICKNESS),
+                most: px(MAXIMUM_THICKNESS),
+            },
+            text: Sizes {
+                step: px(THICKNESS_STEP * TEXT_HEIGHT_PER_THICKNESS),
+                least: text_height(MINIMUM_THICKNESS),
+                most: text_height(MAXIMUM_THICKNESS),
+            },
         }
     }
 
@@ -1028,6 +1071,44 @@ mod tests {
         session.key(Key::Z, CONTROL);
 
         assert_eq!(shape_bounds(&session), drawn);
+    }
+
+    fn is_active(session: &CaptureSession, button: Button) -> bool {
+        let toolbar = session.chrome().map(|chrome| chrome.toolbar).unwrap_or_default();
+
+        toolbar.iter().any(|item| item.button == button && item.is_active)
+    }
+
+    #[test]
+    fn the_palette_shows_the_picked_shapes_color_until_it_is_let_go() {
+        let mut session = with_line();
+        click(&mut session, Button::Color(3));
+        drag(&mut session, point(600, 200), point(600, 200));
+
+        assert!(is_active(&session, Button::Color(0)));
+        assert!(!is_active(&session, Button::Color(3)));
+
+        session.key(Key::Escape, NO_MODIFIERS);
+
+        assert!(is_active(&session, Button::Color(3)));
+    }
+
+    #[test]
+    fn the_wheel_thickens_the_picked_shape_and_leaves_the_tools_thickness_alone() {
+        let mut session = with_line();
+        drag(&mut session, point(600, 200), point(600, 200));
+        let drawn = shape_bounds(&session);
+        session.wheel(2);
+
+        assert_eq!(shape_bounds(&session), vec![drawn[0].inflated(1)]);
+
+        session.key(Key::Z, CONTROL);
+
+        assert_eq!(shape_bounds(&session), drawn);
+
+        click(&mut session, PEN);
+
+        assert_eq!(label_text(&session), "600 × 400 · 3 px");
     }
 
     #[test]
