@@ -1,4 +1,4 @@
-use tiny_skia::{FillRule, LineCap, LineJoin, Path, PathBuilder, Stroke, Transform};
+use tiny_skia::{FillRule, LineCap, LineJoin, Path, PathBuilder, Stroke, StrokeDash, Transform};
 
 use super::{
     frame::Frame,
@@ -40,6 +40,19 @@ impl<'a> ChromeCanvas<'a> {
         };
 
         self.fill(&path, tint);
+    }
+
+    pub fn outline_dashed(&mut self, area: Rect, tint: Tint, width: f32, dash: f32) {
+        let Some(path) = self.rounded(area, 0.0, width / 2.0) else {
+            return;
+        };
+
+        let stroke = Stroke {
+            width,
+            dash: StrokeDash::new(vec![dash, dash], 0.0),
+            ..Default::default()
+        };
+        self.stroke(&path, &stroke, tint, Transform::identity());
     }
 
     pub fn fill_circle(&mut self, area: Rect, diameter: f32, tint: Tint) {

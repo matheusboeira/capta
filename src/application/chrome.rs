@@ -20,6 +20,7 @@ pub struct Chrome {
     pub picked_handles: Vec<Rect>,
     pub hovered_outline: Option<Rect>,
     pub editing_box: Option<Rect>,
+    pub window_outline: Option<Rect>,
 }
 
 #[derive(Debug, PartialEq)]

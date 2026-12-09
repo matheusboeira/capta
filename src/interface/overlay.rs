@@ -49,7 +49,7 @@ use crate::{
         frame::{Frame, dim},
         gdi::{from_win_rect, win_rect},
         renderer::FrameCanvas,
-        tray,
+        screen_areas, tray,
     },
 };
 
@@ -84,6 +84,7 @@ pub fn open(app_window: HWND, kit: Rc<CaptureKit>, preset: Option<Rect>) -> Resu
     let window = create_window(origin, screen.size())?;
     let overlay = Overlay::new(app_window, kit, screen, Scale::from_dpi(unsafe { GetDpiForWindow(window) } as i32));
     overlay.start_on(preset, Point { x: -origin.x, y: -origin.y });
+    overlay.session.borrow_mut().move_to(cursor_position(window), held_modifiers());
     window_state::attach(window, overlay);
 
     unsafe {
@@ -321,7 +322,7 @@ impl Overlay {
         let mut scene = Frame::blank(dirty.size())?;
         let session = self.session.borrow();
         let nothing = Rect::sized(dirty.origin(), Size::default());
-        let hole = session.selection().and_then(|area| area.intersection(dirty)).unwrap_or(nothing);
+        let hole = session.lit_area().and_then(|area| area.intersection(dirty)).unwrap_or(nothing);
         scene.copy_area(&self.screen, hole, dirty.origin(), std::convert::identity);
         self.draw_shapes(&mut scene, dirty.origin(), hole, session.shapes());
 
@@ -353,6 +354,8 @@ impl Overlay {
 
     fn start_on(&self, preset: Option<Rect>, to_window: Point) {
         let mut session = self.session.borrow_mut();
+        let areas = screen_areas::visible_windows().into_iter().chain(screen_areas::monitors());
+        session.keep_windows(areas.map(|area| area.translated(to_window)));
 
         if let Some(area) = self.kit.last_area.recall() {
             session.keep_last_area(area.translated(to_window));

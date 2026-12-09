@@ -39,6 +39,7 @@ const EDGE: Tint = Tint { color: LIGHT, opacity: 0x1F };
 const DIVIDER: Tint = Tint { color: LIGHT, opacity: 0x24 };
 const HOVER: Tint = Tint { color: LIGHT, opacity: 0x24 };
 const HOVERED_OUTLINE: Tint = Tint { color: ACCENT, opacity: 0x99 };
+const WINDOW_OUTLINE: Tint = Tint { color: LIGHT, opacity: 0xCC };
 const SWATCH_EDGE: Tint = Tint { color: LIGHT, opacity: 0x4D };
 const PANEL_RADIUS: f32 = 10.0;
 const BUTTON_RADIUS: f32 = 6.0;
@@ -49,6 +50,8 @@ const HANDLE_EDGE: f32 = 1.5;
 const OUTLINE_RADIUS: f32 = 4.0;
 const PICKED_OUTLINE_WIDTH: f32 = 2.0;
 const HOVERED_OUTLINE_WIDTH: f32 = 1.0;
+const WINDOW_OUTLINE_WIDTH: f32 = 2.0;
+const WINDOW_OUTLINE_DASH: f32 = 4.0;
 const ICON_SIZE: i32 = 18;
 const SWATCH_SIZE: f32 = 14.0;
 const RING_SIZE: f32 = 20.0;
@@ -100,6 +103,11 @@ impl ChromePainter {
 
     fn paint_outlines(&self, canvas: &mut ChromeCanvas, chrome: &Chrome) {
         let radius = self.scale.exact_px(OUTLINE_RADIUS);
+
+        if let Some(area) = chrome.window_outline {
+            let (width, dash) = (self.scale.exact_px(WINDOW_OUTLINE_WIDTH), self.scale.exact_px(WINDOW_OUTLINE_DASH));
+            canvas.outline_dashed(area, WINDOW_OUTLINE, width, dash);
+        }
 
         if let Some(area) = chrome.hovered_outline {
             canvas.outline_rounded(area, radius, HOVERED_OUTLINE, self.scale.exact_px(HOVERED_OUTLINE_WIDTH));
@@ -326,6 +334,7 @@ mod tests {
             picked_handles: Vec::new(),
             hovered_outline: None,
             editing_box: None,
+            window_outline: None,
         }
     }
 

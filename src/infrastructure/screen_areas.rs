@@ -1,14 +1,26 @@
-use windows::Win32::{
-    Foundation::{POINT, RECT},
-    Graphics::{
-        Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
-        Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint},
+use windows::{
+    Win32::{
+        Foundation::{HWND, LPARAM, POINT, RECT},
+        Graphics::{
+            Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
+            Gdi::{
+                EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+                MonitorFromPoint,
+            },
+        },
+        UI::WindowsAndMessaging::{
+            EnumWindows, GWL_EXSTYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, IsIconic,
+            IsWindowVisible, WS_EX_TRANSPARENT,
+        },
     },
-    UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow},
+    core::BOOL,
 };
 
 use super::gdi::from_win_rect;
 use crate::domain::geometry::Rect;
+
+const DESKTOP_CLASSES: [&str; 2] = ["Progman", "WorkerW"];
+const CLASS_NAME_LENGTH: usize = 64;
 
 pub fn monitor_under_cursor() -> Option<Rect> {
     monitor_info_under_cursor().map(|info| from_win_rect(info.rcMonitor))
@@ -32,10 +44,84 @@ fn monitor_info_under_cursor() -> Option<MONITORINFO> {
 }
 
 pub fn active_window() -> Option<Rect> {
-    let window = unsafe { GetForegroundWindow() };
+    frame_of(unsafe { GetForegroundWindow() })
+}
+
+pub fn visible_windows() -> Vec<Rect> {
+    let mut windows: Vec<HWND> = Vec::new();
+    let _ = unsafe { EnumWindows(Some(collect_window), LPARAM((&raw mut windows) as isize)) };
+
+    windows.into_iter().filter_map(pickable_area).collect()
+}
+
+pub fn monitors() -> Vec<Rect> {
+    let mut monitors: Vec<Rect> = Vec::new();
+    let list = LPARAM((&raw mut monitors) as isize);
+    let _ = unsafe { EnumDisplayMonitors(None, None, Some(collect_monitor), list) };
+
+    monitors
+}
+
+unsafe extern "system" fn collect_window(window: HWND, list: LPARAM) -> BOOL {
+    unsafe { (*(list.0 as *mut Vec<HWND>)).push(window) };
+
+    BOOL::from(true)
+}
+
+unsafe extern "system" fn collect_monitor(_monitor: HMONITOR, _dc: HDC, area: *mut RECT, list: LPARAM) -> BOOL {
+    unsafe { (*(list.0 as *mut Vec<Rect>)).push(from_win_rect(*area)) };
+
+    BOOL::from(true)
+}
+
+fn pickable_area(window: HWND) -> Option<Rect> {
+    let is_pickable = is_shown(window) && !is_cloaked(window) && !ignores_pointer(window) && !is_desktop(window);
+
+    is_pickable.then(|| frame_of(window)).flatten().filter(|area| !area.is_empty())
+}
+
+fn is_shown(window: HWND) -> bool {
+    unsafe { IsWindowVisible(window).as_bool() && !IsIconic(window).as_bool() }
+}
+
+fn is_cloaked(window: HWND) -> bool {
+    let mut cloaked = 0u32;
+    let target = (&raw mut cloaked).cast();
+    let read = unsafe { DwmGetWindowAttribute(window, DWMWA_CLOAKED, target, size_of::<u32>() as u32) };
+
+    read.is_ok() && cloaked != 0
+}
+
+fn ignores_pointer(window: HWND) -> bool {
+    let style = unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) } as u32;
+
+    style & WS_EX_TRANSPARENT.0 != 0
+}
+
+fn is_desktop(window: HWND) -> bool {
+    let mut name = [0u16; CLASS_NAME_LENGTH];
+    let length = unsafe { GetClassNameW(window, &mut name) } as usize;
+    let class = String::from_utf16_lossy(&name[..length]);
+
+    DESKTOP_CLASSES.contains(&class.as_str())
+}
+
+fn frame_of(window: HWND) -> Option<Rect> {
     let mut area = RECT::default();
     let target = (&raw mut area).cast();
     unsafe { DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, target, size_of::<RECT>() as u32) }.ok()?;
 
     Some(from_win_rect(area))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn every_monitor_is_listed_and_windows_have_an_area() {
+        assert!(!monitors().is_empty());
+        assert!(visible_windows().iter().all(|window| !window.is_empty()));
+    }
 }

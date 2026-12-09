@@ -4,7 +4,7 @@ A small, fast screen capture tool for Windows, written in Rust. It waits in the 
 
 ## Features
 
-- Freezes every monitor, then lets you select, move and resize an area
+- Freezes every monitor, then lets you select, move and resize an area, or click a window to take it whole
 - Remembers the last area copied or saved: press U to bring it back, or start every capture on it
 - Pen, line, arrow, rectangle, marker and text
 - Six colors, three sizes (fine-tuned with the mouse wheel), undo and redo
@@ -16,6 +16,7 @@ A small, fast screen capture tool for Windows, written in Rust. It waits in the 
 | Key                   | Action                                                   |
 | --------------------- | -------------------------------------------------------- |
 | PrtSc                 | Capture                                                  |
+| Click a window        | Select the whole window (on the desktop, the monitor)    |
 | Enter or Ctrl+C       | Copy                                                     |
 | Ctrl+S                | Save                                                     |
 | Ctrl+Z / Ctrl+Y       | Undo / redo                                              |

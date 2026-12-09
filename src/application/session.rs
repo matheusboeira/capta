@@ -19,6 +19,8 @@ use crate::domain::{
 const GRIP_REACH: i32 = 6;
 const HANDLE_SIZE: i32 = 8;
 const BORDER_WIDTH: i32 = 1;
+const CLICK_SLOP: i32 = 4;
+const WINDOW_OUTLINE_REACH: i32 = 2;
 const LABEL_GAP: i32 = 6;
 const LABEL_PADDING_X: i32 = 6;
 const LABEL_PADDING_Y: i32 = 3;
@@ -73,6 +75,8 @@ pub struct CaptureSession {
     texts: &'static Texts,
     selection: Option<Rect>,
     last_area: Option<Rect>,
+    windows: Vec<Rect>,
+    hovered_window: Option<Rect>,
     drag: Option<Drag>,
     tool: Option<Tool>,
     color: Color,
@@ -97,6 +101,8 @@ impl CaptureSession {
             texts: chrome.texts,
             selection: None,
             last_area: None,
+            windows: Vec::new(),
+            hovered_window: None,
             drag: None,
             tool: None,
             color: PALETTE[0],
@@ -114,6 +120,15 @@ impl CaptureSession {
 
     pub fn preselect(&mut self, area: Rect) {
         self.select(self.on_screen(area));
+    }
+
+    pub fn keep_windows(&mut self, windows: impl IntoIterator<Item = Rect>) {
+        let on_screen = windows.into_iter().filter_map(|window| self.on_screen(window)).collect();
+        self.windows = on_screen;
+    }
+
+    pub fn lit_area(&self) -> Option<Rect> {
+        self.lit_window().or(self.chosen_area())
     }
 
     pub fn keep_last_area(&mut self, area: Rect) {
@@ -134,6 +149,10 @@ impl CaptureSession {
 
         if let Some(button) = self.button_at(at) {
             return self.push(button);
+        }
+
+        if self.is_on_toolbar(at) {
+            return Reaction::Continue;
         }
 
         match (self.tool, self.chosen_area()) {
@@ -177,8 +196,8 @@ impl CaptureSession {
     }
 
     pub fn release(&mut self) {
-        if self.drag.take().is_some() {
-            self.forget_empty_selection();
+        if let Some(drag) = self.drag.take() {
+            self.settle_selection(drag);
             return;
         }
 
@@ -301,6 +320,10 @@ impl CaptureSession {
     }
 
     pub fn chrome(&self) -> Option<Chrome> {
+        if let Some(window) = self.lit_window() {
+            return Some(self.window_chrome(window));
+        }
+
         let area = self.chosen_area()?;
 
         Some(Chrome {
@@ -315,7 +338,25 @@ impl CaptureSession {
             picked_handles: self.picked_handles(),
             hovered_outline: self.picking.hovered_bounds().map(|bounds| self.outline(bounds)),
             editing_box: self.editing.as_ref().map(Text::editing_box),
+            window_outline: self.hovered_window,
         })
+    }
+
+    fn window_chrome(&self, window: Rect) -> Chrome {
+        Chrome {
+            border: window.inflated(BORDER_WIDTH),
+            handles: Vec::new(),
+            label: self.label(window),
+            toolbar_panel: None,
+            toolbar: Vec::new(),
+            size_preview: self.size_preview(),
+            tip: None,
+            picked_outline: None,
+            picked_handles: Vec::new(),
+            hovered_outline: None,
+            editing_box: None,
+            window_outline: None,
+        }
     }
 
     fn press_with_tool(&mut self, tool: Tool, area: Rect, at: Point, modifiers: Modifiers) {
@@ -682,6 +723,8 @@ impl CaptureSession {
     }
 
     fn select(&mut self, selection: Option<Rect>) {
+        let window = self.hovered_window.filter(|_| self.is_pending_click());
+        self.show_window(window);
         self.set_hover(None);
         self.refresh_chrome();
         self.selection = selection;
@@ -695,6 +738,7 @@ impl CaptureSession {
         let layer = self.shape_at(at, modifiers).filter(|_| is_pointer_free && hovered.is_none());
         let changed = self.picking.hover(layer);
         self.extend_outlines(changed);
+        self.hover_window(at, modifiers);
 
         if hovered == self.hovered_button {
             return;
@@ -725,6 +769,85 @@ impl CaptureSession {
         self.dirty.extend(tip.map(|tip| tip.area));
     }
 
+    fn settle_selection(&mut self, drag: Drag) {
+        let Some(window) = self.clicked_window(drag) else {
+            self.forget_empty_selection();
+            return;
+        };
+
+        self.select(Some(window));
+    }
+
+    fn clicked_window(&self, drag: Drag) -> Option<Rect> {
+        let Drag::Draw { anchor } = drag else {
+            return None;
+        };
+
+        self.window_at(anchor).filter(|_| self.is_a_click())
+    }
+
+    fn is_a_click(&self) -> bool {
+        let slop = self.scale.px(CLICK_SLOP);
+
+        self.selection.is_none_or(|area| area.width() <= slop && area.height() <= slop)
+    }
+
+    fn is_pending_click(&self) -> bool {
+        matches!(self.drag, Some(Drag::Draw { .. })) && self.is_a_click()
+    }
+
+    fn lit_window(&self) -> Option<Rect> {
+        self.hovered_window.filter(|_| self.is_a_click())
+    }
+
+    fn window_at(&self, at: Point) -> Option<Rect> {
+        self.windows.iter().copied().find(|window| window.contains(at))
+    }
+
+    fn hover_window(&mut self, at: Point, modifiers: Modifiers) {
+        let is_free = self.drag.is_none() && self.stroke.is_none() && !self.picking.is_editing();
+        let selects_window = self.is_pending_click() || (is_free && self.press_selects_window(at, modifiers));
+        let window = self.window_at(at).filter(|_| selects_window);
+        self.show_window(window);
+    }
+
+    fn press_selects_window(&self, at: Point, modifiers: Modifiers) -> bool {
+        let Some(area) = self.chosen_area().filter(|_| !self.is_a_click()) else {
+            return true;
+        };
+
+        let is_outside = handle_at(area, at, self.scale.px(GRIP_REACH)).is_none() && !self.is_on_toolbar(at);
+
+        self.tool.is_none() && is_outside && self.shape_at(at, modifiers).is_none()
+    }
+
+    fn is_on_toolbar(&self, at: Point) -> bool {
+        let panel = self.chosen_area().and_then(|area| self.toolbar_panel(area));
+
+        panel.is_some_and(|panel| panel.contains(at))
+    }
+
+    fn show_window(&mut self, window: Option<Rect>) {
+        if window == self.hovered_window {
+            return;
+        }
+
+        let windows = [self.hovered_window, window].into_iter().flatten();
+        let changed: Vec<Rect> = windows.flat_map(|area| self.marked(area)).collect();
+        self.dirty.extend(changed);
+        self.hovered_window = window;
+    }
+
+    fn marked(&self, window: Rect) -> Vec<Rect> {
+        if self.is_a_click() {
+            return vec![self.outlined(window)];
+        }
+
+        let reach = self.scale.px(WINDOW_OUTLINE_REACH);
+
+        window.inflated(reach).around_hole(window.inflated(-reach))
+    }
+
     fn forget_empty_selection(&mut self) {
         if self.chosen_area().is_none() {
             self.select(None);
@@ -743,9 +866,14 @@ impl CaptureSession {
 
     fn decorated(&self, area: Rect) -> Rect {
         let toolbar = self.toolbar_panel(area).unwrap_or(area);
+
+        self.outlined(area).union(toolbar)
+    }
+
+    fn outlined(&self, area: Rect) -> Rect {
         let handles = area.inflated(self.scale.px(HANDLE_SIZE));
 
-        handles.union(self.label(area).area).union(toolbar)
+        handles.union(self.label(area).area)
     }
 
     fn chosen_area(&self) -> Option<Rect> {
@@ -1151,6 +1279,104 @@ mod tests {
             shape_bounds(&session),
             vec![drawn[0], Rect::spanning(point(500, 350), point(700, 350)).inflated(6)]
         );
+    }
+
+    const SMALL_WINDOW: Rect = Rect { left: 500, top: 300, right: 700, bottom: 400 };
+    const BIG_WINDOW: Rect = Rect { left: 100, top: 100, right: 1500, bottom: 900 };
+
+    fn with_windows() -> CaptureSession {
+        let mut session = fresh();
+        session.keep_windows([SMALL_WINDOW, BIG_WINDOW, Rect { left: -300, top: 0, right: 50, bottom: 80 }]);
+
+        session
+    }
+
+    #[test]
+    fn with_nothing_selected_the_topmost_window_under_the_pointer_lights_up() {
+        let mut session = with_windows();
+        session.move_to(point(600, 350), NO_MODIFIERS);
+
+        assert_eq!(session.lit_area(), Some(SMALL_WINDOW));
+        assert_eq!(session.chrome().map(|chrome| chrome.border), Some(SMALL_WINDOW.inflated(BORDER_WIDTH)));
+
+        session.move_to(point(200, 200), NO_MODIFIERS);
+
+        assert_eq!(session.lit_area(), Some(BIG_WINDOW));
+
+        session.move_to(point(10, 10), NO_MODIFIERS);
+
+        assert_eq!(session.lit_area(), Some(Rect { left: 0, top: 0, right: 50, bottom: 80 }));
+
+        session.move_to(point(1800, 1000), NO_MODIFIERS);
+
+        assert_eq!(session.lit_area(), None);
+        assert!(session.chrome().is_none());
+    }
+
+    #[test]
+    fn a_click_selects_the_window_under_it_and_a_drag_still_draws_an_area() {
+        let mut session = with_windows();
+        session.move_to(point(600, 350), NO_MODIFIERS);
+        session.press(point(600, 350), NO_MODIFIERS);
+        session.move_to(point(602, 351), NO_MODIFIERS);
+        session.release();
+
+        assert_eq!(session.selection(), Some(SMALL_WINDOW));
+
+        session.move_to(point(200, 200), NO_MODIFIERS);
+
+        assert_eq!(session.lit_area(), Some(SMALL_WINDOW));
+
+        let mut session = with_windows();
+        drag(&mut session, point(200, 200), point(400, 450));
+
+        assert_eq!(session.selection(), Some(Rect::spanning(point(200, 200), point(400, 450))));
+        assert_eq!(session.lit_area(), session.selection());
+    }
+
+    fn window_outline(session: &CaptureSession) -> Option<Rect> {
+        session.chrome().and_then(|chrome| chrome.window_outline)
+    }
+
+    #[test]
+    fn with_an_area_selected_a_dashed_outline_marks_the_window_a_click_outside_would_take() {
+        let mut session = with_windows();
+        drag(&mut session, AREA.origin(), point(AREA.right, AREA.bottom));
+        session.move_to(point(1200, 700), NO_MODIFIERS);
+
+        assert_eq!(window_outline(&session), Some(BIG_WINDOW));
+        assert_eq!(session.lit_area(), Some(AREA));
+
+        session.move_to(point(600, 350), NO_MODIFIERS);
+
+        assert_eq!(window_outline(&session), None);
+
+        session.move_to(point(1200, 700), NO_MODIFIERS);
+        session.press(point(1200, 700), NO_MODIFIERS);
+        session.release();
+
+        assert_eq!(session.selection(), Some(BIG_WINDOW));
+    }
+
+    #[test]
+    fn with_a_tool_on_or_over_the_toolbar_no_window_is_outlined() {
+        let mut session = with_windows();
+        drag(&mut session, AREA.origin(), point(AREA.right, AREA.bottom));
+        let panel = session.chrome().and_then(|chrome| chrome.toolbar_panel).unwrap();
+        let between_buttons = point(panel.left + 1, panel.top + panel.height() / 2);
+        session.move_to(between_buttons, NO_MODIFIERS);
+
+        assert_eq!(window_outline(&session), None);
+
+        session.press(between_buttons, NO_MODIFIERS);
+        session.release();
+
+        assert_eq!(session.selection(), Some(AREA));
+
+        click(&mut session, LINE);
+        session.move_to(point(1200, 700), NO_MODIFIERS);
+
+        assert_eq!(window_outline(&session), None);
     }
 
     #[test]
