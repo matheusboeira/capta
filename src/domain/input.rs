@@ -34,6 +34,12 @@ pub struct Modifiers {
     pub is_shift: bool,
 }
 
+impl Modifiers {
+    pub fn reaches_shapes(self) -> bool {
+        !self.is_control
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cursor {
     Arrow,

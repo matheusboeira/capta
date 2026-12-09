@@ -65,6 +65,10 @@ pub fn key_from(wparam: WPARAM) -> Key {
     }
 }
 
+pub fn is_control_key(wparam: WPARAM) -> bool {
+    VIRTUAL_KEY(wparam.0 as u16) == VK_CONTROL
+}
+
 pub fn pointer_modifiers(wparam: WPARAM) -> Modifiers {
     Modifiers {
         is_control: wparam.0 & POINTER_CONTROL != 0,

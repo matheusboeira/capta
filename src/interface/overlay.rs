@@ -14,7 +14,7 @@ use windows::{
             WindowsAndMessaging::{
                 CS_DBLCLKS, CreateWindowExW, DestroyWindow, FindWindowW, IDC_CROSS, KillTimer, LoadCursorW,
                 PostMessageW, RegisterClassExW, SW_SHOW, SetCursor, SetForegroundWindow, SetTimer, ShowWindow,
-                WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+                WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
                 WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSEXW,
                 WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
@@ -27,8 +27,8 @@ use super::{
     CaptureKit,
     chrome_painter::ChromePainter,
     messages::{
-        cursor_position, cursor_resource, held_modifiers, key_from, low_word, point_from, pointer_modifiers,
-        wheel_delta, whole_notches,
+        cursor_position, cursor_resource, held_modifiers, is_control_key, key_from, low_word, point_from,
+        pointer_modifiers, wheel_delta, whole_notches,
     },
     window_state::{self, Message},
 };
@@ -205,11 +205,12 @@ impl Overlay {
     fn handle(&self, window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Outcome {
         match message {
             WM_PAINT => self.paint(window),
-            WM_LBUTTONDOWN => self.press(window, point_from(lparam)),
-            WM_LBUTTONDBLCLK => self.double_press(window, point_from(lparam)),
+            WM_LBUTTONDOWN => self.press(window, point_from(lparam), pointer_modifiers(wparam)),
+            WM_LBUTTONDBLCLK => self.double_press(window, point_from(lparam), pointer_modifiers(wparam)),
             WM_MOUSEMOVE => self.move_pointer(window, point_from(lparam), pointer_modifiers(wparam)),
             WM_TIMER => self.show_tip(window),
             WM_LBUTTONUP => self.release(window),
+            WM_KEYDOWN | WM_KEYUP if is_control_key(wparam) => self.follow_control(window),
             WM_KEYDOWN => self.react(window, |session| session.key(key_from(wparam), held_modifiers())),
             WM_CHAR => self.change(window, |session| session.type_unit(wparam.0 as u16)),
             WM_MOUSEWHEEL => self.turn_wheel(window, wheel_delta(wparam)),
@@ -220,16 +221,24 @@ impl Overlay {
         }
     }
 
-    fn press(&self, window: HWND, at: Point) -> Outcome {
+    fn press(&self, window: HWND, at: Point, modifiers: Modifiers) -> Outcome {
         unsafe { SetCapture(window) };
 
-        self.react(window, |session| session.press(at))
+        self.react(window, |session| session.press(at, modifiers))
     }
 
-    fn double_press(&self, window: HWND, at: Point) -> Outcome {
+    fn double_press(&self, window: HWND, at: Point, modifiers: Modifiers) -> Outcome {
         unsafe { SetCapture(window) };
 
-        self.react(window, |session| session.double_press(at))
+        self.react(window, |session| session.double_press(at, modifiers))
+    }
+
+    fn follow_control(&self, window: HWND) -> Outcome {
+        let at = cursor_position(window);
+        let outcome = self.change(window, |session| session.move_to(at, held_modifiers()));
+        self.set_cursor(window);
+
+        outcome
     }
 
     fn move_pointer(&self, window: HWND, at: Point, modifiers: Modifiers) -> Outcome {
@@ -289,7 +298,7 @@ impl Overlay {
     }
 
     fn set_cursor(&self, window: HWND) -> Outcome {
-        let cursor = self.session.borrow().cursor_at(cursor_position(window));
+        let cursor = self.session.borrow().cursor_at(cursor_position(window), held_modifiers());
 
         if let Ok(loaded) = unsafe { LoadCursorW(None, cursor_resource(cursor)) } {
             unsafe { SetCursor(Some(loaded)) };

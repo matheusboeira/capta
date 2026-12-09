@@ -101,7 +101,7 @@ impl CaptureSession {
         self.select(area.intersection(self.bounds).filter(|area| !area.is_empty()));
     }
 
-    pub fn press(&mut self, at: Point) -> Reaction {
+    pub fn press(&mut self, at: Point, modifiers: Modifiers) -> Reaction {
         self.hide_tip();
         self.finish_editing();
 
@@ -110,17 +110,17 @@ impl CaptureSession {
         }
 
         match (self.tool, self.chosen_area()) {
-            (Some(tool), Some(area)) => self.press_with_tool(tool, area, at),
-            (None, Some(_)) => self.press_without_tool(at),
+            (Some(tool), Some(area)) => self.press_with_tool(tool, area, at, modifiers),
+            (None, Some(_)) => self.press_without_tool(at, modifiers),
             _ => self.begin_drag(at),
         }
 
         Reaction::Continue
     }
 
-    pub fn double_press(&mut self, at: Point) -> Reaction {
-        let reaction = self.press(at);
-        let layer = self.layer_at(at).filter(|_| self.button_at(at).is_none());
+    pub fn double_press(&mut self, at: Point, modifiers: Modifiers) -> Reaction {
+        let reaction = self.press(at, modifiers);
+        let layer = self.shape_at(at, modifiers).filter(|_| self.button_at(at).is_none());
 
         if let Some((layer, text)) = layer.and_then(|layer| layer.editable_text().map(|text| (layer, text))) {
             self.reopen(layer, text);
@@ -130,7 +130,7 @@ impl CaptureSession {
     }
 
     pub fn move_to(&mut self, at: Point, modifiers: Modifiers) {
-        self.hover(at);
+        self.hover(at, modifiers);
         let dragged_area = DRAGGED_AREAS[usize::from(modifiers.is_shift)];
 
         if let Some(drag) = self.drag {
@@ -159,12 +159,7 @@ impl CaptureSession {
             return;
         };
 
-        let puts_tool_down = stroke.is_visible() && !self.tool.is_some_and(Tool::repeats);
         self.keep(stroke);
-
-        if puts_tool_down {
-            self.put_tool_down();
-        }
     }
 
     pub fn key(&mut self, key: Key, modifiers: Modifiers) -> Reaction {
@@ -179,6 +174,7 @@ impl CaptureSession {
 
         match (key, modifiers.is_control, modifiers.is_shift) {
             (Key::Escape, _, _) if self.picking.picked().is_some() => self.clear_picking(),
+            (Key::Escape, _, _) if self.tool.is_some() => self.put_tool_down(),
             (Key::Escape, _, _) => Reaction::Finish(Ending::Cancel),
             (Key::Delete, _, _) => self.delete_picked(),
             (Key::Enter, _, _) | (Key::C, true, _) => self.finish(Ending::Copy),
@@ -222,7 +218,7 @@ impl CaptureSession {
         std::mem::take(&mut self.dirty)
     }
 
-    pub fn cursor_at(&self, at: Point) -> Cursor {
+    pub fn cursor_at(&self, at: Point, modifiers: Modifiers) -> Cursor {
         if let Some(drag) = self.drag {
             return drag.cursor();
         }
@@ -239,8 +235,12 @@ impl CaptureSession {
             return Cursor::Arrow;
         }
 
-        if let Some(grab) = self.picked_grab(at) {
+        if let Some(grab) = self.grab_at(at, modifiers) {
             return grab.cursor();
+        }
+
+        if self.shape_at(at, modifiers).is_some() {
+            return Cursor::Move;
         }
 
         let handle = self.chosen_area().and_then(|area| handle_at(area, at, self.scale.px(GRIP_REACH)));
@@ -284,7 +284,11 @@ impl CaptureSession {
         })
     }
 
-    fn press_with_tool(&mut self, tool: Tool, area: Rect, at: Point) {
+    fn press_with_tool(&mut self, tool: Tool, area: Rect, at: Point, modifiers: Modifiers) {
+        if self.grabs_shape(at, modifiers) {
+            return;
+        }
+
         let Some(handle) = handle_at(area, at, self.scale.px(GRIP_REACH)) else {
             return;
         };
@@ -294,22 +298,31 @@ impl CaptureSession {
             return;
         }
 
+        self.clear_picking();
+
         match tool {
             Tool::Text => self.start_text(at),
             Tool::Stroke(stroke) => self.start_stroke(stroke, at),
         }
     }
 
-    fn press_without_tool(&mut self, at: Point) {
-        if let Some(grab) = self.picked_grab(at) {
-            self.picking.grab(grab);
+    fn press_without_tool(&mut self, at: Point, modifiers: Modifiers) {
+        if self.grabs_shape(at, modifiers) {
             return;
         }
 
-        let Some(layer) = self.layer_at(at) else {
-            self.clear_picking();
-            self.begin_drag(at);
-            return;
+        self.clear_picking();
+        self.begin_drag(at);
+    }
+
+    fn grabs_shape(&mut self, at: Point, modifiers: Modifiers) -> bool {
+        if let Some(grab) = self.grab_at(at, modifiers) {
+            self.picking.grab(grab);
+            return true;
+        }
+
+        let Some(layer) = self.shape_at(at, modifiers) else {
+            return false;
         };
 
         let start = self.outline(layer.bounds());
@@ -317,6 +330,8 @@ impl CaptureSession {
         self.extend_outlines(changed);
         self.refresh_toolbar();
         self.picking.grab(Grab::Frame(Drag::Move { grab: at, start }));
+
+        true
     }
 
     fn drag_picked(&mut self, at: Point, dragged_area: fn(Drag, Point, Rect) -> Rect) {
@@ -331,18 +346,14 @@ impl CaptureSession {
         self.extend_outlines(dragged);
     }
 
-    fn shown_picked(&self) -> Option<&Layer> {
-        self.picking.current().filter(|_| self.tool.is_none())
-    }
-
     fn picked_frame(&self) -> Option<Rect> {
-        let layer = self.shown_picked().filter(|layer| layer.ends().is_none())?;
+        let layer = self.picking.current().filter(|layer| layer.ends().is_none())?;
 
         Some(self.outline(layer.bounds()))
     }
 
     fn picked_ends(&self) -> Option<[Point; 2]> {
-        self.shown_picked()?.ends()
+        self.picking.current()?.ends()
     }
 
     fn picked_handles(&self) -> Vec<Rect> {
@@ -385,8 +396,16 @@ impl CaptureSession {
         Reaction::Continue
     }
 
+    fn shape_at(&self, at: Point, modifiers: Modifiers) -> Option<Layer> {
+        self.layer_at(at).filter(|_| modifiers.reaches_shapes())
+    }
+
+    fn grab_at(&self, at: Point, modifiers: Modifiers) -> Option<Grab> {
+        self.picked_grab(at).filter(|_| modifiers.reaches_shapes())
+    }
+
     fn layer_at(&self, at: Point) -> Option<Layer> {
-        let area = self.chosen_area().filter(|_| self.tool.is_none())?;
+        let area = self.chosen_area()?;
         let is_inside = handle_at(area, at, self.scale.px(GRIP_REACH)) == Some(Handle::BODY);
 
         is_inside.then(|| self.layers.at(at, self.scale.px(HIT_SLOP))).flatten()
@@ -419,7 +438,6 @@ impl CaptureSession {
     }
 
     fn start_text(&mut self, at: Point) {
-        self.put_tool_down();
         let mut text = Text::new(at, self.font());
         text.set_extent(measured(self.text_measure.as_ref(), &text));
         self.dirty.push(text.editing_box());
@@ -517,9 +535,11 @@ impl CaptureSession {
         Reaction::Continue
     }
 
-    fn put_tool_down(&mut self) {
+    fn put_tool_down(&mut self) -> Reaction {
         self.changing_label(|session| session.tool = None);
         self.refresh_toolbar();
+
+        Reaction::Continue
     }
 
     fn choose_color(&mut self, index: usize) -> Reaction {
@@ -598,11 +618,11 @@ impl CaptureSession {
         self.refresh_chrome();
     }
 
-    fn hover(&mut self, at: Point) {
+    fn hover(&mut self, at: Point, modifiers: Modifiers) {
         let is_pointer_free =
             self.drag.is_none() && self.stroke.is_none() && self.editing.is_none() && !self.picking.is_editing();
         let hovered = self.button_at(at).filter(|_| is_pointer_free);
-        let layer = self.layer_at(at).filter(|_| is_pointer_free && hovered.is_none());
+        let layer = self.shape_at(at, modifiers).filter(|_| is_pointer_free && hovered.is_none());
         let changed = self.picking.hover(layer);
         self.extend_outlines(changed);
 
@@ -856,7 +876,7 @@ mod tests {
     }
 
     fn drag(session: &mut CaptureSession, from: Point, to: Point) {
-        session.press(from);
+        session.press(from, NO_MODIFIERS);
         session.move_to(to, NO_MODIFIERS);
         session.release();
     }
@@ -875,7 +895,7 @@ mod tests {
     }
 
     fn click(session: &mut CaptureSession, button: Button) -> Reaction {
-        let reaction = session.press(center_of(session, button));
+        let reaction = session.press(center_of(session, button), NO_MODIFIERS);
         session.release();
 
         reaction
@@ -931,7 +951,7 @@ mod tests {
     #[test]
     fn a_click_without_dragging_selects_nothing() {
         let mut session = fresh();
-        session.press(point(50, 50));
+        session.press(point(50, 50), NO_MODIFIERS);
         session.release();
 
         assert_eq!(session.selection(), None);
@@ -954,7 +974,7 @@ mod tests {
     #[test]
     fn shift_keeps_the_proportions_while_resizing() {
         let mut session = selected();
-        session.press(point(AREA.right, AREA.bottom));
+        session.press(point(AREA.right, AREA.bottom), NO_MODIFIERS);
         session.move_to(point(1300, 520), SHIFT);
         session.release();
 
@@ -973,13 +993,13 @@ mod tests {
     }
 
     #[test]
-    fn typed_text_is_kept_when_escape_ends_editing() {
+    fn escape_ends_typing_then_puts_the_tool_down_then_cancels() {
         let mut session = selected();
         click(&mut session, TEXT);
-        session.press(point(500, 200));
+        session.press(point(500, 200), NO_MODIFIERS);
         session.release();
 
-        assert_eq!(label_text(&session), "600 × 400");
+        assert!(session.chrome().is_some_and(|chrome| chrome.editing_box.is_some()));
 
         for unit in "hi".encode_utf16() {
             session.type_unit(unit);
@@ -989,6 +1009,8 @@ mod tests {
         assert_eq!(session.key(Key::Escape, NO_MODIFIERS), Reaction::Continue);
         assert_eq!(session.chrome().and_then(|chrome| chrome.editing_box), None);
         assert_eq!(session.shapes().count(), 1);
+        assert_eq!(session.key(Key::Escape, NO_MODIFIERS), Reaction::Continue);
+        assert_eq!(label_text(&session), "600 × 400");
         assert_eq!(session.key(Key::Escape, NO_MODIFIERS), Reaction::Finish(Ending::Cancel));
     }
 
@@ -1002,14 +1024,14 @@ mod tests {
     fn a_double_click_edits_a_kept_text_again_and_one_undo_brings_the_old_text_back() {
         let mut session = selected();
         click(&mut session, TEXT);
-        session.press(point(500, 200));
+        session.press(point(500, 200), NO_MODIFIERS);
         session.release();
         type_text(&mut session, "hi");
         session.key(Key::Escape, NO_MODIFIERS);
         let typed = shape_bounds(&session);
-        session.press(point(505, 205));
+        session.press(point(505, 205), NO_MODIFIERS);
         session.release();
-        session.double_press(point(505, 205));
+        session.double_press(point(505, 205), NO_MODIFIERS);
         session.release();
 
         assert!(session.chrome().is_some_and(|chrome| chrome.editing_box.is_some()));
@@ -1038,21 +1060,23 @@ mod tests {
     }
 
     #[test]
-    fn placing_a_shape_puts_its_tool_down_but_pen_strokes_keep_it() {
+    fn the_tool_stays_on_so_shapes_can_be_drawn_one_after_another() {
         let mut session = selected();
         click(&mut session, Button::Tool(Tool::Stroke(Stroke::Arrow)));
-        drag(&mut session, point(500, 200), point(500, 200));
-
-        assert_eq!(label_text(&session), "600 × 400 · 3 px");
-
         drag(&mut session, point(500, 200), point(700, 300));
+        drag(&mut session, point(500, 350), point(700, 450));
 
-        assert_eq!(label_text(&session), "600 × 400");
-
-        click(&mut session, PEN);
-        drag(&mut session, point(500, 200), point(700, 300));
-
+        assert_eq!(session.selection(), Some(AREA));
+        assert_eq!(session.shapes().count(), 2);
         assert_eq!(label_text(&session), "600 × 400 · 3 px");
+    }
+
+    #[test]
+    fn with_a_tool_on_the_pointer_over_a_shape_shows_it_can_be_moved() {
+        let session = with_line();
+
+        assert_eq!(session.cursor_at(point(600, 201), NO_MODIFIERS), Cursor::Move);
+        assert_eq!(session.cursor_at(point(600, 300), NO_MODIFIERS), Cursor::Crosshair);
     }
 
     #[test]
@@ -1112,7 +1136,7 @@ mod tests {
 
         session.move_to(center_of(&session, PEN), NO_MODIFIERS);
         session.show_tip();
-        session.press(center_of(&session, PEN));
+        session.press(center_of(&session, PEN), NO_MODIFIERS);
 
         assert_eq!(tip(&session), None);
     }
@@ -1152,7 +1176,43 @@ mod tests {
     }
 
     #[test]
-    fn without_a_tool_a_drawn_shape_is_dragged_instead_of_the_selection() {
+    fn with_control_held_a_tool_draws_over_a_kept_shape_instead_of_grabbing_it() {
+        let mut session = with_line();
+        let drawn = shape_bounds(&session);
+        session.move_to(point(600, 201), CONTROL);
+
+        assert_eq!(outlines(&session), (None, None));
+        assert_eq!(session.cursor_at(point(600, 201), CONTROL), Cursor::Crosshair);
+
+        session.press(point(600, 201), CONTROL);
+        session.move_to(point(650, 300), CONTROL);
+        session.release();
+
+        assert_eq!(session.shapes().count(), 2);
+        assert_eq!(shape_bounds(&session)[0], drawn[0]);
+        assert_eq!(session.selection(), Some(AREA));
+    }
+
+    #[test]
+    fn a_control_double_click_on_a_kept_text_starts_a_new_one_over_it() {
+        let mut session = selected();
+        click(&mut session, TEXT);
+        session.press(point(500, 200), NO_MODIFIERS);
+        session.release();
+        type_text(&mut session, "hi");
+        session.key(Key::Escape, NO_MODIFIERS);
+        session.press(point(505, 205), CONTROL);
+        session.release();
+        session.double_press(point(505, 205), CONTROL);
+        session.release();
+        type_text(&mut session, "!");
+        session.key(Key::Escape, NO_MODIFIERS);
+
+        assert_eq!(session.shapes().count(), 2);
+    }
+
+    #[test]
+    fn a_press_on_a_drawn_shape_drags_it_even_with_its_tool_on() {
         let mut session = with_line();
         let drawn = shape_bounds(&session);
         drag(&mut session, point(600, 201), point(650, 301));
@@ -1164,7 +1224,7 @@ mod tests {
     }
 
     #[test]
-    fn delete_removes_the_picked_shape_and_escape_lets_it_go_before_closing() {
+    fn delete_removes_the_picked_shape_and_escape_lets_go_of_it_and_the_tool_before_closing() {
         let mut session = with_line();
         drag(&mut session, point(600, 200), point(600, 200));
 
@@ -1176,18 +1236,18 @@ mod tests {
         session.key(Key::Delete, NO_MODIFIERS);
 
         assert_eq!(session.shapes().count(), 0);
+        assert_eq!(session.key(Key::Escape, NO_MODIFIERS), Reaction::Continue);
         assert_eq!(session.key(Key::Escape, NO_MODIFIERS), Reaction::Finish(Ending::Cancel));
     }
 
     #[test]
-    fn a_shape_is_outlined_on_hover_only_while_no_tool_is_chosen() {
+    fn a_shape_is_outlined_while_the_pointer_is_over_it_even_with_a_tool_on() {
         let mut session = with_line();
         session.move_to(point(600, 202), NO_MODIFIERS);
 
         assert!(outlines(&session).1.is_some());
 
-        click(&mut session, PEN);
-        session.move_to(point(600, 203), NO_MODIFIERS);
+        session.move_to(point(600, 300), NO_MODIFIERS);
 
         assert_eq!(outlines(&session), (None, None));
     }
