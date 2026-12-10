@@ -1,4 +1,7 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use windows::{
     Win32::{
@@ -46,11 +49,15 @@ const WINDOW_HOTKEY_ID: i32 = 3;
 const HOTKEY_IDS: [i32; 3] = [AREA_HOTKEY_ID, SCREEN_HOTKEY_ID, WINDOW_HOTKEY_ID];
 const TRAY_RETRY_TIMER: usize = 1;
 const TRAY_RETRY_MS: u32 = 2000;
+const COUNTDOWN_TIMER: usize = 2;
+const COUNTDOWN_STEP_MS: u32 = 1000;
 
 struct App {
     taskbar_created: u32,
     kit: Rc<CaptureKit>,
     tray_icon: RefCell<Option<AppIcon>>,
+    countdown: Cell<usize>,
+    count_icon: RefCell<Option<AppIcon>>,
 }
 
 pub fn create() -> Result<HWND> {
@@ -95,6 +102,8 @@ pub fn start(window: HWND, kit: CaptureKit) {
         taskbar_created,
         kit: Rc::new(kit),
         tray_icon: RefCell::new(AppIcon::for_window(window).ok()),
+        countdown: Cell::new(0),
+        count_icon: RefCell::new(None),
     };
 
     if app.show_tray_icon(window).is_err() {
@@ -163,6 +172,7 @@ impl App {
             PAUSE_HOTKEYS => unregister_hotkeys(window),
             RESUME_HOTKEYS => return Some(LRESULT(self.resume_hotkeys(window) as isize)),
             WM_TIMER if wparam.0 == TRAY_RETRY_TIMER => self.retry_tray_icon(window),
+            WM_TIMER if wparam.0 == COUNTDOWN_TIMER => self.count_down(window),
             WM_DESTROY => quit(window),
             _ if message == self.taskbar_created => self.retry_tray_icon(window),
             _ => return None,
@@ -192,6 +202,8 @@ impl App {
     }
 
     fn capture(&self, window: HWND, preset: Option<Rect>) {
+        self.stop_countdown(window);
+
         if overlay::open(window, Rc::clone(&self.kit), preset).is_err() {
             let texts = self.kit.texts();
             tray::announce_failure(window, texts.capture_failed, texts);
@@ -200,7 +212,7 @@ impl App {
 
     fn on_tray(&self, window: HWND, event: u32) {
         match event {
-            WM_LBUTTONUP => self.capture(window, None),
+            WM_LBUTTONUP => self.click_tray(window),
             WM_RBUTTONUP => self.show_menu(window),
             _ => {}
         }
@@ -213,8 +225,65 @@ impl App {
             Ok(tray::EXIT_COMMAND) => {
                 let _ = unsafe { DestroyWindow(window) };
             }
-            _ => {}
+            Ok(command) => self.start_countdown(window, tray::delay_of(command)),
+            Err(_) => {}
         }
+    }
+
+    fn click_tray(&self, window: HWND) {
+        if self.countdown.get() > 0 {
+            self.stop_countdown(window);
+            return;
+        }
+
+        self.capture(window, None);
+    }
+
+    fn start_countdown(&self, window: HWND, seconds: Option<usize>) {
+        let Some(seconds) = seconds else {
+            return;
+        };
+
+        self.countdown.set(seconds);
+        self.show_count(window);
+        tray::retitle(window, self.kit.texts().cancel_countdown_tip);
+        unsafe { SetTimer(Some(window), COUNTDOWN_TIMER, COUNTDOWN_STEP_MS, None) };
+    }
+
+    fn count_down(&self, window: HWND) {
+        let left = self.countdown.get().saturating_sub(1);
+
+        if left == 0 {
+            self.capture(window, None);
+            return;
+        }
+
+        self.countdown.set(left);
+        self.show_count(window);
+    }
+
+    fn show_count(&self, window: HWND) {
+        let Ok(icon) = AppIcon::counting(window, self.countdown.get()) else {
+            return;
+        };
+
+        tray::change_icon(window, icon.handle());
+        self.count_icon.replace(Some(icon));
+    }
+
+    fn stop_countdown(&self, window: HWND) {
+        if self.countdown.replace(0) == 0 {
+            return;
+        }
+
+        let _ = unsafe { KillTimer(Some(window), COUNTDOWN_TIMER) };
+
+        if let Some(icon) = self.tray_icon.borrow().as_ref() {
+            tray::change_icon(window, icon.handle());
+        }
+
+        tray::retitle(window, &self.kit.tray_tooltip());
+        self.count_icon.replace(None);
     }
 
     fn open_settings(&self, window: HWND) {

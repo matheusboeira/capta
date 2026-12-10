@@ -1,5 +1,7 @@
 use super::settings::Language;
 
+pub const PLACEHOLDER: &str = "{}";
+
 pub struct Texts {
     pub pen: &'static str,
     pub line: &'static str,
@@ -17,6 +19,8 @@ pub struct Texts {
     pub close: &'static str,
     pub tray_tooltip: &'static str,
     pub capture_menu: &'static str,
+    pub capture_in_menu: &'static str,
+    pub cancel_countdown_tip: &'static str,
     pub settings_menu: &'static str,
     pub exit_menu: &'static str,
     pub saved: &'static str,
@@ -72,6 +76,8 @@ pub const PORTUGUESE: Texts = Texts {
     close: "Fechar (Esc)",
     tray_tooltip: "capta: {} ou clique para capturar",
     capture_menu: "Capturar tela",
+    capture_in_menu: "Capturar em {} s",
+    cancel_countdown_tip: "capta: clique para cancelar a captura",
     settings_menu: "Configurações",
     exit_menu: "Sair",
     saved: "Captura salva",
@@ -127,6 +133,8 @@ pub const ENGLISH: Texts = Texts {
     close: "Close (Esc)",
     tray_tooltip: "capta: {} or click to capture",
     capture_menu: "Capture screen",
+    capture_in_menu: "Capture in {} s",
+    cancel_countdown_tip: "capta: click to cancel the capture",
     settings_menu: "Settings",
     exit_menu: "Exit",
     saved: "Capture saved",

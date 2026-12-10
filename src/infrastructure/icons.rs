@@ -22,6 +22,7 @@ pub const COPY: Icon = Icon(copy);
 pub const SAVE: Icon = Icon(save);
 pub const CLOSE: Icon = Icon(close);
 pub const VIEWFINDER: Icon = Icon(viewfinder);
+pub const DIGITS: [Icon; 5] = [Icon(one), Icon(two), Icon(three), Icon(four), Icon(five)];
 
 impl Icon {
     pub fn path(self) -> Option<Path> {
@@ -112,6 +113,41 @@ fn viewfinder(path: &mut PathBuilder) {
     path.push_circle(12.0, 12.0, 1.0);
 }
 
+fn one(path: &mut PathBuilder) {
+    lines(path, &[at(9.5, 7.5), at(12.5, 5.0), at(12.5, 19.0)]);
+}
+
+fn two(path: &mut PathBuilder) {
+    path.move_to(8.5, 8.5);
+    path.quad_to(8.5, 5.0, 12.0, 5.0);
+    path.quad_to(15.5, 5.0, 15.5, 8.5);
+    path.quad_to(15.5, 11.0, 12.0, 14.0);
+    path.line_to(8.5, 19.0);
+    path.line_to(15.5, 19.0);
+}
+
+fn three(path: &mut PathBuilder) {
+    path.move_to(8.5, 6.5);
+    path.quad_to(10.0, 5.0, 12.0, 5.0);
+    path.quad_to(15.5, 5.0, 15.5, 8.4);
+    path.quad_to(15.5, 11.8, 11.5, 11.8);
+    path.quad_to(16.0, 11.8, 16.0, 15.4);
+    path.quad_to(16.0, 19.0, 12.0, 19.0);
+    path.quad_to(10.0, 19.0, 8.5, 17.5);
+}
+
+fn four(path: &mut PathBuilder) {
+    lines(path, &[at(13.5, 19.0), at(13.5, 5.0), at(8.0, 14.5), at(16.0, 14.5)]);
+}
+
+fn five(path: &mut PathBuilder) {
+    lines(path, &[at(15.5, 5.0), at(9.0, 5.0), at(8.5, 11.3)]);
+    path.quad_to(10.0, 10.3, 12.0, 10.3);
+    path.quad_to(16.0, 10.3, 16.0, 14.6);
+    path.quad_to(16.0, 19.0, 12.0, 19.0);
+    path.quad_to(10.0, 19.0, 8.5, 17.5);
+}
+
 fn at(x: f32, y: f32) -> Vector {
     Vector { x, y }
 }
@@ -137,8 +173,10 @@ fn closed(path: &mut PathBuilder, points: &[Vector]) {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 13] =
-        [PEN, LINE, ARROW, RECTANGLE, MARKER, PIXELATE, TEXT, UNDO, REDO, COPY, SAVE, CLOSE, VIEWFINDER];
+    const ALL: [Icon; 18] = [
+        PEN, LINE, ARROW, RECTANGLE, MARKER, PIXELATE, TEXT, UNDO, REDO, COPY, SAVE, CLOSE, VIEWFINDER, DIGITS[0],
+        DIGITS[1], DIGITS[2], DIGITS[3], DIGITS[4],
+    ];
 
     #[test]
     fn every_icon_keeps_its_stroke_inside_the_grid() {

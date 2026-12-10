@@ -18,7 +18,7 @@ use crate::{
 };
 
 pub const AREA_HOTKEY: usize = 0;
-pub const PLACEHOLDER: &str = "{}";
+pub use crate::domain::texts::PLACEHOLDER;
 
 pub struct CaptureKit {
     pub settings: Rc<dyn SettingsStore>,

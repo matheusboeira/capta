@@ -8,13 +8,13 @@ use windows::{
             WindowsAndMessaging::{CreateIconIndirect, DestroyIcon, HICON, ICONINFO, LoadIconW, SM_CXSMICON},
         },
     },
-    core::{PCWSTR, Result},
+    core::{Error, PCWSTR, Result},
 };
 
 use super::{
     chrome_canvas::{ChromeCanvas, Tint},
     frame::Frame,
-    icons,
+    icons::{self, Icon},
 };
 use crate::domain::{
     geometry::{Point, Size},
@@ -43,15 +43,21 @@ impl AppIcon {
     }
 
     pub fn for_dpi(dpi: u32) -> Result<AppIcon> {
-        AppIcon::sized(small_icon_side(dpi))
+        AppIcon::sized(small_icon_side(dpi), icons::VIEWFINDER)
+    }
+
+    pub fn counting(window: HWND, seconds: usize) -> Result<AppIcon> {
+        let digit = seconds.checked_sub(1).and_then(|index| icons::DIGITS.get(index)).ok_or_else(Error::empty)?;
+
+        AppIcon::sized(small_icon_side(unsafe { GetDpiForWindow(window) }), *digit)
     }
 
     pub fn fits(&self, dpi: u32) -> bool {
         self.side == small_icon_side(dpi)
     }
 
-    fn sized(side: i32) -> Result<AppIcon> {
-        let pixels = drawn(side)?;
+    fn sized(side: i32, mark: Icon) -> Result<AppIcon> {
+        let pixels = drawn(side, mark)?;
         let color = unsafe { CreateBitmap(side, side, PLANES, COLOR_BITS, Some(pixels.as_ptr().cast())) };
         let transparent_mask = vec![0_u8; pixels.len()];
         let mask = unsafe { CreateBitmap(side, side, PLANES, MASK_BITS, Some(transparent_mask.as_ptr().cast())) };
@@ -86,12 +92,12 @@ fn small_icon_side(dpi: u32) -> i32 {
     unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }
 }
 
-fn drawn(side: i32) -> Result<Vec<u32>> {
+fn drawn(side: i32, mark: Icon) -> Result<Vec<u32>> {
     let mut frame = Frame::blank(Size { width: side, height: side })?;
     let area = frame.bounds();
     let mut canvas = ChromeCanvas::new(&mut frame, Point::default());
     canvas.fill_rounded(area, side as f32 * CORNER_RADIUS_PER_SIDE, Tint::opaque(BACKGROUND));
-    canvas.icon(icons::VIEWFINDER, area, Tint::opaque(MARK));
+    canvas.icon(mark, area, Tint::opaque(MARK));
 
     Ok(frame.pixels().iter().map(|pixel| straight_alpha(*pixel)).collect())
 }
@@ -167,7 +173,7 @@ mod tests {
         let header = [BITMAP_HEADER_SIZE, side, COLOR_AND_MASK * side].into_iter().flat_map(i32::to_le_bytes);
         let planes_and_bits = [PLANES as u16, COLOR_BITS as u16].into_iter().flat_map(u16::to_le_bytes);
         let zeros = [0_u32; BITMAP_HEADER_ZEROS].into_iter().flat_map(u32::to_le_bytes);
-        let pixels = drawn(side).unwrap();
+        let pixels = drawn(side, icons::VIEWFINDER).unwrap();
         let bottom_up = pixels.chunks(side as usize).rev().flatten().flat_map(|pixel| pixel.to_le_bytes());
         let mask_row = (side as usize).div_ceil(u32::BITS as usize) * size_of::<u32>();
         let mask = vec![0_u8; mask_row * side as usize];
@@ -177,7 +183,11 @@ mod tests {
 
     fn png_image(side: i32) -> Vec<u8> {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        let image = Image { width: side, height: side, bgra_pixels: drawn(side).unwrap() };
+        let image = Image {
+            width: side,
+            height: side,
+            bgra_pixels: drawn(side, icons::VIEWFINDER).unwrap(),
+        };
         let path = std::env::temp_dir().join(format!("capta-icon-{}.png", std::process::id()));
         write_png(&image, &path, WITH_ALPHA).unwrap();
         let bytes = std::fs::read(&path).unwrap();
@@ -211,7 +221,7 @@ mod tests {
     fn a_bitmap_image_holds_its_header_its_pixels_bottom_up_and_an_empty_mask() {
         let side = 20;
         let image = bitmap_image(side);
-        let top_left = drawn(side).unwrap()[0].to_le_bytes();
+        let top_left = drawn(side, icons::VIEWFINDER).unwrap()[0].to_le_bytes();
         let last_row = 40 + (side * (side - 1) * 4) as usize;
 
         assert_eq!(image.len(), 40 + 20 * 20 * 4 + 20 * 4);
@@ -239,7 +249,7 @@ mod tests {
     #[test]
     fn the_icon_is_opaque_in_the_middle_and_clear_in_the_corners() {
         let side = 16;
-        let pixels = drawn(side).unwrap();
+        let pixels = drawn(side, icons::VIEWFINDER).unwrap();
         let background = 0xFF3B_82F6;
         let dot = pixels[(side * side / 2 + side / 2) as usize];
 

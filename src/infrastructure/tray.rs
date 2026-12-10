@@ -18,13 +18,15 @@ use windows::{
 
 use crate::{
     application::ports::{DeliveryFailure, Receipt},
-    domain::texts::Texts,
+    domain::texts::{PLACEHOLDER, Texts},
 };
 
 pub const TRAY_MESSAGE: u32 = WM_APP + 1;
 pub const CAPTURE_COMMAND: i32 = 1;
 pub const SETTINGS_COMMAND: i32 = 2;
 pub const EXIT_COMMAND: i32 = 3;
+const FIRST_DELAYED_COMMAND: i32 = 4;
+const DELAYS: [usize; 2] = [3, 5];
 const ICON_ID: u32 = 1;
 
 struct Balloon {
@@ -105,10 +107,22 @@ fn fill_menu(menu: HMENU, texts: &Texts, shortcut: &str) -> Result<()> {
 
     unsafe {
         AppendMenuW(menu, MF_STRING, CAPTURE_COMMAND as usize, &capture)?;
+
+        for (command, seconds) in (FIRST_DELAYED_COMMAND..).zip(DELAYS) {
+            let label = texts.capture_in_menu.replace(PLACEHOLDER, &seconds.to_string());
+            AppendMenuW(menu, MF_STRING, command as usize, &HSTRING::from(label))?;
+        }
+
         AppendMenuW(menu, MF_STRING, SETTINGS_COMMAND as usize, &HSTRING::from(texts.settings_menu))?;
         AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
         AppendMenuW(menu, MF_STRING, EXIT_COMMAND as usize, &HSTRING::from(texts.exit_menu))
     }
+}
+
+pub fn delay_of(command: i32) -> Option<usize> {
+    let index = usize::try_from(command - FIRST_DELAYED_COMMAND).ok()?;
+
+    DELAYS.get(index).copied()
 }
 
 fn track(window: HWND, menu: HMENU) -> i32 {
@@ -193,6 +207,14 @@ mod tests {
 
         assert!(first.is_ok());
         assert!(second.is_ok());
+    }
+
+    #[test]
+    fn each_delayed_command_maps_to_its_seconds_and_others_to_none() {
+        assert_eq!(delay_of(FIRST_DELAYED_COMMAND), Some(3));
+        assert_eq!(delay_of(FIRST_DELAYED_COMMAND + 1), Some(5));
+        assert_eq!(delay_of(CAPTURE_COMMAND), None);
+        assert_eq!(delay_of(FIRST_DELAYED_COMMAND + 2), None);
     }
 
     #[test]
