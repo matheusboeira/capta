@@ -47,11 +47,12 @@ const STROKE_ENDS: [fn(&dyn Shape, Point) -> Point; 2] = [|_, at| at, |stroke, a
 const PICKED_NUDGES: [i32; 2] = [1, 10];
 const ONE_PIXEL: Size = Size { width: 1, height: 1 };
 
-const TOOL_KEYS: [(Key, Tool); 8] = [
+const TOOL_KEYS: [(Key, Tool); 9] = [
     (Key::P, Tool::Stroke(Stroke::Pen)),
     (Key::L, Tool::Stroke(Stroke::Line)),
     (Key::A, Tool::Stroke(Stroke::Arrow)),
     (Key::R, Tool::Stroke(Stroke::Rectangle)),
+    (Key::E, Tool::Stroke(Stroke::Ellipse)),
     (Key::M, Tool::Stroke(Stroke::Marker)),
     (Key::X, Tool::Stroke(Stroke::Pixelate)),
     (Key::T, Tool::Text),

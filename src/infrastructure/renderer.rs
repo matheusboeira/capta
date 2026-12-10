@@ -74,6 +74,14 @@ impl Canvas for FrameCanvas<'_> {
         self.stroke_path(&path, ink, LineJoin::Miter);
     }
 
+    fn stroke_ellipse(&mut self, area: Rect, ink: Ink) {
+        let Some(path) = oval(area).and_then(PathBuilder::from_oval) else {
+            return;
+        };
+
+        self.stroke_path(&path, ink, LineJoin::Round);
+    }
+
     fn fill_triangle(&mut self, corners: [Vector; 3], color: Color) {
         let Some(path) = polygon(corners) else {
             return;
@@ -146,6 +154,10 @@ fn traced(points: impl IntoIterator<Item = Vector>) -> Option<PathBuilder> {
     }
 
     Some(builder)
+}
+
+fn oval(area: Rect) -> Option<tiny_skia::Rect> {
+    tiny_skia::Rect::from_ltrb(area.left as f32, area.top as f32, area.right as f32, area.bottom as f32)
 }
 
 fn polyline(points: impl IntoIterator<Item = Vector>) -> Option<Path> {
@@ -244,6 +256,27 @@ mod tests {
         let off_center: Vec<_> = offsets.filter(|(offset, _, _)| offset.x.abs() > 1 || offset.y.abs() > 1).collect();
 
         assert!(off_center.is_empty(), "{off_center:?}");
+    }
+
+    fn inked_area(stroke: Stroke, from: Point, to: Point) -> Rect {
+        let mut frame = white_frame();
+        draw(&mut frame, stroke, from, to);
+        let points = (0..20).flat_map(|y| (0..20).map(move |x| Point { x, y }));
+        let inked: Vec<Point> = points.filter(|at| pixel_at(&frame, *at) != WHITE).collect();
+
+        Rect::around(&inked)
+    }
+
+    #[test]
+    fn an_ellipse_touches_the_same_edges_as_the_rectangle_of_its_drag() {
+        let drags = [
+            (Point { x: 104, y: 204 }, Point { x: 116, y: 214 }),
+            (Point { x: 115, y: 213 }, Point { x: 103, y: 205 }),
+        ];
+
+        for (from, to) in drags {
+            assert_eq!(inked_area(Stroke::Ellipse, from, to), inked_area(Stroke::Rectangle, from, to));
+        }
     }
 
     #[test]

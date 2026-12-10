@@ -305,6 +305,7 @@ fn icon(button: Button) -> Option<Icon> {
         Button::Tool(Tool::Stroke(Stroke::Line)) => Some(icons::LINE),
         Button::Tool(Tool::Stroke(Stroke::Arrow)) => Some(icons::ARROW),
         Button::Tool(Tool::Stroke(Stroke::Rectangle)) => Some(icons::RECTANGLE),
+        Button::Tool(Tool::Stroke(Stroke::Ellipse)) => Some(icons::ELLIPSE),
         Button::Tool(Tool::Stroke(Stroke::Marker)) => Some(icons::MARKER),
         Button::Tool(Tool::Stroke(Stroke::Pixelate)) => Some(icons::PIXELATE),
         Button::Tool(Tool::Text) => Some(icons::TEXT),

@@ -1,4 +1,4 @@
-use tiny_skia::{Path, PathBuilder};
+use tiny_skia::{Path, PathBuilder, Rect};
 
 use super::renderer::push_rounded;
 use crate::domain::geometry::Vector;
@@ -13,6 +13,7 @@ pub const PEN: Icon = Icon(pen);
 pub const LINE: Icon = Icon(line);
 pub const ARROW: Icon = Icon(arrow);
 pub const RECTANGLE: Icon = Icon(rectangle);
+pub const ELLIPSE: Icon = Icon(ellipse);
 pub const MARKER: Icon = Icon(marker);
 pub const PIXELATE: Icon = Icon(pixelate);
 pub const TEXT: Icon = Icon(text);
@@ -52,6 +53,14 @@ fn arrow(path: &mut PathBuilder) {
 
 fn rectangle(path: &mut PathBuilder) {
     push_rounded(path, at(4.0, 5.0), at(20.0, 19.0), 2.5);
+}
+
+fn ellipse(path: &mut PathBuilder) {
+    let Some(oval) = Rect::from_ltrb(3.5, 5.0, 20.5, 19.0) else {
+        return;
+    };
+
+    path.push_oval(oval);
 }
 
 fn marker(path: &mut PathBuilder) {
@@ -186,9 +195,9 @@ fn closed(path: &mut PathBuilder, points: &[Vector]) {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 20] = [
-        PIN, PEN, LINE, ARROW, RECTANGLE, MARKER, PIXELATE, TEXT, BADGE, UNDO, REDO, COPY, SAVE, CLOSE, VIEWFINDER,
-        DIGITS[0], DIGITS[1], DIGITS[2], DIGITS[3], DIGITS[4],
+    const ALL: [Icon; 21] = [
+        PIN, PEN, LINE, ARROW, RECTANGLE, ELLIPSE, MARKER, PIXELATE, TEXT, BADGE, UNDO, REDO, COPY, SAVE, CLOSE,
+        VIEWFINDER, DIGITS[0], DIGITS[1], DIGITS[2], DIGITS[3], DIGITS[4],
     ];
 
     #[test]

@@ -1,5 +1,6 @@
 mod arrow;
 mod badge;
+mod ellipse;
 mod freehand;
 mod line;
 mod pixelation;
@@ -10,7 +11,9 @@ mod text;
 pub use badge::Badge;
 pub use text::Text;
 
-use self::{arrow::Arrow, freehand::Freehand, line::Line, pixelation::Pixelation, rectangle::Rectangle};
+use self::{
+    arrow::Arrow, ellipse::Ellipse, freehand::Freehand, line::Line, pixelation::Pixelation, rectangle::Rectangle,
+};
 use super::geometry::{Point, Rect, Size, Vector};
 
 pub const FULL_OPACITY: u8 = u8::MAX;
@@ -89,6 +92,7 @@ pub struct Thickening {
 pub trait Canvas {
     fn stroke(&mut self, points: &[Point], ink: Ink);
     fn stroke_rectangle(&mut self, area: Rect, ink: Ink);
+    fn stroke_ellipse(&mut self, area: Rect, ink: Ink);
     fn fill_triangle(&mut self, corners: [Vector; 3], color: Color);
     fn fill_circle(&mut self, area: Rect, color: Color, opacity: u8);
     fn write(&mut self, at: Point, text: &str, font: Font);
@@ -147,6 +151,7 @@ pub enum Stroke {
     Line,
     Arrow,
     Rectangle,
+    Ellipse,
     Marker,
     Pixelate,
 }
@@ -159,6 +164,7 @@ impl Stroke {
             Stroke::Line => Box::new(Line::new(at, ink)),
             Stroke::Arrow => Box::new(Arrow::new(at, ink)),
             Stroke::Rectangle => Box::new(Rectangle::new(at, ink)),
+            Stroke::Ellipse => Box::new(Ellipse::new(at, ink)),
             Stroke::Pixelate => Box::new(Pixelation::new(at, ink)),
         }
     }
@@ -194,6 +200,7 @@ pub mod tests {
     pub enum Drawn {
         Stroke(Vec<Point>, Ink),
         Rectangle(Rect, Ink),
+        Ellipse(Rect, Ink),
         Triangle([Vector; 3], Color),
         Circle(Rect, Color, u8),
         Text(Point, String, Font),
@@ -213,6 +220,10 @@ pub mod tests {
 
         fn stroke_rectangle(&mut self, area: Rect, ink: Ink) {
             self.drawn.push(Drawn::Rectangle(area, ink));
+        }
+
+        fn stroke_ellipse(&mut self, area: Rect, ink: Ink) {
+            self.drawn.push(Drawn::Ellipse(area, ink));
         }
 
         fn fill_triangle(&mut self, corners: [Vector; 3], color: Color) {
@@ -246,7 +257,7 @@ pub mod tests {
 
     pub fn colors_of(shape: &(dyn Shape + 'static)) -> Vec<Color> {
         let colors = drawing_of(shape).into_iter().filter_map(|drawn| match drawn {
-            Drawn::Stroke(_, ink) | Drawn::Rectangle(_, ink) => Some(ink.color),
+            Drawn::Stroke(_, ink) | Drawn::Rectangle(_, ink) | Drawn::Ellipse(_, ink) => Some(ink.color),
             Drawn::Triangle(_, color) | Drawn::Circle(_, color, _) => Some(color),
             Drawn::Text(_, _, font) | Drawn::CenteredText(_, _, font) => Some(font.color),
             Drawn::Pixelated(_, _) => None,
@@ -280,17 +291,27 @@ pub mod tests {
 
     #[test]
     fn every_stroke_tool_is_hit_on_its_line_and_fills_the_box_it_is_reshaped_to() {
-        let tools = [Stroke::Pen, Stroke::Line, Stroke::Arrow, Stroke::Rectangle, Stroke::Marker, Stroke::Pixelate];
+        let (end, side) = (point(60, 41), point(60, 25));
 
-        for tool in tools {
+        let tools = [
+            (Stroke::Pen, end),
+            (Stroke::Line, end),
+            (Stroke::Arrow, end),
+            (Stroke::Rectangle, end),
+            (Stroke::Ellipse, side),
+            (Stroke::Marker, end),
+            (Stroke::Pixelate, end),
+        ];
+
+        for (tool, on_line) in tools {
             let mut shape = tool.start(point(10, 10), ink(2));
             shape.extend(point(60, 40));
             let moved = shape.reshaped(shape.bounds().translated(point(100, 5)), &no_measure);
             let grown = Rect { right: shape.bounds().right + 50, ..shape.bounds() };
 
-            assert!(shape.is_hit(point(60, 41), 2));
+            assert!(shape.is_hit(on_line, 2));
             assert!(!shape.is_hit(point(300, 300), 2));
-            assert!(moved.is_hit(point(160, 46), 2));
+            assert!(moved.is_hit(point(on_line.x + 100, on_line.y + 5), 2));
             assert_eq!(moved.bounds(), shape.bounds().translated(point(100, 5)));
             assert_eq!(shape.reshaped(grown, &no_measure).bounds(), grown);
             assert!(colors_of(shape.recolored(PALETTE[3]).as_ref()).iter().all(|color| *color == PALETTE[3]));
@@ -299,7 +320,15 @@ pub mod tests {
 
     #[test]
     fn every_stroke_tool_starts_a_shape_that_draws_itself() {
-        let tools = [Stroke::Pen, Stroke::Line, Stroke::Arrow, Stroke::Rectangle, Stroke::Marker, Stroke::Pixelate];
+        let tools = [
+            Stroke::Pen,
+            Stroke::Line,
+            Stroke::Arrow,
+            Stroke::Rectangle,
+            Stroke::Ellipse,
+            Stroke::Marker,
+            Stroke::Pixelate,
+        ];
 
         for tool in tools {
             let mut shape = tool.start(point(10, 10), ink(2));

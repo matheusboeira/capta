@@ -10,6 +10,7 @@ pub fn tip_text(button: Button, texts: &'static Texts) -> &'static str {
         Button::Tool(Tool::Stroke(Stroke::Line)) => texts.line,
         Button::Tool(Tool::Stroke(Stroke::Arrow)) => texts.arrow,
         Button::Tool(Tool::Stroke(Stroke::Rectangle)) => texts.rectangle,
+        Button::Tool(Tool::Stroke(Stroke::Ellipse)) => texts.ellipse,
         Button::Tool(Tool::Stroke(Stroke::Marker)) => texts.marker,
         Button::Tool(Tool::Stroke(Stroke::Pixelate)) => texts.pixelate,
         Button::Tool(Tool::Text) => texts.text,

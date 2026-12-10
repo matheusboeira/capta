@@ -8,7 +8,7 @@ A small, fast screen capture tool for Windows, written in Rust. It waits in the 
 - A magnifier beside the pointer while you pick the area, with the pixel position and its color: press C to copy it as hex (it can be turned off in the settings)
 - Capture in 3 or 5 seconds from the tray menu, to catch open menus and tooltips: the tray icon counts down, and a click on it cancels
 - Remembers the last area copied, saved or pinned: press U to bring it back, or start every capture on it
-- Pen, line, arrow, rectangle, marker and text
+- Pen, line, arrow, rectangle, ellipse, marker and text
 - Numbered steps (1, 2, 3...) for tutorials and bug reports: each click places the next number, and deleting one renumbers the rest
 - Six colors, three sizes (fine-tuned with the mouse wheel), undo and redo
 - Copies to the clipboard or saves a PNG to `Pictures\Screenshots`
@@ -26,9 +26,10 @@ A small, fast screen capture tool for Windows, written in Rust. It waits in the 
 | F                     | Pin on the screen                                        |
 | Ctrl+Z / Ctrl+Y       | Undo / redo                                              |
 | Arrows / Shift+arrows | Move / resize by 1 pixel                                 |
-| Shift while drawing   | Square rectangle, lines and arrows at 45°                |
+| Shift while drawing   | Square rectangle, round ellipse, lines and arrows at 45° |
 | Shift+arrows on shape | Move the picked shape by 10 pixels                       |
 | P L A R M X T         | Pen, line, arrow, rectangle, highlighter, pixelate, text |
+| E                     | Ellipse                                                  |
 | N                     | Numbered steps (1, 2, 3...)                              |
 | U                     | Bring back the last area copied, saved or pinned         |
 | C while picking       | Copy the color under the pointer as hex                  |
