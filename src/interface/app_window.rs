@@ -35,11 +35,12 @@ use crate::{
         ports::{DeliveryFailure, Receipt},
     },
     domain::{
-        geometry::Rect,
+        geometry::{Point, Rect, Size},
+        recent::capture_label,
         settings::{DEFAULT_HOTKEYS, Hotkey},
         texts::Texts,
     },
-    infrastructure::{app_icon::AppIcon, explorer, keys, screen_areas, tray},
+    infrastructure::{app_icon::AppIcon, explorer, keys, saved_captures, screen_areas, screenshots, tray},
 };
 
 pub const PAUSE_HOTKEYS: u32 = WM_APP + 2;
@@ -158,9 +159,15 @@ pub fn announce_failure(window: HWND, title: &'static str, texts: &'static Texts
 }
 
 fn remember_announced(window: HWND, file: Option<PathBuf>) {
-    if let Some(app) = window_state::state_of::<App>(window) {
-        app.announced_file.replace(file);
+    let Some(app) = window_state::state_of::<App>(window) else {
+        return;
+    };
+
+    if let Some(saved) = &file {
+        app.kit.recent_captures.remember_capture(saved);
     }
+
+    app.announced_file.replace(file);
 }
 
 pub fn pump_messages() {
@@ -255,15 +262,49 @@ impl App {
     }
 
     fn show_menu(&self, window: HWND) {
-        match tray::show_menu(window, self.kit.texts(), &self.kit.capture_shortcut()) {
+        let (files, labels): (Vec<PathBuf>, Vec<String>) = self.recent_captures().into_iter().unzip();
+
+        match tray::show_menu(window, self.kit.texts(), &self.kit.capture_shortcut(), &labels) {
             Ok(tray::CAPTURE_COMMAND) => self.capture(window, None),
             Ok(tray::SETTINGS_COMMAND) => self.open_settings(window),
             Ok(tray::EXIT_COMMAND) => {
                 let _ = unsafe { DestroyWindow(window) };
             }
-            Ok(command) => self.start_countdown(window, tray::delay_of(command)),
+            Ok(command) => {
+                self.start_countdown(window, tray::delay_of(command));
+                self.copy_again(window, tray::recent_of(command).and_then(|index| files.get(index)));
+            }
             Err(_) => {}
         }
+    }
+
+    fn recent_captures(&self) -> Vec<(PathBuf, String)> {
+        let (texts, today) = (self.kit.texts(), screenshots::now());
+
+        let labeled = self.kit.recent_captures.recall_captures().into_iter().filter_map(|file| {
+            let found = saved_captures::details(&file)?;
+            let label = capture_label(found.size, found.saved_at, today, texts);
+
+            Some((file, label))
+        });
+
+        labeled.collect()
+    }
+
+    fn copy_again(&self, window: HWND, file: Option<&PathBuf>) {
+        let Some(file) = file else {
+            return;
+        };
+
+        let texts = self.kit.texts();
+
+        let Ok(image) = saved_captures::read(file) else {
+            announce_failure(window, texts.reopen_failed, texts);
+            return;
+        };
+
+        let place = Rect::sized(Point::default(), Size { width: image.width, height: image.height });
+        announce(window, &self.kit.destinations.clipboard.deliver(&image, place), texts);
     }
 
     fn click_tray(&self, window: HWND) {

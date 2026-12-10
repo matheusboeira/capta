@@ -1,13 +1,13 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use windows::core::{PCWSTR, w};
 
 use super::registry;
 use crate::{
-    application::ports::{AreaMemory, ChoiceMemory, SettingsNotSaved, SettingsStore},
+    application::ports::{AreaMemory, CaptureMemory, ChoiceMemory, SettingsNotSaved, SettingsStore},
     domain::{
         geometry::Rect,
-        recent_areas,
+        recent::{self, KEPT_AREAS, KEPT_CAPTURES},
         settings::{DEFAULT_HOTKEYS, Hotkey, Language, Settings, with_english_tokens},
         toolbar::LastChoices,
     },
@@ -23,6 +23,8 @@ const REMEMBERS_AREA: PCWSTR = w!("RemembersArea");
 const SHOWS_LOUPE: PCWSTR = w!("ShowsLoupe");
 const LAST_AREA: [PCWSTR; 4] = [w!("LastAreaLeft"), w!("LastAreaTop"), w!("LastAreaRight"), w!("LastAreaBottom")];
 const RECENT_AREAS: PCWSTR = w!("RecentAreas");
+const RECENT_CAPTURES: PCWSTR = w!("RecentCaptures");
+const FILE_SEPARATOR: &str = "|";
 const AREA_SEPARATOR: &str = ";";
 const SIDE_SEPARATOR: &str = ",";
 const LAST_CHOICES: [PCWSTR; 4] = [w!("LastLineTool"), w!("LastBoxTool"), w!("LastEffect"), w!("LastEnding")];
@@ -129,9 +131,23 @@ impl AreaMemory for RegistrySettings {
     }
 
     fn remember(&self, area: Rect) {
-        let areas = recent_areas::with_newest(&self.recall(), area);
+        let areas = recent::with_newest(&self.recall(), area, KEPT_AREAS);
         let text: Vec<String> = areas.iter().map(|area| written_area(*area)).collect();
         let _ = registry::write_text(self.key, RECENT_AREAS, &text.join(AREA_SEPARATOR));
+    }
+}
+
+impl CaptureMemory for RegistrySettings {
+    fn recall_captures(&self) -> Vec<PathBuf> {
+        let text = registry::read_text(self.key, RECENT_CAPTURES).unwrap_or_default();
+
+        text.split(FILE_SEPARATOR).filter(|file| !file.is_empty()).map(PathBuf::from).collect()
+    }
+
+    fn remember_capture(&self, file: &Path) {
+        let files = recent::with_newest(&self.recall_captures(), file.to_path_buf(), KEPT_CAPTURES);
+        let text: Vec<String> = files.iter().map(|file| file.to_string_lossy().into_owned()).collect();
+        let _ = registry::write_text(self.key, RECENT_CAPTURES, &text.join(FILE_SEPARATOR));
     }
 }
 
@@ -225,6 +241,22 @@ mod tests {
 
         assert_eq!(nothing, []);
         assert_eq!(recalled, [left_monitor, main_monitor]);
+    }
+
+    #[test]
+    fn recent_captures_come_back_newest_first_without_repeating() {
+        let key = w!("Software\\capta-tests\\recent-captures");
+        let store = RegistrySettings { key };
+        let [first, second] = [Path::new("C:\\Capturas\\a b.png"), Path::new("D:\\Outra\\c (2).png")];
+        let nothing = store.recall_captures();
+        store.remember_capture(first);
+        store.remember_capture(second);
+        store.remember_capture(first);
+        let recalled = store.recall_captures();
+        clean_up(key);
+
+        assert_eq!(nothing, Vec::<PathBuf>::new());
+        assert_eq!(recalled, [first, second]);
     }
 
     #[test]

@@ -1,6 +1,8 @@
 use super::settings::Language;
 
 pub const PLACEHOLDER: &str = "{}";
+pub const DAY: &str = "{day}";
+pub const MONTH: &str = "{month}";
 
 pub struct Texts {
     pub pen: &'static str,
@@ -31,6 +33,8 @@ pub struct Texts {
     pub capture_menu: &'static str,
     pub capture_in_menu: &'static str,
     pub cancel_countdown_tip: &'static str,
+    pub recent_menu: &'static str,
+    pub short_date: &'static str,
     pub settings_menu: &'static str,
     pub exit_menu: &'static str,
     pub saved: &'static str,
@@ -44,6 +48,7 @@ pub struct Texts {
     pub no_text: &'static str,
     pub select_text: &'static str,
     pub capture_failed: &'static str,
+    pub reopen_failed: &'static str,
     pub try_again: &'static str,
     pub startup_failed: &'static str,
     pub hotkey_taken: &'static str,
@@ -103,6 +108,8 @@ pub const PORTUGUESE: Texts = Texts {
     capture_menu: "Capturar tela",
     capture_in_menu: "Capturar em {} s",
     cancel_countdown_tip: "capta: clique para cancelar a captura",
+    recent_menu: "Capturas recentes",
+    short_date: "{day}/{month}",
     settings_menu: "Configurações",
     exit_menu: "Sair",
     saved: "Captura salva",
@@ -116,6 +123,7 @@ pub const PORTUGUESE: Texts = Texts {
     no_text: "Nenhum texto encontrado",
     select_text: "Selecione uma área com texto.",
     capture_failed: "Não foi possível capturar a tela",
+    reopen_failed: "Não foi possível abrir a captura",
     try_again: "Tente de novo.",
     startup_failed: "Não foi possível mudar o início com o Windows",
     hotkey_taken: "A tecla Print Screen já está em uso por outro programa.\n\nNo Windows, desligue Configurações > Acessibilidade > Teclado > \"Usar a tecla Print Screen para abrir a captura de tela\" e abra o capta de novo.\n\nAté lá, clique no ícone dele na bandeja para capturar.",
@@ -175,6 +183,8 @@ pub const ENGLISH: Texts = Texts {
     capture_menu: "Capture screen",
     capture_in_menu: "Capture in {} s",
     cancel_countdown_tip: "capta: click to cancel the capture",
+    recent_menu: "Recent captures",
+    short_date: "{month}/{day}",
     settings_menu: "Settings",
     exit_menu: "Exit",
     saved: "Capture saved",
@@ -188,6 +198,7 @@ pub const ENGLISH: Texts = Texts {
     no_text: "No text found",
     select_text: "Select an area with text.",
     capture_failed: "Could not capture the screen",
+    reopen_failed: "Could not open the capture",
     try_again: "Try again.",
     startup_failed: "Could not change starting with Windows",
     hotkey_taken: "The Print Screen key is already taken by another program.\n\nIn Windows, turn off Settings > Accessibility > Keyboard > \"Use the Print screen key to open screen capture\" and open capta again.\n\nUntil then, click its icon in the tray to capture.",

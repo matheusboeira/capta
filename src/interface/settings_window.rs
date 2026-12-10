@@ -638,13 +638,18 @@ fn is_shift_held() -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
+
     use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, PM_REMOVE, PeekMessageW, PostMessageW};
 
     use super::*;
     use crate::{
         application::{
             delivery::Destinations,
-            ports::{AreaMemory, ChoiceMemory, DeliveryFailure, Destination, Receipt, SettingsNotSaved, SettingsStore},
+            ports::{
+                AreaMemory, CaptureMemory, ChoiceMemory, DeliveryFailure, Destination, Receipt, SettingsNotSaved,
+                SettingsStore,
+            },
         },
         domain::{geometry::Rect, image::Image, toolbar::LastChoices},
         infrastructure::fonts::CHROME_FACE,
@@ -674,6 +679,14 @@ mod tests {
         fn remember(&self, _area: Rect) {}
     }
 
+    impl CaptureMemory for NoArea {
+        fn recall_captures(&self) -> Vec<PathBuf> {
+            Vec::new()
+        }
+
+        fn remember_capture(&self, _file: &Path) {}
+    }
+
     impl ChoiceMemory for NoArea {
         fn recall_choices(&self) -> LastChoices {
             LastChoices::default()
@@ -696,6 +709,7 @@ mod tests {
         CaptureKit {
             settings: Rc::new(DefaultSettings),
             recent_areas: Rc::new(NoArea),
+            recent_captures: Rc::new(NoArea),
             last_choices: Rc::new(NoArea),
             destinations: Destinations {
                 clipboard: Rc::new(Nowhere),

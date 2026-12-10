@@ -3,7 +3,7 @@ pub mod history;
 pub mod image;
 pub mod input;
 pub mod layers;
-pub mod recent_areas;
+pub mod recent;
 pub mod selection;
 pub mod settings;
 pub mod shapes;

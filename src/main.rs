@@ -74,6 +74,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
 
     Ok(CaptureKit {
         recent_areas: settings.clone(),
+        recent_captures: settings.clone(),
         last_choices: settings.clone(),
         settings,
         destinations,

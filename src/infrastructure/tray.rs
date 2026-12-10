@@ -7,8 +7,8 @@ use windows::{
                 NIN_BALLOONUSERCLICK, NOTIFY_ICON_INFOTIP_FLAGS, NOTIFYICONDATAW, Shell_NotifyIconW,
             },
             WindowsAndMessaging::{
-                AppendMenuW, CreatePopupMenu, DestroyMenu, HICON, HMENU, IDI_APPLICATION, LoadIconW, MF_SEPARATOR,
-                MF_STRING, WM_APP,
+                AppendMenuW, CreatePopupMenu, DestroyMenu, HICON, HMENU, IDI_APPLICATION, LoadIconW, MF_POPUP,
+                MF_SEPARATOR, MF_STRING, WM_APP,
             },
         },
     },
@@ -28,6 +28,7 @@ pub const SETTINGS_COMMAND: i32 = 2;
 pub const EXIT_COMMAND: i32 = 3;
 const FIRST_DELAYED_COMMAND: i32 = 4;
 const DELAYS: [usize; 2] = [3, 5];
+const FIRST_RECENT_COMMAND: i32 = FIRST_DELAYED_COMMAND + DELAYS.len() as i32;
 const ICON_ID: u32 = 1;
 
 struct Balloon {
@@ -112,15 +113,15 @@ pub fn announce_failure(window: HWND, title: &'static str, texts: &'static Texts
     show(window, Balloon { title, text: texts.try_again.into(), flags: NIIF_ERROR });
 }
 
-pub fn show_menu(window: HWND, texts: &Texts, shortcut: &str) -> Result<i32> {
+pub fn show_menu(window: HWND, texts: &Texts, shortcut: &str, recent: &[String]) -> Result<i32> {
     let menu = unsafe { CreatePopupMenu()? };
-    let picked = fill_menu(menu, texts, shortcut).map(|_| track(window, menu));
+    let picked = fill_menu(menu, texts, shortcut, recent).map(|_| track(window, menu));
     let _ = unsafe { DestroyMenu(menu) };
 
     picked
 }
 
-fn fill_menu(menu: HMENU, texts: &Texts, shortcut: &str) -> Result<()> {
+fn fill_menu(menu: HMENU, texts: &Texts, shortcut: &str, recent: &[String]) -> Result<()> {
     let capture = HSTRING::from(format!("{}	{shortcut}", texts.capture_menu));
 
     unsafe {
@@ -131,16 +132,41 @@ fn fill_menu(menu: HMENU, texts: &Texts, shortcut: &str) -> Result<()> {
             AppendMenuW(menu, MF_STRING, command as usize, &HSTRING::from(label))?;
         }
 
+        append_recent(menu, texts, recent)?;
         AppendMenuW(menu, MF_STRING, SETTINGS_COMMAND as usize, &HSTRING::from(texts.settings_menu))?;
         AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
         AppendMenuW(menu, MF_STRING, EXIT_COMMAND as usize, &HSTRING::from(texts.exit_menu))
     }
 }
 
+fn append_recent(menu: HMENU, texts: &Texts, recent: &[String]) -> Result<()> {
+    if recent.is_empty() {
+        return Ok(());
+    }
+
+    let submenu = unsafe { CreatePopupMenu()? };
+    let (item, title) = (submenu.0 as usize, HSTRING::from(texts.recent_menu));
+    let appended = fill_recent(submenu, recent).and_then(|_| unsafe { AppendMenuW(menu, MF_POPUP, item, &title) });
+
+    appended.inspect_err(|_| {
+        let _ = unsafe { DestroyMenu(submenu) };
+    })
+}
+
+fn fill_recent(submenu: HMENU, recent: &[String]) -> Result<()> {
+    (FIRST_RECENT_COMMAND..).zip(recent).try_for_each(|(command, label)| unsafe {
+        AppendMenuW(submenu, MF_STRING, command as usize, &HSTRING::from(label.as_str()))
+    })
+}
+
 pub fn delay_of(command: i32) -> Option<usize> {
     let index = usize::try_from(command - FIRST_DELAYED_COMMAND).ok()?;
 
     DELAYS.get(index).copied()
+}
+
+pub fn recent_of(command: i32) -> Option<usize> {
+    usize::try_from(command - FIRST_RECENT_COMMAND).ok()
 }
 
 fn show(window: HWND, balloon: Balloon) {

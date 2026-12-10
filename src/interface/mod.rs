@@ -12,7 +12,7 @@ use std::rc::Rc;
 use crate::{
     application::{
         delivery::Destinations,
-        ports::{AreaMemory, ChoiceMemory, SettingsStore},
+        ports::{AreaMemory, CaptureMemory, ChoiceMemory, SettingsStore},
     },
     domain::texts::{Texts, texts},
     infrastructure::{fonts::Fonts, keys},
@@ -24,6 +24,7 @@ pub use crate::domain::texts::PLACEHOLDER;
 pub struct CaptureKit {
     pub settings: Rc<dyn SettingsStore>,
     pub recent_areas: Rc<dyn AreaMemory>,
+    pub recent_captures: Rc<dyn CaptureMemory>,
     pub last_choices: Rc<dyn ChoiceMemory>,
     pub destinations: Destinations,
     pub text_fonts: Rc<Fonts>,

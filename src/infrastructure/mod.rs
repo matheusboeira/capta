@@ -12,6 +12,7 @@ pub mod popup_menu;
 pub mod process;
 pub mod registry;
 pub mod renderer;
+pub mod saved_captures;
 pub mod screen_areas;
 pub mod screenshots;
 pub mod settings_store;

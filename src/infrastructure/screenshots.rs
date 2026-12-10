@@ -7,7 +7,7 @@ use std::{
 
 use windows::{
     Win32::{
-        Foundation::GENERIC_WRITE,
+        Foundation::{GENERIC_WRITE, SYSTEMTIME},
         Graphics::Imaging::{
             CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat24bppBGR, GUID_WICPixelFormat32bppBGR,
             IWICImagingFactory, WICBitmapEncoderNoCache,
@@ -31,7 +31,7 @@ use crate::{
 };
 
 const BYTES_PER_PIXEL: u32 = 4;
-const SCREENSHOT: PngLayout = PngLayout {
+pub const SCREENSHOT: PngLayout = PngLayout {
     source: GUID_WICPixelFormat32bppBGR,
     stored: GUID_WICPixelFormat24bppBGR,
 };
@@ -88,15 +88,17 @@ pub fn default_folder() -> Result<PathBuf> {
 }
 
 pub fn now() -> Moment {
-    let now = unsafe { GetLocalTime() };
+    moment_of(unsafe { GetLocalTime() })
+}
 
+pub fn moment_of(time: SYSTEMTIME) -> Moment {
     Moment {
-        year: now.wYear,
-        month: now.wMonth,
-        day: now.wDay,
-        hour: now.wHour,
-        minute: now.wMinute,
-        second: now.wSecond,
+        year: time.wYear,
+        month: time.wMonth,
+        day: time.wDay,
+        hour: time.wHour,
+        minute: time.wMinute,
+        second: time.wSecond,
     }
 }
 
