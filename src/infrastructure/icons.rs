@@ -20,6 +20,7 @@ pub const UNDO: Icon = Icon(undo);
 pub const REDO: Icon = Icon(redo);
 pub const COPY: Icon = Icon(copy);
 pub const SAVE: Icon = Icon(save);
+pub const PIN: Icon = Icon(pin);
 pub const CLOSE: Icon = Icon(close);
 pub const VIEWFINDER: Icon = Icon(viewfinder);
 pub const DIGITS: [Icon; 5] = [Icon(one), Icon(two), Icon(three), Icon(four), Icon(five)];
@@ -70,6 +71,12 @@ fn text(path: &mut PathBuilder) {
     lines(path, &[at(6.0, 7.0), at(6.0, 5.0), at(18.0, 5.0), at(18.0, 7.0)]);
     lines(path, &[at(12.0, 5.0), at(12.0, 19.0)]);
     lines(path, &[at(9.5, 19.0), at(14.5, 19.0)]);
+}
+
+fn pin(path: &mut PathBuilder) {
+    lines(path, &[at(8.5, 3.0), at(15.5, 3.0)]);
+    closed(path, &[at(10.0, 3.0), at(10.0, 9.0), at(6.5, 13.5), at(17.5, 13.5), at(14.0, 9.0), at(14.0, 3.0)]);
+    lines(path, &[at(12.0, 13.5), at(12.0, 21.0)]);
 }
 
 fn undo(path: &mut PathBuilder) {
@@ -173,8 +180,8 @@ fn closed(path: &mut PathBuilder, points: &[Vector]) {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 18] = [
-        PEN, LINE, ARROW, RECTANGLE, MARKER, PIXELATE, TEXT, UNDO, REDO, COPY, SAVE, CLOSE, VIEWFINDER, DIGITS[0],
+    const ALL: [Icon; 19] = [
+        PIN, PEN, LINE, ARROW, RECTANGLE, MARKER, PIXELATE, TEXT, UNDO, REDO, COPY, SAVE, CLOSE, VIEWFINDER, DIGITS[0],
         DIGITS[1], DIGITS[2], DIGITS[3], DIGITS[4],
     ];
 

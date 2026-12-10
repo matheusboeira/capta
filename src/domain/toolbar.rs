@@ -12,6 +12,7 @@ pub enum Button {
     Redo,
     Copy,
     Save,
+    Pin,
     Close,
 }
 
@@ -30,7 +31,7 @@ const COLORS: [Button; PALETTE.len()] =
 
 const SIZES: [Button; 3] = [Button::Size(0), Button::Size(1), Button::Size(2)];
 const HISTORY: [Button; 2] = [Button::Undo, Button::Redo];
-const ACTIONS: [Button; 3] = [Button::Copy, Button::Save, Button::Close];
+const ACTIONS: [Button; 4] = [Button::Copy, Button::Save, Button::Pin, Button::Close];
 const GROUPS: [&[Button]; 5] = [&TOOLS, &COLORS, &SIZES, &HISTORY, &ACTIONS];
 
 pub struct Metrics {
@@ -126,7 +127,7 @@ mod tests {
         padding: 3,
     };
 
-    const WIDTH: i32 = 12 * 30 + 9 * 20 + 4 * 8 + 2 * 3;
+    const WIDTH: i32 = 13 * 30 + 9 * 20 + 4 * 8 + 2 * 3;
 
     const SELECTION: Rect = Rect { left: 400, top: 100, right: 1000, bottom: 500 };
     const PEN: Button = Button::Tool(Tool::Stroke(Stroke::Pen));

@@ -1,21 +1,21 @@
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, POINT, WPARAM},
+        Foundation::HWND,
         UI::{
             Shell::{
                 NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_ERROR, NIIF_INFO, NIM_ADD, NIM_DELETE, NIM_MODIFY,
                 NOTIFY_ICON_INFOTIP_FLAGS, NOTIFYICONDATAW, Shell_NotifyIconW,
             },
             WindowsAndMessaging::{
-                AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, HICON, HMENU, IDI_APPLICATION, LoadIconW,
-                MF_SEPARATOR, MF_STRING, PostMessageW, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-                TrackPopupMenu, WM_APP, WM_NULL,
+                AppendMenuW, CreatePopupMenu, DestroyMenu, HICON, HMENU, IDI_APPLICATION, LoadIconW, MF_SEPARATOR,
+                MF_STRING, WM_APP,
             },
         },
     },
     core::{HSTRING, Result},
 };
 
+use super::popup_menu::track;
 use crate::{
     application::ports::{DeliveryFailure, Receipt},
     domain::texts::{PLACEHOLDER, Texts},
@@ -69,7 +69,7 @@ pub fn remove(window: HWND) {
 
 pub fn announce(window: HWND, delivery: &std::result::Result<Receipt, DeliveryFailure>, texts: &'static Texts) {
     let balloon = match delivery {
-        Ok(Receipt::Copied) => return,
+        Ok(Receipt::Copied | Receipt::Pinned) => return,
         Ok(Receipt::Saved(path)) => Balloon {
             title: texts.saved,
             text: path.display().to_string(),
@@ -83,6 +83,11 @@ pub fn announce(window: HWND, delivery: &std::result::Result<Receipt, DeliveryFa
         Err(DeliveryFailure::NotSaved) => Balloon {
             title: texts.save_failed,
             text: texts.check_folder.into(),
+            flags: NIIF_ERROR,
+        },
+        Err(DeliveryFailure::NotPinned) => Balloon {
+            title: texts.pin_failed,
+            text: texts.try_again.into(),
             flags: NIIF_ERROR,
         },
     };
@@ -123,19 +128,6 @@ pub fn delay_of(command: i32) -> Option<usize> {
     let index = usize::try_from(command - FIRST_DELAYED_COMMAND).ok()?;
 
     DELAYS.get(index).copied()
-}
-
-fn track(window: HWND, menu: HMENU) -> i32 {
-    let mut cursor = POINT::default();
-
-    unsafe {
-        let _ = GetCursorPos(&mut cursor);
-        let _ = SetForegroundWindow(window);
-        let picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, cursor.x, cursor.y, None, window, None);
-        let _ = PostMessageW(Some(window), WM_NULL, WPARAM(0), LPARAM(0));
-
-        picked.0
-    }
 }
 
 fn show(window: HWND, balloon: Balloon) {

@@ -677,7 +677,7 @@ mod tests {
     struct Nowhere;
 
     impl Destination for Nowhere {
-        fn deliver(&self, _image: &Image) -> std::result::Result<Receipt, DeliveryFailure> {
+        fn deliver(&self, _image: &Image, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
             Err(DeliveryFailure::NotSaved)
         }
     }
@@ -692,6 +692,7 @@ mod tests {
                 clipboard: Rc::new(Nowhere),
                 file: Rc::new(Nowhere),
                 color: Rc::new(Nowhere),
+                pins: Rc::new(Nowhere),
             },
             text_fonts: Rc::clone(&fonts),
             chrome_fonts: fonts,

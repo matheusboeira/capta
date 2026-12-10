@@ -2,6 +2,7 @@ pub mod app_window;
 mod chrome_painter;
 mod messages;
 pub mod overlay;
+pub mod pin_window;
 mod settings_painter;
 pub mod settings_window;
 mod window_state;

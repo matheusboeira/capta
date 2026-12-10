@@ -18,6 +18,7 @@ pub enum Key {
     Up,
     Down,
     C,
+    F,
     S,
     Y,
     Z,

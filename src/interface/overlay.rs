@@ -139,6 +139,7 @@ struct Handover {
     texts: &'static Texts,
     destination: Rc<dyn Destination>,
     image: Result<Image>,
+    place: Rect,
 }
 
 unsafe extern "system" fn overlay_proc(window: HWND, id: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -174,7 +175,7 @@ fn deliver(handover: Handover) {
         return;
     };
 
-    let delivery = handover.destination.deliver(&image);
+    let delivery = handover.destination.deliver(&image, handover.place);
 
     if delivery.is_ok() && !handover.notifies {
         return;
@@ -385,6 +386,7 @@ impl Overlay {
 
     fn hand_over(&self, window: HWND, ending: Ending) -> Option<Handover> {
         let destination = self.kit.destinations.for_ending(ending)?;
+        let place = self.session.borrow().exported_area(ending)?.translated(client_origin(window));
         let settings = self.kit.settings.load();
         self.remember_area(window);
 
@@ -394,6 +396,7 @@ impl Overlay {
             texts: texts(settings.language),
             destination,
             image: self.export(ending),
+            place,
         })
     }
 

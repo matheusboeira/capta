@@ -14,12 +14,14 @@ pub trait TextMeasure {
 pub enum Receipt {
     Copied,
     Saved(PathBuf),
+    Pinned,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum DeliveryFailure {
     ClipboardBusy,
     NotSaved,
+    NotPinned,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -36,5 +38,5 @@ pub trait AreaMemory {
 }
 
 pub trait Destination {
-    fn deliver(&self, image: &Image) -> Result<Receipt, DeliveryFailure>;
+    fn deliver(&self, image: &Image, place: Rect) -> Result<Receipt, DeliveryFailure>;
 }

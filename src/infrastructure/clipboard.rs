@@ -15,7 +15,7 @@ use windows::{
 
 use crate::{
     application::ports::{DeliveryFailure, Destination, Receipt},
-    domain::{image::Image, shapes::Color},
+    domain::{geometry::Rect, image::Image, shapes::Color},
 };
 
 const OPEN_ATTEMPTS: u32 = 10;
@@ -34,7 +34,7 @@ impl Clipboard {
 }
 
 impl Destination for Clipboard {
-    fn deliver(&self, image: &Image) -> std::result::Result<Receipt, DeliveryFailure> {
+    fn deliver(&self, image: &Image, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
         copy(self.owner, image).map(|_| Receipt::Copied).map_err(|_| DeliveryFailure::ClipboardBusy)
     }
 }
@@ -50,7 +50,7 @@ impl ColorClipboard {
 }
 
 impl Destination for ColorClipboard {
-    fn deliver(&self, image: &Image) -> std::result::Result<Receipt, DeliveryFailure> {
+    fn deliver(&self, image: &Image, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
         let hex = image.bgra_pixels.first().map(|pixel| Color::from_bgra(*pixel).hex());
         let copied = hex.ok_or_else(Error::empty).and_then(|hex| copy_text(self.owner, &hex));
 

@@ -5,8 +5,8 @@ use windows::{
     Win32::{
         Graphics::Gdi::{
             BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleDC, CreateDIBSection,
-            DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, GetDC, HBITMAP, HDC, HGDIOBJ, ROP_CODE, ReleaseDC,
-            SRCCOPY, SelectObject,
+            DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, GetDC, HALFTONE, HBITMAP, HDC, HGDIOBJ, ROP_CODE,
+            ReleaseDC, SRCCOPY, SelectObject, SetBrushOrgEx, SetStretchBltMode, StretchBlt,
         },
         UI::WindowsAndMessaging::{
             GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
@@ -62,6 +62,19 @@ impl Frame {
         let previous = unsafe { SelectObject(dc, bitmap.into()) };
 
         Ok(Frame { dc, bitmap, previous, pixels: bits.cast(), size })
+    }
+
+    pub fn from_image(image: &Image) -> Result<Frame> {
+        let mut frame = Frame::blank(Size { width: image.width, height: image.height })?;
+        let pixels = frame.pixels_mut();
+
+        if pixels.len() != image.bgra_pixels.len() {
+            return Err(Error::empty());
+        }
+
+        pixels.copy_from_slice(&image.bgra_pixels);
+
+        Ok(frame)
     }
 
     pub fn capture_screen() -> Result<(Frame, Point)> {
@@ -127,6 +140,28 @@ impl Frame {
             for (target, value) in targets.zip(&from[read..read + width]) {
                 *target = pixel(*value);
             }
+        }
+    }
+
+    pub fn stretch(&mut self, source: &Frame, to: Rect) {
+        let from = source.size;
+
+        unsafe {
+            SetStretchBltMode(self.dc, HALFTONE);
+            let _ = SetBrushOrgEx(self.dc, 0, 0, None);
+            let _ = StretchBlt(
+                self.dc,
+                to.left,
+                to.top,
+                to.width(),
+                to.height(),
+                Some(source.dc),
+                0,
+                0,
+                from.width,
+                from.height,
+                SRCCOPY,
+            );
         }
     }
 

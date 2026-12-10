@@ -24,6 +24,7 @@ use windows::{
 use crate::{
     application::ports::{DeliveryFailure, Destination, Receipt, SettingsStore},
     domain::{
+        geometry::Rect,
         image::Image,
         settings::{Moment, file_name},
     },
@@ -71,7 +72,7 @@ fn save_in(image: &Image, folder: &Path, stem: &str) -> Result<PathBuf> {
 }
 
 impl Destination for ScreenshotsFolder {
-    fn deliver(&self, image: &Image) -> std::result::Result<Receipt, DeliveryFailure> {
+    fn deliver(&self, image: &Image, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
         self.save(image).map(Receipt::Saved).map_err(|_| DeliveryFailure::NotSaved)
     }
 }

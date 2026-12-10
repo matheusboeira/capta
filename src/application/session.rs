@@ -61,6 +61,7 @@ pub enum Ending {
     Cancel,
     Copy,
     Save,
+    Pin,
     CopyColor,
 }
 
@@ -250,6 +251,7 @@ impl CaptureSession {
             (Key::Z, true, true) | (Key::Y, true, _) => self.redo(),
             (Key::U, false, false) => self.bring_back_last_area(),
             (Key::C, false, false) if self.loupe().is_some() => Reaction::Finish(Ending::CopyColor),
+            (Key::F, false, false) => self.finish(Ending::Pin),
             (_, false, false) => self.choose_tool_by_key(key),
             _ => Reaction::Continue,
         }
@@ -315,7 +317,7 @@ impl CaptureSession {
     pub fn exported_area(&self, ending: Ending) -> Option<Rect> {
         match ending {
             Ending::CopyColor => self.loupe().map(|loupe| Rect::sized(loupe.pixel, ONE_PIXEL)),
-            Ending::Cancel | Ending::Copy | Ending::Save => self.selection,
+            Ending::Cancel | Ending::Copy | Ending::Save | Ending::Pin => self.selection,
         }
     }
 
@@ -648,6 +650,7 @@ impl CaptureSession {
             Button::Redo => self.redo(),
             Button::Copy => self.finish(Ending::Copy),
             Button::Save => self.finish(Ending::Save),
+            Button::Pin => self.finish(Ending::Pin),
             Button::Close => Reaction::Finish(Ending::Cancel),
         }
     }
@@ -1633,6 +1636,8 @@ mod tests {
         assert_eq!(session.key(Key::Enter, NO_MODIFIERS), Reaction::Finish(Ending::Copy));
         assert_eq!(session.key(Key::S, CONTROL), Reaction::Finish(Ending::Save));
         assert_eq!(click(&mut session, Button::Save), Reaction::Finish(Ending::Save));
+        assert_eq!(click(&mut session, Button::Pin), Reaction::Finish(Ending::Pin));
+        assert_eq!(session.key(Key::F, NO_MODIFIERS), Reaction::Finish(Ending::Pin));
         assert_eq!(click(&mut session, Button::Close), Reaction::Finish(Ending::Cancel));
     }
 

@@ -1,0 +1,391 @@
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+use windows::{
+    Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Graphics::{
+            Dwm::{
+                DWM_WINDOW_CORNER_PREFERENCE, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+                DwmSetWindowAttribute,
+            },
+            Gdi::{BeginPaint, BitBlt, EndPaint, InvalidateRect, PAINTSTRUCT, SRCCOPY},
+        },
+        System::LibraryLoader::GetModuleHandleW,
+        UI::{
+            HiDpi::GetDpiForWindow,
+            Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent},
+            WindowsAndMessaging::{
+                CS_DBLCLKS, CS_DROPSHADOW, CreateWindowExW, DestroyWindow, GetWindowRect, IDC_SIZEALL, LoadCursorW,
+                RegisterClassExW, SET_WINDOW_POS_FLAGS, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+                SetCursor, SetForegroundWindow, SetWindowPos, ShowWindow, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+                WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WNDCLASSEXW,
+                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+            },
+        },
+    },
+    core::{Error, PCWSTR, Result, w},
+};
+
+use super::{
+    chrome_painter::{ChromePainter, pin_border},
+    messages::{
+        client_origin, cursor_position, cursor_resource, held_modifiers, key_from, point_from, wheel_delta,
+        whole_notches,
+    },
+    window_state::{self, Message},
+};
+use crate::{
+    application::{
+        pin::{PIN_MENU, Pin, PinAction, window_around},
+        ports::{DeliveryFailure, Destination, Receipt, SettingsStore},
+    },
+    domain::{
+        geometry::{Point, Rect, Scale},
+        image::Image,
+        input::{Key, Modifiers},
+        selection::Handle,
+        texts::texts,
+    },
+    infrastructure::{fonts::Fonts, frame::Frame, gdi::from_win_rect, popup_menu, tray},
+};
+
+const CLASS_NAME: PCWSTR = w!("capta.pin");
+const WM_MOUSELEAVE: u32 = 0x02A3;
+const HANDLED: Option<LRESULT> = Some(LRESULT(0));
+const CURSOR_WAS_SET: Option<LRESULT> = Some(LRESULT(1));
+const MOVE_ONLY: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(SWP_NOSIZE.0 | SWP_NOZORDER.0 | SWP_NOACTIVATE.0);
+const RESIZE_ONLY: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(SWP_NOMOVE.0 | SWP_NOZORDER.0 | SWP_NOACTIVATE.0);
+const MOVE_AND_RESIZE: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(SWP_NOZORDER.0 | SWP_NOACTIVATE.0);
+
+pub struct PinKit {
+    pub app_window: HWND,
+    pub settings: Rc<dyn SettingsStore>,
+    pub clipboard: Rc<dyn Destination>,
+    pub file: Rc<dyn Destination>,
+    pub fonts: Rc<Fonts>,
+}
+
+pub struct ScreenPins {
+    kit: Rc<PinKit>,
+}
+
+impl ScreenPins {
+    pub fn new(kit: PinKit) -> ScreenPins {
+        ScreenPins { kit: Rc::new(kit) }
+    }
+}
+
+impl Destination for ScreenPins {
+    fn deliver(&self, image: &Image, place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
+        open(Rc::clone(&self.kit), image, place).map(|_| Receipt::Pinned).map_err(|_| DeliveryFailure::NotPinned)
+    }
+}
+
+pub fn register_class() -> Result<()> {
+    let class = WNDCLASSEXW {
+        cbSize: size_of::<WNDCLASSEXW>() as u32,
+        style: CS_DBLCLKS | CS_DROPSHADOW,
+        lpfnWndProc: Some(pin_proc),
+        hInstance: unsafe { GetModuleHandleW(None)?.into() },
+        hCursor: unsafe { LoadCursorW(None, IDC_SIZEALL)? },
+        lpszClassName: CLASS_NAME,
+        ..Default::default()
+    };
+
+    match unsafe { RegisterClassExW(&class) } {
+        0 => Err(Error::from_thread()),
+        _ => Ok(()),
+    }
+}
+
+fn open(kit: Rc<PinKit>, image: &Image, place: Rect) -> Result<()> {
+    let picture = Frame::from_image(image)?;
+    let window = create_window(window_around(place))?;
+    let scale = Scale::from_dpi(unsafe { GetDpiForWindow(window) } as i32);
+    let pin = Pin::new(picture.size(), scale, kit.fonts.clone());
+    let painter = ChromePainter::new(Rc::clone(&kit.fonts), scale);
+
+    let pinned = PinnedCapture {
+        kit,
+        picture,
+        painter,
+        pin: RefCell::new(pin),
+        grip: Cell::new(None),
+        wheel_rest: Cell::new(0),
+    };
+
+    window_state::attach(window, pinned);
+    round_corners(window);
+    color_frame(window, false);
+
+    unsafe {
+        let _ = ShowWindow(window, SW_SHOW);
+        let _ = SetForegroundWindow(window);
+    }
+
+    Ok(())
+}
+
+fn create_window(area: Rect) -> Result<HWND> {
+    unsafe {
+        let instance = GetModuleHandleW(None)?;
+
+        CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            CLASS_NAME,
+            w!(""),
+            WS_POPUP,
+            area.left,
+            area.top,
+            area.width(),
+            area.height(),
+            None,
+            None,
+            Some(instance.into()),
+            None,
+        )
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Grip {
+    Move { grab: Point },
+    Resize(Resizing),
+}
+
+#[derive(Clone, Copy)]
+struct Resizing {
+    corner: Handle,
+    start: Rect,
+    grab: Point,
+}
+
+struct PinnedCapture {
+    kit: Rc<PinKit>,
+    picture: Frame,
+    painter: ChromePainter,
+    pin: RefCell<Pin>,
+    grip: Cell<Option<Grip>>,
+    wheel_rest: Cell<i32>,
+}
+
+unsafe extern "system" fn pin_proc(window: HWND, id: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let message = Message { window, id, wparam, lparam };
+
+    window_state::dispatch::<PinnedCapture>(message, |pinned| pinned.handle(message))
+}
+
+impl PinnedCapture {
+    fn handle(&self, message: Message) -> Option<LRESULT> {
+        let window = message.window;
+
+        match message.id {
+            WM_PAINT => self.paint(window),
+            WM_LBUTTONDOWN => self.press(window, point_from(message.lparam)),
+            WM_MOUSEMOVE => self.move_pointer(window, point_from(message.lparam)),
+            WM_LBUTTONUP => self.release(),
+            WM_MOUSELEAVE => self.hover(window, false),
+            WM_LBUTTONDBLCLK => close(window),
+            WM_MOUSEWHEEL => self.turn_wheel(window, wheel_delta(message.wparam)),
+            WM_RBUTTONUP => self.show_menu(window),
+            WM_SETCURSOR => self.set_cursor(window),
+            WM_KEYDOWN => self.key(window, key_from(message.wparam), held_modifiers()),
+            _ => None,
+        }
+    }
+
+    fn set_cursor(&self, window: HWND) -> Option<LRESULT> {
+        let cursor = self.pin.borrow().cursor_at(cursor_position(window));
+
+        if let Ok(loaded) = unsafe { LoadCursorW(None, cursor_resource(cursor)) } {
+            unsafe { SetCursor(Some(loaded)) };
+        }
+
+        CURSOR_WAS_SET
+    }
+
+    fn press(&self, window: HWND, at: Point) -> Option<LRESULT> {
+        if self.pin.borrow().is_on_close_button(at) {
+            return close(window);
+        }
+
+        let corner = self.pin.borrow().corner_at(at);
+
+        let resizing = corner.map(|corner| Resizing {
+            corner,
+            start: window_area(window),
+            grab: on_screen(window, at),
+        });
+
+        unsafe { SetCapture(window) };
+        self.grip.set(Some(resizing.map_or(Grip::Move { grab: at }, Grip::Resize)));
+
+        HANDLED
+    }
+
+    fn move_pointer(&self, window: HWND, at: Point) -> Option<LRESULT> {
+        match self.grip.get() {
+            None => self.hover(window, true),
+            Some(Grip::Move { grab }) => drag(window, at, grab),
+            Some(Grip::Resize(resizing)) => self.resize(window, at, resizing),
+        }
+    }
+
+    fn resize(&self, window: HWND, at: Point, resizing: Resizing) -> Option<LRESULT> {
+        let pointer = on_screen(window, at);
+
+        let pull = Point {
+            x: pointer.x - resizing.grab.x,
+            y: pointer.y - resizing.grab.y,
+        };
+
+        let area = self.pin.borrow_mut().resize(resizing.corner, resizing.start, pull);
+
+        unsafe {
+            let _ = SetWindowPos(window, None, area.left, area.top, area.width(), area.height(), MOVE_AND_RESIZE);
+            let _ = InvalidateRect(Some(window), None, false);
+        }
+
+        HANDLED
+    }
+
+    fn release(&self) -> Option<LRESULT> {
+        self.grip.set(None);
+        let _ = unsafe { ReleaseCapture() };
+
+        HANDLED
+    }
+
+    fn hover(&self, window: HWND, is_hovered: bool) -> Option<LRESULT> {
+        if !self.pin.borrow_mut().hover(is_hovered) {
+            return HANDLED;
+        }
+
+        let mut leaving = TRACKMOUSEEVENT {
+            cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+            dwFlags: TME_LEAVE,
+            hwndTrack: window,
+            ..Default::default()
+        };
+
+        unsafe {
+            let _ = TrackMouseEvent(&mut leaving);
+            let _ = InvalidateRect(Some(window), None, false);
+        }
+
+        color_frame(window, is_hovered);
+
+        HANDLED
+    }
+
+    fn turn_wheel(&self, window: HWND, delta: i32) -> Option<LRESULT> {
+        let (steps, rest) = whole_notches(self.wheel_rest.get() + delta);
+        self.wheel_rest.set(rest);
+
+        if !self.pin.borrow_mut().zoom_by(steps) {
+            return HANDLED;
+        }
+
+        let size = self.pin.borrow().window_size();
+
+        unsafe {
+            let _ = SetWindowPos(window, None, 0, 0, size.width, size.height, RESIZE_ONLY);
+            let _ = InvalidateRect(Some(window), None, false);
+        }
+
+        HANDLED
+    }
+
+    fn key(&self, window: HWND, key: Key, modifiers: Modifiers) -> Option<LRESULT> {
+        match (key, modifiers.is_control) {
+            (Key::Escape, _) => close(window),
+            (Key::C, true) => self.act(window, PinAction::Copy),
+            _ => None,
+        }
+    }
+
+    fn show_menu(&self, window: HWND) -> Option<LRESULT> {
+        let labels = texts(self.kit.settings.load().language).pin_menu;
+        let picked = popup_menu::pick(window, &labels).ok().flatten();
+        let action = picked.and_then(|index| PIN_MENU.get(index).copied());
+
+        action.and_then(|action| self.act(window, action)).or(HANDLED)
+    }
+
+    fn act(&self, window: HWND, action: PinAction) -> Option<LRESULT> {
+        match action {
+            PinAction::Copy => self.deliver_to(window, self.kit.clipboard.as_ref()),
+            PinAction::Save => self.deliver_to(window, self.kit.file.as_ref()),
+            PinAction::Close => close(window),
+        }
+    }
+
+    fn deliver_to(&self, window: HWND, destination: &dyn Destination) -> Option<LRESULT> {
+        let delivery = destination.deliver(&self.picture.image(), window_area(window));
+        let settings = self.kit.settings.load();
+
+        if delivery.is_err() || settings.notifies {
+            tray::announce(self.kit.app_window, &delivery, texts(settings.language));
+        }
+
+        HANDLED
+    }
+
+    fn paint(&self, window: HWND) -> Option<LRESULT> {
+        let mut paint = PAINTSTRUCT::default();
+        let dc = unsafe { BeginPaint(window, &mut paint) };
+        let pin = self.pin.borrow();
+        let size = pin.window_size();
+
+        if let Ok(mut scene) = Frame::blank(size) {
+            scene.stretch(&self.picture, pin.view());
+            self.painter.paint_pin(&mut scene, &pin.chrome());
+            let _ = unsafe { BitBlt(dc, 0, 0, size.width, size.height, Some(scene.dc()), 0, 0, SRCCOPY) };
+        }
+
+        let _ = unsafe { EndPaint(window, &paint) };
+
+        HANDLED
+    }
+}
+
+fn drag(window: HWND, at: Point, grab: Point) -> Option<LRESULT> {
+    let area = window_area(window);
+    let _ = unsafe { SetWindowPos(window, None, area.left + at.x - grab.x, area.top + at.y - grab.y, 0, 0, MOVE_ONLY) };
+
+    HANDLED
+}
+
+fn on_screen(window: HWND, at: Point) -> Point {
+    let origin = client_origin(window);
+
+    Point { x: origin.x + at.x, y: origin.y + at.y }
+}
+
+fn round_corners(window: HWND) {
+    let corners = DWMWCP_ROUND;
+    let size = size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32;
+    let _ = unsafe { DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const corners).cast(), size) };
+}
+
+fn color_frame(window: HWND, is_hovered: bool) {
+    let color = pin_border(is_hovered);
+    let size = size_of_val(&color) as u32;
+    let _ = unsafe { DwmSetWindowAttribute(window, DWMWA_BORDER_COLOR, (&raw const color).cast(), size) };
+}
+
+fn close(window: HWND) -> Option<LRESULT> {
+    let _ = unsafe { DestroyWindow(window) };
+
+    HANDLED
+}
+
+fn window_area(window: HWND) -> Rect {
+    let mut area = RECT::default();
+    let _ = unsafe { GetWindowRect(window, &mut area) };
+
+    from_win_rect(area)
+}

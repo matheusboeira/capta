@@ -17,7 +17,11 @@ use infrastructure::{
     screenshots::ScreenshotsFolder,
     settings_store::RegistrySettings,
 };
-use interface::{CaptureKit, app_window, overlay, settings_window};
+use interface::{
+    CaptureKit, app_window, overlay,
+    pin_window::{self, PinKit, ScreenPins},
+    settings_window,
+};
 
 fn main() {
     if let Err(error) = run() {
@@ -32,7 +36,9 @@ fn run() -> Result<()> {
     };
 
     process::use_physical_pixels_and_com()?;
+    process::use_dark_menus();
     overlay::register_class()?;
+    pin_window::register_class()?;
     settings_window::register_class()?;
     let window = app_window::create()?;
     app_window::start(window, capture_kit(window)?);
@@ -43,11 +49,23 @@ fn run() -> Result<()> {
 
 fn capture_kit(window: HWND) -> Result<CaptureKit> {
     let settings = Rc::new(RegistrySettings::new());
+    let chrome_fonts = Rc::new(Fonts::new(CHROME_FACE)?);
+    let clipboard = Rc::new(Clipboard::new(window));
+    let file = Rc::new(ScreenshotsFolder::new(settings.clone()));
+
+    let pins = ScreenPins::new(PinKit {
+        app_window: window,
+        settings: settings.clone(),
+        clipboard: clipboard.clone(),
+        file: file.clone(),
+        fonts: chrome_fonts.clone(),
+    });
 
     let destinations = Destinations {
-        clipboard: Rc::new(Clipboard::new(window)),
-        file: Rc::new(ScreenshotsFolder::new(settings.clone())),
+        clipboard,
+        file,
         color: Rc::new(ColorClipboard::new(window)),
+        pins: Rc::new(pins),
     };
 
     Ok(CaptureKit {
@@ -55,6 +73,6 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         settings,
         destinations,
         text_fonts: Rc::new(Fonts::new(TEXT_FACE)?),
-        chrome_fonts: Rc::new(Fonts::new(CHROME_FACE)?),
+        chrome_fonts,
     })
 }

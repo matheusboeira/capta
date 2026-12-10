@@ -7,10 +7,11 @@ A small, fast screen capture tool for Windows, written in Rust. It waits in the 
 - Freezes every monitor, then lets you select, move and resize an area, or click a window to take it whole
 - A magnifier beside the pointer while you pick the area, with the pixel position and its color: press C to copy it as hex (it can be turned off in the settings)
 - Capture in 3 or 5 seconds from the tray menu, to catch open menus and tooltips: the tray icon counts down, and a click on it cancels
-- Remembers the last area copied or saved: press U to bring it back, or start every capture on it
+- Remembers the last area copied, saved or pinned: press U to bring it back, or start every capture on it
 - Pen, line, arrow, rectangle, marker and text
 - Six colors, three sizes (fine-tuned with the mouse wheel), undo and redo
 - Copies to the clipboard or saves a PNG to `Pictures\Screenshots`
+- Pins the capture on the screen, in a window that stays on top: drag it, resize it from the corners (keeping its proportions) or zoom it with the mouse wheel, copy it again with Ctrl+C, close it with Esc or a double click
 - Light: nothing screen-sized stays in memory between captures
 
 ## Shortcuts
@@ -21,12 +22,13 @@ A small, fast screen capture tool for Windows, written in Rust. It waits in the 
 | Click a window        | Select the whole window (on the desktop, the monitor)    |
 | Enter or Ctrl+C       | Copy                                                     |
 | Ctrl+S                | Save                                                     |
+| F                     | Pin on the screen                                        |
 | Ctrl+Z / Ctrl+Y       | Undo / redo                                              |
 | Arrows / Shift+arrows | Move / resize by 1 pixel                                 |
 | Shift while drawing   | Square rectangle, lines and arrows at 45°                |
 | Shift+arrows on shape | Move the picked shape by 10 pixels                       |
 | P L A R M X T         | Pen, line, arrow, rectangle, highlighter, pixelate, text |
-| U                     | Bring back the last area copied or saved                 |
+| U                     | Bring back the last area copied, saved or pinned         |
 | C while picking       | Copy the color under the pointer as hex                  |
 | Mouse wheel           | Thickness                                                |
 | Double click a text   | Edit it                                                  |

@@ -6,6 +6,7 @@ pub struct Destinations {
     pub clipboard: Rc<dyn Destination>,
     pub file: Rc<dyn Destination>,
     pub color: Rc<dyn Destination>,
+    pub pins: Rc<dyn Destination>,
 }
 
 impl Destinations {
@@ -15,6 +16,7 @@ impl Destinations {
             Ending::Copy => Some(Rc::clone(&self.clipboard)),
             Ending::Save => Some(Rc::clone(&self.file)),
             Ending::CopyColor => Some(Rc::clone(&self.color)),
+            Ending::Pin => Some(Rc::clone(&self.pins)),
         }
     }
 }

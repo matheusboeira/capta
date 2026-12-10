@@ -9,7 +9,10 @@ use windows::Win32::{
 };
 
 use crate::{
-    application::chrome::{Chrome, Label, Loupe, SizePreview, ToolbarItem},
+    application::{
+        chrome::{Chrome, Label, Loupe, SizePreview, ToolbarItem},
+        pin::PinChrome,
+    },
     domain::{
         geometry::{Point, Rect, Scale},
         shapes::{Color, PALETTE, Stroke, Tool},
@@ -58,6 +61,10 @@ const RING_SIZE: f32 = 20.0;
 const DIVIDER_INSET: i32 = 6;
 const DIVIDER_WIDTH: i32 = 1;
 const PICKED_CELL_RING: i32 = 1;
+const PIN_EDGE: Color = Color { red: 0x4A, green: 0x4A, blue: 0x4A };
+const PIN_BORDERS: [Color; 2] = [PIN_EDGE, ACCENT];
+const PIN_BUTTON: Tint = Tint { color: PANEL, opacity: 0xE6 };
+const PIN_ICON_SIZE: i32 = 14;
 
 pub struct ChromePainter {
     fonts: Rc<Fonts>,
@@ -89,6 +96,25 @@ impl ChromePainter {
             outline(dc, loupe.picked_cell, colorref(LIGHT));
             write_centered(dc, &loupe.position, loupe.lines[0], font, colorref(LIGHT));
             write_centered(dc, &hex, loupe.lines[1], font, colorref(LIGHT));
+        });
+    }
+
+    pub fn paint_pin(&self, scene: &mut Frame, chrome: &PinChrome) {
+        let dc = scene.dc();
+        let mut canvas = ChromeCanvas::new(scene, Point::default());
+
+        with_viewport(dc, Point::default(), || {
+            outline(dc, chrome.border, pin_border(chrome.is_hovered));
+
+            if let Some(button) = chrome.close_button {
+                canvas.fill_rounded(button, self.scale.exact_px(BUTTON_RADIUS), PIN_BUTTON);
+                let icon_area = centered_square(button, self.scale.px(PIN_ICON_SIZE));
+                canvas.icon(icons::CLOSE, icon_area, Tint::opaque(LIGHT));
+            }
+
+            if let Some(zoom) = &chrome.zoom {
+                self.paint_label(dc, &mut canvas, zoom);
+            }
         });
     }
 
@@ -287,8 +313,13 @@ fn icon(button: Button) -> Option<Icon> {
         Button::Redo => Some(icons::REDO),
         Button::Copy => Some(icons::COPY),
         Button::Save => Some(icons::SAVE),
+        Button::Pin => Some(icons::PIN),
         Button::Close => Some(icons::CLOSE),
     }
+}
+
+pub fn pin_border(is_hovered: bool) -> COLORREF {
+    colorref(PIN_BORDERS[usize::from(is_hovered)])
 }
 
 fn centered_square(area: Rect, side: i32) -> Rect {
@@ -390,6 +421,26 @@ mod tests {
 
         assert!((brightness(6, 15) - brightness(13, 15)).abs() <= ANTIALIASING_SLACK);
         assert!((brightness(10, 11) - brightness(10, 18)).abs() <= ANTIALIASING_SLACK);
+    }
+
+    #[test]
+    fn a_hovered_pin_gets_an_accent_border_and_a_close_button() {
+        let border = Rect { left: 0, top: 0, right: 100, bottom: 60 };
+        let close_button = Rect { left: 70, top: 6, right: 94, bottom: 30 };
+        let mut scene = Frame::blank(border.size()).unwrap();
+        let chrome = PinChrome {
+            border,
+            is_hovered: true,
+            close_button: Some(close_button),
+            zoom: None,
+        };
+        painter().paint_pin(&mut scene, &chrome);
+        let color = |x, y| Color::from_bgra(pixel_at(&scene, Point { x, y }));
+
+        assert_eq!(color(0, 30), ACCENT);
+        assert_eq!(color(40, 30), Color { red: 0, green: 0, blue: 0 });
+        assert!((0x10..0x20).contains(&color(72, 18).red));
+        assert!(color(82, 18).blue > 0xC0);
     }
 
     #[test]

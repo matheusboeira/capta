@@ -3,6 +3,7 @@ pub mod delivery;
 pub mod hotkey_recording;
 pub mod loupe;
 pub mod picking;
+pub mod pin;
 pub mod ports;
 pub mod session;
 pub mod settings_input;
