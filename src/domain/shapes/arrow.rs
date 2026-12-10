@@ -81,6 +81,10 @@ impl Shape for Arrow {
         Some(Box::new(Arrow { span: self.span.with_end(end, at), ..self.clone() }))
     }
 
+    fn constrained_end(&self, end: usize, to: Point) -> Point {
+        self.span.angled_end(end, to)
+    }
+
     fn reshaped(&self, to: Rect, _measure: Measure<'_>) -> Box<dyn Shape> {
         Box::new(Arrow {
             span: self.span.carried(to.deflated(self.margin())),

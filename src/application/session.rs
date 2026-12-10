@@ -17,6 +17,9 @@ use crate::domain::{
     toolbar::{self, Button, Metrics},
 };
 
+type DraggedArea = fn(Drag, Point, Rect) -> Rect;
+type PickedEnd = fn(&dyn Shape, usize, Point) -> Point;
+
 const GRIP_REACH: i32 = 6;
 const HANDLE_SIZE: i32 = 8;
 const BORDER_WIDTH: i32 = 1;
@@ -42,8 +45,9 @@ const MAXIMUM_THICKNESS: i32 = 20;
 const STROKE_GROWTH: Growth = Growth { base: 0, per_thickness: 1 };
 const TEXT_GROWTH: Growth = Growth { base: 10, per_thickness: 3 };
 const BADGE_GROWTH: Growth = Growth { base: 14, per_thickness: 3 };
-const DRAGGED_AREAS: [fn(Drag, Point, Rect) -> Rect; 2] = [Drag::selection, Drag::proportional];
+const DRAGGED_AREAS: [DraggedArea; 2] = [Drag::selection, Drag::proportional];
 const STROKE_ENDS: [fn(&dyn Shape, Point) -> Point; 2] = [|_, at| at, |stroke, at| stroke.constrained(at)];
+const PICKED_ENDS: [PickedEnd; 2] = [|_, _, at| at, |shape, end, at| shape.constrained_end(end, at)];
 const PICKED_NUDGES: [i32; 2] = [1, 10];
 const ONE_PIXEL: Size = Size { width: 1, height: 1 };
 
@@ -215,7 +219,7 @@ impl CaptureSession {
             return;
         }
 
-        self.drag_picked(at, dragged_area);
+        self.drag_picked(at, dragged_area, PICKED_ENDS[usize::from(modifiers.is_shift)]);
         let stroke_end = STROKE_ENDS[usize::from(modifiers.is_shift)];
 
         let changed = self.stroke.as_mut().map(|stroke| {
@@ -476,12 +480,16 @@ impl CaptureSession {
         true
     }
 
-    fn drag_picked(&mut self, at: Point, dragged_area: fn(Drag, Point, Rect) -> Rect) {
+    fn drag_picked(&mut self, at: Point, dragged_area: DraggedArea, picked_end: PickedEnd) {
         let (bounds, gap, text_measure) = (self.bounds, self.scale.px(OUTLINE_GAP), Rc::clone(&self.text_measure));
 
         let fit = |layer: &Layer, grab: Grab| match grab {
             Grab::Frame(drag) => refit(layer, dragged_area(drag, at, bounds).deflated(gap), text_measure.as_ref()),
-            Grab::End(end) => layer.with_end(end, at.clamped(bounds)).map_or_else(|| Rc::clone(layer), Rc::from),
+            Grab::End(end) => {
+                let to = picked_end(layer.as_ref(), end, at).clamped(bounds);
+
+                layer.with_end(end, to).map_or_else(|| Rc::clone(layer), Rc::from)
+            }
         };
 
         let dragged = self.picking.drag_to(fit);
@@ -1885,6 +1893,15 @@ mod tests {
         session.press(from, SHIFT);
         session.move_to(to, SHIFT);
         session.release();
+    }
+
+    #[test]
+    fn shift_lays_the_dragged_end_of_a_picked_line_on_the_nearest_eighth_of_a_turn() {
+        let mut session = with_line();
+        drag(&mut session, point(600, 200), point(600, 200));
+        drag_holding_shift(&mut session, point(700, 200), point(700, 300));
+
+        assert_eq!(shape_bounds(&session), vec![Rect::spanning(point(500, 200), point(650, 350)).inflated(4)]);
     }
 
     #[test]

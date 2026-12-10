@@ -28,6 +28,7 @@ A small, fast screen capture tool for Windows, written in Rust. It waits in the 
 | Arrows / Shift+arrows | Move / resize by 1 pixel                                 |
 | Shift while drawing   | Square rectangle, round ellipse, lines and arrows at 45° |
 | Shift+arrows on shape | Move the picked shape by 10 pixels                       |
+| Shift on a line's end | Keep the dragged end of a picked line or arrow at 45°    |
 | P L A R M X T         | Pen, line, arrow, rectangle, highlighter, pixelate, text |
 | E                     | Ellipse                                                  |
 | N                     | Numbered steps (1, 2, 3...)                              |

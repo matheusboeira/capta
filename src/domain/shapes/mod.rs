@@ -125,6 +125,10 @@ pub trait Shape {
         None
     }
 
+    fn constrained_end(&self, _end: usize, to: Point) -> Point {
+        to
+    }
+
     fn editable_text(&self) -> Option<Text> {
         None
     }

@@ -37,6 +37,12 @@ impl Span {
         Span { from: ends[0], to: ends[1] }
     }
 
+    pub fn angled_end(self, end: usize, to: Point) -> Point {
+        let opposite = self.ends()[usize::from(end == 0)];
+
+        Span::starting_at(opposite).angled(to)
+    }
+
     pub fn squared(self, to: Point) -> Point {
         let (width, height) = (to.x - self.from.x, to.y - self.from.y);
         let side = width.abs().max(height.abs());
@@ -98,5 +104,13 @@ mod tests {
         assert_eq!(span.angled(point(110, 20)), point(110, 10));
         assert_eq!(span.angled(point(110, 100)), point(105, 105));
         assert_eq!(span.angled(point(5, -70)), point(10, -70));
+    }
+
+    #[test]
+    fn a_dragged_end_is_angled_around_the_other_end() {
+        let span = Span { from: START, to: point(110, 10) };
+
+        assert_eq!(span.angled_end(1, point(110, 100)), point(105, 105));
+        assert_eq!(span.angled_end(0, point(30, 100)), point(25, 95));
     }
 }

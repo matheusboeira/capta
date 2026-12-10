@@ -60,6 +60,10 @@ impl Shape for Line {
         Some(Box::new(Line { span: self.span.with_end(end, at), ..self.clone() }))
     }
 
+    fn constrained_end(&self, end: usize, to: Point) -> Point {
+        self.span.angled_end(end, to)
+    }
+
     fn reshaped(&self, to: Rect, _measure: Measure<'_>) -> Box<dyn Shape> {
         Box::new(Line {
             span: self.span.carried(to.deflated(reach(self.ink))),
