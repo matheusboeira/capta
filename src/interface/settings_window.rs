@@ -33,7 +33,7 @@ use windows::{
 
 use super::{
     AREA_HOTKEY, CaptureKit, PLACEHOLDER,
-    app_window::{PAUSE_HOTKEYS, RESUME_HOTKEYS},
+    app_window::{self, PAUSE_HOTKEYS, RESUME_HOTKEYS},
     messages::{low_word, point_from},
     settings_painter::{FIELD, Highlight, LIGHT, SettingsPainter},
     window_state::{self, Message},
@@ -554,7 +554,7 @@ impl SettingsWindow {
     fn toggle_startup(&self, window: HWND) {
         if startup::toggle().is_err() {
             let texts = self.view.borrow().texts;
-            tray::announce_failure(self.app_window, texts.startup_failed, texts);
+            app_window::announce_failure(self.app_window, texts.startup_failed, texts);
         }
 
         self.view.borrow_mut().starts_with_windows = startup::is_on();

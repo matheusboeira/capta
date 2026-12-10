@@ -30,6 +30,7 @@ use windows::{
 };
 
 use super::{
+    app_window,
     chrome_painter::{ChromePainter, pin_border},
     messages::{
         client_origin, cursor_position, cursor_resource, held_modifiers, key_from, point_from, wheel_delta,
@@ -49,7 +50,7 @@ use crate::{
         selection::Handle,
         texts::texts,
     },
-    infrastructure::{fonts::Fonts, frame::Frame, gdi::from_win_rect, popup_menu, tray},
+    infrastructure::{fonts::Fonts, frame::Frame, gdi::from_win_rect, popup_menu},
 };
 
 const CLASS_NAME: PCWSTR = w!("capta.pin");
@@ -328,7 +329,7 @@ impl PinnedCapture {
         let settings = self.kit.settings.load();
 
         if delivery.is_err() || settings.notifies {
-            tray::announce(self.kit.app_window, &delivery, texts(settings.language));
+            app_window::announce(self.kit.app_window, &delivery, texts(settings.language));
         }
 
         HANDLED

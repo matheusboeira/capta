@@ -24,7 +24,7 @@ use windows::{
 };
 
 use super::{
-    CaptureKit,
+    CaptureKit, app_window,
     chrome_painter::ChromePainter,
     messages::{
         client_origin, cursor_position, cursor_resource, held_modifiers, is_modifier_key, key_from, low_word,
@@ -49,7 +49,7 @@ use crate::{
         frame::{Frame, dim},
         gdi::{from_win_rect, update_areas, win_rect},
         renderer::FrameCanvas,
-        screen_areas, tray,
+        screen_areas,
     },
 };
 
@@ -173,7 +173,7 @@ fn finish(window: HWND, ending: Ending) -> LRESULT {
 
 fn deliver(handover: Handover) {
     let Ok(image) = handover.image else {
-        tray::announce_failure(handover.app_window, handover.texts.capture_failed, handover.texts);
+        app_window::announce_failure(handover.app_window, handover.texts.capture_failed, handover.texts);
         return;
     };
 
@@ -183,7 +183,7 @@ fn deliver(handover: Handover) {
         return;
     }
 
-    tray::announce(handover.app_window, &delivery, handover.texts);
+    app_window::announce(handover.app_window, &delivery, handover.texts);
 }
 
 impl Overlay {

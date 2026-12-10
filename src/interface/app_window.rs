@@ -1,5 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
+    path::{Path, PathBuf},
     rc::Rc,
 };
 
@@ -29,12 +30,16 @@ use super::{
     window_state::{self, Message},
 };
 use crate::{
-    application::hotkey_recording::has_failed,
+    application::{
+        hotkey_recording::has_failed,
+        ports::{DeliveryFailure, Receipt},
+    },
     domain::{
         geometry::Rect,
         settings::{DEFAULT_HOTKEYS, Hotkey},
+        texts::Texts,
     },
-    infrastructure::{app_icon::AppIcon, keys, screen_areas, tray},
+    infrastructure::{app_icon::AppIcon, explorer, keys, screen_areas, tray},
 };
 
 pub const PAUSE_HOTKEYS: u32 = WM_APP + 2;
@@ -58,6 +63,7 @@ struct App {
     tray_icon: RefCell<Option<AppIcon>>,
     countdown: Cell<usize>,
     count_icon: RefCell<Option<AppIcon>>,
+    announced_file: RefCell<Option<PathBuf>>,
 }
 
 pub fn create() -> Result<HWND> {
@@ -104,6 +110,7 @@ pub fn start(window: HWND, kit: CaptureKit) {
         tray_icon: RefCell::new(AppIcon::for_window(window).ok()),
         countdown: Cell::new(0),
         count_icon: RefCell::new(None),
+        announced_file: RefCell::new(None),
     };
 
     if app.show_tray_icon(window).is_err() {
@@ -133,6 +140,26 @@ pub fn ask_running_to_capture() {
     unsafe {
         let _ = AllowSetForegroundWindow(ASFW_ANY);
         let _ = PostMessageW(Some(running), CAPTURE_REQUEST, WPARAM(0), LPARAM(0));
+    }
+}
+
+pub fn announce(window: HWND, delivery: &std::result::Result<Receipt, DeliveryFailure>, texts: &'static Texts) {
+    if !tray::announce(window, delivery, texts) {
+        return;
+    }
+
+    let file = delivery.as_ref().ok().and_then(Receipt::file);
+    remember_announced(window, file.map(Path::to_path_buf));
+}
+
+pub fn announce_failure(window: HWND, title: &'static str, texts: &'static Texts) {
+    tray::announce_failure(window, title, texts);
+    remember_announced(window, None);
+}
+
+fn remember_announced(window: HWND, file: Option<PathBuf>) {
+    if let Some(app) = window_state::state_of::<App>(window) {
+        app.announced_file.replace(file);
     }
 }
 
@@ -206,7 +233,7 @@ impl App {
 
         if overlay::open(window, Rc::clone(&self.kit), preset).is_err() {
             let texts = self.kit.texts();
-            tray::announce_failure(window, texts.capture_failed, texts);
+            announce_failure(window, texts.capture_failed, texts);
         }
     }
 
@@ -214,8 +241,17 @@ impl App {
         match event {
             WM_LBUTTONUP => self.click_tray(window),
             WM_RBUTTONUP => self.show_menu(window),
+            tray::BALLOON_CLICK => self.open_announced_file(),
             _ => {}
         }
+    }
+
+    fn open_announced_file(&self) {
+        let Some(file) = self.announced_file.borrow().clone() else {
+            return;
+        };
+
+        let _ = explorer::select_in_folder(&file);
     }
 
     fn show_menu(&self, window: HWND) {

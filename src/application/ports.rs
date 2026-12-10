@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::domain::{
     geometry::{Rect, Size},
@@ -16,6 +16,15 @@ pub enum Receipt {
     Copied,
     Saved(PathBuf),
     Pinned,
+}
+
+impl Receipt {
+    pub fn file(&self) -> Option<&Path> {
+        match self {
+            Receipt::Saved(path) => Some(path),
+            Receipt::Copied | Receipt::Pinned => None,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -45,4 +54,18 @@ pub trait ChoiceMemory {
 
 pub trait Destination {
     fn deliver(&self, image: &Image, place: Rect) -> Result<Receipt, DeliveryFailure>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_saved_capture_names_a_file() {
+        let saved = Receipt::Saved(PathBuf::from("C:\\Capturas\\captura.png"));
+
+        assert_eq!(saved.file(), Some(Path::new("C:\\Capturas\\captura.png")));
+        assert_eq!(Receipt::Copied.file(), None);
+        assert_eq!(Receipt::Pinned.file(), None);
+    }
 }

@@ -4,7 +4,7 @@ use windows::{
         UI::{
             Shell::{
                 NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_ERROR, NIIF_INFO, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-                NOTIFY_ICON_INFOTIP_FLAGS, NOTIFYICONDATAW, Shell_NotifyIconW,
+                NIN_BALLOONUSERCLICK, NOTIFY_ICON_INFOTIP_FLAGS, NOTIFYICONDATAW, Shell_NotifyIconW,
             },
             WindowsAndMessaging::{
                 AppendMenuW, CreatePopupMenu, DestroyMenu, HICON, HMENU, IDI_APPLICATION, LoadIconW, MF_SEPARATOR,
@@ -22,6 +22,7 @@ use crate::{
 };
 
 pub const TRAY_MESSAGE: u32 = WM_APP + 1;
+pub const BALLOON_CLICK: u32 = NIN_BALLOONUSERCLICK;
 pub const CAPTURE_COMMAND: i32 = 1;
 pub const SETTINGS_COMMAND: i32 = 2;
 pub const EXIT_COMMAND: i32 = 3;
@@ -67,9 +68,9 @@ pub fn remove(window: HWND) {
     let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &icon_data(window)) };
 }
 
-pub fn announce(window: HWND, delivery: &std::result::Result<Receipt, DeliveryFailure>, texts: &'static Texts) {
+pub fn announce(window: HWND, delivery: &std::result::Result<Receipt, DeliveryFailure>, texts: &'static Texts) -> bool {
     let balloon = match delivery {
-        Ok(Receipt::Copied | Receipt::Pinned) => return,
+        Ok(Receipt::Copied | Receipt::Pinned) => return false,
         Ok(Receipt::Saved(path)) => Balloon {
             title: texts.saved,
             text: path.display().to_string(),
@@ -93,6 +94,8 @@ pub fn announce(window: HWND, delivery: &std::result::Result<Receipt, DeliveryFa
     };
 
     show(window, balloon);
+
+    true
 }
 
 pub fn announce_failure(window: HWND, title: &'static str, texts: &'static Texts) {

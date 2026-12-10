@@ -1,6 +1,7 @@
 pub mod app_icon;
 pub mod chrome_canvas;
 pub mod clipboard;
+pub mod explorer;
 pub mod folder_picker;
 pub mod fonts;
 pub mod frame;
