@@ -101,7 +101,8 @@ pub struct CaptureSession {
     chrome_measure: Rc<dyn TextMeasure>,
     texts: &'static Texts,
     selection: Option<Rect>,
-    last_area: Option<Rect>,
+    recent_areas: Vec<Rect>,
+    recalled: Option<(usize, Rect)>,
     windows: Vec<Rect>,
     hovered_window: Option<Rect>,
     pointer: Option<Point>,
@@ -133,7 +134,8 @@ impl CaptureSession {
             chrome_measure: chrome.measure,
             texts: chrome.texts,
             selection: None,
-            last_area: None,
+            recent_areas: Vec::new(),
+            recalled: None,
             windows: Vec::new(),
             hovered_window: None,
             pointer: None,
@@ -174,8 +176,8 @@ impl CaptureSession {
         self.shows_loupe = false;
     }
 
-    pub fn keep_last_area(&mut self, area: Rect) {
-        self.last_area = Some(area);
+    pub fn keep_recent_areas(&mut self, areas: Vec<Rect>) {
+        self.recent_areas = areas;
     }
 
     pub fn keep_choices(&mut self, choices: LastChoices) {
@@ -186,12 +188,9 @@ impl CaptureSession {
         self.choices
     }
 
-    pub fn select_last_area(&mut self) {
-        let Some(area) = self.last_area.and_then(|area| self.on_screen(area)) else {
-            return;
-        };
-
-        self.select(Some(area));
+    pub fn select_newest_area(&mut self) {
+        let found = self.first_recalled(0..self.recent_areas.len());
+        self.show_recalled(found);
     }
 
     pub fn press(&mut self, at: Point, modifiers: Modifiers) -> Reaction {
@@ -294,7 +293,8 @@ impl CaptureSession {
             (Key::S, true, _) => self.push(Button::Save),
             (Key::Z, true, false) => self.undo(),
             (Key::Z, true, true) | (Key::Y, true, _) => self.redo(),
-            (Key::U, false, false) => self.bring_back_last_area(),
+            (Key::U, false, false) => self.recall_older_area(),
+            (Key::U, false, true) => self.recall_newer_area(),
             (Key::C, false, false) if self.loupe().is_some() => Reaction::Finish(Ending::CopyColor),
             (Key::F, false, false) => self.push(Button::Pin),
             (_, false, false) => self.choose_tool_by_key(key),
@@ -867,10 +867,49 @@ impl CaptureSession {
         self.select(Some(stepped));
     }
 
-    fn bring_back_last_area(&mut self) -> Reaction {
-        self.select_last_area();
+    fn recall_older_area(&mut self) -> Reaction {
+        let start = self.recalled_position().map_or(0, |position| position + 1);
+        let found = self.first_recalled(start..self.recent_areas.len());
+        self.show_recalled(found);
 
         Reaction::Continue
+    }
+
+    fn recall_newer_area(&mut self) -> Reaction {
+        let end = self.recalled_position().unwrap_or_default();
+        let found = self.first_recalled((0..end).rev());
+        self.show_recalled(found);
+
+        Reaction::Continue
+    }
+
+    fn first_recalled(&self, mut positions: impl Iterator<Item = usize>) -> Option<(usize, Rect)> {
+        positions.find_map(|position| {
+            let area = self.recent_areas.get(position).and_then(|area| self.on_screen(*area));
+            area.map(|area| (position, area))
+        })
+    }
+
+    fn show_recalled(&mut self, found: Option<(usize, Rect)>) {
+        let Some((_, area)) = found else {
+            return;
+        };
+
+        self.select(Some(area));
+        self.recalled = found;
+        self.refresh_surroundings();
+    }
+
+    fn recalled_position(&self) -> Option<usize> {
+        let (position, area) = self.recalled?;
+
+        (self.selection == Some(area)).then_some(position)
+    }
+
+    fn recalled_mark(&self, area: Rect) -> String {
+        let shown = self.recalled_position().filter(|_| self.selection == Some(area));
+
+        shown.map(|position| format!(" · {}/{}", position + 1, self.recent_areas.len())).unwrap_or_default()
     }
 
     fn on_screen(&self, area: Rect) -> Option<Rect> {
@@ -1233,7 +1272,7 @@ impl CaptureSession {
     }
 
     fn label(&self, area: Rect) -> Label {
-        let text = format!("{} × {}", area.width(), area.height());
+        let text = format!("{} × {}{}", area.width(), area.height(), self.recalled_mark(area));
         let size = self.label_size(&text);
         let origin = label_origin(area, size, self.scale.px(LABEL_GAP), self.bounds);
 
@@ -1787,7 +1826,7 @@ mod tests {
     #[test]
     fn stepping_back_clears_the_area_keeps_the_drawings_and_closes_only_with_nothing_selected() {
         let mut session = selected();
-        session.keep_last_area(AREA);
+        session.keep_recent_areas(vec![AREA]);
         click(&mut session, PEN);
         drag(&mut session, point(500, 200), point(600, 300));
 
@@ -1815,6 +1854,17 @@ mod tests {
         assert!(session.selection().is_some());
     }
 
+    const OLDER: Rect = Rect { left: 100, top: 100, right: 300, bottom: 250 };
+    const OLDEST: Rect = Rect { left: 1200, top: 600, right: 1500, bottom: 900 };
+    const OFF_SCREEN: Rect = Rect { left: -500, top: 0, right: -10, bottom: 100 };
+
+    fn with_recent_areas(areas: &[Rect]) -> CaptureSession {
+        let mut session = fresh();
+        session.keep_recent_areas(areas.to_vec());
+
+        session
+    }
+
     #[test]
     fn u_brings_back_the_last_area_and_does_nothing_without_one() {
         let mut session = fresh();
@@ -1822,16 +1872,84 @@ mod tests {
 
         assert_eq!(session.selection(), None);
 
-        session.keep_last_area(AREA);
+        session.keep_recent_areas(vec![AREA]);
         session.key(Key::U, NO_MODIFIERS);
 
         assert_eq!(session.selection(), Some(AREA));
     }
 
     #[test]
+    fn u_goes_back_through_the_recent_areas_and_shift_u_comes_forward() {
+        let mut session = with_recent_areas(&[AREA, OLDER, OLDEST]);
+        let mut press = |modifiers| {
+            session.key(Key::U, modifiers);
+            session.selection()
+        };
+
+        let backwards = [press(NO_MODIFIERS), press(NO_MODIFIERS), press(NO_MODIFIERS), press(NO_MODIFIERS)];
+        let forwards = [press(SHIFT), press(SHIFT), press(SHIFT)];
+
+        assert_eq!(backwards, [Some(AREA), Some(OLDER), Some(OLDEST), Some(OLDEST)]);
+        assert_eq!(forwards, [Some(OLDER), Some(AREA), Some(AREA)]);
+    }
+
+    #[test]
+    fn an_area_off_the_screen_is_skipped_and_kept_out_of_the_selection() {
+        let mut session = with_recent_areas(&[OFF_SCREEN, AREA, OFF_SCREEN, OLDER]);
+        session.key(Key::U, NO_MODIFIERS);
+        let first = session.selection();
+        session.key(Key::U, NO_MODIFIERS);
+
+        assert_eq!(first, Some(AREA));
+        assert_eq!(session.selection(), Some(OLDER));
+
+        let mut alone = with_recent_areas(&[OFF_SCREEN]);
+        alone.key(Key::U, NO_MODIFIERS);
+
+        assert_eq!(alone.selection(), None);
+    }
+
+    #[test]
+    fn changing_the_area_by_hand_starts_again_from_the_newest() {
+        let mut session = with_recent_areas(&[AREA, OLDER]);
+        session.key(Key::U, NO_MODIFIERS);
+        session.key(Key::U, NO_MODIFIERS);
+        drag(&mut session, point(1300, 700), point(1600, 900));
+        session.key(Key::U, NO_MODIFIERS);
+
+        assert_eq!(session.selection(), Some(AREA));
+    }
+
+    #[test]
+    fn the_size_label_shows_which_recent_area_is_on() {
+        let mut session = with_recent_areas(&[AREA, OLDER, OLDEST]);
+        session.key(Key::U, NO_MODIFIERS);
+        session.key(Key::U, NO_MODIFIERS);
+
+        assert_eq!(label_text(&session), "200 × 150 · 2/3");
+
+        session.press(point(OLDER.right, OLDER.bottom), NO_MODIFIERS);
+        session.move_to(point(OLDER.right + 10, OLDER.bottom), NO_MODIFIERS);
+        session.release();
+
+        assert_eq!(label_text(&session), "210 × 150");
+    }
+
+    #[test]
+    fn starting_on_the_newest_area_lets_u_go_on_to_the_one_before() {
+        let mut session = with_recent_areas(&[OFF_SCREEN, AREA, OLDER]);
+        session.select_newest_area();
+        let started_on = session.selection();
+        session.key(Key::U, NO_MODIFIERS);
+
+        assert_eq!(started_on, Some(AREA));
+        assert_eq!(session.selection(), Some(OLDER));
+    }
+
+    #[test]
     fn a_last_area_off_the_screen_keeps_the_current_selection() {
         let mut session = selected();
-        session.keep_last_area(Rect { left: -500, top: 0, right: -10, bottom: 100 });
+        session.keep_recent_areas(vec![OFF_SCREEN]);
         session.key(Key::U, NO_MODIFIERS);
 
         assert_eq!(session.selection(), Some(AREA));

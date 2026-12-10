@@ -667,8 +667,8 @@ mod tests {
     struct NoArea;
 
     impl AreaMemory for NoArea {
-        fn recall(&self) -> Option<Rect> {
-            None
+        fn recall(&self) -> Vec<Rect> {
+            Vec::new()
         }
 
         fn remember(&self, _area: Rect) {}
@@ -695,7 +695,7 @@ mod tests {
 
         CaptureKit {
             settings: Rc::new(DefaultSettings),
-            last_area: Rc::new(NoArea),
+            recent_areas: Rc::new(NoArea),
             last_choices: Rc::new(NoArea),
             destinations: Destinations {
                 clipboard: Rc::new(Nowhere),

@@ -388,15 +388,13 @@ impl Overlay {
         let areas = screen_areas::visible_windows().into_iter().chain(screen_areas::monitors());
         session.keep_windows(areas.map(|area| area.translated(to_window)));
 
-        if let Some(area) = self.kit.last_area.recall() {
-            session.keep_last_area(area.translated(to_window));
-        }
-
+        let recent_areas = self.kit.recent_areas.recall().into_iter().map(|area| area.translated(to_window));
+        session.keep_recent_areas(recent_areas.collect());
         session.keep_choices(self.kit.last_choices.recall_choices());
         let settings = self.kit.settings.load();
 
         if settings.remembers_area {
-            session.select_last_area();
+            session.select_newest_area();
         }
 
         if !settings.shows_loupe {
@@ -429,7 +427,7 @@ impl Overlay {
             return;
         };
 
-        self.kit.last_area.remember(area.translated(client_origin(window)));
+        self.kit.recent_areas.remember(area.translated(client_origin(window)));
     }
 
     fn export(&self, ending: Ending) -> Result<Image> {

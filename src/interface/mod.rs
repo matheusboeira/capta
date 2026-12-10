@@ -23,7 +23,7 @@ pub use crate::domain::texts::PLACEHOLDER;
 
 pub struct CaptureKit {
     pub settings: Rc<dyn SettingsStore>,
-    pub last_area: Rc<dyn AreaMemory>,
+    pub recent_areas: Rc<dyn AreaMemory>,
     pub last_choices: Rc<dyn ChoiceMemory>,
     pub destinations: Destinations,
     pub text_fonts: Rc<Fonts>,

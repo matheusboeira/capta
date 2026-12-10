@@ -7,6 +7,7 @@ use crate::{
     application::ports::{AreaMemory, ChoiceMemory, SettingsNotSaved, SettingsStore},
     domain::{
         geometry::Rect,
+        recent_areas,
         settings::{DEFAULT_HOTKEYS, Hotkey, Language, Settings, with_english_tokens},
         toolbar::LastChoices,
     },
@@ -21,6 +22,9 @@ const HOTKEYS: [PCWSTR; 3] = [w!("AreaHotkey"), w!("ScreenHotkey"), w!("WindowHo
 const REMEMBERS_AREA: PCWSTR = w!("RemembersArea");
 const SHOWS_LOUPE: PCWSTR = w!("ShowsLoupe");
 const LAST_AREA: [PCWSTR; 4] = [w!("LastAreaLeft"), w!("LastAreaTop"), w!("LastAreaRight"), w!("LastAreaBottom")];
+const RECENT_AREAS: PCWSTR = w!("RecentAreas");
+const AREA_SEPARATOR: &str = ";";
+const SIDE_SEPARATOR: &str = ",";
 const LAST_CHOICES: [PCWSTR; 4] = [w!("LastLineTool"), w!("LastBoxTool"), w!("LastEffect"), w!("LastEnding")];
 const LANGUAGES: [Language; 2] = [Language::Portuguese, Language::English];
 const KEY_BITS: u32 = 0xFFFF;
@@ -102,8 +106,8 @@ impl SettingsStore for RegistrySettings {
     }
 }
 
-impl AreaMemory for RegistrySettings {
-    fn recall(&self) -> Option<Rect> {
+impl RegistrySettings {
+    fn recall_single_area(&self) -> Option<Rect> {
         let [left, top, right, bottom] = LAST_AREA.map(|name| registry::read_number(self.key, name));
 
         Some(Rect {
@@ -113,14 +117,33 @@ impl AreaMemory for RegistrySettings {
             bottom: bottom? as i32,
         })
     }
+}
+
+impl AreaMemory for RegistrySettings {
+    fn recall(&self) -> Vec<Rect> {
+        let Some(text) = registry::read_text(self.key, RECENT_AREAS) else {
+            return self.recall_single_area().into_iter().collect();
+        };
+
+        text.split(AREA_SEPARATOR).filter_map(parsed_area).collect()
+    }
 
     fn remember(&self, area: Rect) {
-        let sides = [area.left, area.top, area.right, area.bottom];
-
-        for (name, side) in LAST_AREA.into_iter().zip(sides) {
-            let _ = registry::write_number(self.key, name, side as u32);
-        }
+        let areas = recent_areas::with_newest(&self.recall(), area);
+        let text: Vec<String> = areas.iter().map(|area| written_area(*area)).collect();
+        let _ = registry::write_text(self.key, RECENT_AREAS, &text.join(AREA_SEPARATOR));
     }
+}
+
+fn written_area(area: Rect) -> String {
+    [area.left, area.top, area.right, area.bottom].map(|side| side.to_string()).join(SIDE_SEPARATOR)
+}
+
+fn parsed_area(text: &str) -> Option<Rect> {
+    let sides: Vec<i32> = text.split(SIDE_SEPARATOR).map(|side| side.parse().ok()).collect::<Option<_>>()?;
+    let [left, top, right, bottom] = <[i32; 4]>::try_from(sides).ok()?;
+
+    Some(Rect { left, top, right, bottom })
 }
 
 impl ChoiceMemory for RegistrySettings {
@@ -188,16 +211,35 @@ mod tests {
     }
 
     #[test]
-    fn the_last_area_comes_back_also_on_a_monitor_left_of_the_main_one() {
-        let key = w!("Software\\capta-tests\\last-area");
+    fn recent_areas_come_back_newest_first_also_on_a_monitor_left_of_the_main_one() {
+        let key = w!("Software\\capta-tests\\recent-areas");
         let store = RegistrySettings { key };
-        let area = Rect { left: -1920, top: -200, right: -100, bottom: 900 };
+        let left_monitor = Rect { left: -1920, top: -200, right: -100, bottom: 900 };
+        let main_monitor = Rect { left: 100, top: 100, right: 600, bottom: 400 };
         let nothing = store.recall();
-        store.remember(area);
+        store.remember(left_monitor);
+        store.remember(main_monitor);
+        store.remember(left_monitor);
         let recalled = store.recall();
         clean_up(key);
 
-        assert_eq!(nothing, None);
-        assert_eq!(recalled, Some(area));
+        assert_eq!(nothing, []);
+        assert_eq!(recalled, [left_monitor, main_monitor]);
+    }
+
+    #[test]
+    fn the_area_kept_before_the_history_comes_back_as_the_newest() {
+        let key = w!("Software\\capta-tests\\single-area");
+        let store = RegistrySettings { key };
+        let single = Rect { left: -50, top: 20, right: 300, bottom: 200 };
+
+        for (name, side) in LAST_AREA.into_iter().zip([single.left, single.top, single.right, single.bottom]) {
+            registry::write_number(key, name, side as u32).unwrap();
+        }
+
+        let recalled = store.recall();
+        clean_up(key);
+
+        assert_eq!(recalled, [single]);
     }
 }

@@ -45,7 +45,7 @@ pub trait SettingsStore {
 }
 
 pub trait AreaMemory {
-    fn recall(&self) -> Option<Rect>;
+    fn recall(&self) -> Vec<Rect>;
     fn remember(&self, area: Rect);
 }
 
