@@ -861,13 +861,14 @@ impl CaptureSession {
     }
 
     fn select(&mut self, selection: Option<Rect>) {
-        let window = self.hovered_window;
+        let (window, before) = (self.hovered_window, self.chosen_area());
         self.show_window(None);
         self.set_hover(None);
-        self.refresh_chrome();
+        self.refresh_surroundings();
         self.open_menu = None;
         self.selection = selection;
-        self.refresh_chrome();
+        self.refresh_surroundings();
+        self.refresh_change(before, self.chosen_area());
         self.show_window(window.filter(|_| self.is_pending_click()));
     }
 
@@ -1005,10 +1006,25 @@ impl CaptureSession {
         }
     }
 
-    fn refresh_chrome(&mut self) {
-        let decorated = self.chosen_area().map(|area| self.outlined(area));
-        self.dirty.extend(decorated);
-        self.refresh_toolbar();
+    fn refresh_surroundings(&mut self) {
+        let Some(area) = self.chosen_area() else {
+            return;
+        };
+
+        let around = [Some(self.label(area).area), self.toolbar_panel(area), self.menu_panel(area)];
+        self.dirty.extend(around.into_iter().flatten());
+    }
+
+    fn refresh_change(&mut self, before: Option<Rect>, after: Option<Rect>) {
+        let reach = self.scale.px(HANDLE_SIZE);
+
+        let changed = match (before, after) {
+            (Some(before), Some(after)) => changed_band(before, after, reach),
+            (Some(area), None) | (None, Some(area)) => vec![area.inflated(reach)],
+            (None, None) => Vec::new(),
+        };
+
+        self.dirty.extend(changed);
     }
 
     fn refresh_toolbar(&mut self) {
@@ -1252,6 +1268,13 @@ impl CaptureSession {
             height: self.scale.px(TEXT_GROWTH.size(self.thickness)),
         }
     }
+}
+
+fn changed_band(before: Rect, after: Rect, reach: i32) -> Vec<Rect> {
+    let outer = before.union(after).inflated(reach);
+    let kept = before.intersection(after).map(|kept| kept.inflated(-reach)).filter(|kept| !kept.is_empty());
+
+    kept.map_or_else(|| vec![outer], |kept| outer.around_hole(kept))
 }
 
 fn refit(layer: &Layer, bounds: Rect, text_measure: &dyn TextMeasure) -> Layer {
@@ -2006,6 +2029,22 @@ mod tests {
 
     fn is_active(session: &CaptureSession, button: Button) -> bool {
         session.is_active(button)
+    }
+
+    #[test]
+    fn resizing_a_large_selection_repaints_only_the_strips_along_its_edges() {
+        let mut session = fresh();
+        let large = Rect { left: 100, top: 100, right: 1800, bottom: 1000 };
+        drag(&mut session, large.origin(), point(large.right, large.bottom));
+        session.take_dirty();
+        drag(&mut session, point(large.right, large.bottom), point(1790, 990));
+        let painted: i32 = session.take_dirty().iter().map(|area| area.width() * area.height()).sum();
+        let changed = Rect { left: 1790, top: 990, right: 1800, bottom: 1000 };
+
+        assert!(painted < large.width() * large.height() / 4);
+        assert!(session.take_dirty().is_empty());
+        assert_eq!(changed_band(large, Rect { right: 1790, bottom: 990, ..large }, 8)[1].top, 982);
+        assert!(changed_band(large, changed, 8).contains(&large.inflated(8)));
     }
 
     #[test]

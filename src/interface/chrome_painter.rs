@@ -1,10 +1,11 @@
 use std::rc::Rc;
 
 use windows::Win32::{
-    Foundation::COLORREF,
+    Foundation::{COLORREF, RECT},
     Graphics::Gdi::{
-        DC_BRUSH, DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DrawFocusRect, FrameRect, GetStockObject,
-        HBRUSH, HDC, HFONT, RestoreDC, SaveDC, SetBkMode, SetDCBrushColor, SetTextColor, SetViewportOrgEx, TRANSPARENT,
+        DC_BRUSH, DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DrawFocusRect, FrameRect, GetClipBox,
+        GetStockObject, HBRUSH, HDC, HFONT, RestoreDC, SaveDC, SetBkMode, SetDCBrushColor, SetTextColor,
+        SetViewportOrgEx, TRANSPARENT,
     },
 };
 
@@ -22,7 +23,7 @@ use crate::{
         chrome_canvas::{CIRCLE, ChromeCanvas, Tint},
         fonts::Fonts,
         frame::Frame,
-        gdi::{colorref, draw_text, win_rect, with_selected},
+        gdi::{colorref, draw_text, from_win_rect, win_rect, with_selected},
         icons::{self, Icon},
     },
 };
@@ -176,11 +177,13 @@ impl ChromePainter {
     }
 
     fn paint_toolbar(&self, dc: HDC, canvas: &mut ChromeCanvas, chrome: &Chrome) {
-        if let Some(panel) = chrome.toolbar_panel {
-            let radius = self.scale.exact_px(PANEL_RADIUS);
-            canvas.fill_rounded(panel, radius, Tint::opaque(PANEL));
-            canvas.outline_rounded(panel, radius, EDGE, self.scale.exact_px(HAIRLINE));
-        }
+        let Some(panel) = chrome.toolbar_panel.filter(|panel| canvas.touches(*panel)) else {
+            return;
+        };
+
+        let radius = self.scale.exact_px(PANEL_RADIUS);
+        canvas.fill_rounded(panel, radius, Tint::opaque(PANEL));
+        canvas.outline_rounded(panel, radius, EDGE, self.scale.exact_px(HAIRLINE));
 
         for divider in self.dividers(&chrome.toolbar) {
             canvas.fill_rounded(divider, 0.0, DIVIDER);
@@ -192,6 +195,10 @@ impl ChromePainter {
     }
 
     fn paint_menu(&self, dc: HDC, canvas: &mut ChromeCanvas, menu: &MenuChrome, chrome: &Chrome) {
+        if !canvas.touches(menu.panel) {
+            return;
+        }
+
         let radius = self.scale.exact_px(PANEL_RADIUS);
         canvas.fill_rounded(menu.panel, radius, Tint::opaque(PANEL));
         canvas.outline_rounded(menu.panel, radius, EDGE, self.scale.exact_px(HAIRLINE));
@@ -394,6 +401,13 @@ fn outline(dc: HDC, area: Rect, color: COLORREF) {
 }
 
 fn write_centered(dc: HDC, text: &str, area: Rect, font: HFONT, color: COLORREF) {
+    let mut visible = RECT::default();
+    unsafe { GetClipBox(dc, &mut visible) };
+
+    if from_win_rect(visible).intersection(area).is_none() {
+        return;
+    }
+
     let mut bounds = win_rect(area);
     let format = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
     unsafe { SetTextColor(dc, color) };
@@ -433,7 +447,7 @@ mod tests {
             border: OFF_SCENE,
             handles: Vec::new(),
             label: Label { text: "10 × 10".into(), area: OFF_SCENE, text_height: 12 },
-            toolbar_panel: Some(OFF_SCENE),
+            toolbar_panel: toolbar.iter().map(|item| item.area).reduce(Rect::union),
             toolbar,
             size_preview,
             style: StylePreview { color: LIGHT, size: 0 },
@@ -559,6 +573,19 @@ mod tests {
 
         assert!(caret.left >= 18 && caret.top >= 18);
         assert!(caret.right <= 30 && caret.bottom <= 30);
+    }
+
+    #[test]
+    fn text_in_a_scene_away_from_the_screen_origin_is_still_written() {
+        let origin = Point { x: 500, y: 300 };
+        let size = Size { width: 60, height: 20 };
+        let scene = Frame::blank(size).unwrap();
+        let (dc, font) = (scene.dc(), painter().fonts.font(16));
+        with_viewport(dc, origin, || write_centered(dc, "MMMM", Rect::sized(origin, size), font, colorref(LIGHT)));
+        let points = (0..size.height).flat_map(|y| (0..size.width).map(move |x| Point { x, y }));
+        let written = points.filter(|at| pixel_at(&scene, *at) & BLUE_CHANNEL > 0x80).count();
+
+        assert!(written > 20);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use tiny_skia::{FillRule, LineCap, LineJoin, Path, PathBuilder, Stroke, StrokeDash, Transform};
+use tiny_skia::{FillRule, LineCap, LineJoin, Path, PathBuilder, PixmapMut, Stroke, StrokeDash, Transform};
 
 use super::{
     frame::Frame,
@@ -32,6 +32,10 @@ pub struct ChromeCanvas<'a> {
 impl<'a> ChromeCanvas<'a> {
     pub fn new(frame: &'a mut Frame, origin: Point) -> ChromeCanvas<'a> {
         ChromeCanvas { frame, origin }
+    }
+
+    pub fn touches(&self, area: Rect) -> bool {
+        Rect::sized(self.origin, self.frame.size()).intersection(area).is_some()
     }
 
     pub fn fill_rounded(&mut self, area: Rect, radius: f32, tint: Tint) {
@@ -101,7 +105,7 @@ impl<'a> ChromeCanvas<'a> {
     }
 
     fn fill(&mut self, path: &Path, tint: Tint) {
-        let Some(mut pixmap) = self.frame.pixmap() else {
+        let Some(mut pixmap) = self.pixmap_touching(path.bounds(), 0.0) else {
             return;
         };
 
@@ -109,11 +113,22 @@ impl<'a> ChromeCanvas<'a> {
     }
 
     fn stroke(&mut self, path: &Path, stroke: &Stroke, tint: Tint, transform: Transform) {
-        let Some(mut pixmap) = self.frame.pixmap() else {
+        let bounds = path.bounds().transform(transform);
+        let reach = stroke.width * transform.sx.max(1.0);
+
+        let Some(mut pixmap) = bounds.and_then(|bounds| self.pixmap_touching(bounds, reach)) else {
             return;
         };
 
         pixmap.stroke_path(path, &paint_of(tint.color, tint.opacity), stroke, transform, None);
+    }
+
+    fn pixmap_touching(&mut self, bounds: tiny_skia::Rect, reach: f32) -> Option<PixmapMut<'_>> {
+        let size = self.frame.size();
+        let whole = tiny_skia::Rect::from_xywh(0.0, 0.0, size.width as f32, size.height as f32)?;
+        whole.intersect(&bounds.outset(reach, reach)?)?;
+
+        self.frame.pixmap()
     }
 
     fn rounded(&self, area: Rect, radius: f32, inset: f32) -> Option<Path> {
@@ -180,6 +195,19 @@ mod tests {
         assert_eq!(pixel_at(&frame, Point { x: 23, y: 12 }), 0xFFFF_FFFF);
         assert_eq!(pixel_at(&frame, Point { x: 24, y: 12 }), 0);
         assert_eq!(pixel_at(&frame, Point { x: 12, y: 12 }), 0);
+    }
+
+    #[test]
+    fn shapes_that_only_reach_into_the_frame_still_draw_their_visible_part() {
+        let mut frame = blank();
+        let mut canvas = ChromeCanvas::new(&mut frame, ORIGIN);
+        canvas.outline_rounded(SQUARE.translated(Point { x: -20, y: 0 }), 0.0, WHITE, 1.0);
+        canvas.fill_rounded(SQUARE.translated(Point { x: 0, y: 26 }), 0.0, WHITE);
+        canvas.fill_rounded(SQUARE.translated(Point { x: 40, y: 0 }), 0.0, WHITE);
+
+        assert_eq!(pixel_at(&frame, Point { x: 3, y: 12 }), 0xFFFF_FFFF);
+        assert_eq!(pixel_at(&frame, Point { x: 12, y: 27 }), 0xFFFF_FFFF);
+        assert_eq!(pixel_at(&frame, Point { x: 29, y: 12 }), 0);
     }
 
     #[test]

@@ -34,7 +34,7 @@ use super::{
 };
 use crate::{
     application::{
-        chrome::ChromeText,
+        chrome::{Chrome, ChromeText, Loupe},
         ports::Destination,
         session::{CaptureSession, Ending, Reaction},
     },
@@ -47,7 +47,7 @@ use crate::{
     },
     infrastructure::{
         frame::{Frame, dim},
-        gdi::{from_win_rect, win_rect},
+        gdi::{from_win_rect, update_areas, win_rect},
         renderer::FrameCanvas,
         screen_areas, tray,
     },
@@ -309,22 +309,36 @@ impl Overlay {
     }
 
     fn paint(&self, window: HWND) -> Outcome {
+        let pieces = update_areas(window);
         let mut paint = PAINTSTRUCT::default();
         let dc = unsafe { BeginPaint(window, &mut paint) };
-        let dirty = from_win_rect(paint.rcPaint);
-
-        if let Ok(scene) = self.compose(dirty) {
-            show(dc, &scene, dirty);
-        }
-
+        let whole = from_win_rect(paint.rcPaint);
+        let areas = Some(pieces).filter(|pieces| !pieces.is_empty()).unwrap_or_else(|| vec![whole]);
+        self.paint_areas(dc, &areas);
         let _ = unsafe { EndPaint(window, &paint) };
 
         Outcome::Handled
     }
 
-    fn compose(&self, dirty: Rect) -> Result<Frame> {
-        let mut scene = Frame::blank(dirty.size())?;
+    fn paint_areas(&self, dc: HDC, areas: &[Rect]) {
         let session = self.session.borrow();
+        let (chrome, loupe) = (session.chrome(), session.loupe());
+
+        for area in areas {
+            if let Ok(scene) = self.compose(*area, &session, chrome.as_ref(), loupe.as_ref()) {
+                show(dc, &scene, *area);
+            }
+        }
+    }
+
+    fn compose(
+        &self,
+        dirty: Rect,
+        session: &CaptureSession,
+        chrome: Option<&Chrome>,
+        loupe: Option<&Loupe>,
+    ) -> Result<Frame> {
+        let mut scene = Frame::blank(dirty.size())?;
         let nothing = Rect::sized(dirty.origin(), Size::default());
         let hole = session.lit_area().and_then(|area| area.intersection(dirty)).unwrap_or(nothing);
         scene.copy_area(&self.screen, hole, dirty.origin(), std::convert::identity);
@@ -334,14 +348,14 @@ impl Overlay {
             scene.copy_area(&self.screen, band, dirty.origin(), dim);
         }
 
-        if let Some(chrome) = session.chrome() {
-            self.painter.paint(&mut scene, dirty.origin(), &chrome);
+        if let Some(chrome) = chrome {
+            self.painter.paint(&mut scene, dirty.origin(), chrome);
         }
 
-        let loupe = session.loupe().filter(|loupe| loupe.panel.intersection(dirty).is_some());
+        let loupe = loupe.filter(|loupe| loupe.panel.intersection(dirty).is_some());
 
         if let Some(loupe) = loupe {
-            self.painter.paint_loupe(&mut scene, dirty.origin(), &loupe, &self.screen);
+            self.painter.paint_loupe(&mut scene, dirty.origin(), loupe, &self.screen);
         }
 
         Ok(scene)
