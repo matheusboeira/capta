@@ -16,6 +16,7 @@ pub const RECTANGLE: Icon = Icon(rectangle);
 pub const MARKER: Icon = Icon(marker);
 pub const PIXELATE: Icon = Icon(pixelate);
 pub const TEXT: Icon = Icon(text);
+pub const BADGE: Icon = Icon(badge);
 pub const UNDO: Icon = Icon(undo);
 pub const REDO: Icon = Icon(redo);
 pub const COPY: Icon = Icon(copy);
@@ -71,6 +72,11 @@ fn text(path: &mut PathBuilder) {
     lines(path, &[at(6.0, 7.0), at(6.0, 5.0), at(18.0, 5.0), at(18.0, 7.0)]);
     lines(path, &[at(12.0, 5.0), at(12.0, 19.0)]);
     lines(path, &[at(9.5, 19.0), at(14.5, 19.0)]);
+}
+
+fn badge(path: &mut PathBuilder) {
+    path.push_circle(12.0, 12.0, 9.0);
+    lines(path, &[at(10.5, 9.5), at(12.5, 8.0), at(12.5, 16.0)]);
 }
 
 fn pin(path: &mut PathBuilder) {
@@ -180,9 +186,9 @@ fn closed(path: &mut PathBuilder, points: &[Vector]) {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 19] = [
-        PIN, PEN, LINE, ARROW, RECTANGLE, MARKER, PIXELATE, TEXT, UNDO, REDO, COPY, SAVE, CLOSE, VIEWFINDER, DIGITS[0],
-        DIGITS[1], DIGITS[2], DIGITS[3], DIGITS[4],
+    const ALL: [Icon; 20] = [
+        PIN, PEN, LINE, ARROW, RECTANGLE, MARKER, PIXELATE, TEXT, BADGE, UNDO, REDO, COPY, SAVE, CLOSE, VIEWFINDER,
+        DIGITS[0], DIGITS[1], DIGITS[2], DIGITS[3], DIGITS[4],
     ];
 
     #[test]

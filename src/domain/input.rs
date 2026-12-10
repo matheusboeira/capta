@@ -5,6 +5,7 @@ pub enum Key {
     A,
     L,
     M,
+    N,
     P,
     R,
     T,

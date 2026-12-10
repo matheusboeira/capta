@@ -5,15 +5,27 @@ use windows::{
         Foundation::RECT,
         Graphics::Gdi::{
             ANTIALIASED_QUALITY, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateFontW,
-            DEFAULT_CHARSET, DT_CALCRECT, DT_NOPREFIX, DeleteDC, DeleteObject, FONT_QUALITY, FW_NORMAL, FW_SEMIBOLD,
-            HDC, HFONT, OUT_DEFAULT_PRECIS,
+            DEFAULT_CHARSET, DT_CALCRECT, DT_NOCLIP, DT_NOPREFIX, DeleteDC, DeleteObject, FONT_QUALITY, FW_NORMAL,
+            FW_SEMIBOLD, HDC, HFONT, OUT_DEFAULT_PRECIS, SetBkMode, SetTextColor, TRANSPARENT,
         },
     },
     core::{Error, PCWSTR, Result, w},
 };
 
-use super::gdi::{draw_text, with_selected};
-use crate::{application::ports::TextMeasure, domain::geometry::Size};
+use super::{
+    frame::Frame,
+    gdi::{colorref, draw_text, win_rect, with_selected},
+};
+use crate::{
+    application::ports::TextMeasure,
+    domain::{
+        geometry::{Point, Rect, Size},
+        shapes::{Color, Font},
+    },
+};
+
+const PROBE_INK: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
+const COLOR_BITS: u32 = 0x00FF_FFFF;
 
 #[derive(Clone, Copy)]
 pub struct Typeface {
@@ -61,6 +73,29 @@ impl Fonts {
         let cached = self.by_height.borrow().iter().find(|(size, _)| *size == height).map(|(_, font)| *font);
 
         cached.unwrap_or_else(|| self.create(height))
+    }
+
+    pub fn write(&self, dc: HDC, corner: Point, text: &str, font: Font) {
+        let mut area = win_rect(Rect::sized(corner, Size::default()));
+
+        unsafe {
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, colorref(font.color));
+        }
+
+        with_selected(dc, self.font(font.height).into(), || draw_text(dc, text, &mut area, DT_NOCLIP | DT_NOPREFIX));
+    }
+
+    pub fn ink(&self, text: &str, height: i32) -> Option<Rect> {
+        let scratch = Frame::blank(self.measure(text, height)).ok()?;
+        self.write(scratch.dc(), Point::default(), text, Font { color: PROBE_INK, height });
+        let width = scratch.size().width;
+        let place = |index: usize| Point { x: index as i32 % width, y: index as i32 / width };
+        let lit = scratch.pixels().iter().enumerate().filter(|(_, pixel)| *pixel & COLOR_BITS != 0);
+        let inked: Vec<Point> = lit.map(|(index, _)| place(index)).collect();
+        let span = (!inked.is_empty()).then(|| Rect::around(&inked))?;
+
+        Some(Rect { right: span.right + 1, bottom: span.bottom + 1, ..span })
     }
 
     fn create(&self, height: i32) -> HFONT {
@@ -126,6 +161,16 @@ mod tests {
         assert!(small.width > 0 && large.width > small.width);
         assert_eq!(two_lines.width, small.width);
         assert!(two_lines.height > small.height);
+    }
+
+    #[test]
+    fn ink_is_the_painted_part_of_the_cell() {
+        let fonts = Fonts::new(TEXT_FACE).unwrap();
+        let cell = fonts.measure("1", 20);
+        let ink = fonts.ink("1", 20).unwrap();
+
+        assert!(ink.left > 0 && ink.top > 0 && ink.right < cell.width && ink.bottom < cell.height);
+        assert_eq!(fonts.ink("", 20), None);
     }
 
     #[test]

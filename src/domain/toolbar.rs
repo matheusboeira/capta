@@ -16,7 +16,7 @@ pub enum Button {
     Close,
 }
 
-const TOOLS: [Button; 7] = [
+const TOOLS: [Button; 8] = [
     Button::Tool(Tool::Stroke(Stroke::Pen)),
     Button::Tool(Tool::Stroke(Stroke::Line)),
     Button::Tool(Tool::Stroke(Stroke::Arrow)),
@@ -24,6 +24,7 @@ const TOOLS: [Button; 7] = [
     Button::Tool(Tool::Stroke(Stroke::Marker)),
     Button::Tool(Tool::Stroke(Stroke::Pixelate)),
     Button::Tool(Tool::Text),
+    Button::Tool(Tool::Badge),
 ];
 
 const COLORS: [Button; PALETTE.len()] =
@@ -127,7 +128,7 @@ mod tests {
         padding: 3,
     };
 
-    const WIDTH: i32 = 13 * 30 + 9 * 20 + 4 * 8 + 2 * 3;
+    const WIDTH: i32 = 14 * 30 + 9 * 20 + 4 * 8 + 2 * 3;
 
     const SELECTION: Rect = Rect { left: 400, top: 100, right: 1000, bottom: 500 };
     const PEN: Button = Button::Tool(Tool::Stroke(Stroke::Pen));
@@ -163,8 +164,8 @@ mod tests {
         let left = 1000 - WIDTH + 3;
 
         assert_eq!(button_at(&placed, Point { x: left + 1, y: 510 }), Some(PEN));
-        assert_eq!(button_at(&placed, Point { x: left + 7 * 30 + 4, y: 510 }), None);
-        assert_eq!(button_at(&placed, Point { x: left + 7 * 30 + 8 + 25, y: 510 }), Some(Button::Color(1)));
+        assert_eq!(button_at(&placed, Point { x: left + 8 * 30 + 4, y: 510 }), None);
+        assert_eq!(button_at(&placed, Point { x: left + 8 * 30 + 8 + 25, y: 510 }), Some(Button::Color(1)));
         assert_eq!(button_at(&placed, Point { x: 996, y: 530 }), Some(Button::Close));
         assert_eq!(button_at(&placed, Point { x: 998, y: 530 }), None);
     }

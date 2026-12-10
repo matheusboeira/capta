@@ -1,17 +1,17 @@
 use tiny_skia::{FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Shader, Stroke, Transform};
-use windows::Win32::Graphics::Gdi::{DT_NOCLIP, DT_NOPREFIX, SetBkMode, SetTextColor, TRANSPARENT};
 
-use super::{
-    fonts::Fonts,
-    frame::Frame,
-    gdi::{colorref, draw_text, win_rect, with_selected},
-};
-use crate::domain::{
-    geometry::{Point, Rect, Size, Vector},
-    shapes::{Canvas, Color, FULL_OPACITY, Font, Ink},
+use super::{fonts::Fonts, frame::Frame};
+use crate::{
+    application::ports::TextMeasure,
+    domain::{
+        geometry::{Point, Rect, Vector},
+        shapes::{Canvas, Color, FULL_OPACITY, Font, Ink},
+    },
 };
 
 const CIRCLE_CONTROL: f32 = 0.552_284_7;
+const HALF: f32 = 2.0;
+const HALVES: i32 = 2;
 
 pub struct FrameCanvas<'a> {
     frame: &'a mut Frame,
@@ -45,6 +45,16 @@ impl<'a> FrameCanvas<'a> {
 
         pixmap.stroke_path(path, &paint_of(ink.color, ink.opacity), &stroke, transform, None);
     }
+
+    fn fill_path(&mut self, path: &Path, color: Color, opacity: u8) {
+        let transform = self.transform();
+
+        let Some(mut pixmap) = self.frame.pixmap() else {
+            return;
+        };
+
+        pixmap.fill_path(path, &paint_of(color, opacity), FillRule::Winding, transform, None);
+    }
 }
 
 impl Canvas for FrameCanvas<'_> {
@@ -65,32 +75,40 @@ impl Canvas for FrameCanvas<'_> {
     }
 
     fn fill_triangle(&mut self, corners: [Vector; 3], color: Color) {
-        let transform = self.transform();
-
         let Some(path) = polygon(corners) else {
             return;
         };
 
-        let Some(mut pixmap) = self.frame.pixmap() else {
+        self.fill_path(&path, color, FULL_OPACITY);
+    }
+
+    fn fill_circle(&mut self, area: Rect, color: Color, opacity: u8) {
+        let center_x = (area.left + area.right) as f32 / HALF;
+        let center_y = (area.top + area.bottom) as f32 / HALF;
+        let radius = area.width().min(area.height()) as f32 / HALF;
+
+        let Some(path) = PathBuilder::from_circle(center_x, center_y, radius) else {
             return;
         };
 
-        pixmap.fill_path(&path, &paint_of(color, FULL_OPACITY), FillRule::Winding, transform, None);
+        self.fill_path(&path, color, opacity);
     }
 
     fn write(&mut self, at: Point, text: &str, font: Font) {
         let corner = Point { x: at.x - self.origin.x, y: at.y - self.origin.y };
-        let mut area = win_rect(Rect::sized(corner, Size::default()));
-        let dc = self.frame.dc();
+        self.fonts.write(self.frame.dc(), corner, text, font);
+    }
 
-        unsafe {
-            SetBkMode(dc, TRANSPARENT);
-            SetTextColor(dc, colorref(font.color));
-        }
+    fn write_centered(&mut self, area: Rect, text: &str, font: Font) {
+        let cell = || Rect::sized(Point::default(), self.fonts.measure(text, font.height));
+        let ink = self.fonts.ink(text, font.height).unwrap_or_else(cell);
 
-        with_selected(dc, self.fonts.font(font.height).into(), || {
-            draw_text(dc, text, &mut area, DT_NOCLIP | DT_NOPREFIX)
-        });
+        let corner = Point {
+            x: (area.left + area.right - ink.left - ink.right).div_euclid(HALVES),
+            y: (area.top + area.bottom - ink.top - ink.bottom).div_euclid(HALVES),
+        };
+
+        self.write(corner, text, font);
     }
 
     fn pixelate(&mut self, area: Rect, block: i32) {
@@ -162,7 +180,7 @@ mod tests {
     use crate::{
         domain::{
             geometry::Size,
-            shapes::{PALETTE, Stroke},
+            shapes::{Badge, PALETTE, Shape, Stroke},
         },
         infrastructure::{
             fonts::TEXT_FACE,
@@ -185,6 +203,47 @@ mod tests {
         let mut shape = stroke.start(from, Ink { color: RED, width: 4, opacity: FULL_OPACITY });
         shape.extend(to);
         shape.draw(&mut FrameCanvas::new(frame, ORIGIN, &screen, &fonts));
+    }
+
+    #[test]
+    fn a_badge_fills_its_disc_and_writes_its_number_in_the_middle() {
+        let (mut frame, screen) = (white_frame(), white_frame());
+        let fonts = Fonts::new(TEXT_FACE).unwrap();
+        let badge = Badge::new(Point { x: 110, y: 210 }, 1, RED, 20);
+        badge.draw(&mut FrameCanvas::new(&mut frame, ORIGIN, &screen, &fonts));
+        let mut middle = (8..13).flat_map(|x| (6..14).map(move |y| Point { x, y }));
+
+        assert_eq!(pixel_at(&frame, Point { x: 4, y: 10 }), BGRA_RED);
+        assert_eq!(pixel_at(&frame, Point { x: 0, y: 0 }), WHITE);
+        assert!(middle.any(|point| pixel_at(&frame, point) != BGRA_RED));
+    }
+
+    const COLOR_BITS: u32 = 0x00FF_FFFF;
+    const CENTERED_SIZES: [(i32, i32); 6] = [(16, 10), (19, 12), (20, 13), (25, 16), (30, 19), (43, 28)];
+
+    fn doubled_offset_of(fonts: &Fonts, text: &str, (side, height): (i32, i32)) -> Point {
+        let (mut frame, screen) = (frame_of(side, &vec![BGRA_RED; (side * side) as usize]), white_frame());
+        let area = Rect::sized(Point::default(), Size { width: side, height: side });
+        let font = Font { color: PALETTE[4], height };
+        FrameCanvas::new(&mut frame, Point::default(), &screen, fonts).write_centered(area, text, font);
+        let points = (0..side).flat_map(|y| (0..side).map(move |x| Point { x, y }));
+        let inked: Vec<Point> = points.filter(|at| (pixel_at(&frame, *at) ^ BGRA_RED) & COLOR_BITS != 0).collect();
+        let span = Rect::around(&inked);
+
+        Point {
+            x: span.left + span.right + 1 - side,
+            y: span.top + span.bottom + 1 - side,
+        }
+    }
+
+    #[test]
+    fn centered_text_puts_its_ink_in_the_middle_of_the_area() {
+        let fonts = Fonts::new(TEXT_FACE).unwrap();
+        let cases = (1..=12).flat_map(|number: usize| CENTERED_SIZES.map(|size| (number.to_string(), size)));
+        let offsets = cases.map(|(text, size)| (doubled_offset_of(&fonts, &text, size), text, size));
+        let off_center: Vec<_> = offsets.filter(|(offset, _, _)| offset.x.abs() > 1 || offset.y.abs() > 1).collect();
+
+        assert!(off_center.is_empty(), "{off_center:?}");
     }
 
     #[test]

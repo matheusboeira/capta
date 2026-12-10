@@ -1,4 +1,5 @@
 mod arrow;
+mod badge;
 mod freehand;
 mod line;
 mod pixelation;
@@ -6,6 +7,7 @@ mod rectangle;
 mod span;
 mod text;
 
+pub use badge::Badge;
 pub use text::Text;
 
 use self::{arrow::Arrow, freehand::Freehand, line::Line, pixelation::Pixelation, rectangle::Rectangle};
@@ -81,13 +83,16 @@ pub struct Thickening {
     pub steps: i32,
     pub stroke: Sizes,
     pub text: Sizes,
+    pub badge: Sizes,
 }
 
 pub trait Canvas {
     fn stroke(&mut self, points: &[Point], ink: Ink);
     fn stroke_rectangle(&mut self, area: Rect, ink: Ink);
     fn fill_triangle(&mut self, corners: [Vector; 3], color: Color);
+    fn fill_circle(&mut self, area: Rect, color: Color, opacity: u8);
     fn write(&mut self, at: Point, text: &str, font: Font);
+    fn write_centered(&mut self, area: Rect, text: &str, font: Font);
     fn pixelate(&mut self, area: Rect, block: i32);
 }
 
@@ -119,12 +124,21 @@ pub trait Shape {
     fn editable_text(&self) -> Option<Text> {
         None
     }
+
+    fn number(&self) -> Option<usize> {
+        None
+    }
+
+    fn with_number(&self, _number: usize) -> Option<Box<dyn Shape>> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     Stroke(Stroke),
     Text,
+    Badge,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,7 +195,9 @@ pub mod tests {
         Stroke(Vec<Point>, Ink),
         Rectangle(Rect, Ink),
         Triangle([Vector; 3], Color),
+        Circle(Rect, Color, u8),
         Text(Point, String, Font),
+        CenteredText(Rect, String, Font),
         Pixelated(Rect, i32),
     }
 
@@ -203,8 +219,16 @@ pub mod tests {
             self.drawn.push(Drawn::Triangle(corners, color));
         }
 
+        fn fill_circle(&mut self, area: Rect, color: Color, opacity: u8) {
+            self.drawn.push(Drawn::Circle(area, color, opacity));
+        }
+
         fn write(&mut self, at: Point, text: &str, font: Font) {
             self.drawn.push(Drawn::Text(at, text.to_owned(), font));
+        }
+
+        fn write_centered(&mut self, area: Rect, text: &str, font: Font) {
+            self.drawn.push(Drawn::CenteredText(area, text.to_owned(), font));
         }
 
         fn pixelate(&mut self, area: Rect, block: i32) {
@@ -223,8 +247,8 @@ pub mod tests {
     pub fn colors_of(shape: &(dyn Shape + 'static)) -> Vec<Color> {
         let colors = drawing_of(shape).into_iter().filter_map(|drawn| match drawn {
             Drawn::Stroke(_, ink) | Drawn::Rectangle(_, ink) => Some(ink.color),
-            Drawn::Triangle(_, color) => Some(color),
-            Drawn::Text(_, _, font) => Some(font.color),
+            Drawn::Triangle(_, color) | Drawn::Circle(_, color, _) => Some(color),
+            Drawn::Text(_, _, font) | Drawn::CenteredText(_, _, font) => Some(font.color),
             Drawn::Pixelated(_, _) => None,
         });
 

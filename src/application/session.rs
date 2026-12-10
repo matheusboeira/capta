@@ -12,7 +12,7 @@ use crate::domain::{
     input::{Cursor, Key, Modifiers},
     layers::{Layer, Layers, is_same},
     selection::{Drag, Handle, handle_at, handle_squares, label_origin, square_around},
-    shapes::{Color, FULL_OPACITY, Font, Ink, PALETTE, Shape, Sizes, Stroke, Text, Thickening, Tool},
+    shapes::{Badge, Color, FULL_OPACITY, Font, Ink, PALETTE, Shape, Sizes, Stroke, Text, Thickening, Tool},
     texts::Texts,
     toolbar::{self, Button, Metrics},
 };
@@ -39,14 +39,15 @@ const SIZE_PRESETS: [i32; 3] = [2, 4, 8];
 const MINIMUM_THICKNESS: i32 = 1;
 const THICKNESS_STEP: i32 = 1;
 const MAXIMUM_THICKNESS: i32 = 20;
-const TEXT_HEIGHT_BASE: i32 = 10;
-const TEXT_HEIGHT_PER_THICKNESS: i32 = 3;
+const STROKE_GROWTH: Growth = Growth { base: 0, per_thickness: 1 };
+const TEXT_GROWTH: Growth = Growth { base: 10, per_thickness: 3 };
+const BADGE_GROWTH: Growth = Growth { base: 14, per_thickness: 3 };
 const DRAGGED_AREAS: [fn(Drag, Point, Rect) -> Rect; 2] = [Drag::selection, Drag::proportional];
 const STROKE_ENDS: [fn(&dyn Shape, Point) -> Point; 2] = [|_, at| at, |stroke, at| stroke.constrained(at)];
 const PICKED_NUDGES: [i32; 2] = [1, 10];
 const ONE_PIXEL: Size = Size { width: 1, height: 1 };
 
-const TOOL_KEYS: [(Key, Tool); 7] = [
+const TOOL_KEYS: [(Key, Tool); 8] = [
     (Key::P, Tool::Stroke(Stroke::Pen)),
     (Key::L, Tool::Stroke(Stroke::Line)),
     (Key::A, Tool::Stroke(Stroke::Arrow)),
@@ -54,7 +55,20 @@ const TOOL_KEYS: [(Key, Tool); 7] = [
     (Key::M, Tool::Stroke(Stroke::Marker)),
     (Key::X, Tool::Stroke(Stroke::Pixelate)),
     (Key::T, Tool::Text),
+    (Key::N, Tool::Badge),
 ];
+
+#[derive(Clone, Copy)]
+struct Growth {
+    base: i32,
+    per_thickness: i32,
+}
+
+impl Growth {
+    fn size(self, thickness: i32) -> i32 {
+        self.base + thickness * self.per_thickness
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ending {
@@ -429,6 +443,7 @@ impl CaptureSession {
         match tool {
             Tool::Text => self.start_text(at),
             Tool::Stroke(stroke) => self.start_stroke(stroke, at),
+            Tool::Badge => self.start_badge(at),
         }
     }
 
@@ -516,7 +531,8 @@ impl CaptureSession {
         };
 
         self.clear_picking();
-        self.layers.remove(&layer);
+        let renumbered = self.layers.remove(&layer);
+        self.dirty.extend(renumbered);
         self.refresh_toolbar();
 
         Reaction::Continue
@@ -558,7 +574,15 @@ impl CaptureSession {
     }
 
     fn start_stroke(&mut self, stroke: Stroke, at: Point) {
-        let shape = stroke.start(at, self.ink());
+        self.begin_shape(stroke.start(at, self.ink()));
+    }
+
+    fn start_badge(&mut self, at: Point) {
+        let diameter = self.scale.px(BADGE_GROWTH.size(self.thickness));
+        self.begin_shape(Box::new(Badge::new(at, self.layers.next_number(), self.color, diameter)));
+    }
+
+    fn begin_shape(&mut self, shape: Box<dyn Shape>) {
         self.dirty.push(shape.bounds());
         self.stroke = Some(shape);
     }
@@ -1071,28 +1095,28 @@ impl CaptureSession {
     }
 
     fn thickening(&self, steps: i32) -> Thickening {
-        let px = |logical| self.scale.px(logical);
-        let text_height = |thickness| px(TEXT_HEIGHT_BASE + thickness * TEXT_HEIGHT_PER_THICKNESS);
-
         Thickening {
             steps,
-            stroke: Sizes {
-                step: px(THICKNESS_STEP),
-                least: px(MINIMUM_THICKNESS),
-                most: px(MAXIMUM_THICKNESS),
-            },
-            text: Sizes {
-                step: px(THICKNESS_STEP * TEXT_HEIGHT_PER_THICKNESS),
-                least: text_height(MINIMUM_THICKNESS),
-                most: text_height(MAXIMUM_THICKNESS),
-            },
+            stroke: self.sizes(STROKE_GROWTH),
+            text: self.sizes(TEXT_GROWTH),
+            badge: self.sizes(BADGE_GROWTH),
+        }
+    }
+
+    fn sizes(&self, growth: Growth) -> Sizes {
+        let size = |thickness| self.scale.px(growth.size(thickness));
+
+        Sizes {
+            step: self.scale.px(THICKNESS_STEP * growth.per_thickness),
+            least: size(MINIMUM_THICKNESS),
+            most: size(MAXIMUM_THICKNESS),
         }
     }
 
     fn font(&self) -> Font {
         Font {
             color: self.color,
-            height: self.scale.px(TEXT_HEIGHT_BASE + self.thickness * TEXT_HEIGHT_PER_THICKNESS),
+            height: self.scale.px(TEXT_GROWTH.size(self.thickness)),
         }
     }
 }
@@ -1926,5 +1950,59 @@ mod tests {
         session.key(Key::Z, CONTROL);
 
         assert_eq!(colors(&session), vec![PALETTE[0]]);
+    }
+
+    const BADGE: Button = Button::Tool(Tool::Badge);
+
+    fn place(session: &mut CaptureSession, at: Point) {
+        session.press(at, NO_MODIFIERS);
+        session.release();
+    }
+
+    fn numbers(session: &CaptureSession) -> Vec<Option<usize>> {
+        session.shapes().map(|shape| shape.number()).collect()
+    }
+
+    fn badges_at(xs: &[i32]) -> CaptureSession {
+        let mut session = selected();
+        session.key(Key::N, NO_MODIFIERS);
+        xs.iter().for_each(|x| place(&mut session, point(*x, 200)));
+
+        session
+    }
+
+    #[test]
+    fn n_picks_the_badge_tool_and_each_click_places_the_next_number_where_it_is_let_go() {
+        let mut session = badges_at(&[500]);
+        drag(&mut session, point(600, 200), point(700, 300));
+
+        assert!(is_active(&session, BADGE));
+        assert_eq!(numbers(&session), vec![Some(1), Some(2)]);
+        assert!(session.shapes().nth(1).is_some_and(|badge| badge.is_hit(point(700, 300), 0)));
+        assert_eq!(session.shapes().next().map(|badge| badge.bounds().width()), Some(30));
+    }
+
+    #[test]
+    fn deleting_a_badge_renumbers_and_repaints_the_ones_after_it() {
+        let mut session = badges_at(&[500, 600, 700]);
+        place(&mut session, point(600, 200));
+        session.take_dirty();
+        session.key(Key::Delete, NO_MODIFIERS);
+
+        assert_eq!(numbers(&session), vec![Some(1), Some(2)]);
+        assert!(session.take_dirty().iter().any(|area| area.contains(point(700, 200))));
+
+        session.key(Key::Z, CONTROL);
+
+        assert_eq!(numbers(&session), vec![Some(1), Some(2), Some(3)]);
+    }
+
+    #[test]
+    fn undoing_a_badge_gives_its_number_to_the_next_click() {
+        let mut session = badges_at(&[500, 600]);
+        session.key(Key::Z, CONTROL);
+        place(&mut session, point(800, 200));
+
+        assert_eq!(numbers(&session), vec![Some(1), Some(2)]);
     }
 }

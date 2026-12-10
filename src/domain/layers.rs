@@ -22,8 +22,8 @@ impl Layers {
         self.edit(|layers| layers.push(shape));
     }
 
-    pub fn remove(&mut self, layer: &Layer) {
-        self.edit(|layers| layers.retain(|kept| !Rc::ptr_eq(kept, layer)));
+    pub fn remove(&mut self, layer: &Layer) -> Vec<Rect> {
+        self.edit(|layers| layers.retain(|kept| !Rc::ptr_eq(kept, layer)))
     }
 
     pub fn replace(&mut self, layer: &Layer, by: Layer) {
@@ -31,6 +31,10 @@ impl Layers {
             let found = layers.iter_mut().find(|kept| Rc::ptr_eq(kept, layer));
             found.into_iter().for_each(|kept| *kept = Rc::clone(&by));
         });
+    }
+
+    pub fn next_number(&self) -> usize {
+        self.shapes().iter().filter(|layer| layer.number().is_some()).count() + 1
     }
 
     pub fn at(&self, point: Point, slop: i32) -> Option<Layer> {
@@ -53,10 +57,14 @@ impl Layers {
         self.history.can_redo()
     }
 
-    fn edit(&mut self, change: impl FnOnce(&mut Vec<Layer>)) {
+    fn edit(&mut self, change: impl FnOnce(&mut Vec<Layer>)) -> Vec<Rect> {
         let mut next = self.shapes().to_vec();
         change(&mut next);
+        renumber(&mut next);
+        let changed = changed_bounds(self.shapes(), &next);
         self.history.record(next);
+
+        changed
     }
 
     fn walking(&mut self, step: impl FnOnce(&mut History<Vec<Layer>>)) -> Vec<Rect> {
@@ -75,6 +83,16 @@ pub fn is_same(first: Option<&Layer>, second: Option<&Layer>) -> bool {
     }
 }
 
+fn renumber(layers: &mut [Layer]) {
+    let numbered = layers.iter_mut().filter(|layer| layer.number().is_some());
+    let misnumbered = numbered.zip(1..).filter(|(layer, number)| layer.number() != Some(*number));
+
+    for (layer, number) in misnumbered {
+        let renumbered = layer.with_number(number).map_or_else(|| Rc::clone(layer), Rc::from);
+        *layer = renumbered;
+    }
+}
+
 fn changed_bounds(before: &[Layer], after: &[Layer]) -> Vec<Rect> {
     let gone = before.iter().filter(|layer| !holds(after, layer));
     let arrived = after.iter().filter(|layer| !holds(before, layer));
@@ -90,7 +108,7 @@ fn holds(layers: &[Layer], wanted: &Layer) -> bool {
 mod tests {
     use super::*;
     use crate::domain::shapes::{
-        Stroke,
+        Badge, PALETTE, Stroke,
         tests::{ink, no_measure, point},
     };
 
@@ -128,5 +146,35 @@ mod tests {
         assert_eq!(layers.undo(), vec![moved.bounds(), original.bounds()]);
         assert!(is_same(layers.shapes().first(), Some(&original)));
         assert_eq!(layers.redo(), vec![original.bounds(), moved.bounds()]);
+    }
+
+    fn badge(at: Point, layers: &Layers) -> Layer {
+        Rc::new(Badge::new(at, layers.next_number(), PALETTE[0], 20))
+    }
+
+    fn numbers(layers: &Layers) -> Vec<Option<usize>> {
+        layers.shapes().iter().map(|layer| layer.number()).collect()
+    }
+
+    #[test]
+    fn badges_count_up_past_other_shapes_and_close_the_gap_when_one_is_removed() {
+        let mut layers = Layers::default();
+        let first = badge(point(10, 10), &layers);
+        layers.add(Rc::clone(&first));
+        layers.add(line(point(0, 0), point(100, 0)));
+        let second = badge(point(50, 10), &layers);
+        layers.add(Rc::clone(&second));
+        let third = badge(point(90, 10), &layers);
+        layers.add(Rc::clone(&third));
+
+        assert_eq!(numbers(&layers), vec![Some(1), None, Some(2), Some(3)]);
+        assert_eq!(layers.remove(&second), vec![second.bounds(), third.bounds(), third.bounds()]);
+        assert_eq!(numbers(&layers), vec![Some(1), None, Some(2)]);
+        assert_eq!(layers.next_number(), 3);
+
+        layers.undo();
+
+        assert_eq!(numbers(&layers), vec![Some(1), None, Some(2), Some(3)]);
+        assert!(is_same(layers.shapes().get(3), Some(&third)));
     }
 }

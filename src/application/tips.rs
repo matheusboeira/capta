@@ -13,6 +13,7 @@ pub fn tip_text(button: Button, texts: &'static Texts) -> &'static str {
         Button::Tool(Tool::Stroke(Stroke::Marker)) => texts.marker,
         Button::Tool(Tool::Stroke(Stroke::Pixelate)) => texts.pixelate,
         Button::Tool(Tool::Text) => texts.text,
+        Button::Tool(Tool::Badge) => texts.badge,
         Button::Color(index) => texts.colors.get(index).copied().unwrap_or_default(),
         Button::Size(index) => texts.sizes.get(index).copied().unwrap_or_default(),
         Button::Undo => texts.undo,
