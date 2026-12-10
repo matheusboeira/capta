@@ -22,6 +22,7 @@ pub enum Menu {
     Style,
     Lines,
     Boxes,
+    Effects,
     Endings,
 }
 
@@ -34,6 +35,8 @@ enum Slot {
 const PEN: Button = Button::Tool(Tool::Stroke(Stroke::Pen));
 const LINES: [Button; 2] = [Button::Tool(Tool::Stroke(Stroke::Arrow)), Button::Tool(Tool::Stroke(Stroke::Line))];
 const BOXES: [Button; 2] = [Button::Tool(Tool::Stroke(Stroke::Rectangle)), Button::Tool(Tool::Stroke(Stroke::Ellipse))];
+const EFFECTS: [Button; 2] =
+    [Button::Tool(Tool::Stroke(Stroke::Pixelate)), Button::Tool(Tool::Stroke(Stroke::Spotlight))];
 const ENDINGS: [Button; 3] = [Button::Copy, Button::Save, Button::Pin];
 
 const COLORS: [Button; PALETTE.len()] =
@@ -43,15 +46,16 @@ const SIZES: [Button; 3] = [Button::Size(0), Button::Size(1), Button::Size(2)];
 const STYLE_OPTIONS: [&[Button]; 2] = [&COLORS, &SIZES];
 const LINE_OPTIONS: [&[Button]; 1] = [&LINES];
 const BOX_OPTIONS: [&[Button]; 1] = [&BOXES];
+const EFFECT_OPTIONS: [&[Button]; 1] = [&EFFECTS];
 const ENDING_OPTIONS: [&[Button]; 1] = [&ENDINGS];
-const GROUPED: [Menu; 3] = [Menu::Lines, Menu::Boxes, Menu::Endings];
+const GROUPED: [Menu; 4] = [Menu::Lines, Menu::Boxes, Menu::Effects, Menu::Endings];
 
 const TOOLS: [Slot; 7] = [
     Slot::Single(PEN),
     Slot::Split(Menu::Lines),
     Slot::Split(Menu::Boxes),
+    Slot::Split(Menu::Effects),
     Slot::Single(Button::Tool(Tool::Stroke(Stroke::Marker))),
-    Slot::Single(Button::Tool(Tool::Stroke(Stroke::Pixelate))),
     Slot::Single(Button::Tool(Tool::Text)),
     Slot::Single(Button::Tool(Tool::Badge)),
 ];
@@ -79,7 +83,7 @@ pub struct MenuSpot {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LastChoices {
-    positions: [usize; 3],
+    positions: [usize; 4],
 }
 
 impl Menu {
@@ -96,13 +100,14 @@ impl Menu {
             Menu::Style => &STYLE_OPTIONS,
             Menu::Lines => &LINE_OPTIONS,
             Menu::Boxes => &BOX_OPTIONS,
+            Menu::Effects => &EFFECT_OPTIONS,
             Menu::Endings => &ENDING_OPTIONS,
         }
     }
 }
 
 impl LastChoices {
-    pub fn from_positions(positions: [usize; 3]) -> LastChoices {
+    pub fn from_positions(positions: [usize; 4]) -> LastChoices {
         let last = |group: usize| GROUPED[group].options().count() - 1;
 
         LastChoices {
@@ -110,7 +115,7 @@ impl LastChoices {
         }
     }
 
-    pub fn positions(self) -> [usize; 3] {
+    pub fn positions(self) -> [usize; 4] {
         self.positions
     }
 
@@ -294,8 +299,8 @@ mod tests {
         padding: 3,
     };
 
-    const WIDTH: i32 = 12 * 30 + 3 * 14 + 3 * 8 + 2 * 3;
-    const TOOLS_WIDTH: i32 = 7 * 30 + 2 * 14;
+    const WIDTH: i32 = 12 * 30 + 4 * 14 + 3 * 8 + 2 * 3;
+    const TOOLS_WIDTH: i32 = 7 * 30 + 3 * 14;
     const SELECTION: Rect = Rect { left: 400, top: 100, right: 1000, bottom: 500 };
     const ARROW: Button = Button::Tool(Tool::Stroke(Stroke::Arrow));
     const LINE: Button = Button::Tool(Tool::Stroke(Stroke::Line));
@@ -325,7 +330,7 @@ mod tests {
         let placed = placed(SELECTION);
         let left = 1000 - WIDTH;
 
-        assert_eq!(WIDTH, 432);
+        assert_eq!(WIDTH, 446);
         assert_eq!(panel(&placed, 3), Some(Rect { left, top: 506, right: 1000, bottom: 542 }));
         assert_eq!(placed[0], (PEN, Rect { left: left + 3, top: 509, right: left + 33, bottom: 539 }));
     }
@@ -374,12 +379,13 @@ mod tests {
 
     #[test]
     fn stored_choices_past_the_last_option_fall_back_to_it() {
-        let choices = LastChoices::from_positions([5, 1, 9]);
+        let choices = LastChoices::from_positions([5, 1, 9, 9]);
 
         assert_eq!(choices.face(Menu::Lines), Some(LINE));
         assert_eq!(choices.face(Menu::Boxes), Some(ELLIPSE));
+        assert_eq!(choices.face(Menu::Effects), Some(Button::Tool(Tool::Stroke(Stroke::Spotlight))));
         assert_eq!(choices.face(Menu::Endings), Some(Button::Pin));
-        assert_eq!(choices.positions(), [1, 1, 2]);
+        assert_eq!(choices.positions(), [1, 1, 1, 2]);
     }
 
     #[test]

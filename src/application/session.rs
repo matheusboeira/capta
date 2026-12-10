@@ -53,7 +53,7 @@ const PICKED_ENDS: [PickedEnd; 2] = [|_, _, at| at, |shape, end, at| shape.const
 const PICKED_NUDGES: [i32; 2] = [1, 10];
 const ONE_PIXEL: Size = Size { width: 1, height: 1 };
 
-const TOOL_KEYS: [(Key, Tool); 9] = [
+const TOOL_KEYS: [(Key, Tool); 10] = [
     (Key::P, Tool::Stroke(Stroke::Pen)),
     (Key::L, Tool::Stroke(Stroke::Line)),
     (Key::A, Tool::Stroke(Stroke::Arrow)),
@@ -61,6 +61,7 @@ const TOOL_KEYS: [(Key, Tool); 9] = [
     (Key::E, Tool::Stroke(Stroke::Ellipse)),
     (Key::M, Tool::Stroke(Stroke::Marker)),
     (Key::X, Tool::Stroke(Stroke::Pixelate)),
+    (Key::S, Tool::Stroke(Stroke::Spotlight)),
     (Key::T, Tool::Text),
     (Key::N, Tool::Badge),
 ];
@@ -105,6 +106,7 @@ pub struct CaptureSession {
     pointer: Option<Point>,
     shows_loupe: bool,
     shown_loupe: Option<Loupe>,
+    is_veiled: bool,
     drag: Option<Drag>,
     tool: Option<Tool>,
     color: Color,
@@ -136,6 +138,7 @@ impl CaptureSession {
             pointer: None,
             shows_loupe: true,
             shown_loupe: None,
+            is_veiled: false,
             drag: None,
             tool: None,
             color: PALETTE[0],
@@ -343,6 +346,7 @@ impl CaptureSession {
 
     pub fn take_dirty(&mut self) -> Vec<Rect> {
         self.refresh_loupe();
+        self.refresh_veil();
 
         std::mem::take(&mut self.dirty)
     }
@@ -400,6 +404,16 @@ impl CaptureSession {
 
     pub fn selection(&self) -> Option<Rect> {
         self.chosen_area()
+    }
+
+    pub fn veiled(&self, area: Rect) -> Vec<Rect> {
+        let lit: Vec<Rect> = self.shapes().filter_map(|shape| shape.spotlit()).collect();
+
+        if lit.is_empty() {
+            return Vec::new();
+        }
+
+        area.without(&lit)
     }
 
     pub fn shapes(&self) -> impl Iterator<Item = &(dyn Shape + 'static)> {
@@ -1000,6 +1014,18 @@ impl CaptureSession {
         self.shown_loupe = loupe;
     }
 
+    fn refresh_veil(&mut self) {
+        let is_veiled = self.shapes().any(|shape| shape.spotlit().is_some());
+
+        if is_veiled == self.is_veiled {
+            return;
+        }
+
+        self.is_veiled = is_veiled;
+        let selection = self.chosen_area();
+        self.dirty.extend(selection);
+    }
+
     fn forget_empty_selection(&mut self) {
         if self.chosen_area().is_none() {
             self.select(None);
@@ -1297,7 +1323,7 @@ mod tests {
     const PEN: Button = Button::Tool(Tool::Stroke(Stroke::Pen));
     const TEXT: Button = Button::Tool(Tool::Text);
     const LINE: Button = Button::Tool(Tool::Stroke(Stroke::Line));
-    const MENUS: [Menu; 4] = [Menu::Style, Menu::Lines, Menu::Boxes, Menu::Endings];
+    const MENUS: [Menu; 5] = [Menu::Style, Menu::Lines, Menu::Boxes, Menu::Effects, Menu::Endings];
     const NO_MODIFIERS: Modifiers = Modifiers { is_control: false, is_shift: false };
     const CONTROL: Modifiers = Modifiers { is_control: true, is_shift: false };
     const SHIFT: Modifiers = Modifiers { is_control: false, is_shift: true };
@@ -1436,6 +1462,38 @@ mod tests {
         assert_eq!(session.shapes().count(), 0);
         assert_eq!(session.key(Key::Y, CONTROL), Reaction::Continue);
         assert_eq!(session.shapes().count(), 1);
+    }
+
+    #[test]
+    fn s_lights_an_area_and_darkens_the_rest_of_the_selection_until_it_is_undone() {
+        let mut session = selected();
+        session.take_dirty();
+        session.key(Key::S, NO_MODIFIERS);
+        drag(&mut session, point(500, 200), point(600, 300));
+        let lit = Rect { left: 500, top: 200, right: 600, bottom: 300 };
+
+        assert!(session.take_dirty().contains(&AREA));
+        assert_eq!(session.veiled(AREA), AREA.around_hole(lit));
+
+        session.key(Key::Z, CONTROL);
+
+        assert!(session.take_dirty().contains(&AREA));
+        assert!(session.veiled(AREA).is_empty());
+    }
+
+    #[test]
+    fn a_spotlight_drawn_inside_another_leaves_both_lit() {
+        let mut session = selected();
+        session.key(Key::S, NO_MODIFIERS);
+        drag(&mut session, point(500, 200), point(600, 300));
+        drag(&mut session, point(550, 250), point(700, 400));
+        let veiled = session.veiled(AREA);
+        let is_dark = |at: Point| veiled.iter().any(|band| band.contains(at));
+
+        assert_eq!(session.shapes().count(), 2);
+        assert!(!is_dark(point(520, 220)));
+        assert!(!is_dark(point(680, 380)));
+        assert!(is_dark(point(450, 450)));
     }
 
     #[test]

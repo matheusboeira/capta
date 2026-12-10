@@ -200,6 +200,14 @@ impl Rect {
         bands.into_iter().filter(|band| !band.is_empty()).collect()
     }
 
+    pub fn without(self, holes: &[Rect]) -> Vec<Rect> {
+        let cut = |piece: Rect, hole: &Rect| {
+            piece.intersection(*hole).map_or_else(|| vec![piece], |inside| piece.around_hole(inside))
+        };
+
+        holes.iter().fold(vec![self], |pieces, hole| pieces.into_iter().flat_map(|piece| cut(piece, hole)).collect())
+    }
+
     pub fn translated(self, by: Point) -> Rect {
         Rect {
             left: self.left + by.x,
@@ -260,6 +268,25 @@ mod tests {
 
     const SCREEN: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
     const AREA: Rect = Rect { left: 100, top: 100, right: 300, bottom: 200 };
+
+    #[test]
+    fn cutting_holes_leaves_only_the_parts_outside_all_of_them() {
+        let holes = [
+            Rect { left: 120, top: 120, right: 180, bottom: 160 },
+            Rect { left: 150, top: 140, right: 350, bottom: 180 },
+        ];
+
+        let pieces = AREA.without(&holes);
+        let covered = |at: Point| pieces.iter().filter(|piece| piece.contains(at)).count();
+        let points = (AREA.top..AREA.bottom).flat_map(|y| (AREA.left..AREA.right).map(move |x| Point { x, y }));
+
+        for at in points {
+            let is_in_a_hole = holes.iter().any(|hole| hole.contains(at));
+            assert_eq!(covered(at), usize::from(!is_in_a_hole), "{at:?}");
+        }
+
+        assert_eq!(AREA.without(&[]), vec![AREA]);
+    }
 
     #[test]
     fn rectangles_that_do_not_overlap_have_no_intersection() {

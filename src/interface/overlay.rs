@@ -342,6 +342,7 @@ impl Overlay {
         let nothing = Rect::sized(dirty.origin(), Size::default());
         let hole = session.lit_area().and_then(|area| area.intersection(dirty)).unwrap_or(nothing);
         scene.copy_area(&self.screen, hole, dirty.origin(), std::convert::identity);
+        self.veil(&mut scene, dirty.origin(), hole, session);
         self.draw_shapes(&mut scene, dirty.origin(), hole, session.shapes());
 
         for band in dirty.around_hole(hole) {
@@ -359,6 +360,12 @@ impl Overlay {
         }
 
         Ok(scene)
+    }
+
+    fn veil(&self, frame: &mut Frame, origin: Point, area: Rect, session: &CaptureSession) {
+        for band in session.veiled(area) {
+            frame.copy_area(&self.screen, band, origin, dim);
+        }
     }
 
     fn draw_shapes<'a>(
@@ -429,6 +436,7 @@ impl Overlay {
         let session = self.session.borrow();
         let area = session.exported_area(ending).ok_or_else(Error::empty)?;
         let mut region = self.screen.region(area)?;
+        self.veil(&mut region, area.origin(), area, &session);
         self.draw_shapes(&mut region, area.origin(), area, session.shapes());
 
         Ok(region.image())

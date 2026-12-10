@@ -409,6 +409,7 @@ fn icon(button: Button) -> Option<Icon> {
         Button::Tool(Tool::Stroke(Stroke::Ellipse)) => Some(icons::ELLIPSE),
         Button::Tool(Tool::Stroke(Stroke::Marker)) => Some(icons::MARKER),
         Button::Tool(Tool::Stroke(Stroke::Pixelate)) => Some(icons::PIXELATE),
+        Button::Tool(Tool::Stroke(Stroke::Spotlight)) => Some(icons::SPOTLIGHT),
         Button::Tool(Tool::Text) => Some(icons::TEXT),
         Button::Tool(Tool::Badge) => Some(icons::BADGE),
         Button::Color(_) | Button::Size(_) => None,

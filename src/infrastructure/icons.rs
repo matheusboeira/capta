@@ -16,6 +16,7 @@ pub const RECTANGLE: Icon = Icon(rectangle);
 pub const ELLIPSE: Icon = Icon(ellipse);
 pub const MARKER: Icon = Icon(marker);
 pub const PIXELATE: Icon = Icon(pixelate);
+pub const SPOTLIGHT: Icon = Icon(spotlight);
 pub const TEXT: Icon = Icon(text);
 pub const BADGE: Icon = Icon(badge);
 pub const UNDO: Icon = Icon(undo);
@@ -85,6 +86,18 @@ fn pixelate(path: &mut PathBuilder) {
     lines(path, &[at(14.5, 4.0), at(14.5, 20.0)]);
     lines(path, &[at(4.0, 9.5), at(20.0, 9.5)]);
     lines(path, &[at(4.0, 14.5), at(20.0, 14.5)]);
+}
+
+fn spotlight(path: &mut PathBuilder) {
+    push_rounded(path, at(7.0, 8.0), at(17.0, 16.0), 2.0);
+    lines(path, &[at(12.0, 3.0), at(12.0, 5.0)]);
+    lines(path, &[at(12.0, 19.0), at(12.0, 21.0)]);
+    lines(path, &[at(2.5, 12.0), at(4.5, 12.0)]);
+    lines(path, &[at(19.5, 12.0), at(21.5, 12.0)]);
+    lines(path, &[at(4.5, 4.5), at(5.5, 5.5)]);
+    lines(path, &[at(19.5, 4.5), at(18.5, 5.5)]);
+    lines(path, &[at(4.5, 19.5), at(5.5, 18.5)]);
+    lines(path, &[at(19.5, 19.5), at(18.5, 18.5)]);
 }
 
 fn text(path: &mut PathBuilder) {
@@ -205,9 +218,9 @@ fn closed(path: &mut PathBuilder, points: &[Vector]) {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 23] = [
-        PIN, PEN, LINE, ARROW, RECTANGLE, ELLIPSE, MARKER, PIXELATE, TEXT, BADGE, UNDO, REDO, COPY, SAVE, CLOSE,
-        VIEWFINDER, CHEVRON, CARET, DIGITS[0], DIGITS[1], DIGITS[2], DIGITS[3], DIGITS[4],
+    const ALL: [Icon; 24] = [
+        PIN, PEN, LINE, ARROW, RECTANGLE, ELLIPSE, MARKER, PIXELATE, SPOTLIGHT, TEXT, BADGE, UNDO, REDO, COPY, SAVE,
+        CLOSE, VIEWFINDER, CHEVRON, CARET, DIGITS[0], DIGITS[1], DIGITS[2], DIGITS[3], DIGITS[4],
     ];
 
     #[test]

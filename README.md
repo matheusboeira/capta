@@ -9,8 +9,9 @@ A small, fast screen capture tool for Windows, written in Rust. It waits in the 
 - Capture in 3 or 5 seconds from the tray menu, to catch open menus and tooltips: the tray icon counts down, and a click on it cancels
 - Remembers the last area copied, saved or pinned: press U to bring it back, or start every capture on it
 - Pen, line, arrow, rectangle, ellipse, marker and text
+- Spotlight: darkens the whole capture except the areas you drag, so the eye goes straight to them
 - Numbered steps (1, 2, 3...) for tutorials and bug reports: each click places the next number, and deleting one renumbers the rest
-- A compact toolbar: line and arrow, rectangle and ellipse, and copy, save and pin share a button that shows the last one used, and one button opens the six colors and three sizes (fine-tuned with the mouse wheel)
+- A compact toolbar: line and arrow, rectangle and ellipse, pixelate and spotlight, and copy, save and pin share a button that shows the last one used, and one button opens the six colors and three sizes (fine-tuned with the mouse wheel)
 - Undo and redo
 - Copies to the clipboard or saves a PNG to `Pictures\Screenshots`
 - Pins the capture on the screen, in a window that stays on top: drag it, resize it from the corners (keeping its proportions) or zoom it with the mouse wheel, copy it again with Ctrl+C, close it with Esc or a double click
@@ -33,6 +34,7 @@ A small, fast screen capture tool for Windows, written in Rust. It waits in the 
 | Shift on a line's end | Keep the dragged end of a picked line or arrow at 45°    |
 | P L A R M X T         | Pen, line, arrow, rectangle, highlighter, pixelate, text |
 | E                     | Ellipse                                                  |
+| S                     | Spotlight                                                |
 | N                     | Numbered steps (1, 2, 3...)                              |
 | U                     | Bring back the last area copied, saved or pinned         |
 | C while picking       | Copy the color under the pointer as hex                  |

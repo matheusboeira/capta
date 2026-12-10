@@ -21,7 +21,7 @@ const HOTKEYS: [PCWSTR; 3] = [w!("AreaHotkey"), w!("ScreenHotkey"), w!("WindowHo
 const REMEMBERS_AREA: PCWSTR = w!("RemembersArea");
 const SHOWS_LOUPE: PCWSTR = w!("ShowsLoupe");
 const LAST_AREA: [PCWSTR; 4] = [w!("LastAreaLeft"), w!("LastAreaTop"), w!("LastAreaRight"), w!("LastAreaBottom")];
-const LAST_CHOICES: [PCWSTR; 3] = [w!("LastLineTool"), w!("LastBoxTool"), w!("LastEnding")];
+const LAST_CHOICES: [PCWSTR; 4] = [w!("LastLineTool"), w!("LastBoxTool"), w!("LastEffect"), w!("LastEnding")];
 const LANGUAGES: [Language; 2] = [Language::Portuguese, Language::English];
 const KEY_BITS: u32 = 0xFFFF;
 const CONTROL_BIT: u32 = 1 << 16;
@@ -178,7 +178,7 @@ mod tests {
         let key = w!("Software\\capta-tests\\last-choices");
         let store = RegistrySettings { key };
         let nothing = store.recall_choices();
-        let chosen = LastChoices::from_positions([1, 0, 2]);
+        let chosen = LastChoices::from_positions([1, 0, 1, 2]);
         store.remember_choices(chosen);
         let recalled = store.recall_choices();
         clean_up(key);

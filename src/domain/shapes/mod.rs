@@ -6,6 +6,7 @@ mod line;
 mod pixelation;
 mod rectangle;
 mod span;
+mod spotlight;
 mod text;
 
 pub use badge::Badge;
@@ -13,6 +14,7 @@ pub use text::Text;
 
 use self::{
     arrow::Arrow, ellipse::Ellipse, freehand::Freehand, line::Line, pixelation::Pixelation, rectangle::Rectangle,
+    spotlight::Spotlight,
 };
 use super::geometry::{Point, Rect, Size, Vector};
 
@@ -140,6 +142,10 @@ pub trait Shape {
     fn with_number(&self, _number: usize) -> Option<Box<dyn Shape>> {
         None
     }
+
+    fn spotlit(&self) -> Option<Rect> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,6 +164,7 @@ pub enum Stroke {
     Ellipse,
     Marker,
     Pixelate,
+    Spotlight,
 }
 
 impl Stroke {
@@ -170,6 +177,7 @@ impl Stroke {
             Stroke::Rectangle => Box::new(Rectangle::new(at, ink)),
             Stroke::Ellipse => Box::new(Ellipse::new(at, ink)),
             Stroke::Pixelate => Box::new(Pixelation::new(at, ink)),
+            Stroke::Spotlight => Box::new(Spotlight::new(at)),
         }
     }
 }
@@ -305,6 +313,7 @@ pub mod tests {
             (Stroke::Ellipse, side),
             (Stroke::Marker, end),
             (Stroke::Pixelate, end),
+            (Stroke::Spotlight, end),
         ];
 
         for (tool, on_line) in tools {
