@@ -159,7 +159,9 @@ unsafe extern "system" fn overlay_proc(window: HWND, id: u32, wparam: WPARAM, lp
 }
 
 fn finish(window: HWND, ending: Ending) -> LRESULT {
-    let handover = window_state::state_of::<Overlay>(window).and_then(|overlay| overlay.hand_over(window, ending));
+    let overlay = window_state::state_of::<Overlay>(window);
+    overlay.iter().for_each(|overlay| overlay.kit.last_choices.remember_choices(overlay.session.borrow().choices()));
+    let handover = overlay.and_then(|overlay| overlay.hand_over(window, ending));
     let _ = unsafe { DestroyWindow(window) };
 
     if let Some(handover) = handover {
@@ -369,6 +371,7 @@ impl Overlay {
             session.keep_last_area(area.translated(to_window));
         }
 
+        session.keep_choices(self.kit.last_choices.recall_choices());
         let settings = self.kit.settings.load();
 
         if settings.remembers_area {

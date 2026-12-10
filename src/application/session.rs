@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use super::{
-    chrome::{Chrome, ChromeText, Label, Loupe, SizePreview, ToolbarItem},
+    chrome::{Chrome, ChromeText, Label, Loupe, MenuChrome, SizePreview, StylePreview, ToolbarItem},
     loupe::loupe_at,
     picking::{Grab, Picking},
     ports::TextMeasure,
@@ -14,7 +14,7 @@ use crate::domain::{
     selection::{Drag, Handle, handle_at, handle_squares, label_origin, square_around},
     shapes::{Badge, Color, FULL_OPACITY, Font, Ink, PALETTE, Shape, Sizes, Stroke, Text, Thickening, Tool},
     texts::Texts,
-    toolbar::{self, Button, Metrics},
+    toolbar::{self, Button, LastChoices, Menu, MenuSpot, Metrics},
 };
 
 type DraggedArea = fn(Drag, Point, Rect) -> Rect;
@@ -34,6 +34,8 @@ const HIT_SLOP: i32 = 4;
 const OUTLINE_GAP: i32 = 4;
 const TOOLBAR_BUTTON: i32 = 30;
 const TOOLBAR_SWATCH: i32 = 20;
+const TOOLBAR_OPENER: i32 = 14;
+const MENU_TEXT_PADDING: i32 = 10;
 const TOOLBAR_GROUP_GAP: i32 = 8;
 const TOOLBAR_DISTANCE: i32 = 6;
 const TOOLBAR_PADDING: i32 = 3;
@@ -112,7 +114,9 @@ pub struct CaptureSession {
     stroke: Option<Box<dyn Shape>>,
     editing: Option<Text>,
     reopened: Option<Layer>,
-    hovered_button: Option<Button>,
+    hovered: Option<(Button, Rect)>,
+    open_menu: Option<Menu>,
+    choices: LastChoices,
     is_tip_shown: bool,
     dirty: Vec<Rect>,
 }
@@ -141,7 +145,9 @@ impl CaptureSession {
             stroke: None,
             editing: None,
             reopened: None,
-            hovered_button: None,
+            hovered: None,
+            open_menu: None,
+            choices: LastChoices::default(),
             is_tip_shown: false,
             dirty: Vec::new(),
         }
@@ -168,6 +174,14 @@ impl CaptureSession {
         self.last_area = Some(area);
     }
 
+    pub fn keep_choices(&mut self, choices: LastChoices) {
+        self.choices = choices;
+    }
+
+    pub fn choices(&self) -> LastChoices {
+        self.choices
+    }
+
     pub fn select_last_area(&mut self) {
         let Some(area) = self.last_area.and_then(|area| self.on_screen(area)) else {
             return;
@@ -183,6 +197,11 @@ impl CaptureSession {
 
         if let Some(button) = self.button_at(at) {
             return self.push(button);
+        }
+
+        if self.open_menu.is_some() {
+            self.set_menu(None);
+            return Reaction::Continue;
         }
 
         if self.is_on_toolbar(at) {
@@ -260,17 +279,19 @@ impl CaptureSession {
         }
 
         match (key, modifiers.is_control, modifiers.is_shift) {
+            (Key::Escape, _, _) if self.open_menu.is_some() => self.set_menu(None),
             (Key::Escape, _, _) if self.picking.picked().is_some() => self.clear_picking(),
             (Key::Escape, _, _) if self.tool.is_some() => self.put_tool_down(),
             (Key::Escape, _, _) => Reaction::Finish(Ending::Cancel),
             (Key::Delete, _, _) => self.delete_picked(),
-            (Key::Enter, _, _) | (Key::C, true, _) => self.finish(Ending::Copy),
-            (Key::S, true, _) => self.finish(Ending::Save),
+            (Key::Enter, _, _) => self.push(self.ending_face()),
+            (Key::C, true, _) => self.push(Button::Copy),
+            (Key::S, true, _) => self.push(Button::Save),
             (Key::Z, true, false) => self.undo(),
             (Key::Z, true, true) | (Key::Y, true, _) => self.redo(),
             (Key::U, false, false) => self.bring_back_last_area(),
             (Key::C, false, false) if self.loupe().is_some() => Reaction::Finish(Ending::CopyColor),
-            (Key::F, false, false) => self.finish(Ending::Pin),
+            (Key::F, false, false) => self.push(Button::Pin),
             (_, false, false) => self.choose_tool_by_key(key),
             _ => Reaction::Continue,
         }
@@ -316,7 +337,7 @@ impl CaptureSession {
     }
 
     pub fn show_tip(&mut self) {
-        self.is_tip_shown = self.hovered_button.is_some();
+        self.is_tip_shown = self.hovered.is_some();
         self.refresh_tip();
     }
 
@@ -403,6 +424,8 @@ impl CaptureSession {
             toolbar_panel: self.toolbar_panel(area),
             toolbar: self.toolbar_items(area),
             size_preview: self.size_preview(),
+            style: self.style_preview(),
+            menu: self.menu_chrome(area),
             tip: self.tip(area),
             picked_outline: self.picked_frame(),
             picked_handles: self.picked_handles(),
@@ -420,6 +443,8 @@ impl CaptureSession {
             toolbar_panel: None,
             toolbar: Vec::new(),
             size_preview: self.size_preview(),
+            style: self.style_preview(),
+            menu: None,
             tip: None,
             picked_outline: None,
             picked_handles: Vec::new(),
@@ -675,22 +700,50 @@ impl CaptureSession {
     }
 
     fn push(&mut self, button: Button) -> Reaction {
+        let was_open = self.open_menu;
+        self.set_menu(None);
+
         match button {
             Button::Tool(tool) => self.choose_tool(tool),
             Button::Color(index) => self.choose_color(index),
             Button::Size(index) => self.choose_size(index),
+            Button::Open(menu) => self.set_menu(Some(menu).filter(|menu| was_open != Some(*menu))),
             Button::Undo => self.undo(),
             Button::Redo => self.redo(),
-            Button::Copy => self.finish(Ending::Copy),
-            Button::Save => self.finish(Ending::Save),
-            Button::Pin => self.finish(Ending::Pin),
+            Button::Copy => self.end_with(button, Ending::Copy),
+            Button::Save => self.end_with(button, Ending::Save),
+            Button::Pin => self.end_with(button, Ending::Pin),
             Button::Close => Reaction::Finish(Ending::Cancel),
         }
+    }
+
+    fn end_with(&mut self, button: Button, ending: Ending) -> Reaction {
+        self.choices = self.choices.showing(button);
+
+        self.finish(ending)
+    }
+
+    fn ending_face(&self) -> Button {
+        self.choices.face(Menu::Endings).unwrap_or(Button::Copy)
+    }
+
+    fn set_menu(&mut self, menu: Option<Menu>) -> Reaction {
+        if menu == self.open_menu {
+            return Reaction::Continue;
+        }
+
+        self.set_hover(None);
+        self.refresh_toolbar();
+        self.open_menu = menu;
+        self.refresh_toolbar();
+
+        Reaction::Continue
     }
 
     fn choose_tool(&mut self, tool: Tool) -> Reaction {
         self.clear_picking();
         self.tool = (self.tool != Some(tool)).then_some(tool);
+        self.choices = self.choices.showing(Button::Tool(tool));
         self.refresh_toolbar();
 
         Reaction::Continue
@@ -812,6 +865,7 @@ impl CaptureSession {
         self.show_window(None);
         self.set_hover(None);
         self.refresh_chrome();
+        self.open_menu = None;
         self.selection = selection;
         self.refresh_chrome();
         self.show_window(window.filter(|_| self.is_pending_click()));
@@ -820,34 +874,29 @@ impl CaptureSession {
     fn hover(&mut self, at: Point, modifiers: Modifiers) {
         let is_pointer_free =
             self.drag.is_none() && self.stroke.is_none() && self.editing.is_none() && !self.picking.is_editing();
-        let hovered = self.button_at(at).filter(|_| is_pointer_free);
+        let hovered = self.control_at(at).filter(|_| is_pointer_free);
         let layer = self.shape_at(at, modifiers).filter(|_| is_pointer_free && hovered.is_none());
         let changed = self.picking.hover(layer);
         self.extend_outlines(changed);
         self.hover_window(at, modifiers);
 
-        if hovered == self.hovered_button {
+        if hovered == self.hovered {
             return;
         }
 
         self.set_hover(hovered);
     }
 
-    fn set_hover(&mut self, hovered: Option<Button>) {
+    fn set_hover(&mut self, hovered: Option<(Button, Rect)>) {
         self.hide_tip();
-        self.refresh_hovered_button();
-        self.hovered_button = hovered;
-        self.refresh_hovered_button();
+        self.dirty.extend(self.hovered.map(|(_, area)| area));
+        self.hovered = hovered;
+        self.dirty.extend(self.hovered.map(|(_, area)| area));
     }
 
     fn hide_tip(&mut self) {
         self.refresh_tip();
         self.is_tip_shown = false;
-    }
-
-    fn refresh_hovered_button(&mut self) {
-        let button = self.chosen_area().and_then(|area| self.hovered_area(area));
-        self.dirty.extend(button);
     }
 
     fn refresh_tip(&mut self) {
@@ -908,9 +957,13 @@ impl CaptureSession {
     }
 
     fn is_on_toolbar(&self, at: Point) -> bool {
-        let panel = self.chosen_area().and_then(|area| self.toolbar_panel(area));
+        let Some(area) = self.chosen_area() else {
+            return false;
+        };
 
-        panel.is_some_and(|panel| panel.contains(at))
+        let panels = [self.toolbar_panel(area), self.menu_panel(area)];
+
+        panels.into_iter().flatten().any(|panel| panel.contains(at))
     }
 
     fn show_window(&mut self, window: Option<Rect>) {
@@ -953,19 +1006,18 @@ impl CaptureSession {
     }
 
     fn refresh_chrome(&mut self) {
-        let decorated = self.chosen_area().map(|area| self.decorated(area));
+        let decorated = self.chosen_area().map(|area| self.outlined(area));
         self.dirty.extend(decorated);
+        self.refresh_toolbar();
     }
 
     fn refresh_toolbar(&mut self) {
-        let toolbar = self.chosen_area().and_then(|area| self.toolbar_panel(area));
-        self.dirty.extend(toolbar);
-    }
+        let Some(area) = self.chosen_area() else {
+            return;
+        };
 
-    fn decorated(&self, area: Rect) -> Rect {
-        let toolbar = self.toolbar_panel(area).unwrap_or(area);
-
-        self.outlined(area).union(toolbar)
+        let panels = [self.toolbar_panel(area), self.menu_panel(area)];
+        self.dirty.extend(panels.into_iter().flatten());
     }
 
     fn outlined(&self, area: Rect) -> Rect {
@@ -979,26 +1031,76 @@ impl CaptureSession {
     }
 
     fn button_at(&self, at: Point) -> Option<Button> {
+        self.control_at(at).map(|(button, _)| button)
+    }
+
+    fn control_at(&self, at: Point) -> Option<(Button, Rect)> {
         let area = self.chosen_area()?;
 
-        toolbar::button_at(&self.toolbar_layout(area), at)
+        toolbar::control_at(&self.menu_layout(area), at).or_else(|| toolbar::control_at(&self.toolbar_layout(area), at))
     }
 
     fn toolbar_layout(&self, area: Rect) -> Vec<(Button, Rect)> {
-        toolbar::layout(area, self.bounds, &self.metrics())
+        toolbar::layout(area, self.bounds, &self.metrics(), self.choices)
     }
 
-    fn hovered_area(&self, area: Rect) -> Option<Rect> {
-        let hovered = self.hovered_button?;
+    fn menu_layout(&self, area: Rect) -> Vec<(Button, Rect)> {
+        let Some(menu) = self.open_menu else {
+            return Vec::new();
+        };
 
-        toolbar::area_of(&self.toolbar_layout(area), hovered)
+        let Some(spot) = self.menu_spot(menu, area) else {
+            return Vec::new();
+        };
+
+        toolbar::menu_layout(menu, &spot, &self.metrics(), self.menu_width(menu))
+    }
+
+    fn menu_spot(&self, menu: Menu, area: Rect) -> Option<MenuSpot> {
+        let layout = self.toolbar_layout(area);
+        let opener = toolbar::area_of(&layout, Button::Open(menu))?;
+        let face = self.choices.face(menu).and_then(|face| toolbar::area_of(&layout, face));
+
+        Some(MenuSpot {
+            anchor: face.map_or(opener, |face| face.union(opener)),
+            toolbar: toolbar::panel(&layout, self.metrics().padding)?,
+            selection: area,
+            bounds: self.bounds,
+        })
+    }
+
+    fn menu_width(&self, menu: Menu) -> i32 {
+        let text_height = self.scale.px(LABEL_TEXT_HEIGHT);
+        let width_of = |option| self.chrome_measure.measure(tip_text(option, self.texts), text_height).width;
+        let widest = menu.options().map(width_of).max().unwrap_or_default();
+
+        widest + self.scale.px(TOOLBAR_BUTTON) + self.scale.px(MENU_TEXT_PADDING)
+    }
+
+    fn menu_panel(&self, area: Rect) -> Option<Rect> {
+        toolbar::panel(&self.menu_layout(area), self.metrics().padding)
+    }
+
+    fn menu_chrome(&self, area: Rect) -> Option<MenuChrome> {
+        let menu = self.open_menu?;
+        let layout = self.menu_layout(area);
+        let labels = menu.has_labels().then(|| layout.iter().map(|(button, _)| tip_text(*button, self.texts).into()));
+
+        Some(MenuChrome {
+            panel: toolbar::panel(&layout, self.metrics().padding)?,
+            items: layout.iter().map(|(button, place)| self.menu_item(*button, *place)).collect(),
+            labels: labels.into_iter().flatten().collect(),
+            text_height: self.scale.px(LABEL_TEXT_HEIGHT),
+        })
+    }
+
+    fn menu_item(&self, button: Button, area: Rect) -> ToolbarItem {
+        ToolbarItem { is_primary: false, ..self.toolbar_item(button, area) }
     }
 
     fn tip(&self, area: Rect) -> Option<Label> {
-        let button = self.hovered_button.filter(|_| self.is_tip_shown)?;
-        let layout = self.toolbar_layout(area);
-        let place = toolbar::area_of(&layout, button)?;
-        let panel = toolbar::panel(&layout, self.metrics().padding)?;
+        let (button, place) = self.hovered.filter(|_| self.is_tip_shown)?;
+        let panel = self.panel_around(area, place)?;
         let text = tip_text(button, self.texts).to_string();
         let size = self.label_size(&text);
         let origin = toolbar::tip_origin(place, panel, size, self.scale.px(TIP_GAP), self.bounds);
@@ -1008,6 +1110,14 @@ impl CaptureSession {
             area: Rect::sized(origin, size),
             text_height: self.scale.px(LABEL_TEXT_HEIGHT),
         })
+    }
+
+    fn panel_around(&self, area: Rect, place: Rect) -> Option<Rect> {
+        let is_on_toolbar = |panel: &Rect| self.open_menu.is_none() && panel.contains(place.origin());
+        let toolbar = self.toolbar_panel(area).filter(is_on_toolbar);
+        let menu = self.open_menu.filter(|menu| !menu.has_labels()).and_then(|_| self.menu_panel(area));
+
+        toolbar.or(menu)
     }
 
     fn toolbar_panel(&self, area: Rect) -> Option<Rect> {
@@ -1026,13 +1136,19 @@ impl CaptureSession {
             area,
             is_active: self.is_active(button),
             is_enabled: self.is_enabled(button),
-            is_hovered: self.hovered_button == Some(button),
+            is_hovered: self.hovered == Some((button, area)),
+            is_primary: self.is_primary(button),
         }
+    }
+
+    fn is_primary(&self, button: Button) -> bool {
+        button == self.ending_face()
     }
 
     fn is_active(&self, button: Button) -> bool {
         match button {
             Button::Tool(tool) => self.tool == Some(tool),
+            Button::Open(menu) => self.open_menu == Some(menu),
             Button::Color(index) => PALETTE.get(index) == Some(&self.shown_color()),
             Button::Size(index) => self.shown_size() == Some(index),
             _ => false,
@@ -1049,6 +1165,13 @@ impl CaptureSession {
         match self.tool {
             Some(Tool::Text) => SizePreview::Letters,
             _ => SizePreview::Dots(self.shown_color()),
+        }
+    }
+
+    fn style_preview(&self) -> StylePreview {
+        StylePreview {
+            color: self.shown_color(),
+            size: self.shown_size().unwrap_or_default(),
         }
     }
 
@@ -1088,6 +1211,7 @@ impl CaptureSession {
     fn metrics(&self) -> Metrics {
         Metrics {
             button: self.scale.px(TOOLBAR_BUTTON),
+            opener: self.scale.px(TOOLBAR_OPENER),
             swatch: self.scale.px(TOOLBAR_SWATCH),
             group_gap: self.scale.px(TOOLBAR_GROUP_GAP),
             distance: self.scale.px(TOOLBAR_DISTANCE),
@@ -1150,6 +1274,7 @@ mod tests {
     const PEN: Button = Button::Tool(Tool::Stroke(Stroke::Pen));
     const TEXT: Button = Button::Tool(Tool::Text);
     const LINE: Button = Button::Tool(Tool::Stroke(Stroke::Line));
+    const MENUS: [Menu; 4] = [Menu::Style, Menu::Lines, Menu::Boxes, Menu::Endings];
     const NO_MODIFIERS: Modifiers = Modifiers { is_control: false, is_shift: false };
     const CONTROL: Modifiers = Modifiers { is_control: true, is_shift: false };
     const SHIFT: Modifiers = Modifiers { is_control: false, is_shift: true };
@@ -1186,23 +1311,51 @@ mod tests {
     }
 
     fn click(session: &mut CaptureSession, button: Button) -> Reaction {
+        if area_of(session, button) == Rect::default() {
+            open_menu_holding(session, button);
+        }
+
         let reaction = session.press(center_of(session, button), NO_MODIFIERS);
         session.release();
 
         reaction
     }
 
+    fn open_menu_holding(session: &mut CaptureSession, button: Button) {
+        let Some(menu) = MENUS.into_iter().find(|menu| menu.options().any(|option| option == button)) else {
+            return;
+        };
+
+        session.press(center_of(session, Button::Open(menu)), NO_MODIFIERS);
+        session.release();
+    }
+
     fn center_of(session: &CaptureSession, button: Button) -> Point {
-        let toolbar = session.chrome().map(|chrome| chrome.toolbar).unwrap_or_default();
-        let area = toolbar.iter().find(|item| item.button == button).map(|item| item.area).unwrap_or_default();
+        let area = area_of(session, button);
 
         point((area.left + area.right) / 2, (area.top + area.bottom) / 2)
     }
 
     fn area_of(session: &CaptureSession, button: Button) -> Rect {
+        let Some(chrome) = session.chrome() else {
+            return Rect::default();
+        };
+
+        let menu = chrome.menu.map(|menu| menu.items).unwrap_or_default();
+        let controls = menu.into_iter().chain(chrome.toolbar);
+        let found = controls.into_iter().find(|item| item.button == button);
+
+        found.map(|item| item.area).unwrap_or_default()
+    }
+
+    fn toolbar_buttons(session: &CaptureSession) -> Vec<Button> {
         let toolbar = session.chrome().map(|chrome| chrome.toolbar).unwrap_or_default();
 
-        toolbar.iter().find(|item| item.button == button).map(|item| item.area).unwrap_or_default()
+        toolbar.iter().map(|item| item.button).collect()
+    }
+
+    fn open_menu(session: &CaptureSession) -> Option<Rect> {
+        session.chrome().and_then(|chrome| chrome.menu).map(|menu| menu.panel)
     }
 
     fn tip(session: &CaptureSession) -> Option<Label> {
@@ -1852,9 +2005,108 @@ mod tests {
     }
 
     fn is_active(session: &CaptureSession, button: Button) -> bool {
-        let toolbar = session.chrome().map(|chrome| chrome.toolbar).unwrap_or_default();
+        session.is_active(button)
+    }
 
-        toolbar.iter().any(|item| item.button == button && item.is_active)
+    #[test]
+    fn enter_does_what_the_blue_button_shows_and_the_shortcuts_keep_their_own() {
+        let mut first = selected();
+
+        assert_eq!(click(&mut first, Button::Save), Reaction::Finish(Ending::Save));
+
+        let mut second = selected();
+        second.keep_choices(first.choices());
+
+        assert!(toolbar_buttons(&second).contains(&Button::Save));
+        assert!(!toolbar_buttons(&second).contains(&Button::Copy));
+        assert_eq!(second.key(Key::Enter, NO_MODIFIERS), Reaction::Finish(Ending::Save));
+        assert_eq!(second.key(Key::C, CONTROL), Reaction::Finish(Ending::Copy));
+        assert_eq!(second.key(Key::Enter, NO_MODIFIERS), Reaction::Finish(Ending::Copy));
+    }
+
+    #[test]
+    fn the_blue_button_follows_the_last_ending() {
+        let session = selected();
+        let toolbar = session.chrome().unwrap().toolbar;
+        let primary: Vec<Button> = toolbar.iter().filter(|item| item.is_primary).map(|item| item.button).collect();
+
+        assert_eq!(primary, vec![Button::Copy]);
+    }
+
+    #[test]
+    fn a_tool_key_puts_its_shape_on_the_face_of_its_group() {
+        let mut session = selected();
+        session.key(Key::E, NO_MODIFIERS);
+        session.key(Key::L, NO_MODIFIERS);
+
+        assert!(toolbar_buttons(&session).contains(&Button::Tool(Tool::Stroke(Stroke::Ellipse))));
+        assert!(!toolbar_buttons(&session).contains(&Button::Tool(Tool::Stroke(Stroke::Rectangle))));
+        assert!(toolbar_buttons(&session).contains(&LINE));
+        assert!(is_active(&session, LINE));
+    }
+
+    #[test]
+    fn choosing_from_a_menu_closes_it_and_a_second_click_on_its_opener_closes_it_too() {
+        let mut session = selected();
+        click(&mut session, Button::Open(Menu::Lines));
+
+        assert!(open_menu(&session).is_some());
+
+        click(&mut session, LINE);
+
+        assert_eq!(open_menu(&session), None);
+        assert!(is_active(&session, LINE));
+
+        click(&mut session, Button::Open(Menu::Style));
+        click(&mut session, Button::Open(Menu::Style));
+
+        assert_eq!(open_menu(&session), None);
+    }
+
+    #[test]
+    fn a_press_outside_an_open_menu_only_closes_it() {
+        let mut session = selected();
+        click(&mut session, PEN);
+        click(&mut session, Button::Open(Menu::Style));
+        drag(&mut session, point(600, 300), point(700, 300));
+
+        assert_eq!(open_menu(&session), None);
+        assert_eq!(session.shapes().count(), 0);
+        assert!(is_active(&session, PEN));
+    }
+
+    #[test]
+    fn escape_closes_an_open_menu_before_dropping_the_tool() {
+        let mut session = selected();
+        click(&mut session, PEN);
+        click(&mut session, Button::Open(Menu::Style));
+
+        assert_eq!(session.key(Key::Escape, NO_MODIFIERS), Reaction::Continue);
+        assert_eq!(open_menu(&session), None);
+        assert!(is_active(&session, PEN));
+    }
+
+    #[test]
+    fn opening_a_menu_repaints_only_the_toolbar_and_the_menu() {
+        let mut session = selected();
+        session.take_dirty();
+        click(&mut session, Button::Open(Menu::Style));
+        let toolbar = session.chrome().and_then(|chrome| chrome.toolbar_panel).unwrap();
+        let painted = toolbar.union(open_menu(&session).unwrap());
+
+        assert!(session.take_dirty().iter().all(|area| area.union(painted) == painted));
+    }
+
+    #[test]
+    fn the_style_button_shows_the_color_and_the_nearest_size() {
+        let mut session = selected();
+        click(&mut session, Button::Color(3));
+        session.wheel(100);
+
+        let style = session.chrome().map(|chrome| chrome.style);
+
+        assert_eq!(style, Some(StylePreview { color: PALETTE[3], size: 2 }));
+        assert_eq!(open_menu(&session), None);
     }
 
     #[test]

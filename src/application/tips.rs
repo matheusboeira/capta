@@ -1,7 +1,7 @@
 use crate::domain::{
     shapes::{Stroke, Tool},
     texts::Texts,
-    toolbar::Button,
+    toolbar::{Button, Menu},
 };
 
 pub fn tip_text(button: Button, texts: &'static Texts) -> &'static str {
@@ -17,6 +17,9 @@ pub fn tip_text(button: Button, texts: &'static Texts) -> &'static str {
         Button::Tool(Tool::Badge) => texts.badge,
         Button::Color(index) => texts.colors.get(index).copied().unwrap_or_default(),
         Button::Size(index) => texts.sizes.get(index).copied().unwrap_or_default(),
+        Button::Open(Menu::Style) => texts.style,
+        Button::Open(Menu::Lines | Menu::Boxes) => texts.more_shapes,
+        Button::Open(Menu::Endings) => texts.more_endings,
         Button::Undo => texts.undo,
         Button::Redo => texts.redo,
         Button::Copy => texts.copy,

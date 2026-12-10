@@ -4,10 +4,11 @@ use windows::core::{PCWSTR, w};
 
 use super::registry;
 use crate::{
-    application::ports::{AreaMemory, SettingsNotSaved, SettingsStore},
+    application::ports::{AreaMemory, ChoiceMemory, SettingsNotSaved, SettingsStore},
     domain::{
         geometry::Rect,
         settings::{DEFAULT_HOTKEYS, Hotkey, Language, Settings, with_english_tokens},
+        toolbar::LastChoices,
     },
 };
 
@@ -20,6 +21,7 @@ const HOTKEYS: [PCWSTR; 3] = [w!("AreaHotkey"), w!("ScreenHotkey"), w!("WindowHo
 const REMEMBERS_AREA: PCWSTR = w!("RemembersArea");
 const SHOWS_LOUPE: PCWSTR = w!("ShowsLoupe");
 const LAST_AREA: [PCWSTR; 4] = [w!("LastAreaLeft"), w!("LastAreaTop"), w!("LastAreaRight"), w!("LastAreaBottom")];
+const LAST_CHOICES: [PCWSTR; 3] = [w!("LastLineTool"), w!("LastBoxTool"), w!("LastEnding")];
 const LANGUAGES: [Language; 2] = [Language::Portuguese, Language::English];
 const KEY_BITS: u32 = 0xFFFF;
 const CONTROL_BIT: u32 = 1 << 16;
@@ -121,6 +123,20 @@ impl AreaMemory for RegistrySettings {
     }
 }
 
+impl ChoiceMemory for RegistrySettings {
+    fn recall_choices(&self) -> LastChoices {
+        let positions = LAST_CHOICES.map(|name| registry::read_number(self.key, name).unwrap_or_default() as usize);
+
+        LastChoices::from_positions(positions)
+    }
+
+    fn remember_choices(&self, choices: LastChoices) {
+        for (name, position) in LAST_CHOICES.into_iter().zip(choices.positions()) {
+            let _ = registry::write_number(self.key, name, position as u32);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,6 +171,20 @@ mod tests {
         assert_eq!(first, Settings::default());
         assert_eq!(loaded, changed);
         assert_eq!(without_folder, None);
+    }
+
+    #[test]
+    fn the_faces_of_the_split_buttons_come_back_and_start_on_the_first_option() {
+        let key = w!("Software\\capta-tests\\last-choices");
+        let store = RegistrySettings { key };
+        let nothing = store.recall_choices();
+        let chosen = LastChoices::from_positions([1, 0, 2]);
+        store.remember_choices(chosen);
+        let recalled = store.recall_choices();
+        clean_up(key);
+
+        assert_eq!(nothing, LastChoices::default());
+        assert_eq!(recalled, chosen);
     }
 
     #[test]

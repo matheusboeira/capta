@@ -3,20 +3,20 @@ use std::rc::Rc;
 use windows::Win32::{
     Foundation::COLORREF,
     Graphics::Gdi::{
-        DC_BRUSH, DT_CENTER, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DrawFocusRect, FrameRect, GetStockObject, HBRUSH,
-        HDC, HFONT, RestoreDC, SaveDC, SetBkMode, SetDCBrushColor, SetTextColor, SetViewportOrgEx, TRANSPARENT,
+        DC_BRUSH, DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DrawFocusRect, FrameRect, GetStockObject,
+        HBRUSH, HDC, HFONT, RestoreDC, SaveDC, SetBkMode, SetDCBrushColor, SetTextColor, SetViewportOrgEx, TRANSPARENT,
     },
 };
 
 use crate::{
     application::{
-        chrome::{Chrome, Label, Loupe, SizePreview, ToolbarItem},
+        chrome::{Chrome, Label, Loupe, MenuChrome, SizePreview, ToolbarItem},
         pin::PinChrome,
     },
     domain::{
         geometry::{Point, Rect, Scale},
         shapes::{Color, PALETTE, Stroke, Tool},
-        toolbar::Button,
+        toolbar::{Button, Menu},
     },
     infrastructure::{
         chrome_canvas::{CIRCLE, ChromeCanvas, Tint},
@@ -33,9 +33,9 @@ const LIGHT: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
 const DISABLED: Color = Color { red: 0x6B, green: 0x6B, blue: 0x6B };
 const CHOSEN_ICON: Color = Color { red: 0x93, green: 0xC5, blue: 0xFD };
 const PRIMARY_HOVER: Color = Color { red: 0x5B, green: 0x95, blue: 0xF7 };
-const PRIMARY: Button = Button::Copy;
 const CHOSEN: Tint = Tint { color: ACCENT, opacity: 0x3D };
 const SIZE_DOTS: [f32; 3] = [4.0, 7.0, 10.0];
+const STYLE_DOTS: [f32; 3] = [6.0, 9.0, 12.0];
 const SIZE_LETTERS: [i32; 3] = [9, 12, 15];
 const SIZE_LETTER: &str = "A";
 const EDGE: Tint = Tint { color: LIGHT, opacity: 0x1F };
@@ -129,6 +129,10 @@ impl ChromePainter {
         self.paint_label(dc, canvas, &chrome.label);
         self.paint_toolbar(dc, canvas, chrome);
 
+        if let Some(menu) = &chrome.menu {
+            self.paint_menu(dc, canvas, menu, chrome);
+        }
+
         if let Some(tip) = &chrome.tip {
             self.paint_label(dc, canvas, tip);
         }
@@ -183,8 +187,35 @@ impl ChromePainter {
         }
 
         for item in &chrome.toolbar {
-            self.paint_item(dc, canvas, item, chrome.size_preview);
+            self.paint_item(dc, canvas, item, chrome);
         }
+    }
+
+    fn paint_menu(&self, dc: HDC, canvas: &mut ChromeCanvas, menu: &MenuChrome, chrome: &Chrome) {
+        let radius = self.scale.exact_px(PANEL_RADIUS);
+        canvas.fill_rounded(menu.panel, radius, Tint::opaque(PANEL));
+        canvas.outline_rounded(menu.panel, radius, EDGE, self.scale.exact_px(HAIRLINE));
+
+        if menu.labels.is_empty() {
+            menu.items.iter().for_each(|item| self.paint_item(dc, canvas, item, chrome));
+            return;
+        }
+
+        for (item, label) in menu.items.iter().zip(&menu.labels) {
+            self.paint_row(dc, canvas, item, (label, menu.text_height));
+        }
+    }
+
+    fn paint_row(&self, dc: HDC, canvas: &mut ChromeCanvas, item: &ToolbarItem, (label, text_height): (&str, i32)) {
+        if let Some(fill) = background_of(item) {
+            canvas.fill_rounded(item.area, self.scale.exact_px(BUTTON_RADIUS), fill);
+        }
+
+        let height = item.area.height();
+        let icon_place = Rect { right: item.area.left + height, ..item.area };
+        self.paint_button(canvas, &ToolbarItem { area: icon_place, ..*item });
+        let text_place = Rect { left: icon_place.right, ..item.area };
+        write_left(dc, label, text_place, self.fonts.font(text_height), colorref(LIGHT));
     }
 
     fn dividers(&self, items: &[ToolbarItem]) -> Vec<Rect> {
@@ -206,16 +237,26 @@ impl ChromePainter {
         }
     }
 
-    fn paint_item(&self, dc: HDC, canvas: &mut ChromeCanvas, item: &ToolbarItem, preview: SizePreview) {
+    fn paint_item(&self, dc: HDC, canvas: &mut ChromeCanvas, item: &ToolbarItem, chrome: &Chrome) {
         if let Some(fill) = background_of(item) {
             canvas.fill_rounded(item.area, self.scale.exact_px(BUTTON_RADIUS), fill);
         }
 
         match item.button {
             Button::Color(index) => self.paint_swatch(canvas, item, index),
-            Button::Size(_) => self.paint_size(dc, canvas, item, preview),
+            Button::Size(_) => self.paint_size(dc, canvas, item, chrome.size_preview),
+            Button::Open(Menu::Style) => self.paint_style(canvas, item, chrome),
             _ => self.paint_button(canvas, item),
         }
+    }
+
+    fn paint_style(&self, canvas: &mut ChromeCanvas, item: &ToolbarItem, chrome: &Chrome) {
+        let Some(diameter) = STYLE_DOTS.get(chrome.style.size) else {
+            return;
+        };
+
+        self.paint_dot(canvas, item.area, *diameter, chrome.style.color);
+        self.paint_button(canvas, item);
     }
 
     fn paint_button(&self, canvas: &mut ChromeCanvas, item: &ToolbarItem) {
@@ -282,7 +323,7 @@ fn background_of(item: &ToolbarItem) -> Option<Tint> {
     let is_hovered = item.is_hovered && item.is_enabled;
     let has_icon = icon(item.button).is_some();
 
-    match (item.button == PRIMARY, item.is_active, is_hovered) {
+    match (item.is_primary, item.is_active, is_hovered) {
         (true, _, true) => Some(Tint::opaque(PRIMARY_HOVER)),
         (true, _, false) => Some(Tint::opaque(ACCENT)),
         (false, true, _) => has_icon.then_some(CHOSEN),
@@ -292,7 +333,7 @@ fn background_of(item: &ToolbarItem) -> Option<Tint> {
 }
 
 fn icon_color(item: &ToolbarItem) -> Color {
-    match (item.is_enabled, item.is_active) {
+    match (item.is_enabled, item.is_active && !item.is_primary) {
         (false, _) => DISABLED,
         (true, true) => CHOSEN_ICON,
         (true, false) => LIGHT,
@@ -311,6 +352,8 @@ fn icon(button: Button) -> Option<Icon> {
         Button::Tool(Tool::Text) => Some(icons::TEXT),
         Button::Tool(Tool::Badge) => Some(icons::BADGE),
         Button::Color(_) | Button::Size(_) => None,
+        Button::Open(Menu::Style) => Some(icons::CARET),
+        Button::Open(_) => Some(icons::CHEVRON),
         Button::Undo => Some(icons::UNDO),
         Button::Redo => Some(icons::REDO),
         Button::Copy => Some(icons::COPY),
@@ -357,12 +400,20 @@ fn write_centered(dc: HDC, text: &str, area: Rect, font: HFONT, color: COLORREF)
     with_selected(dc, font.into(), || draw_text(dc, text, &mut bounds, format));
 }
 
+fn write_left(dc: HDC, text: &str, area: Rect, font: HFONT, color: COLORREF) {
+    let mut bounds = win_rect(area);
+    let format = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
+    unsafe { SetTextColor(dc, color) };
+    with_selected(dc, font.into(), || draw_text(dc, text, &mut bounds, format));
+}
+
 #[cfg(test)]
 mod tests {
     use windows::Win32::{Foundation::POINT, Graphics::Gdi::GetViewportOrgEx};
 
     use super::*;
     use crate::{
+        application::chrome::StylePreview,
         domain::geometry::Size,
         infrastructure::{fonts::TEXT_FACE, frame::tests::pixel_at},
     };
@@ -385,6 +436,8 @@ mod tests {
             toolbar_panel: Some(OFF_SCENE),
             toolbar,
             size_preview,
+            style: StylePreview { color: LIGHT, size: 0 },
+            menu: None,
             tip: None,
             picked_outline: None,
             picked_handles: Vec::new(),
@@ -416,6 +469,7 @@ mod tests {
             is_active: false,
             is_enabled: true,
             is_hovered: false,
+            is_primary: false,
         };
 
         painter().paint(&mut scene, Point::default(), &chrome_with(vec![middle_size], SizePreview::Dots(LIGHT)));
@@ -443,6 +497,68 @@ mod tests {
         assert_eq!(color(40, 30), Color { red: 0, green: 0, blue: 0 });
         assert!((0x10..0x20).contains(&color(72, 18).red));
         assert!(color(82, 18).blue > 0xC0);
+    }
+
+    const INKED: i32 = 0x80;
+
+    fn item(button: Button, area: Rect) -> ToolbarItem {
+        ToolbarItem {
+            button,
+            area,
+            is_active: false,
+            is_enabled: true,
+            is_hovered: false,
+            is_primary: false,
+        }
+    }
+
+    fn painted(item: ToolbarItem, style: StylePreview) -> Frame {
+        let mut scene = Frame::blank(item.area.size()).unwrap();
+        let chrome = Chrome { style, ..chrome_with(vec![item], SizePreview::Letters) };
+        painter().paint(&mut scene, Point::default(), &chrome);
+
+        scene
+    }
+
+    fn inked_bounds(scene: &Frame, area: Rect) -> Rect {
+        let points = (area.top..area.bottom).flat_map(|y| (area.left..area.right).map(move |x| Point { x, y }));
+        let inked = points.filter(|at| (pixel_at(scene, *at) & BLUE_CHANNEL) as i32 > INKED);
+
+        inked.map(|at| Rect::sized(at, Size { width: 1, height: 1 })).reduce(Rect::union).unwrap()
+    }
+
+    #[test]
+    fn the_style_disc_of_every_size_sits_in_the_middle_of_its_button() {
+        let button = Rect { left: 0, top: 0, right: 30, bottom: 30 };
+
+        for size in 0..STYLE_DOTS.len() {
+            let scene = painted(item(Button::Open(Menu::Style), button), StylePreview { color: LIGHT, size });
+            let across = inked_bounds(&scene, Rect { top: 14, bottom: 16, ..button });
+            let down = inked_bounds(&scene, Rect { left: 14, right: 16, ..button });
+
+            assert_eq!(across.left, 30 - across.right);
+            assert_eq!(down.top, 30 - down.bottom);
+        }
+    }
+
+    #[test]
+    fn the_chevron_sits_in_the_middle_of_its_opener() {
+        let opener = Rect { left: 0, top: 0, right: 14, bottom: 30 };
+        let scene = painted(item(Button::Open(Menu::Lines), opener), StylePreview { color: LIGHT, size: 0 });
+        let chevron = inked_bounds(&scene, opener);
+
+        assert_eq!(chevron.left, 14 - chevron.right);
+        assert!((chevron.top - (30 - chevron.bottom)).abs() <= 1);
+    }
+
+    #[test]
+    fn the_style_caret_stays_inside_the_bottom_right_corner() {
+        let button = Rect { left: 0, top: 0, right: 30, bottom: 30 };
+        let scene = painted(item(Button::Open(Menu::Style), button), StylePreview { color: PALETTE[5], size: 2 });
+        let caret = inked_bounds(&scene, button);
+
+        assert!(caret.left >= 18 && caret.top >= 18);
+        assert!(caret.right <= 30 && caret.bottom <= 30);
     }
 
     #[test]

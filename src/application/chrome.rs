@@ -20,6 +20,8 @@ pub struct Chrome {
     pub toolbar_panel: Option<Rect>,
     pub toolbar: Vec<ToolbarItem>,
     pub size_preview: SizePreview,
+    pub style: StylePreview,
+    pub menu: Option<MenuChrome>,
     pub tip: Option<Label>,
     pub picked_outline: Option<Rect>,
     pub picked_handles: Vec<Rect>,
@@ -53,10 +55,24 @@ pub enum SizePreview {
     Letters,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StylePreview {
+    pub color: Color,
+    pub size: usize,
+}
+
+pub struct MenuChrome {
+    pub panel: Rect,
+    pub items: Vec<ToolbarItem>,
+    pub labels: Vec<String>,
+    pub text_height: i32,
+}
+
 pub struct ToolbarItem {
     pub button: Button,
     pub area: Rect,
     pub is_active: bool,
     pub is_enabled: bool,
     pub is_hovered: bool,
+    pub is_primary: bool,
 }

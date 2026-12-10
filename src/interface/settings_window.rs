@@ -644,9 +644,9 @@ mod tests {
     use crate::{
         application::{
             delivery::Destinations,
-            ports::{AreaMemory, DeliveryFailure, Destination, Receipt, SettingsNotSaved, SettingsStore},
+            ports::{AreaMemory, ChoiceMemory, DeliveryFailure, Destination, Receipt, SettingsNotSaved, SettingsStore},
         },
-        domain::{geometry::Rect, image::Image},
+        domain::{geometry::Rect, image::Image, toolbar::LastChoices},
         infrastructure::fonts::CHROME_FACE,
     };
 
@@ -674,6 +674,14 @@ mod tests {
         fn remember(&self, _area: Rect) {}
     }
 
+    impl ChoiceMemory for NoArea {
+        fn recall_choices(&self) -> LastChoices {
+            LastChoices::default()
+        }
+
+        fn remember_choices(&self, _choices: LastChoices) {}
+    }
+
     struct Nowhere;
 
     impl Destination for Nowhere {
@@ -688,6 +696,7 @@ mod tests {
         CaptureKit {
             settings: Rc::new(DefaultSettings),
             last_area: Rc::new(NoArea),
+            last_choices: Rc::new(NoArea),
             destinations: Destinations {
                 clipboard: Rc::new(Nowhere),
                 file: Rc::new(Nowhere),

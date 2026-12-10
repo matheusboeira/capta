@@ -10,7 +10,8 @@ A small, fast screen capture tool for Windows, written in Rust. It waits in the 
 - Remembers the last area copied, saved or pinned: press U to bring it back, or start every capture on it
 - Pen, line, arrow, rectangle, ellipse, marker and text
 - Numbered steps (1, 2, 3...) for tutorials and bug reports: each click places the next number, and deleting one renumbers the rest
-- Six colors, three sizes (fine-tuned with the mouse wheel), undo and redo
+- A compact toolbar: line and arrow, rectangle and ellipse, and copy, save and pin share a button that shows the last one used, and one button opens the six colors and three sizes (fine-tuned with the mouse wheel)
+- Undo and redo
 - Copies to the clipboard or saves a PNG to `Pictures\Screenshots`
 - Pins the capture on the screen, in a window that stays on top: drag it, resize it from the corners (keeping its proportions) or zoom it with the mouse wheel, copy it again with Ctrl+C, close it with Esc or a double click
 - Light: nothing screen-sized stays in memory between captures
@@ -21,7 +22,8 @@ A small, fast screen capture tool for Windows, written in Rust. It waits in the 
 | --------------------- | -------------------------------------------------------- |
 | PrtSc                 | Capture                                                  |
 | Click a window        | Select the whole window (on the desktop, the monitor)    |
-| Enter or Ctrl+C       | Copy                                                     |
+| Enter                 | What the blue button shows (copy until you pick another) |
+| Ctrl+C                | Copy                                                     |
 | Ctrl+S                | Save                                                     |
 | F                     | Pin on the screen                                        |
 | Ctrl+Z / Ctrl+Y       | Undo / redo                                              |
@@ -37,7 +39,7 @@ A small, fast screen capture tool for Windows, written in Rust. It waits in the 
 | Mouse wheel           | Thickness                                                |
 | Double click a text   | Edit it                                                  |
 | Ctrl+drag with a tool | Draw over a kept shape                                   |
-| Esc                   | Drop the tool, then cancel                               |
+| Esc                   | Close a menu, drop the tool, then cancel                 |
 | Right click           | Clear the area, then cancel                              |
 
 On Windows 11, PrtSc opens the Snipping Tool by default. Turn off Settings > Accessibility > Keyboard > "Use the Print screen key to open screen capture" to let capta take it.

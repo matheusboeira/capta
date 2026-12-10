@@ -4,6 +4,7 @@ use crate::domain::{
     geometry::{Rect, Size},
     image::Image,
     settings::Settings,
+    toolbar::LastChoices,
 };
 
 pub trait TextMeasure {
@@ -35,6 +36,11 @@ pub trait SettingsStore {
 pub trait AreaMemory {
     fn recall(&self) -> Option<Rect>;
     fn remember(&self, area: Rect);
+}
+
+pub trait ChoiceMemory {
+    fn recall_choices(&self) -> LastChoices;
+    fn remember_choices(&self, choices: LastChoices);
 }
 
 pub trait Destination {

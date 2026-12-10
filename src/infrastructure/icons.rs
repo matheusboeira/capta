@@ -25,6 +25,8 @@ pub const SAVE: Icon = Icon(save);
 pub const PIN: Icon = Icon(pin);
 pub const CLOSE: Icon = Icon(close);
 pub const VIEWFINDER: Icon = Icon(viewfinder);
+pub const CHEVRON: Icon = Icon(chevron);
+pub const CARET: Icon = Icon(caret);
 pub const DIGITS: [Icon; 5] = [Icon(one), Icon(two), Icon(three), Icon(four), Icon(five)];
 
 impl Icon {
@@ -61,6 +63,14 @@ fn ellipse(path: &mut PathBuilder) {
     };
 
     path.push_oval(oval);
+}
+
+fn chevron(path: &mut PathBuilder) {
+    lines(path, &[at(8.5, 10.25), at(12.0, 13.75), at(15.5, 10.25)]);
+}
+
+fn caret(path: &mut PathBuilder) {
+    closed(path, &[at(22.0, 18.5), at(22.0, 22.0), at(18.5, 22.0)]);
 }
 
 fn marker(path: &mut PathBuilder) {
@@ -195,9 +205,9 @@ fn closed(path: &mut PathBuilder, points: &[Vector]) {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 21] = [
+    const ALL: [Icon; 23] = [
         PIN, PEN, LINE, ARROW, RECTANGLE, ELLIPSE, MARKER, PIXELATE, TEXT, BADGE, UNDO, REDO, COPY, SAVE, CLOSE,
-        VIEWFINDER, DIGITS[0], DIGITS[1], DIGITS[2], DIGITS[3], DIGITS[4],
+        VIEWFINDER, CHEVRON, CARET, DIGITS[0], DIGITS[1], DIGITS[2], DIGITS[3], DIGITS[4],
     ];
 
     #[test]
