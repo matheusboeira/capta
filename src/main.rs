@@ -16,6 +16,7 @@ use infrastructure::{
     process::{self, SingleInstance},
     screenshots::ScreenshotsFolder,
     settings_store::RegistrySettings,
+    text_reader::TextCopy,
 };
 use interface::{
     CaptureKit, app_window, overlay,
@@ -63,6 +64,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
 
     let destinations = Destinations {
         clipboard,
+        text: Rc::new(TextCopy::new(window, settings.clone())),
         file,
         color: Rc::new(ColorClipboard::new(window)),
         pins: Rc::new(pins),

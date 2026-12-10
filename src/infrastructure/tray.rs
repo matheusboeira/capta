@@ -91,6 +91,16 @@ pub fn announce(window: HWND, delivery: &std::result::Result<Receipt, DeliveryFa
             text: texts.try_again.into(),
             flags: NIIF_ERROR,
         },
+        Err(DeliveryFailure::NotRead) => Balloon {
+            title: texts.read_failed,
+            text: texts.needs_text_language.into(),
+            flags: NIIF_ERROR,
+        },
+        Err(DeliveryFailure::NoText) => Balloon {
+            title: texts.no_text,
+            text: texts.select_text.into(),
+            flags: NIIF_INFO,
+        },
     };
 
     show(window, balloon);

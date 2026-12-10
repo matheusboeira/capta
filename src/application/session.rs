@@ -82,6 +82,7 @@ impl Growth {
 pub enum Ending {
     Cancel,
     Copy,
+    CopyText,
     Save,
     Pin,
     CopyColor,
@@ -288,7 +289,8 @@ impl CaptureSession {
             (Key::Escape, _, _) => Reaction::Finish(Ending::Cancel),
             (Key::Delete, _, _) => self.delete_picked(),
             (Key::Enter, _, _) => self.push(self.ending_face()),
-            (Key::C, true, _) => self.push(Button::Copy),
+            (Key::C, true, false) => self.push(Button::Copy),
+            (Key::C, true, true) => self.push(Button::CopyText),
             (Key::S, true, _) => self.push(Button::Save),
             (Key::Z, true, false) => self.undo(),
             (Key::Z, true, true) | (Key::Y, true, _) => self.redo(),
@@ -361,7 +363,7 @@ impl CaptureSession {
     pub fn exported_area(&self, ending: Ending) -> Option<Rect> {
         match ending {
             Ending::CopyColor => self.loupe().map(|loupe| Rect::sized(loupe.pixel, ONE_PIXEL)),
-            Ending::Cancel | Ending::Copy | Ending::Save | Ending::Pin => self.selection,
+            Ending::Cancel | Ending::Copy | Ending::CopyText | Ending::Save | Ending::Pin => self.selection,
         }
     }
 
@@ -725,6 +727,7 @@ impl CaptureSession {
             Button::Undo => self.undo(),
             Button::Redo => self.redo(),
             Button::Copy => self.end_with(button, Ending::Copy),
+            Button::CopyText => self.end_with(button, Ending::CopyText),
             Button::Save => self.end_with(button, Ending::Save),
             Button::Pin => self.end_with(button, Ending::Pin),
             Button::Close => Reaction::Finish(Ending::Cancel),
@@ -1327,6 +1330,7 @@ mod tests {
     const NO_MODIFIERS: Modifiers = Modifiers { is_control: false, is_shift: false };
     const CONTROL: Modifiers = Modifiers { is_control: true, is_shift: false };
     const SHIFT: Modifiers = Modifiers { is_control: false, is_shift: true };
+    const CONTROL_SHIFT: Modifiers = Modifiers { is_control: true, is_shift: true };
 
     struct HalfHeightPerCharacter;
 
@@ -1906,6 +1910,16 @@ mod tests {
         assert_eq!(click(&mut session, Button::Pin), Reaction::Finish(Ending::Pin));
         assert_eq!(session.key(Key::F, NO_MODIFIERS), Reaction::Finish(Ending::Pin));
         assert_eq!(click(&mut session, Button::Close), Reaction::Finish(Ending::Cancel));
+    }
+
+    #[test]
+    fn ctrl_shift_c_copies_the_text_and_enter_repeats_it_next_time() {
+        let mut session = selected();
+
+        assert_eq!(session.key(Key::C, CONTROL_SHIFT), Reaction::Finish(Ending::CopyText));
+        assert_eq!(session.key(Key::Enter, NO_MODIFIERS), Reaction::Finish(Ending::CopyText));
+        assert_eq!(session.key(Key::C, CONTROL), Reaction::Finish(Ending::Copy));
+        assert_eq!(session.exported_area(Ending::CopyText), Some(AREA));
     }
 
     #[test]

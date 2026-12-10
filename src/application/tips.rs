@@ -25,6 +25,7 @@ pub fn tip_text(button: Button, texts: &'static Texts) -> &'static str {
         Button::Undo => texts.undo,
         Button::Redo => texts.redo,
         Button::Copy => texts.copy,
+        Button::CopyText => texts.copy_text,
         Button::Save => texts.save,
         Button::Pin => texts.pin,
         Button::Close => texts.close,

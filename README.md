@@ -11,9 +11,10 @@ A small, fast screen capture tool for Windows, written in Rust. It waits in the 
 - Pen, line, arrow, rectangle, ellipse, marker and text
 - Spotlight: darkens the whole capture except the areas you drag, so the eye goes straight to them
 - Numbered steps (1, 2, 3...) for tutorials and bug reports: each click places the next number, and deleting one renumbers the rest
-- A compact toolbar: line and arrow, rectangle and ellipse, pixelate and spotlight, and copy, save and pin share a button that shows the last one used, and one button opens the six colors and three sizes (fine-tuned with the mouse wheel)
+- A compact toolbar: line and arrow, rectangle and ellipse, pixelate and spotlight, and copy, save, pin and copy text share a button that shows the last one used, and one button opens the six colors and three sizes (fine-tuned with the mouse wheel)
 - Undo and redo
 - Copies to the clipboard or saves a PNG to `Pictures\Screenshots`
+- Copies the text in the area, read by Windows' own text recognition (it needs a Windows language with text recognition)
 - Pins the capture on the screen, in a window that stays on top: drag it, resize it from the corners (keeping its proportions) or zoom it with the mouse wheel, copy it again with Ctrl+C, close it with Esc or a double click
 - Light: nothing screen-sized stays in memory between captures
 
@@ -26,6 +27,7 @@ A small, fast screen capture tool for Windows, written in Rust. It waits in the 
 | Enter                 | What the blue button shows (copy until you pick another) |
 | Ctrl+C                | Copy                                                     |
 | Ctrl+S                | Save                                                     |
+| Ctrl+Shift+C          | Copy the text in the area                                |
 | F                     | Pin on the screen                                        |
 | Ctrl+Z / Ctrl+Y       | Undo / redo                                              |
 | Arrows / Shift+arrows | Move / resize by 1 pixel                                 |

@@ -418,6 +418,7 @@ fn icon(button: Button) -> Option<Icon> {
         Button::Undo => Some(icons::UNDO),
         Button::Redo => Some(icons::REDO),
         Button::Copy => Some(icons::COPY),
+        Button::CopyText => Some(icons::COPY_TEXT),
         Button::Save => Some(icons::SAVE),
         Button::Pin => Some(icons::PIN),
         Button::Close => Some(icons::CLOSE),

@@ -22,6 +22,7 @@ pub const BADGE: Icon = Icon(badge);
 pub const UNDO: Icon = Icon(undo);
 pub const REDO: Icon = Icon(redo);
 pub const COPY: Icon = Icon(copy);
+pub const COPY_TEXT: Icon = Icon(copy_text);
 pub const SAVE: Icon = Icon(save);
 pub const PIN: Icon = Icon(pin);
 pub const CLOSE: Icon = Icon(close);
@@ -139,6 +140,12 @@ fn copy(path: &mut PathBuilder) {
     push_rounded(path, at(8.0, 8.0), at(20.0, 20.0), 2.0);
 }
 
+fn copy_text(path: &mut PathBuilder) {
+    copy(path);
+    lines(path, &[at(11.0, 12.0), at(17.0, 12.0)]);
+    lines(path, &[at(11.0, 16.0), at(15.0, 16.0)]);
+}
+
 fn save(path: &mut PathBuilder) {
     closed(path, &[at(4.0, 4.0), at(16.0, 4.0), at(20.0, 8.0), at(20.0, 20.0), at(4.0, 20.0)]);
     lines(path, &[at(8.0, 4.0), at(8.0, 8.0), at(15.0, 8.0), at(15.0, 4.0)]);
@@ -218,9 +225,9 @@ fn closed(path: &mut PathBuilder, points: &[Vector]) {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 24] = [
-        PIN, PEN, LINE, ARROW, RECTANGLE, ELLIPSE, MARKER, PIXELATE, SPOTLIGHT, TEXT, BADGE, UNDO, REDO, COPY, SAVE,
-        CLOSE, VIEWFINDER, CHEVRON, CARET, DIGITS[0], DIGITS[1], DIGITS[2], DIGITS[3], DIGITS[4],
+    const ALL: [Icon; 25] = [
+        PIN, PEN, LINE, ARROW, RECTANGLE, ELLIPSE, MARKER, PIXELATE, SPOTLIGHT, TEXT, BADGE, UNDO, REDO, COPY,
+        COPY_TEXT, SAVE, CLOSE, VIEWFINDER, CHEVRON, CARET, DIGITS[0], DIGITS[1], DIGITS[2], DIGITS[3], DIGITS[4],
     ];
 
     #[test]

@@ -32,6 +32,8 @@ pub enum DeliveryFailure {
     ClipboardBusy,
     NotSaved,
     NotPinned,
+    NotRead,
+    NoText,
 }
 
 #[derive(Debug, PartialEq, Eq)]

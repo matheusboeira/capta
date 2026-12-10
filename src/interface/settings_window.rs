@@ -699,6 +699,7 @@ mod tests {
             last_choices: Rc::new(NoArea),
             destinations: Destinations {
                 clipboard: Rc::new(Nowhere),
+                text: Rc::new(Nowhere),
                 file: Rc::new(Nowhere),
                 color: Rc::new(Nowhere),
                 pins: Rc::new(Nowhere),

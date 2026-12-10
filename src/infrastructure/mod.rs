@@ -16,4 +16,5 @@ pub mod screen_areas;
 pub mod screenshots;
 pub mod settings_store;
 pub mod startup;
+pub mod text_reader;
 pub mod tray;

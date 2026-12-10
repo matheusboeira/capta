@@ -62,7 +62,7 @@ fn copy(owner: HWND, image: &Image) -> Result<()> {
     place(owner, bottom_up_dib(image)?, CF_DIB.0)
 }
 
-fn copy_text(owner: HWND, text: &str) -> Result<()> {
+pub fn copy_text(owner: HWND, text: &str) -> Result<()> {
     let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
     let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, size_of_val(units.as_slice()))? };
     let target = unsafe { GlobalLock(memory).cast::<u16>() };

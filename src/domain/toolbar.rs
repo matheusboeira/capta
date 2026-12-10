@@ -12,6 +12,7 @@ pub enum Button {
     Undo,
     Redo,
     Copy,
+    CopyText,
     Save,
     Pin,
     Close,
@@ -37,7 +38,7 @@ const LINES: [Button; 2] = [Button::Tool(Tool::Stroke(Stroke::Arrow)), Button::T
 const BOXES: [Button; 2] = [Button::Tool(Tool::Stroke(Stroke::Rectangle)), Button::Tool(Tool::Stroke(Stroke::Ellipse))];
 const EFFECTS: [Button; 2] =
     [Button::Tool(Tool::Stroke(Stroke::Pixelate)), Button::Tool(Tool::Stroke(Stroke::Spotlight))];
-const ENDINGS: [Button; 3] = [Button::Copy, Button::Save, Button::Pin];
+const ENDINGS: [Button; 4] = [Button::Copy, Button::Save, Button::Pin, Button::CopyText];
 
 const COLORS: [Button; PALETTE.len()] =
     [Button::Color(0), Button::Color(1), Button::Color(2), Button::Color(3), Button::Color(4), Button::Color(5)];
@@ -384,8 +385,8 @@ mod tests {
         assert_eq!(choices.face(Menu::Lines), Some(LINE));
         assert_eq!(choices.face(Menu::Boxes), Some(ELLIPSE));
         assert_eq!(choices.face(Menu::Effects), Some(Button::Tool(Tool::Stroke(Stroke::Spotlight))));
-        assert_eq!(choices.face(Menu::Endings), Some(Button::Pin));
-        assert_eq!(choices.positions(), [1, 1, 1, 2]);
+        assert_eq!(choices.face(Menu::Endings), Some(Button::CopyText));
+        assert_eq!(choices.positions(), [1, 1, 1, 3]);
     }
 
     #[test]
@@ -409,7 +410,7 @@ mod tests {
 
         assert_eq!(menu.iter().map(|(button, _)| *button).collect::<Vec<_>>(), ENDINGS);
         assert_eq!(menu_panel.bottom, spot.toolbar.top - 6);
-        assert_eq!(menu_panel.size(), Size { width: 126, height: 96 });
+        assert_eq!(menu_panel.size(), Size { width: 126, height: 126 });
     }
 
     #[test]
