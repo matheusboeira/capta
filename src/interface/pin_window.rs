@@ -50,7 +50,13 @@ use crate::{
         selection::Handle,
         texts::texts,
     },
-    infrastructure::{fonts::Fonts, frame::Frame, gdi::from_win_rect, popup_menu},
+    infrastructure::{
+        fonts::Fonts,
+        frame::Frame,
+        gdi::from_win_rect,
+        icons::{self, Icon},
+        popup_menu::{self, Entry},
+    },
 };
 
 const CLASS_NAME: PCWSTR = w!("capta.pin");
@@ -60,6 +66,7 @@ const CURSOR_WAS_SET: Option<LRESULT> = Some(LRESULT(1));
 const MOVE_ONLY: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(SWP_NOSIZE.0 | SWP_NOZORDER.0 | SWP_NOACTIVATE.0);
 const RESIZE_ONLY: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(SWP_NOMOVE.0 | SWP_NOZORDER.0 | SWP_NOACTIVATE.0);
 const MOVE_AND_RESIZE: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(SWP_NOZORDER.0 | SWP_NOACTIVATE.0);
+const PIN_MENU_ICONS: [Icon; 4] = [icons::COPY, icons::COPY_TEXT, icons::SAVE, icons::CLOSE];
 
 pub struct PinKit {
     pub app_window: HWND,
@@ -306,13 +313,16 @@ impl PinnedCapture {
             (Key::Escape, _, _) => close(window),
             (Key::C, true, false) => self.act(window, PinAction::Copy),
             (Key::C, true, true) => self.act(window, PinAction::CopyText),
+            (Key::S, true, false) => self.act(window, PinAction::Save),
             _ => None,
         }
     }
 
     fn show_menu(&self, window: HWND) -> Option<LRESULT> {
-        let labels = texts(self.kit.settings.load().language).pin_menu;
-        let picked = popup_menu::pick(window, &labels).ok().flatten();
+        let entries = pin_menu(texts(self.kit.settings.load().language).pin_menu);
+        let closing = PIN_MENU.iter().position(|action| *action == PinAction::Close).unwrap_or(entries.len());
+        let (acting, leaving) = entries.split_at(closing);
+        let picked = popup_menu::show(window, &[acting, leaving]).ok().and_then(popup_menu::index_of);
         let action = picked.and_then(|index| PIN_MENU.get(index).copied());
 
         action.and_then(|action| self.act(window, action)).or(HANDLED)
@@ -354,6 +364,12 @@ impl PinnedCapture {
 
         HANDLED
     }
+}
+
+fn pin_menu(labels: [&str; 4]) -> Vec<Entry> {
+    let items = labels.into_iter().zip(PIN_MENU_ICONS).enumerate();
+
+    items.map(|(index, (label, icon))| Entry::command(popup_menu::command_at(index), label, icon)).collect()
 }
 
 fn drag(window: HWND, at: Point, grab: Point) -> Option<LRESULT> {

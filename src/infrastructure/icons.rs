@@ -29,7 +29,14 @@ pub const CLOSE: Icon = Icon(close);
 pub const VIEWFINDER: Icon = Icon(viewfinder);
 pub const CHEVRON: Icon = Icon(chevron);
 pub const CARET: Icon = Icon(caret);
+pub const TIMER: Icon = Icon(timer);
+pub const RECENT: Icon = Icon(recent);
+pub const GEAR: Icon = Icon(gear);
+pub const POWER: Icon = Icon(power);
 pub const DIGITS: [Icon; 5] = [Icon(one), Icon(two), Icon(three), Icon(four), Icon(five)];
+
+const QUARTER_TURN: f32 = 90.0;
+const HANDLE_PER_TANGENT: f32 = 4.0 / 3.0;
 
 impl Icon {
     pub fn path(self) -> Option<Path> {
@@ -165,6 +172,38 @@ fn viewfinder(path: &mut PathBuilder) {
     path.push_circle(12.0, 12.0, 1.0);
 }
 
+fn timer(path: &mut PathBuilder) {
+    path.push_circle(12.0, 13.5, 7.0);
+    lines(path, &[at(12.0, 10.0), at(12.0, 13.5), at(14.5, 15.0)]);
+    lines(path, &[at(10.0, 3.0), at(14.0, 3.0)]);
+    lines(path, &[at(12.0, 3.0), at(12.0, 6.5)]);
+}
+
+fn recent(path: &mut PathBuilder) {
+    arc(path, at(12.0, 12.0), 7.5, 180.0, -135.0);
+    path.line_to(4.5, 9.0);
+    lines(path, &[at(4.5, 4.5), at(4.5, 9.0), at(9.0, 9.0)]);
+    lines(path, &[at(12.0, 8.0), at(12.0, 12.0), at(14.5, 14.0)]);
+}
+
+fn gear(path: &mut PathBuilder) {
+    path.push_circle(12.0, 12.0, 6.5);
+    path.push_circle(12.0, 12.0, 2.5);
+    lines(path, &[at(12.0, 2.5), at(12.0, 5.5)]);
+    lines(path, &[at(12.0, 18.5), at(12.0, 21.5)]);
+    lines(path, &[at(2.5, 12.0), at(5.5, 12.0)]);
+    lines(path, &[at(18.5, 12.0), at(21.5, 12.0)]);
+    lines(path, &[at(5.3, 5.3), at(7.4, 7.4)]);
+    lines(path, &[at(16.6, 16.6), at(18.7, 18.7)]);
+    lines(path, &[at(18.7, 5.3), at(16.6, 7.4)]);
+    lines(path, &[at(7.4, 16.6), at(5.3, 18.7)]);
+}
+
+fn power(path: &mut PathBuilder) {
+    lines(path, &[at(12.0, 3.0), at(12.0, 11.0)]);
+    arc(path, at(12.0, 13.0), 7.0, 225.0, -45.0);
+}
+
 fn one(path: &mut PathBuilder) {
     lines(path, &[at(9.5, 7.5), at(12.5, 5.0), at(12.5, 19.0)]);
 }
@@ -221,13 +260,42 @@ fn closed(path: &mut PathBuilder, points: &[Vector]) {
     path.close();
 }
 
+fn arc(path: &mut PathBuilder, center: Vector, radius: f32, from: f32, to: f32) {
+    let pieces = ((to - from).abs() / QUARTER_TURN).ceil().max(1.0);
+    let step = (to - from) / pieces;
+    let reach = radius * HANDLE_PER_TANGENT * (step.to_radians() / 4.0).tan();
+    let start = on_circle(center, radius, from);
+    path.move_to(start.x, start.y);
+
+    for piece in 0..pieces as u32 {
+        let (begin, end) = (from + step * piece as f32, from + step * (piece + 1) as f32);
+        let (leaving, arriving) = (handle(center, radius, begin, reach), handle(center, radius, end, -reach));
+        let target = on_circle(center, radius, end);
+        path.cubic_to(leaving.x, leaving.y, arriving.x, arriving.y, target.x, target.y);
+    }
+}
+
+fn on_circle(center: Vector, radius: f32, degrees: f32) -> Vector {
+    let (sine, cosine) = degrees.to_radians().sin_cos();
+
+    at(center.x + radius * cosine, center.y + radius * sine)
+}
+
+fn handle(center: Vector, radius: f32, degrees: f32, reach: f32) -> Vector {
+    let point = on_circle(center, radius, degrees);
+    let (sine, cosine) = degrees.to_radians().sin_cos();
+
+    at(point.x - reach * sine, point.y + reach * cosine)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 25] = [
+    const ALL: [Icon; 29] = [
         PIN, PEN, LINE, ARROW, RECTANGLE, ELLIPSE, MARKER, PIXELATE, SPOTLIGHT, TEXT, BADGE, UNDO, REDO, COPY,
-        COPY_TEXT, SAVE, CLOSE, VIEWFINDER, CHEVRON, CARET, DIGITS[0], DIGITS[1], DIGITS[2], DIGITS[3], DIGITS[4],
+        COPY_TEXT, SAVE, CLOSE, VIEWFINDER, CHEVRON, CARET, TIMER, RECENT, GEAR, POWER, DIGITS[0], DIGITS[1],
+        DIGITS[2], DIGITS[3], DIGITS[4],
     ];
 
     #[test]

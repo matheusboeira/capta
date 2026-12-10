@@ -16,7 +16,7 @@ A small, fast screen capture tool for Windows, written in Rust. It waits in the 
 - Undo and redo
 - Copies to the clipboard or saves a PNG to `Pictures\Screenshots`
 - Copies the text in the area, read by Windows' own text recognition (it needs a Windows language with text recognition)
-- Pins the capture on the screen, in a window that stays on top: drag it, resize it from the corners (keeping its proportions) or zoom it with the mouse wheel, copy it again with Ctrl+C or its text with Ctrl+Shift+C, close it with Esc or a double click
+- Pins the capture on the screen, in a window that stays on top: drag it, resize it from the corners (keeping its proportions) or zoom it with the mouse wheel, copy it again with Ctrl+C or its text with Ctrl+Shift+C, save it with Ctrl+S, close it with Esc or a double click
 - Light: nothing screen-sized stays in memory between captures
 
 ## Shortcuts

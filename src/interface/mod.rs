@@ -40,6 +40,10 @@ impl CaptureKit {
         keys::label(self.settings.load().hotkeys[AREA_HOTKEY])
     }
 
+    pub fn compact_capture_shortcut(&self) -> String {
+        keys::compact_label(self.settings.load().hotkeys[AREA_HOTKEY])
+    }
+
     pub fn tray_tooltip(&self) -> String {
         self.texts().tray_tooltip.replace(PLACEHOLDER, &self.capture_shortcut())
     }

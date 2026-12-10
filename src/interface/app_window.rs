@@ -264,7 +264,7 @@ impl App {
     fn show_menu(&self, window: HWND) {
         let (files, labels): (Vec<PathBuf>, Vec<String>) = self.recent_captures().into_iter().unzip();
 
-        match tray::show_menu(window, self.kit.texts(), &self.kit.capture_shortcut(), &labels) {
+        match tray::show_menu(window, self.kit.texts(), &self.kit.compact_capture_shortcut(), &labels) {
             Ok(tray::CAPTURE_COMMAND) => self.capture(window, None),
             Ok(tray::SETTINGS_COMMAND) => self.open_settings(window),
             Ok(tray::EXIT_COMMAND) => {

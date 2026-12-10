@@ -1,3 +1,5 @@
+use std::iter;
+
 use windows::{
     Win32::{
         Foundation::HWND,
@@ -6,16 +8,16 @@ use windows::{
                 NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_ERROR, NIIF_INFO, NIM_ADD, NIM_DELETE, NIM_MODIFY,
                 NIN_BALLOONUSERCLICK, NOTIFY_ICON_INFOTIP_FLAGS, NOTIFYICONDATAW, Shell_NotifyIconW,
             },
-            WindowsAndMessaging::{
-                AppendMenuW, CreatePopupMenu, DestroyMenu, HICON, HMENU, IDI_APPLICATION, LoadIconW, MF_POPUP,
-                MF_SEPARATOR, MF_STRING, WM_APP,
-            },
+            WindowsAndMessaging::{HICON, IDI_APPLICATION, LoadIconW, WM_APP},
         },
     },
-    core::{HSTRING, Result},
+    core::Result,
 };
 
-use super::popup_menu::track;
+use super::{
+    icons,
+    popup_menu::{self, Entry},
+};
 use crate::{
     application::ports::{DeliveryFailure, Receipt},
     domain::texts::{PLACEHOLDER, Texts},
@@ -30,6 +32,7 @@ const FIRST_DELAYED_COMMAND: i32 = 4;
 const DELAYS: [usize; 2] = [3, 5];
 const FIRST_RECENT_COMMAND: i32 = FIRST_DELAYED_COMMAND + DELAYS.len() as i32;
 const ICON_ID: u32 = 1;
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 struct Balloon {
     title: &'static str,
@@ -114,49 +117,46 @@ pub fn announce_failure(window: HWND, title: &'static str, texts: &'static Texts
 }
 
 pub fn show_menu(window: HWND, texts: &Texts, shortcut: &str, recent: &[String]) -> Result<i32> {
-    let menu = unsafe { CreatePopupMenu()? };
-    let picked = fill_menu(menu, texts, shortcut, recent).map(|_| track(window, menu));
-    let _ = unsafe { DestroyMenu(menu) };
+    let groups = menu(texts, shortcut, recent);
 
-    picked
+    popup_menu::show(window, &groups.each_ref().map(Vec::as_slice))
 }
 
-fn fill_menu(menu: HMENU, texts: &Texts, shortcut: &str, recent: &[String]) -> Result<()> {
-    let capture = HSTRING::from(format!("{}	{shortcut}", texts.capture_menu));
-
-    unsafe {
-        AppendMenuW(menu, MF_STRING, CAPTURE_COMMAND as usize, &capture)?;
-
-        for (command, seconds) in (FIRST_DELAYED_COMMAND..).zip(DELAYS) {
-            let label = texts.capture_in_menu.replace(PLACEHOLDER, &seconds.to_string());
-            AppendMenuW(menu, MF_STRING, command as usize, &HSTRING::from(label))?;
-        }
-
-        append_recent(menu, texts, recent)?;
-        AppendMenuW(menu, MF_STRING, SETTINGS_COMMAND as usize, &HSTRING::from(texts.settings_menu))?;
-        AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
-        AppendMenuW(menu, MF_STRING, EXIT_COMMAND as usize, &HSTRING::from(texts.exit_menu))
-    }
+fn menu(texts: &Texts, shortcut: &str, recent: &[String]) -> [Vec<Entry>; 4] {
+    [
+        captures(texts, shortcut),
+        recent_captures(texts, recent),
+        vec![
+            Entry::Note(texts.version_menu.replace(PLACEHOLDER, VERSION)),
+            Entry::command(SETTINGS_COMMAND, texts.settings_menu, icons::GEAR),
+        ],
+        vec![Entry::command(EXIT_COMMAND, texts.exit_menu, icons::POWER)],
+    ]
 }
 
-fn append_recent(menu: HMENU, texts: &Texts, recent: &[String]) -> Result<()> {
+fn captures(texts: &Texts, shortcut: &str) -> Vec<Entry> {
+    let now = Entry::command(CAPTURE_COMMAND, &format!("{}\t{shortcut}", texts.capture_menu), icons::VIEWFINDER);
+
+    let delayed = (FIRST_DELAYED_COMMAND..).zip(DELAYS).map(|(id, seconds)| {
+        Entry::command(id, &texts.capture_in_menu.replace(PLACEHOLDER, &seconds.to_string()), icons::TIMER)
+    });
+
+    iter::once(now).chain(delayed).collect()
+}
+
+fn recent_captures(texts: &Texts, recent: &[String]) -> Vec<Entry> {
     if recent.is_empty() {
-        return Ok(());
+        return Vec::new();
     }
 
-    let submenu = unsafe { CreatePopupMenu()? };
-    let (item, title) = (submenu.0 as usize, HSTRING::from(texts.recent_menu));
-    let appended = fill_recent(submenu, recent).and_then(|_| unsafe { AppendMenuW(menu, MF_POPUP, item, &title) });
+    let entries = (FIRST_RECENT_COMMAND..).zip(recent);
+    let entries = entries.map(|(id, label)| Entry::Command { id, label: label.clone(), icon: None }).collect();
 
-    appended.inspect_err(|_| {
-        let _ = unsafe { DestroyMenu(submenu) };
-    })
-}
-
-fn fill_recent(submenu: HMENU, recent: &[String]) -> Result<()> {
-    (FIRST_RECENT_COMMAND..).zip(recent).try_for_each(|(command, label)| unsafe {
-        AppendMenuW(submenu, MF_STRING, command as usize, &HSTRING::from(label.as_str()))
-    })
+    vec![Entry::Submenu {
+        label: texts.recent_menu.into(),
+        icon: icons::RECENT,
+        entries,
+    }]
 }
 
 pub fn delay_of(command: i32) -> Option<usize> {
@@ -209,6 +209,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::domain::texts::PORTUGUESE;
 
     #[test]
     #[ignore]
@@ -246,6 +247,56 @@ mod tests {
         assert_eq!(delay_of(FIRST_DELAYED_COMMAND + 1), Some(5));
         assert_eq!(delay_of(CAPTURE_COMMAND), None);
         assert_eq!(delay_of(FIRST_DELAYED_COMMAND + 2), None);
+    }
+
+    fn labels(group: &[Entry]) -> Vec<String> {
+        group.iter().map(label).collect()
+    }
+
+    fn label(entry: &Entry) -> String {
+        match entry {
+            Entry::Command { label, .. } | Entry::Note(label) | Entry::Submenu { label, .. } => label.clone(),
+        }
+    }
+
+    #[test]
+    fn the_menu_keeps_captures_recent_ones_the_app_and_exit_apart() {
+        let recent = ["1920 × 1080\t14:32".to_string()];
+        let [captures, recent, app, leaving] = menu(&PORTUGUESE, "PrtSc", &recent);
+
+        assert_eq!(labels(&captures), ["Capturar tela\tPrtSc", "Capturar em 3 s", "Capturar em 5 s"]);
+        assert_eq!(labels(&recent), ["Capturas recentes"]);
+        assert_eq!(labels(&app), [format!("Versão {}", env!("CARGO_PKG_VERSION")), "Configurações".to_string()]);
+        assert_eq!(labels(&leaving), ["Sair"]);
+        assert!(matches!(app[0], Entry::Note(_)));
+    }
+
+    #[test]
+    fn the_recent_captures_open_in_their_own_menu_with_their_commands() {
+        let recent = ["1920 × 1080\t14:32".to_string(), "640 × 480\t09/12".to_string()];
+        let [_, recent, _, _] = menu(&PORTUGUESE, "PrtSc", &recent);
+
+        let Entry::Submenu { entries, .. } = &recent[0] else {
+            panic!("the recent captures are not a submenu");
+        };
+
+        let commands: Vec<Option<usize>> = entries
+            .iter()
+            .map(|entry| match entry {
+                Entry::Command { id, .. } => recent_of(*id),
+                _ => None,
+            })
+            .collect();
+
+        assert_eq!(labels(entries), ["1920 × 1080\t14:32", "640 × 480\t09/12"]);
+        assert_eq!(commands, [Some(0), Some(1)]);
+    }
+
+    #[test]
+    fn without_recent_captures_their_group_stays_empty() {
+        let [_, recent, _, _] = menu(&PORTUGUESE, "PrtSc", &[]);
+
+        assert!(recent.is_empty());
     }
 
     #[test]

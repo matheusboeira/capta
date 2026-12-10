@@ -1,4 +1,4 @@
-use std::{ffi::c_void, ptr, slice};
+use std::{ffi::c_void, mem::ManuallyDrop, ptr, slice};
 
 use tiny_skia::PixmapMut;
 use windows::{
@@ -269,6 +269,17 @@ impl Frame {
 
     pub fn dc(&self) -> HDC {
         self.dc
+    }
+
+    pub fn into_bitmap(self) -> HBITMAP {
+        let frame = ManuallyDrop::new(self);
+
+        unsafe {
+            SelectObject(frame.dc, frame.previous);
+            let _ = DeleteDC(frame.dc);
+        }
+
+        frame.bitmap
     }
 
     fn pixel_count(&self) -> usize {

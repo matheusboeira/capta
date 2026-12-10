@@ -34,6 +34,10 @@ pub fn label(hotkey: Hotkey) -> String {
     hotkey.label(&key_name(hotkey.key))
 }
 
+pub fn compact_label(hotkey: Hotkey) -> String {
+    hotkey.compact_label(&key_name(hotkey.key))
+}
+
 pub fn keycaps(hotkey: Hotkey) -> Vec<String> {
     hotkey.keycaps(&key_name(hotkey.key))
 }

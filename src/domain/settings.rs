@@ -9,6 +9,7 @@ const TIME_TOKEN: &str = "{time}";
 const PORTUGUESE_TOKENS: [(&str, &str); 2] = [("{data}", DATE_TOKEN), ("{hora}", TIME_TOKEN)];
 const FUNCTION_KEYS: RangeInclusive<u16> = 0x70..=0x87;
 const KEY_SEPARATOR: &str = " + ";
+const COMPACT_KEY_SEPARATOR: &str = "+";
 pub const PRINT_SCREEN: u16 = 0x2C;
 
 pub const DEFAULT_HOTKEYS: [Hotkey; 3] = [
@@ -47,6 +48,10 @@ impl Hotkey {
 
     pub fn label(self, key_name: &str) -> String {
         self.keycaps(key_name).join(KEY_SEPARATOR)
+    }
+
+    pub fn compact_label(self, key_name: &str) -> String {
+        self.keycaps(key_name).join(COMPACT_KEY_SEPARATOR)
     }
 
     pub fn keycaps(self, key_name: &str) -> Vec<String> {
@@ -158,6 +163,7 @@ mod tests {
         let hotkey = Hotkey { key: 0x41, is_control: true, is_alt: false, is_shift: true };
 
         assert_eq!(hotkey.label("A"), "Ctrl + Shift + A");
+        assert_eq!(hotkey.compact_label("A"), "Ctrl+Shift+A");
         assert_eq!(hotkey.keycaps("A"), ["Ctrl", "Shift", "A"]);
         assert_eq!(DEFAULT_HOTKEYS[0].label("PrtSc"), "PrtSc");
     }

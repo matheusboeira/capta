@@ -88,7 +88,7 @@ pub fn executable_icon() -> Result<HICON> {
     unsafe { LoadIconW(Some(instance.into()), PCWSTR(EXECUTABLE_ICON_ID as *const u16)) }
 }
 
-fn small_icon_side(dpi: u32) -> i32 {
+pub fn small_icon_side(dpi: u32) -> i32 {
     unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }
 }
 
