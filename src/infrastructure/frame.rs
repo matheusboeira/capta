@@ -22,6 +22,9 @@ use crate::domain::{
 
 const OPAQUE: u32 = 0xFF00_0000;
 const HALF_OF_EACH_CHANNEL: u32 = 0x007F_7F7F;
+const CHANNEL: u32 = 0xFF;
+const ALPHA_SHIFT: u32 = 24;
+const CHANNEL_SHIFTS: [u32; 4] = [0, 8, 16, ALPHA_SHIFT];
 const BITS_PER_PIXEL: u16 = 32;
 const SCREEN_COPY_WITH_LAYERED_WINDOWS: ROP_CODE = ROP_CODE(SRCCOPY.0 | CAPTUREBLT.0);
 
@@ -139,6 +142,27 @@ impl Frame {
 
             for (target, value) in targets.zip(&from[read..read + width]) {
                 *target = pixel(*value);
+            }
+        }
+    }
+
+    pub fn blend(&mut self, layer: &Frame, at: Point, origin: Point) {
+        let Some(visible) = layer.bounds().translated(at).intersection(self.bounds().translated(origin)) else {
+            return;
+        };
+
+        let width = visible.width() as usize;
+        let (layer_width, target_width) = (layer.size.width, self.size.width);
+        let from = layer.pixels();
+        let to = self.pixels_mut();
+
+        for row in visible.top..visible.bottom {
+            let read = ((row - at.y) * layer_width + visible.left - at.x) as usize;
+            let write = ((row - origin.y) * target_width + visible.left - origin.x) as usize;
+            let targets = to[write..write + width].iter_mut();
+
+            for (target, value) in targets.zip(&from[read..read + width]) {
+                *target = over(*value, *target);
             }
         }
     }
@@ -264,6 +288,13 @@ impl Frame {
     }
 }
 
+fn over(top: u32, bottom: u32) -> u32 {
+    let uncovered = CHANNEL - (top >> ALPHA_SHIFT);
+    let faded = |shift: &u32| (((bottom >> shift) & CHANNEL) * uncovered / CHANNEL) << shift;
+
+    top + CHANNEL_SHIFTS.iter().map(faded).sum::<u32>()
+}
+
 fn added(sums: [u64; 3], pixel: u32) -> [u64; 3] {
     let channel = |index: usize| u64::from((pixel >> (8 * index)) & 0xFF);
 
@@ -308,6 +339,17 @@ pub mod tests {
             [2, 2, OPAQUE, OPAQUE, 2, 2, OPAQUE, OPAQUE, 4, 4, OPAQUE, OPAQUE, 4, 4, OPAQUE, OPAQUE]
         );
         assert_eq!(source.pixel(Point { x: 2, y: 0 }), None);
+    }
+
+    #[test]
+    fn blending_mixes_a_layer_by_its_coverage_and_stops_at_the_edge() {
+        let grey = OPAQUE | 0x0080_8080;
+        let mut target = frame_of(3, &[grey; 3]);
+        let half_blue = 0x8000_0040;
+        let layer = frame_of(2, &[half_blue, OPAQUE | 0x00FF_0000]);
+        target.blend(&layer, Point { x: 2, y: 0 }, Point::default());
+
+        assert_eq!(target.pixels(), &[grey, grey, OPAQUE | 0x003F_3F7F]);
     }
 
     #[test]

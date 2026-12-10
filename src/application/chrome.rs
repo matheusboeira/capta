@@ -68,6 +68,7 @@ pub struct MenuChrome {
     pub text_height: i32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ToolbarItem {
     pub button: Button,
     pub area: Rect,

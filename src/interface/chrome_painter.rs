@@ -1,21 +1,24 @@
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
-use windows::Win32::{
-    Foundation::{COLORREF, RECT},
-    Graphics::Gdi::{
-        DC_BRUSH, DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DrawFocusRect, FrameRect, GetClipBox,
-        GetStockObject, HBRUSH, HDC, HFONT, RestoreDC, SaveDC, SetBkMode, SetDCBrushColor, SetTextColor,
-        SetViewportOrgEx, TRANSPARENT,
+use windows::{
+    Win32::{
+        Foundation::{COLORREF, RECT},
+        Graphics::Gdi::{
+            DC_BRUSH, DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DrawFocusRect, FrameRect, GetClipBox,
+            GetStockObject, HBRUSH, HDC, HFONT, RestoreDC, SaveDC, SetBkMode, SetDCBrushColor, SetTextColor,
+            SetViewportOrgEx, TRANSPARENT,
+        },
     },
+    core::Result,
 };
 
 use crate::{
     application::{
-        chrome::{Chrome, Label, Loupe, MenuChrome, SizePreview, ToolbarItem},
+        chrome::{Chrome, Label, Loupe, MenuChrome, SizePreview, StylePreview, ToolbarItem},
         pin::PinChrome,
     },
     domain::{
-        geometry::{Point, Rect, Scale},
+        geometry::{Point, Rect, Scale, Size},
         shapes::{Color, PALETTE, Stroke, Tool},
         toolbar::{Button, Menu},
     },
@@ -70,11 +73,39 @@ const PIN_ICON_SIZE: i32 = 14;
 pub struct ChromePainter {
     fonts: Rc<Fonts>,
     scale: Scale,
+    drawn_toolbar: RefCell<Option<DrawnToolbar>>,
+}
+
+struct DrawnToolbar {
+    look: ToolbarLook,
+    picture: Frame,
+}
+
+#[derive(PartialEq)]
+struct ToolbarLook {
+    size: Size,
+    items: Vec<ToolbarItem>,
+    size_preview: SizePreview,
+    style: StylePreview,
+}
+
+impl ToolbarLook {
+    fn of(chrome: &Chrome, panel: Rect) -> ToolbarLook {
+        let to_panel = Point { x: -panel.left, y: -panel.top };
+        let placed = |item: &ToolbarItem| ToolbarItem { area: item.area.translated(to_panel), ..*item };
+
+        ToolbarLook {
+            size: panel.size(),
+            items: chrome.toolbar.iter().map(placed).collect(),
+            size_preview: chrome.size_preview,
+            style: chrome.style,
+        }
+    }
 }
 
 impl ChromePainter {
     pub fn new(fonts: Rc<Fonts>, scale: Scale) -> ChromePainter {
-        ChromePainter { fonts, scale }
+        ChromePainter { fonts, scale, drawn_toolbar: RefCell::new(None) }
     }
 
     pub fn paint(&self, scene: &mut Frame, origin: Point, chrome: &Chrome) {
@@ -128,7 +159,7 @@ impl ChromePainter {
         }
 
         self.paint_label(dc, canvas, &chrome.label);
-        self.paint_toolbar(dc, canvas, chrome);
+        self.paint_toolbar(canvas, chrome);
 
         if let Some(menu) = &chrome.menu {
             self.paint_menu(dc, canvas, menu, chrome);
@@ -176,11 +207,33 @@ impl ChromePainter {
         write_centered(dc, &label.text, label.area, self.fonts.font(label.text_height), colorref(LIGHT));
     }
 
-    fn paint_toolbar(&self, dc: HDC, canvas: &mut ChromeCanvas, chrome: &Chrome) {
+    fn paint_toolbar(&self, canvas: &mut ChromeCanvas, chrome: &Chrome) {
         let Some(panel) = chrome.toolbar_panel.filter(|panel| canvas.touches(*panel)) else {
             return;
         };
 
+        let look = ToolbarLook::of(chrome, panel);
+        let mut drawn = self.drawn_toolbar.borrow_mut();
+
+        if drawn.as_ref().is_none_or(|drawn| drawn.look != look) {
+            *drawn = self.draw_toolbar(chrome, panel).ok().map(|picture| DrawnToolbar { look, picture });
+        }
+
+        if let Some(drawn) = drawn.as_ref() {
+            canvas.blend(&drawn.picture, panel.origin());
+        }
+    }
+
+    fn draw_toolbar(&self, chrome: &Chrome, panel: Rect) -> Result<Frame> {
+        let mut picture = Frame::blank(panel.size())?;
+        let dc = picture.dc();
+        let mut canvas = ChromeCanvas::new(&mut picture, panel.origin());
+        with_viewport(dc, panel.origin(), || self.paint_panel(dc, &mut canvas, chrome, panel));
+
+        Ok(picture)
+    }
+
+    fn paint_panel(&self, dc: HDC, canvas: &mut ChromeCanvas, chrome: &Chrome, panel: Rect) {
         let radius = self.scale.exact_px(PANEL_RADIUS);
         canvas.fill_rounded(panel, radius, Tint::opaque(PANEL));
         canvas.outline_rounded(panel, radius, EDGE, self.scale.exact_px(HAIRLINE));
@@ -423,13 +476,22 @@ fn write_left(dc: HDC, text: &str, area: Rect, font: HFONT, color: COLORREF) {
 
 #[cfg(test)]
 mod tests {
-    use windows::Win32::{Foundation::POINT, Graphics::Gdi::GetViewportOrgEx};
+    use std::time::{Duration, Instant};
+
+    use windows::Win32::{
+        Foundation::POINT,
+        Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, GetViewportOrgEx, RGN_OR},
+    };
 
     use super::*;
     use crate::{
-        application::chrome::StylePreview,
-        domain::geometry::Size,
-        infrastructure::{fonts::TEXT_FACE, frame::tests::pixel_at},
+        application::{chrome::ChromeText, session::CaptureSession},
+        domain::{input::Modifiers, settings::Language, texts::texts},
+        infrastructure::{
+            fonts::TEXT_FACE,
+            frame::{dim, tests::pixel_at},
+            gdi::region_areas,
+        },
     };
 
     const OFF_SCENE: Rect = Rect { left: 50, top: 60, right: 60, bottom: 70 };
@@ -575,6 +637,56 @@ mod tests {
         assert!(caret.right <= 30 && caret.bottom <= 30);
     }
 
+    const BACKGROUND: u32 = 0xFF80_8080;
+    const TOOLBAR_BUTTONS: [Button; 2] = [Button::Tool(Tool::Stroke(Stroke::Pen)), Button::Undo];
+    const TOOLBAR_BUTTON: Size = Size { width: 30, height: 30 };
+
+    fn toolbar_at(origin: Point) -> Chrome {
+        let first = Rect::sized(origin, TOOLBAR_BUTTON);
+        let place = |index: usize| first.translated(Point { x: first.width() * index as i32, y: 0 });
+        let placed = TOOLBAR_BUTTONS.iter().enumerate().map(|(index, button)| item(*button, place(index)));
+
+        chrome_with(placed.collect(), SizePreview::Letters)
+    }
+
+    fn painted_over_background(painter: &ChromePainter, chrome: &Chrome) -> Frame {
+        let panel = chrome.toolbar_panel.unwrap();
+        let mut scene = Frame::blank(panel.size()).unwrap();
+        scene.fill(panel, panel.origin(), BACKGROUND);
+        painter.paint(&mut scene, panel.origin(), chrome);
+
+        scene
+    }
+
+    #[test]
+    fn a_moved_toolbar_is_drawn_the_same_at_its_new_place() {
+        let painter = painter();
+        let first = painted_over_background(&painter, &toolbar_at(Point::default()));
+        let moved = painted_over_background(&painter, &toolbar_at(Point { x: 100, y: 200 }));
+
+        assert!(first.pixels().iter().any(|pixel| *pixel != BACKGROUND));
+        assert_eq!(first.pixels(), moved.pixels());
+    }
+
+    #[test]
+    fn the_screen_shows_through_the_toolbar_corners() {
+        let scene = painted_over_background(&painter(), &toolbar_at(Point::default()));
+
+        assert_eq!(pixel_at(&scene, Point::default()), BACKGROUND);
+        assert_eq!(Color::from_bgra(pixel_at(&scene, Point { x: 2, y: 15 })), PANEL);
+    }
+
+    #[test]
+    fn hovering_a_button_draws_the_toolbar_again() {
+        let painter = painter();
+        let resting = painted_over_background(&painter, &toolbar_at(Point::default()));
+        let mut chrome = toolbar_at(Point::default());
+        chrome.toolbar[0].is_hovered = true;
+        let hovered = painted_over_background(&painter, &chrome);
+
+        assert_ne!(resting.pixels(), hovered.pixels());
+    }
+
     #[test]
     fn text_in_a_scene_away_from_the_screen_origin_is_still_written() {
         let origin = Point { x: 500, y: 300 };
@@ -586,6 +698,72 @@ mod tests {
         let written = points.filter(|at| pixel_at(&scene, *at) & BLUE_CHANNEL > 0x80).count();
 
         assert!(written > 20);
+    }
+
+    const LARGE_DPI: i32 = 144;
+    const LARGE_SCREEN: Rect = Rect { left: 0, top: 0, right: 3840, bottom: 2400 };
+    const LARGE_SELECTION: Rect = Rect { left: 200, top: 200, right: 3000, bottom: 1800 };
+    const LARGE_CORNER: Point = Point { x: LARGE_SELECTION.right, y: LARGE_SELECTION.bottom };
+    const ROUNDS: usize = 10;
+    const MOVES: u32 = 100;
+
+    fn update_region(areas: &[Rect]) -> Vec<Rect> {
+        let region = unsafe { CreateRectRgn(0, 0, 0, 0) };
+
+        for area in areas {
+            let piece = unsafe { CreateRectRgn(area.left, area.top, area.right, area.bottom) };
+            unsafe { CombineRgn(Some(region), Some(region), Some(piece), RGN_OR) };
+            let _ = unsafe { DeleteObject(piece.into()) };
+        }
+
+        let pieces = region_areas(region);
+        let _ = unsafe { DeleteObject(region.into()) };
+
+        pieces
+    }
+
+    #[test]
+    #[ignore]
+    fn resizing_a_large_selection_repaints_quickly() {
+        let scale = Scale::from_dpi(LARGE_DPI);
+        let fonts = Rc::new(Fonts::new(TEXT_FACE).unwrap());
+        let text = ChromeText { measure: fonts.clone(), texts: texts(Language::default()) };
+        let mut session = CaptureSession::new(LARGE_SCREEN, scale, fonts.clone(), text);
+        let painter = ChromePainter::new(fonts, scale);
+        let screen = Frame::blank(LARGE_SCREEN.size()).unwrap();
+        session.press(LARGE_SELECTION.origin(), Modifiers::default());
+        session.move_to(LARGE_CORNER, Modifiers::default());
+        session.release();
+        session.press(LARGE_CORNER, Modifiers::default());
+        session.take_dirty();
+        let rounds = (0..ROUNDS).map(|_| resize_round(&painter, &mut session, &screen));
+        let (total, chrome) = rounds.min().unwrap();
+
+        println!("per move at 150%: {:?}, of which chrome {:?}", total / MOVES, chrome / MOVES);
+    }
+
+    fn resize_round(painter: &ChromePainter, session: &mut CaptureSession, screen: &Frame) -> (Duration, Duration) {
+        let shrinking = (1..=MOVES as i32).map(|step| Point { x: LARGE_CORNER.x - step, y: LARGE_CORNER.y - step });
+        let growing = (0..MOVES as i32).rev().map(|step| Point { x: LARGE_CORNER.x - step, y: LARGE_CORNER.y - step });
+        let (mut total, mut chrome_time) = (Duration::ZERO, Duration::ZERO);
+
+        for at in shrinking.chain(growing) {
+            let started = Instant::now();
+            session.move_to(at, Modifiers::default());
+            let chrome = session.chrome().unwrap();
+
+            for area in update_region(&session.take_dirty()) {
+                let mut scene = Frame::blank(area.size()).unwrap();
+                scene.copy_area(screen, area, area.origin(), dim);
+                let painted = Instant::now();
+                painter.paint(&mut scene, area.origin(), &chrome);
+                chrome_time += painted.elapsed();
+            }
+
+            total += started.elapsed();
+        }
+
+        (total / 2, chrome_time / 2)
     }
 
     #[test]

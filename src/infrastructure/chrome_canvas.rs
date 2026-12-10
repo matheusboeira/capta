@@ -104,6 +104,10 @@ impl<'a> ChromeCanvas<'a> {
         self.stroke(&path, &stroke, tint, transform);
     }
 
+    pub fn blend(&mut self, picture: &Frame, at: Point) {
+        self.frame.blend(picture, at, self.origin);
+    }
+
     fn fill(&mut self, path: &Path, tint: Tint) {
         let Some(mut pixmap) = self.pixmap_touching(path.bounds(), 0.0) else {
             return;
