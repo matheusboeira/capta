@@ -53,18 +53,20 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
     let chrome_fonts = Rc::new(Fonts::new(CHROME_FACE)?);
     let clipboard = Rc::new(Clipboard::new(window));
     let file = Rc::new(ScreenshotsFolder::new(settings.clone()));
+    let text = Rc::new(TextCopy::new(window, settings.clone()));
 
     let pins = ScreenPins::new(PinKit {
         app_window: window,
         settings: settings.clone(),
         clipboard: clipboard.clone(),
+        text: text.clone(),
         file: file.clone(),
         fonts: chrome_fonts.clone(),
     });
 
     let destinations = Destinations {
         clipboard,
-        text: Rc::new(TextCopy::new(window, settings.clone())),
+        text,
         file,
         color: Rc::new(ColorClipboard::new(window)),
         pins: Rc::new(pins),

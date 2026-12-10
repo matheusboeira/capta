@@ -65,6 +65,7 @@ pub struct PinKit {
     pub app_window: HWND,
     pub settings: Rc<dyn SettingsStore>,
     pub clipboard: Rc<dyn Destination>,
+    pub text: Rc<dyn Destination>,
     pub file: Rc<dyn Destination>,
     pub fonts: Rc<Fonts>,
 }
@@ -301,9 +302,10 @@ impl PinnedCapture {
     }
 
     fn key(&self, window: HWND, key: Key, modifiers: Modifiers) -> Option<LRESULT> {
-        match (key, modifiers.is_control) {
-            (Key::Escape, _) => close(window),
-            (Key::C, true) => self.act(window, PinAction::Copy),
+        match (key, modifiers.is_control, modifiers.is_shift) {
+            (Key::Escape, _, _) => close(window),
+            (Key::C, true, false) => self.act(window, PinAction::Copy),
+            (Key::C, true, true) => self.act(window, PinAction::CopyText),
             _ => None,
         }
     }
@@ -319,6 +321,7 @@ impl PinnedCapture {
     fn act(&self, window: HWND, action: PinAction) -> Option<LRESULT> {
         match action {
             PinAction::Copy => self.deliver_to(window, self.kit.clipboard.as_ref()),
+            PinAction::CopyText => self.deliver_to(window, self.kit.text.as_ref()),
             PinAction::Save => self.deliver_to(window, self.kit.file.as_ref()),
             PinAction::Close => close(window),
         }

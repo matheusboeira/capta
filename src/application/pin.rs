@@ -25,11 +25,12 @@ const CURSORS: [Cursor; 2] = [Cursor::Move, Cursor::Arrow];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PinAction {
     Copy,
+    CopyText,
     Save,
     Close,
 }
 
-pub const PIN_MENU: [PinAction; 3] = [PinAction::Copy, PinAction::Save, PinAction::Close];
+pub const PIN_MENU: [PinAction; 4] = [PinAction::Copy, PinAction::CopyText, PinAction::Save, PinAction::Close];
 
 pub fn window_around(place: Rect) -> Rect {
     place.inflated(BORDER)
@@ -212,6 +213,13 @@ impl Axis {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::texts::{ENGLISH, PORTUGUESE};
+
+    #[test]
+    fn every_pin_menu_action_has_a_label_in_each_language() {
+        assert_eq!(PORTUGUESE.pin_menu.len(), PIN_MENU.len());
+        assert_eq!(ENGLISH.pin_menu.len(), PIN_MENU.len());
+    }
 
     struct FixedMeasure;
 
