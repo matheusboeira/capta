@@ -7,7 +7,7 @@ use windows::Win32::{
 };
 
 use crate::{
-    application::settings_page::{Control, Look, Piece, TextStyle},
+    application::settings_page::{Control, Look, Piece, SideTab, TextStyle},
     domain::{
         geometry::{Point, Rect, Scale, Size},
         shapes::Color,
@@ -17,6 +17,7 @@ use crate::{
         fonts::Fonts,
         frame::Frame,
         gdi::{colorref, draw_text, win_rect, with_selected},
+        icons::{self, Icon},
     },
 };
 
@@ -37,6 +38,14 @@ const EDGE: Tint = Tint { color: LIGHT, opacity: 0x29 };
 const KEY_EDGE: Tint = Tint { color: LIGHT, opacity: 0x2E };
 const DIVIDER: Tint = Tint { color: LIGHT, opacity: 0x1A };
 const HOVER: Tint = Tint { color: LIGHT, opacity: 0x14 };
+const CHOSEN_TAB: Tint = Tint { color: LIGHT, opacity: 0x14 };
+const HOVERED_TAB: Tint = Tint { color: LIGHT, opacity: 0x0A };
+const TAB_TEXT: [Color; 2] = [Color { red: 0xE0, green: 0xE0, blue: 0xE0 }, LIGHT];
+const TAB_ICONS: [Icon; 3] = [icons::SLIDERS, icons::KEYBOARD, icons::SAVE];
+const TAB_PADDING: i32 = 10;
+const TAB_ICON_SIZE: i32 = 18;
+const TAB_ICON_GAP: i32 = 12;
+const PILL: Size = Size { width: 3, height: 16 };
 const CARD_RADIUS: f32 = 6.0;
 const CONTROL_RADIUS: f32 = 6.0;
 const WELL_RADIUS: f32 = 8.0;
@@ -95,8 +104,8 @@ impl SettingsPainter<'_> {
             Look::Card => self.fill(frame, area, CARD_RADIUS, Tint::opaque(CARD)),
             Look::Well => self.fill(frame, area, WELL_RADIUS, Tint::opaque(FIELD)),
             Look::Divider => self.fill(frame, area, 0.0, DIVIDER),
-            Look::Underline => self.fill(frame, area, CIRCLE, Tint::opaque(ACCENT)),
-            Look::Text(text, style) => self.paint_text(frame, area, text, *style, is_hovered),
+            Look::SideTab(side_tab) => self.paint_side_tab(frame, area, side_tab, is_hovered),
+            Look::Text(text, style) => self.paint_text(frame, area, text, *style),
             Look::Segment(label, is_chosen) => self.paint_segment(frame, area, label, *is_chosen, is_hovered),
             Look::Switch(is_on) => self.paint_switch(frame, area, *is_on),
             Look::Button(label) => self.paint_button(frame, area, label, is_hovered),
@@ -114,13 +123,9 @@ impl SettingsPainter<'_> {
         ChromeCanvas::new(frame, Point::default()).outline_rounded(area, self.radius(radius), tint, HAIRLINE);
     }
 
-    fn paint_text(&self, frame: &Frame, area: Rect, text: &str, style: TextStyle, is_hovered: bool) {
+    fn paint_text(&self, frame: &Frame, area: Rect, text: &str, style: TextStyle) {
         let (font, color, format) = match style {
             TextStyle::Heading => (self.heading_fonts.font(self.scale.px(HEADING_TEXT)), LIGHT, DT_END_ELLIPSIS),
-            TextStyle::ChosenTab => (self.heading_fonts.font(self.scale.px(BODY_TEXT)), LIGHT, DT_CENTER),
-            TextStyle::Tab => {
-                (self.fonts.font(self.scale.px(BODY_TEXT)), [MUTED, LIGHT][usize::from(is_hovered)], DT_CENTER)
-            }
             TextStyle::Title => (self.fonts.font(self.scale.px(BODY_TEXT)), LIGHT, DT_END_ELLIPSIS),
             TextStyle::Hint => (self.fonts.font(self.scale.px(SMALL_TEXT)), MUTED, DT_END_ELLIPSIS),
             TextStyle::Warning => (self.fonts.font(self.scale.px(SMALL_TEXT)), WARNING, DT_END_ELLIPSIS),
@@ -128,6 +133,58 @@ impl SettingsPainter<'_> {
         };
 
         write(frame, Written { text, area, font, color: colorref(color), format });
+    }
+
+    fn paint_side_tab(&self, frame: &mut Frame, area: Rect, side_tab: &SideTab, is_hovered: bool) {
+        match (side_tab.is_chosen, is_hovered) {
+            (true, _) => self.paint_chosen_tab(frame, area),
+            (false, true) => self.fill(frame, area, CONTROL_RADIUS, HOVERED_TAB),
+            (false, false) => {}
+        }
+
+        let color = TAB_TEXT[usize::from(side_tab.is_chosen)];
+        let icon = self.tab_icon_area(area);
+        ChromeCanvas::new(frame, Point::default()).icon(TAB_ICONS[side_tab.tab as usize], icon, Tint::opaque(color));
+        let label = Rect {
+            left: icon.right + self.scale.px(TAB_ICON_GAP),
+            right: area.right - self.scale.px(TAB_PADDING),
+            ..area
+        };
+        let font = self.fonts.font(self.scale.px(BODY_TEXT));
+
+        write(
+            frame,
+            Written {
+                text: &side_tab.label,
+                area: label,
+                font,
+                color: colorref(color),
+                format: DT_END_ELLIPSIS,
+            },
+        );
+    }
+
+    fn paint_chosen_tab(&self, frame: &mut Frame, area: Rect) {
+        self.fill(frame, area, CONTROL_RADIUS, CHOSEN_TAB);
+        let pill = Size {
+            width: self.scale.px(PILL.width),
+            height: self.scale.px(PILL.height),
+        };
+        let corner = Point {
+            x: area.left,
+            y: area.top + (area.height() - pill.height) / 2,
+        };
+        self.fill(frame, Rect::sized(corner, pill), CIRCLE, Tint::opaque(ACCENT));
+    }
+
+    fn tab_icon_area(&self, area: Rect) -> Rect {
+        let side = self.scale.px(TAB_ICON_SIZE);
+        let corner = Point {
+            x: area.left + self.scale.px(TAB_PADDING),
+            y: area.top + (area.height() - side) / 2,
+        };
+
+        Rect::sized(corner, Size { width: side, height: side })
     }
 
     fn small_centered(&self, frame: &Frame, area: Rect, text: &str) {
@@ -216,4 +273,90 @@ fn write(frame: &Frame, written: Written) {
     let format = written.format | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX;
     unsafe { SetTextColor(dc, written.color) };
     with_selected(dc, written.font.into(), || draw_text(dc, written.text, &mut bounds, format));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        application::settings_page::{PageState, Tab, client_size, pieces},
+        domain::{settings::Settings, texts::PORTUGUESE},
+        infrastructure::fonts::{CHROME_FACE, HEADING_FACE},
+    };
+
+    const DPIS: [i32; 3] = [96, 120, 144];
+    const CENTERING_TOLERANCE: i32 = 1;
+    const COLOR_BITS: u32 = 0x00FF_FFFF;
+
+    struct Ink {
+        top: i32,
+        bottom: i32,
+    }
+
+    impl Ink {
+        fn middle_twice(&self) -> i32 {
+            self.top + self.bottom
+        }
+    }
+
+    fn page(scale: Scale, fonts: &Fonts) -> Vec<Piece> {
+        let keycaps =
+            [vec!["PrtSc".to_string()], vec!["Shift".into(), "PrtSc".into()], vec!["Alt".into(), "PrtSc".into()]];
+
+        let state = PageState {
+            tab: Tab::General,
+            settings: &Settings::default(),
+            starts_with_windows: false,
+            folder: "C:\\Fotos",
+            preview: "x.png",
+            hotkeys: &keycaps,
+            recording: None,
+            refusal: None,
+        };
+
+        pieces(&state, &PORTUGUESE, scale, fonts)
+    }
+
+    fn ink_rows(frame: &Frame, area: Rect, columns: [i32; 2]) -> Ink {
+        let inked =
+            |y: i32| (columns[0]..columns[1]).any(|x| frame.pixel(Point { x, y }).unwrap_or(0) & COLOR_BITS > 0);
+        let rows: Vec<i32> = (area.top..area.bottom).filter(|y| inked(*y)).collect();
+
+        Ink { top: rows[0], bottom: rows[rows.len() - 1] }
+    }
+
+    #[test]
+    fn each_sidebar_icon_and_name_share_the_middle_of_their_row() {
+        let (fonts, heading_fonts) = (Fonts::new(CHROME_FACE).unwrap(), Fonts::new(HEADING_FACE).unwrap());
+
+        for dpi in DPIS {
+            let scale = Scale::from_dpi(dpi);
+            let painter = SettingsPainter { fonts: &fonts, heading_fonts: &heading_fonts, scale };
+            let mut frame = Frame::blank(client_size(scale)).unwrap();
+
+            for piece in page(scale, &fonts) {
+                let Look::SideTab(side_tab) = &piece.look else {
+                    continue;
+                };
+
+                let plain = SideTab { is_chosen: false, ..side_tab.clone() };
+                painter.paint_side_tab(&mut frame, piece.area, &plain, false);
+                let icon_area = painter.tab_icon_area(piece.area);
+                let icon = ink_rows(&frame, piece.area, [icon_area.left, icon_area.right]);
+                let name = ink_rows(&frame, piece.area, [icon_area.right + 1, piece.area.right]);
+                let row_middle_twice = piece.area.top + piece.area.bottom - 1;
+
+                assert!((icon.middle_twice() - row_middle_twice).abs() <= 2 * CENTERING_TOLERANCE, "{dpi}: icon");
+                assert!(
+                    (name.middle_twice() - icon.middle_twice()).abs() <= 2 * CENTERING_TOLERANCE,
+                    "{dpi}: {} {}..{} vs {}..{}",
+                    plain.label,
+                    name.top,
+                    name.bottom,
+                    icon.top,
+                    icon.bottom
+                );
+            }
+        }
+    }
 }

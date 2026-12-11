@@ -33,10 +33,13 @@ pub const TIMER: Icon = Icon(timer);
 pub const RECENT: Icon = Icon(recent);
 pub const GEAR: Icon = Icon(gear);
 pub const POWER: Icon = Icon(power);
+pub const SLIDERS: Icon = Icon(sliders);
+pub const KEYBOARD: Icon = Icon(keyboard);
 pub const DIGITS: [Icon; 5] = [Icon(one), Icon(two), Icon(three), Icon(four), Icon(five)];
 
 const QUARTER_TURN: f32 = 90.0;
 const HANDLE_PER_TANGENT: f32 = 4.0 / 3.0;
+const DOT_LENGTH: f32 = 0.01;
 
 impl Icon {
     pub fn path(self) -> Option<Path> {
@@ -239,6 +242,25 @@ fn five(path: &mut PathBuilder) {
     path.quad_to(10.0, 19.0, 8.5, 17.5);
 }
 
+fn sliders(path: &mut PathBuilder) {
+    lines(path, &[at(4.0, 7.0), at(14.0, 7.0)]);
+    lines(path, &[at(18.0, 7.0), at(20.0, 7.0)]);
+    lines(path, &[at(4.0, 17.0), at(6.0, 17.0)]);
+    lines(path, &[at(10.0, 17.0), at(20.0, 17.0)]);
+    path.push_circle(16.0, 7.0, 2.0);
+    path.push_circle(8.0, 17.0, 2.0);
+}
+
+fn keyboard(path: &mut PathBuilder) {
+    push_rounded(path, at(3.0, 6.0), at(21.0, 18.0), 2.0);
+
+    for x in [8.0, 12.0, 16.0] {
+        lines(path, &[at(x, 10.0), at(x + DOT_LENGTH, 10.0)]);
+    }
+
+    lines(path, &[at(8.0, 14.0), at(16.0, 14.0)]);
+}
+
 fn at(x: f32, y: f32) -> Vector {
     Vector { x, y }
 }
@@ -292,10 +314,10 @@ fn handle(center: Vector, radius: f32, degrees: f32, reach: f32) -> Vector {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 29] = [
+    const ALL: [Icon; 31] = [
         PIN, PEN, LINE, ARROW, RECTANGLE, ELLIPSE, MARKER, PIXELATE, SPOTLIGHT, TEXT, BADGE, UNDO, REDO, COPY,
-        COPY_TEXT, SAVE, CLOSE, VIEWFINDER, CHEVRON, CARET, TIMER, RECENT, GEAR, POWER, DIGITS[0], DIGITS[1],
-        DIGITS[2], DIGITS[3], DIGITS[4],
+        COPY_TEXT, SAVE, CLOSE, VIEWFINDER, CHEVRON, CARET, TIMER, RECENT, GEAR, POWER, SLIDERS, KEYBOARD, DIGITS[0],
+        DIGITS[1], DIGITS[2], DIGITS[3], DIGITS[4],
     ];
 
     #[test]

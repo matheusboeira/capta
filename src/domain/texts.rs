@@ -54,7 +54,6 @@ pub struct Texts {
     pub startup_failed: &'static str,
     pub hotkey_taken: &'static str,
     pub settings_title: &'static str,
-    pub settings_heading: &'static str,
     pub tabs: [&'static str; 3],
     pub language: &'static str,
     pub language_hint: &'static str,
@@ -130,7 +129,6 @@ pub const PORTUGUESE: Texts = Texts {
     startup_failed: "Não foi possível mudar o início com o Windows",
     hotkey_taken: "A tecla Print Screen já está em uso por outro programa.\n\nNo Windows, desligue Configurações > Acessibilidade > Teclado > \"Usar a tecla Print Screen para abrir a captura de tela\" e abra o capta de novo.\n\nAté lá, clique no ícone dele na bandeja para capturar.",
     settings_title: "capta: Configurações",
-    settings_heading: "Configurações",
     tabs: ["Geral", "Atalhos", "Salvar"],
     language: "Idioma",
     language_hint: "Barra de ferramentas, menu e avisos",
@@ -206,7 +204,6 @@ pub const ENGLISH: Texts = Texts {
     startup_failed: "Could not change starting with Windows",
     hotkey_taken: "The Print Screen key is already taken by another program.\n\nIn Windows, turn off Settings > Accessibility > Keyboard > \"Use the Print screen key to open screen capture\" and open capta again.\n\nUntil then, click its icon in the tray to capture.",
     settings_title: "capta: Settings",
-    settings_heading: "Settings",
     tabs: ["General", "Hotkeys", "Saving"],
     language: "Language",
     language_hint: "Toolbar, menu and notifications",
@@ -244,7 +241,7 @@ mod tests {
 
     #[test]
     fn each_language_has_its_own_texts() {
-        assert_eq!(texts(Language::Portuguese).settings_heading, "Configurações");
-        assert_eq!(texts(Language::English).settings_heading, "Settings");
+        assert_eq!(texts(Language::Portuguese).tabs, ["Geral", "Atalhos", "Salvar"]);
+        assert_eq!(texts(Language::English).tabs, ["General", "Hotkeys", "Saving"]);
     }
 }

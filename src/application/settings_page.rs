@@ -5,17 +5,19 @@ use crate::domain::{
     texts::Texts,
 };
 
-const WIDTH: i32 = 500;
+const SIDEBAR_WIDTH: i32 = 168;
+const CONTENT_WIDTH: i32 = 500;
+const WIDTH: i32 = SIDEBAR_WIDTH + CONTENT_WIDTH;
 const PADDING: i32 = 20;
-const HEADING_TOP: i32 = 8;
+const CONTENT_LEFT: i32 = SIDEBAR_WIDTH + PADDING;
+const SIDE_TABS_TOP: i32 = 14;
+const SIDE_TAB_INSET: i32 = 8;
+const SIDE_TAB_HEIGHT: i32 = 36;
+const SIDE_TAB_GAP: i32 = 2;
+const HEADING_TOP: i32 = 14;
 const HEADING_HEIGHT: i32 = 32;
-const TABS_TOP: i32 = 48;
-const TAB_HEIGHT: i32 = 38;
-const TAB_PADDING: i32 = 12;
-const TAB_GAP: i32 = 4;
-const UNDERLINE: Size = Size { width: 20, height: 3 };
-const DIVIDER_HEIGHT: i32 = 1;
-const PANEL_TOP: i32 = 98;
+const HAIRLINE: i32 = 1;
+const PANEL_TOP: i32 = 60;
 const GENERAL_CARDS: i32 = 5;
 const PANEL_HEIGHT: i32 = GENERAL_CARDS * ROW_CARD_HEIGHT + (GENERAL_CARDS - 1) * CARD_GAP;
 const CARD_GAP: i32 = 4;
@@ -44,7 +46,6 @@ const FIELD_TOP: i32 = 58;
 const FIELD_HEIGHT: i32 = 32;
 const PREVIEW_TOP: i32 = 98;
 const SMALL_TEXT: i32 = 12;
-const BODY_TEXT: i32 = 14;
 const LANGUAGES: [(Language, &str); 2] = [(Language::Portuguese, "Português"), (Language::English, "English")];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,8 +73,6 @@ pub enum Control {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextStyle {
     Heading,
-    Tab,
-    ChosenTab,
     Title,
     Hint,
     Warning,
@@ -85,7 +84,7 @@ pub enum Look {
     Card,
     Well,
     Divider,
-    Underline,
+    SideTab(SideTab),
     Text(String, TextStyle),
     Segment(String, bool),
     Switch(bool),
@@ -93,6 +92,13 @@ pub enum Look {
     Key(String),
     Prompt(String),
     Field,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SideTab {
+    pub tab: Tab,
+    pub label: String,
+    pub is_chosen: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,7 +133,8 @@ pub fn client_size(scale: Scale) -> Size {
 
 pub fn pieces(state: &PageState, texts: &Texts, scale: Scale, measure: &dyn TextMeasure) -> Vec<Piece> {
     let mut page = Page { scale, measure, pieces: Vec::new() };
-    page.header(state.tab, texts);
+    page.sidebar(state.tab, texts);
+    page.heading(texts.tabs[state.tab as usize]);
 
     match state.tab {
         Tab::General => page.general(state, texts),
@@ -183,52 +190,36 @@ impl Page<'_> {
     }
 
     fn content_width(&self) -> i32 {
-        self.px(WIDTH) - 2 * self.px(PADDING)
+        self.px(CONTENT_WIDTH) - 2 * self.px(PADDING)
     }
 
-    fn header(&mut self, chosen: Tab, texts: &Texts) {
-        let (left, right) = (self.px(PADDING), self.px(WIDTH - PADDING));
-        let heading = Rect {
-            left,
+    fn sidebar(&mut self, chosen: Tab, texts: &Texts) {
+        let edge = Rect {
+            left: self.px(SIDEBAR_WIDTH - HAIRLINE),
+            top: 0,
+            right: self.px(SIDEBAR_WIDTH),
+            bottom: client_size(self.scale).height,
+        };
+        self.add(edge, Look::Divider, None);
+        let size = self.size(SIDEBAR_WIDTH - 2 * SIDE_TAB_INSET, SIDE_TAB_HEIGHT);
+
+        for (index, (tab, label)) in TABS.into_iter().zip(texts.tabs).enumerate() {
+            let top = SIDE_TABS_TOP + index as i32 * (SIDE_TAB_HEIGHT + SIDE_TAB_GAP);
+            let corner = Point { x: self.px(SIDE_TAB_INSET), y: self.px(top) };
+            let look = Look::SideTab(SideTab { tab, label: label.into(), is_chosen: tab == chosen });
+            self.add(Rect::sized(corner, size), look, Some(Control::Tab(tab)));
+        }
+    }
+
+    fn heading(&mut self, text: &str) {
+        let area = Rect {
+            left: self.px(CONTENT_LEFT),
             top: self.px(HEADING_TOP),
-            right,
+            right: self.px(WIDTH - PADDING),
             bottom: self.px(HEADING_TOP + HEADING_HEIGHT),
         };
-        self.text(heading, texts.settings_heading, TextStyle::Heading);
-        let tabs_bottom = self.px(TABS_TOP + TAB_HEIGHT);
-        let divider = Rect {
-            left,
-            top: tabs_bottom - self.px(DIVIDER_HEIGHT),
-            right,
-            bottom: tabs_bottom,
-        };
-        self.add(divider, Look::Divider, None);
-        let mut left = left;
 
-        for (tab, label) in TABS.into_iter().zip(texts.tabs) {
-            left = self.tab(tab, label, left, tab == chosen) + self.px(TAB_GAP);
-        }
-    }
-
-    fn tab(&mut self, tab: Tab, label: &str, left: i32, is_chosen: bool) -> i32 {
-        let width = self.width_of(label, BODY_TEXT) + 2 * self.px(TAB_PADDING);
-        let area = Rect::sized(Point { x: left, y: self.px(TABS_TOP) }, Size { width, height: self.px(TAB_HEIGHT) });
-        let style = [TextStyle::Tab, TextStyle::ChosenTab][usize::from(is_chosen)];
-        self.add(area, Look::Text(label.into(), style), Some(Control::Tab(tab)));
-
-        if is_chosen {
-            let line = Size {
-                width: self.px(UNDERLINE.width),
-                height: self.px(UNDERLINE.height),
-            };
-            let corner = Point {
-                x: left + (width - line.width) / 2,
-                y: area.bottom - line.height,
-            };
-            self.add(Rect::sized(corner, line), Look::Underline, None);
-        }
-
-        area.right
+        self.text(area, text, TextStyle::Heading);
     }
 
     fn size(&self, width: i32, height: i32) -> Size {
@@ -236,7 +227,7 @@ impl Page<'_> {
     }
 
     fn card(&mut self, top: i32, height: i32) -> Rect {
-        let corner = Point { x: self.px(PADDING), y: top };
+        let corner = Point { x: self.px(CONTENT_LEFT), y: top };
         let area = Rect::sized(corner, Size { width: self.content_width(), height: self.px(height) });
         self.add(area, Look::Card, None);
 
@@ -354,7 +345,7 @@ impl Page<'_> {
                 right: row.right - self.px(CARD_PADDING),
                 ..row
             };
-            self.add(Rect { bottom: top + self.px(DIVIDER_HEIGHT), ..line }, Look::Divider, None);
+            self.add(Rect { bottom: top + self.px(HAIRLINE), ..line }, Look::Divider, None);
         }
 
         let button_width = self.width_of(texts.change_hotkey, SMALL_TEXT) + 2 * self.px(BUTTON_PADDING);
@@ -494,9 +485,43 @@ mod tests {
 
         assert!(looks(&page).contains(&&Look::Segment("English".into(), true)));
         assert!(looks(&page).contains(&&Look::Segment("Português".into(), false)));
-        assert!(looks(&page).contains(&&Look::Text("Geral".into(), TextStyle::ChosenTab)));
         assert_eq!(page.iter().filter(|piece| piece.look == Look::Switch(true)).count(), 2);
         assert_eq!(page.iter().filter(|piece| piece.look == Look::Switch(false)).count(), 2);
+    }
+
+    fn side_tabs(pieces: &[Piece]) -> Vec<(Rect, &SideTab)> {
+        pieces.iter().filter_map(side_tab).collect()
+    }
+
+    fn side_tab(piece: &Piece) -> Option<(Rect, &SideTab)> {
+        match &piece.look {
+            Look::SideTab(side_tab) => Some((piece.area, side_tab)),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn the_sidebar_stacks_the_sections_and_marks_only_the_chosen_one() {
+        let page = page_of(Tab::Hotkeys, &Settings::default());
+        let tabs = side_tabs(&page);
+        let chosen: Vec<Tab> =
+            tabs.iter().filter(|(_, side_tab)| side_tab.is_chosen).map(|(_, side_tab)| side_tab.tab).collect();
+        let labels: Vec<&str> = tabs.iter().map(|(_, side_tab)| side_tab.label.as_str()).collect();
+
+        assert_eq!(labels, PORTUGUESE.tabs);
+        assert_eq!(chosen, [Tab::Hotkeys]);
+        assert!(tabs.windows(2).all(|pair| pair[0].0.bottom < pair[1].0.top && pair[0].0.left == pair[1].0.left));
+        assert!(tabs.iter().all(|(area, _)| area.right < scale().px(SIDEBAR_WIDTH)));
+    }
+
+    #[test]
+    fn the_heading_names_the_chosen_section_beside_the_sidebar() {
+        let page = page_of(Tab::Saving, &Settings::default());
+        let heading = last_area_of(&page, Look::Text("Salvar".into(), TextStyle::Heading));
+        let first_card = page.iter().find(|piece| piece.look == Look::Card).unwrap().area;
+
+        assert_eq!(heading.left, first_card.left);
+        assert!(heading.left > scale().px(SIDEBAR_WIDTH) && heading.bottom < first_card.top);
     }
 
     #[test]
@@ -564,12 +589,15 @@ mod tests {
 
     #[test]
     fn every_tab_fits_inside_the_window() {
-        let bottom = client_size(scale()).height - scale().px(PADDING);
+        let window = client_size(scale());
+        let bottom = window.height - scale().px(PADDING);
 
         for tab in TABS {
             let page = page_of(tab, &Settings::default());
+            let mut content = page.iter().filter(|piece| piece.area.left >= scale().px(SIDEBAR_WIDTH));
 
-            assert!(page.iter().all(|piece| piece.area.bottom <= bottom && piece.area.right <= scale().px(WIDTH)));
+            assert!(page.iter().all(|piece| piece.area.bottom <= window.height && piece.area.right <= window.width));
+            assert!(content.all(|piece| piece.area.bottom <= bottom));
         }
     }
 }
