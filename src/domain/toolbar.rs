@@ -15,6 +15,7 @@ pub enum Button {
     CopyText,
     Save,
     Pin,
+    Scroll,
     Close,
 }
 
@@ -63,7 +64,7 @@ const TOOLS: [Slot; 7] = [
 
 const STYLE: [Slot; 1] = [Slot::Single(Button::Open(Menu::Style))];
 const HISTORY: [Slot; 2] = [Slot::Single(Button::Undo), Slot::Single(Button::Redo)];
-const ACTIONS: [Slot; 2] = [Slot::Split(Menu::Endings), Slot::Single(Button::Close)];
+const ACTIONS: [Slot; 3] = [Slot::Single(Button::Scroll), Slot::Split(Menu::Endings), Slot::Single(Button::Close)];
 const GROUPS: [&[Slot]; 4] = [&TOOLS, &STYLE, &HISTORY, &ACTIONS];
 
 pub struct Metrics {
@@ -304,7 +305,7 @@ mod tests {
         padding: 3,
     };
 
-    const WIDTH: i32 = 12 * 30 + 4 * 14 + 3 * 8 + 2 * 3;
+    const WIDTH: i32 = 13 * 30 + 4 * 14 + 3 * 8 + 2 * 3;
     const TOOLS_WIDTH: i32 = 7 * 30 + 3 * 14;
     const SELECTION: Rect = Rect { left: 400, top: 100, right: 1000, bottom: 500 };
     const ARROW: Button = Button::Tool(Tool::Stroke(Stroke::Arrow));
@@ -343,7 +344,7 @@ mod tests {
         let placed = placed(SELECTION);
         let left = 1000 - WIDTH;
 
-        assert_eq!(WIDTH, 446);
+        assert_eq!(WIDTH, 476);
         assert_eq!(panel(&placed, 3), Some(Rect { left, top: 506, right: 1000, bottom: 542 }));
         assert_eq!(placed[0], (PEN, Rect { left: left + 3, top: 509, right: left + 33, bottom: 539 }));
     }

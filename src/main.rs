@@ -14,14 +14,17 @@ use infrastructure::{
     clipboard::{Clipboard, ColorClipboard},
     fonts::{CHROME_FACE, Fonts, TEXT_FACE},
     process::{self, SingleInstance},
+    screen_camera::ScreenCamera,
     screenshots::ScreenshotsFolder,
     settings_store::RegistrySettings,
     text_reader::TextCopy,
     theme,
+    wheel::PostedWheel,
 };
 use interface::{
     CaptureKit, app_window, overlay,
     pin_window::{self, PinKit, ScreenPins},
+    scroll_window::{self, ScrollKit, ScrollingCaptures},
     settings_window,
 };
 
@@ -41,6 +44,7 @@ fn run() -> Result<()> {
     theme::use_for_menus(theme::system_theme());
     overlay::register_class()?;
     pin_window::register_class()?;
+    scroll_window::register_classes()?;
     settings_window::register_class()?;
     let window = app_window::create()?;
     app_window::start(window, capture_kit(window)?);
@@ -56,12 +60,21 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
     let file = Rc::new(ScreenshotsFolder::new(settings.clone()));
     let text = Rc::new(TextCopy::new(window, settings.clone()));
 
-    let pins = ScreenPins::new(PinKit {
+    let pins = Rc::new(ScreenPins::new(PinKit {
         app_window: window,
         settings: settings.clone(),
         clipboard: clipboard.clone(),
         text: text.clone(),
         file: file.clone(),
+        fonts: chrome_fonts.clone(),
+    }));
+
+    let scrolling = ScrollingCaptures::new(ScrollKit {
+        app_window: window,
+        settings: settings.clone(),
+        camera: Rc::new(ScreenCamera),
+        wheel: Rc::new(PostedWheel),
+        pins: pins.clone(),
         fonts: chrome_fonts.clone(),
     });
 
@@ -70,7 +83,8 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         text,
         file,
         color: Rc::new(ColorClipboard::new(window)),
-        pins: Rc::new(pins),
+        pins,
+        scrolling: Rc::new(scrolling),
     };
 
     Ok(CaptureKit {

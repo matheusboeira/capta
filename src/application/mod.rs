@@ -5,6 +5,8 @@ pub mod loupe;
 pub mod picking;
 pub mod pin;
 pub mod ports;
+pub mod scroll_panel;
+pub mod scrolling;
 pub mod session;
 pub mod settings_input;
 pub mod settings_page;

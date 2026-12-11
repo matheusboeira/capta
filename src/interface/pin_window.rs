@@ -115,7 +115,8 @@ fn open(kit: Rc<PinKit>, image: &Image, place: Rect) -> Result<()> {
     let picture = Frame::from_image(image)?;
     let window = create_window(window_around(place))?;
     let scale = Scale::from_dpi(unsafe { GetDpiForWindow(window) } as i32);
-    let pin = Pin::new(picture.size(), scale, kit.fonts.clone());
+    let pin = Pin::new(picture.size(), scale, kit.fonts.clone()).fitted(place.size());
+    let size = pin.window_size();
     let painter = ChromePainter::new(Rc::clone(&kit.fonts), scale, Theme::Dark);
 
     let pinned = PinnedCapture {
@@ -132,6 +133,7 @@ fn open(kit: Rc<PinKit>, image: &Image, place: Rect) -> Result<()> {
     color_frame(window, false);
 
     unsafe {
+        let _ = SetWindowPos(window, None, 0, 0, size.width, size.height, RESIZE_ONLY);
         let _ = ShowWindow(window, SW_SHOW);
         let _ = SetForegroundWindow(window);
     }
@@ -386,7 +388,7 @@ fn on_screen(window: HWND, at: Point) -> Point {
     Point { x: origin.x + at.x, y: origin.y + at.y }
 }
 
-fn round_corners(window: HWND) {
+pub fn round_corners(window: HWND) {
     let corners = DWMWCP_ROUND;
     let size = size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32;
     let _ = unsafe { DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const corners).cast(), size) };

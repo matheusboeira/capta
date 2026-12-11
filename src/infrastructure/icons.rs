@@ -25,6 +25,7 @@ pub const COPY: Icon = Icon(copy);
 pub const COPY_TEXT: Icon = Icon(copy_text);
 pub const SAVE: Icon = Icon(save);
 pub const PIN: Icon = Icon(pin);
+pub const SCROLL: Icon = Icon(scroll);
 pub const CLOSE: Icon = Icon(close);
 pub const VIEWFINDER: Icon = Icon(viewfinder);
 pub const CHEVRON: Icon = Icon(chevron);
@@ -127,6 +128,12 @@ fn pin(path: &mut PathBuilder) {
     lines(path, &[at(8.5, 3.0), at(15.5, 3.0)]);
     closed(path, &[at(10.0, 3.0), at(10.0, 9.0), at(6.5, 13.5), at(17.5, 13.5), at(14.0, 9.0), at(14.0, 3.0)]);
     lines(path, &[at(12.0, 13.5), at(12.0, 21.0)]);
+}
+
+fn scroll(path: &mut PathBuilder) {
+    push_rounded(path, at(5.0, 3.0), at(19.0, 13.0), 1.5);
+    lines(path, &[at(12.0, 13.0), at(12.0, 21.0)]);
+    lines(path, &[at(8.0, 17.0), at(12.0, 21.0), at(16.0, 17.0)]);
 }
 
 fn undo(path: &mut PathBuilder) {

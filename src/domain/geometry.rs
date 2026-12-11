@@ -144,11 +144,15 @@ impl Rect {
         }
     }
 
-    pub fn deflated(self, by: i32) -> Rect {
-        let center = Point {
+    pub fn center(self) -> Point {
+        Point {
             x: (self.left + self.right) / 2,
             y: (self.top + self.bottom) / 2,
-        };
+        }
+    }
+
+    pub fn deflated(self, by: i32) -> Rect {
+        let center = self.center();
 
         Rect {
             left: (self.left + by).min(center.x),

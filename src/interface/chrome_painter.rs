@@ -16,6 +16,8 @@ use crate::{
     application::{
         chrome::{Chrome, Label, Loupe, MenuChrome, SizePreview, StylePreview, ToolbarItem},
         pin::PinChrome,
+        scroll_panel::ScrollPanel,
+        scrolling::Phase,
     },
     domain::{
         geometry::{Point, Rect, Scale, Size},
@@ -66,6 +68,44 @@ const PIN_EDGE: Color = Color { red: 0x4A, green: 0x4A, blue: 0x4A };
 const PIN_BORDERS: [Color; 2] = [PIN_EDGE, ACCENT];
 const PIN_BUTTON: Tint = Tint { color: PANEL, opacity: 0xE6 };
 const PIN_ICON_SIZE: i32 = 14;
+const ROLLING: Color = Color { red: 0xEF, green: 0x44, blue: 0x44 };
+const ROLLING_TEXT: Color = Color { red: 0xFC, green: 0xA5, blue: 0xA5 };
+const BY_HAND: Color = Color { red: 0xFB, green: 0xBF, blue: 0x24 };
+const HINT: Color = Color { red: 0xA3, green: 0xA3, blue: 0xA3 };
+const SCROLL_RINGS: [Color; 3] = [ACCENT, ROLLING, ROLLING];
+const OPAQUE: u8 = 0xFF;
+const DOT_RADIUS: f32 = 5.0;
+
+struct PieceStyle {
+    fill: Tint,
+    radius: f32,
+    text: Color,
+}
+
+const CLEAR: Tint = Tint { color: PANEL, opacity: 0 };
+
+const PIECE_STYLES: [PieceStyle; 8] = [
+    PieceStyle {
+        fill: Tint { color: ACCENT, opacity: OPAQUE },
+        radius: BUTTON_RADIUS,
+        text: WHITE,
+    },
+    PieceStyle { fill: EDGE, radius: BUTTON_RADIUS, text: WHITE },
+    PieceStyle { fill: CLEAR, radius: 0.0, text: HINT },
+    PieceStyle { fill: CLEAR, radius: 0.0, text: ROLLING_TEXT },
+    PieceStyle { fill: CLEAR, radius: 0.0, text: BY_HAND },
+    PieceStyle { fill: CLEAR, radius: 0.0, text: WHITE },
+    PieceStyle {
+        fill: Tint { color: ROLLING, opacity: OPAQUE },
+        radius: DOT_RADIUS,
+        text: WHITE,
+    },
+    PieceStyle {
+        fill: Tint { color: BY_HAND, opacity: OPAQUE },
+        radius: DOT_RADIUS,
+        text: WHITE,
+    },
+];
 
 struct ToolbarPalette {
     panel: Color,
@@ -184,6 +224,21 @@ impl ChromePainter {
 
             if let Some(zoom) = &chrome.zoom {
                 self.paint_label(dc, &mut canvas, zoom);
+            }
+        });
+    }
+
+    pub fn paint_scroll_panel(&self, scene: &mut Frame, panel: &ScrollPanel) {
+        let dc = scene.dc();
+        let font = self.fonts.font(panel.text_height);
+        let mut canvas = ChromeCanvas::new(scene, Point::default());
+        canvas.fill_rounded(Rect::sized(Point::default(), panel.size), 0.0, Tint::opaque(PANEL));
+
+        with_viewport(dc, Point::default(), || {
+            for piece in &panel.pieces {
+                let style = &PIECE_STYLES[piece.look as usize];
+                canvas.fill_rounded(piece.area, self.scale.exact_px(style.radius), style.fill);
+                write_centered(dc, &piece.text, piece.area, font, colorref(style.text));
             }
         });
     }
@@ -460,8 +515,13 @@ fn icon(button: Button) -> Option<Icon> {
         Button::CopyText => Some(icons::COPY_TEXT),
         Button::Save => Some(icons::SAVE),
         Button::Pin => Some(icons::PIN),
+        Button::Scroll => Some(icons::SCROLL),
         Button::Close => Some(icons::CLOSE),
     }
+}
+
+pub fn scroll_ring(phase: Phase) -> COLORREF {
+    colorref(SCROLL_RINGS[phase as usize])
 }
 
 pub fn pin_border(is_hovered: bool) -> COLORREF {

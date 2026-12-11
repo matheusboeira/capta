@@ -95,26 +95,27 @@ impl Frame {
             }
         };
 
-        let frame = Frame::blank(size)?;
+        let frame = Frame::copy_of_screen(Rect::sized(origin, size), SCREEN_COPY_WITH_LAYERED_WINDOWS)?;
+
+        Ok((frame, origin))
+    }
+
+    pub fn capture_area(area: Rect) -> Result<Frame> {
+        Frame::copy_of_screen(area, SRCCOPY)
+    }
+
+    fn copy_of_screen(area: Rect, operation: ROP_CODE) -> Result<Frame> {
+        let frame = Frame::blank(area.size())?;
 
         unsafe {
             let screen = GetDC(None);
-            let copied = BitBlt(
-                frame.dc,
-                0,
-                0,
-                size.width,
-                size.height,
-                Some(screen),
-                origin.x,
-                origin.y,
-                SCREEN_COPY_WITH_LAYERED_WINDOWS,
-            );
+            let copied =
+                BitBlt(frame.dc, 0, 0, area.width(), area.height(), Some(screen), area.left, area.top, operation);
             ReleaseDC(None, screen);
             copied?;
         }
 
-        Ok((frame, origin))
+        Ok(frame)
     }
 
     pub fn size(&self) -> Size {

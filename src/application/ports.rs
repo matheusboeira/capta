@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::domain::{
-    geometry::{Rect, Size},
+    geometry::{Point, Rect, Size},
     image::Image,
     settings::Settings,
     toolbar::LastChoices,
@@ -16,13 +16,14 @@ pub enum Receipt {
     Copied,
     Saved(PathBuf),
     Pinned,
+    Scrolling,
 }
 
 impl Receipt {
     pub fn file(&self) -> Option<&Path> {
         match self {
             Receipt::Saved(path) => Some(path),
-            Receipt::Copied | Receipt::Pinned => None,
+            Receipt::Copied | Receipt::Pinned | Receipt::Scrolling => None,
         }
     }
 }
@@ -32,6 +33,7 @@ pub enum DeliveryFailure {
     ClipboardBusy,
     NotSaved,
     NotPinned,
+    NotStarted,
     NotRead,
     NoText,
     Cancelled,
@@ -58,6 +60,14 @@ pub trait CaptureMemory {
 pub trait ChoiceMemory {
     fn recall_choices(&self) -> LastChoices;
     fn remember_choices(&self, choices: LastChoices);
+}
+
+pub trait AreaCamera {
+    fn shoot(&self, area: Rect) -> Option<Image>;
+}
+
+pub trait Wheel {
+    fn turn(&self, at: Point, delta: i32);
 }
 
 pub trait Destination {

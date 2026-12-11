@@ -85,6 +85,7 @@ pub enum Ending {
     CopyText,
     Save,
     Pin,
+    Scroll,
     CopyColor,
 }
 
@@ -367,7 +368,9 @@ impl CaptureSession {
     pub fn exported_area(&self, ending: Ending) -> Option<Rect> {
         match ending {
             Ending::CopyColor => self.loupe().map(|loupe| Rect::sized(loupe.pixel, ONE_PIXEL)),
-            Ending::Cancel | Ending::Copy | Ending::CopyText | Ending::Save | Ending::Pin => self.selection,
+            Ending::Cancel | Ending::Copy | Ending::CopyText | Ending::Save | Ending::Pin | Ending::Scroll => {
+                self.selection
+            }
         }
     }
 
@@ -734,6 +737,7 @@ impl CaptureSession {
             Button::CopyText => self.end_with(button, Ending::CopyText),
             Button::Save => self.end_with(button, Ending::Save),
             Button::Pin => self.end_with(button, Ending::Pin),
+            Button::Scroll => self.finish(Ending::Scroll),
             Button::Close => Reaction::Finish(Ending::Cancel),
         }
     }
@@ -2039,6 +2043,16 @@ mod tests {
         assert_eq!(click(&mut session, Button::Pin), Reaction::Finish(Ending::Pin));
         assert_eq!(session.key(Key::F, NO_MODIFIERS), Reaction::Finish(Ending::Pin));
         assert_eq!(click(&mut session, Button::Close), Reaction::Finish(Ending::Cancel));
+    }
+
+    #[test]
+    fn the_scroll_button_hands_over_the_selection_without_changing_the_endings_face() {
+        let mut session = selected();
+        let face = session.choices();
+
+        assert_eq!(click(&mut session, Button::Scroll), Reaction::Finish(Ending::Scroll));
+        assert_eq!(session.exported_area(Ending::Scroll), session.selection());
+        assert_eq!(session.choices(), face);
     }
 
     #[test]

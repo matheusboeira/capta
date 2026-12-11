@@ -795,6 +795,7 @@ mod tests {
                 file: Rc::new(Nowhere),
                 color: Rc::new(Nowhere),
                 pins: Rc::new(Nowhere),
+                scrolling: Rc::new(Nowhere),
             },
             text_fonts: Rc::clone(&fonts),
             chrome_fonts: fonts,

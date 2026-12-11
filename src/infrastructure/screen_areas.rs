@@ -5,7 +5,7 @@ use windows::{
             Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
             Gdi::{
                 EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-                MonitorFromPoint,
+                MonitorFromPoint, MonitorFromRect,
             },
         },
         UI::WindowsAndMessaging::{
@@ -16,7 +16,7 @@ use windows::{
     core::BOOL,
 };
 
-use super::gdi::from_win_rect;
+use super::gdi::{from_win_rect, win_rect};
 use crate::domain::geometry::Rect;
 
 const DESKTOP_CLASSES: [&str; 2] = ["Progman", "WorkerW"];
@@ -30,10 +30,20 @@ pub fn work_area_under_cursor() -> Option<Rect> {
     monitor_info_under_cursor().map(|info| from_win_rect(info.rcWork))
 }
 
+pub fn work_area_around(area: Rect) -> Option<Rect> {
+    let monitor = unsafe { MonitorFromRect(&win_rect(area), MONITOR_DEFAULTTONEAREST) };
+
+    monitor_info(monitor).map(|info| from_win_rect(info.rcWork))
+}
+
 fn monitor_info_under_cursor() -> Option<MONITORINFO> {
     let mut cursor = POINT::default();
     unsafe { GetCursorPos(&mut cursor) }.ok()?;
-    let monitor = unsafe { MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST) };
+
+    monitor_info(unsafe { MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST) })
+}
+
+fn monitor_info(monitor: HMONITOR) -> Option<MONITORINFO> {
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()

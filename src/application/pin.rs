@@ -62,6 +62,13 @@ impl Pin {
         }
     }
 
+    pub fn fitted(self, view: Size) -> Pin {
+        let across = view.width as f32 / self.picture.width.max(SMALLEST_SIDE) as f32;
+        let down = view.height as f32 / self.picture.height.max(SMALLEST_SIDE) as f32;
+
+        Pin { zoom: across.min(down).min(ACTUAL_SIZE), ..self }
+    }
+
     pub fn window_size(&self) -> Size {
         let view = self.view().size();
 
@@ -248,6 +255,15 @@ mod tests {
 
         assert_eq!(pin.window_size(), Size { width: 402, height: 202 });
         assert_eq!(pin.view(), Rect { left: 1, top: 1, right: 401, bottom: 201 });
+    }
+
+    #[test]
+    fn a_smaller_place_shrinks_the_pin_to_fit_and_a_larger_one_keeps_actual_size() {
+        let shrunk = pin().fitted(Size { width: 100, height: 100 });
+        let kept = pin().fitted(Size { width: 800, height: 800 });
+
+        assert_eq!(shrunk.window_size(), Size { width: 102, height: 52 });
+        assert_eq!(kept.window_size(), Size { width: 402, height: 202 });
     }
 
     #[test]
