@@ -46,6 +46,7 @@ use crate::{
         texts::{Texts, texts},
     },
     infrastructure::{
+        cursor,
         frame::{Frame, dim},
         gdi::{from_win_rect, update_areas, win_rect},
         renderer::FrameCanvas,
@@ -80,7 +81,12 @@ pub fn open(app_window: HWND, kit: Rc<CaptureKit>, preset: Option<Rect>) -> Resu
         return Ok(());
     }
 
-    let (screen, origin) = Frame::capture_screen()?;
+    let (mut screen, origin) = Frame::capture_screen()?;
+
+    if kit.settings.load().captures_cursor {
+        cursor::draw_pointer(&mut screen, origin);
+    }
+
     let window = create_window(origin, screen.size())?;
     let overlay = Overlay::new(app_window, kit, screen, Scale::from_dpi(unsafe { GetDpiForWindow(window) } as i32));
     overlay.start_on(preset, Point { x: -origin.x, y: -origin.y });

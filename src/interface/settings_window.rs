@@ -469,6 +469,9 @@ impl SettingsWindow {
                 self.change(window, |settings| settings.remembers_area = !settings.remembers_area)
             }
             Control::ShowsLoupe => self.change(window, |settings| settings.shows_loupe = !settings.shows_loupe),
+            Control::CapturesCursor => {
+                self.change(window, |settings| settings.captures_cursor = !settings.captures_cursor)
+            }
             Control::AsksWhereToSave => {
                 self.change(window, |settings| settings.asks_where_to_save = !settings.asks_where_to_save)
             }
