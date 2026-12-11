@@ -28,26 +28,23 @@ use crate::{
         frame::Frame,
         gdi::{colorref, draw_text, from_win_rect, win_rect, with_selected},
         icons::{self, Icon},
+        theme::Theme,
     },
 };
 
 const ACCENT: Color = Color { red: 0x3B, green: 0x82, blue: 0xF6 };
 const PANEL: Color = Color { red: 0x1F, green: 0x1F, blue: 0x1F };
-const LIGHT: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
-const DISABLED: Color = Color { red: 0x6B, green: 0x6B, blue: 0x6B };
-const CHOSEN_ICON: Color = Color { red: 0x93, green: 0xC5, blue: 0xFD };
+const WHITE: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
+const BLACK: Color = Color { red: 0x00, green: 0x00, blue: 0x00 };
 const PRIMARY_HOVER: Color = Color { red: 0x5B, green: 0x95, blue: 0xF7 };
 const CHOSEN: Tint = Tint { color: ACCENT, opacity: 0x3D };
 const SIZE_DOTS: [f32; 3] = [4.0, 7.0, 10.0];
 const STYLE_DOTS: [f32; 3] = [6.0, 9.0, 12.0];
 const SIZE_LETTERS: [i32; 3] = [9, 12, 15];
 const SIZE_LETTER: &str = "A";
-const EDGE: Tint = Tint { color: LIGHT, opacity: 0x1F };
-const DIVIDER: Tint = Tint { color: LIGHT, opacity: 0x24 };
-const HOVER: Tint = Tint { color: LIGHT, opacity: 0x24 };
+const EDGE: Tint = Tint { color: WHITE, opacity: 0x1F };
 const HOVERED_OUTLINE: Tint = Tint { color: ACCENT, opacity: 0x99 };
-const WINDOW_OUTLINE: Tint = Tint { color: LIGHT, opacity: 0xCC };
-const SWATCH_EDGE: Tint = Tint { color: LIGHT, opacity: 0x4D };
+const WINDOW_OUTLINE: Tint = Tint { color: WHITE, opacity: 0xCC };
 const PANEL_RADIUS: f32 = 10.0;
 const BUTTON_RADIUS: f32 = 6.0;
 const LABEL_RADIUS: f32 = 6.0;
@@ -70,9 +67,45 @@ const PIN_BORDERS: [Color; 2] = [PIN_EDGE, ACCENT];
 const PIN_BUTTON: Tint = Tint { color: PANEL, opacity: 0xE6 };
 const PIN_ICON_SIZE: i32 = 14;
 
+struct ToolbarPalette {
+    panel: Color,
+    edge: Tint,
+    divider: Tint,
+    hover: Tint,
+    icon: Color,
+    chosen_icon: Color,
+    disabled: Color,
+    swatch_edge: Tint,
+}
+
+const DARK_TOOLBAR: ToolbarPalette = ToolbarPalette {
+    panel: PANEL,
+    edge: EDGE,
+    divider: Tint { color: WHITE, opacity: 0x24 },
+    hover: Tint { color: WHITE, opacity: 0x24 },
+    icon: WHITE,
+    chosen_icon: Color { red: 0x93, green: 0xC5, blue: 0xFD },
+    disabled: Color { red: 0x6B, green: 0x6B, blue: 0x6B },
+    swatch_edge: Tint { color: WHITE, opacity: 0x4D },
+};
+
+const LIGHT_TOOLBAR: ToolbarPalette = ToolbarPalette {
+    panel: Color { red: 0xF9, green: 0xF9, blue: 0xF9 },
+    edge: Tint { color: BLACK, opacity: 0x24 },
+    divider: Tint { color: BLACK, opacity: 0x1A },
+    hover: Tint { color: BLACK, opacity: 0x0F },
+    icon: Color { red: 0x1A, green: 0x1A, blue: 0x1A },
+    chosen_icon: Color { red: 0x1D, green: 0x4E, blue: 0xD8 },
+    disabled: Color { red: 0xA0, green: 0xA0, blue: 0xA0 },
+    swatch_edge: Tint { color: BLACK, opacity: 0x33 },
+};
+
+const TOOLBARS: [ToolbarPalette; 2] = [DARK_TOOLBAR, LIGHT_TOOLBAR];
+
 pub struct ChromePainter {
     fonts: Rc<Fonts>,
     scale: Scale,
+    toolbar: &'static ToolbarPalette,
     drawn_toolbar: RefCell<Option<DrawnToolbar>>,
 }
 
@@ -104,8 +137,13 @@ impl ToolbarLook {
 }
 
 impl ChromePainter {
-    pub fn new(fonts: Rc<Fonts>, scale: Scale) -> ChromePainter {
-        ChromePainter { fonts, scale, drawn_toolbar: RefCell::new(None) }
+    pub fn new(fonts: Rc<Fonts>, scale: Scale, theme: Theme) -> ChromePainter {
+        ChromePainter {
+            fonts,
+            scale,
+            toolbar: &TOOLBARS[theme as usize],
+            drawn_toolbar: RefCell::new(None),
+        }
     }
 
     pub fn paint(&self, scene: &mut Frame, origin: Point, chrome: &Chrome) {
@@ -125,9 +163,9 @@ impl ChromePainter {
 
         with_viewport(dc, origin, || {
             outline(dc, loupe.picked_cell.inflated(PICKED_CELL_RING), colorref(PANEL));
-            outline(dc, loupe.picked_cell, colorref(LIGHT));
-            write_centered(dc, &loupe.position, loupe.lines[0], font, colorref(LIGHT));
-            write_centered(dc, &hex, loupe.lines[1], font, colorref(LIGHT));
+            outline(dc, loupe.picked_cell, colorref(WHITE));
+            write_centered(dc, &loupe.position, loupe.lines[0], font, colorref(WHITE));
+            write_centered(dc, &hex, loupe.lines[1], font, colorref(WHITE));
         });
     }
 
@@ -141,7 +179,7 @@ impl ChromePainter {
             if let Some(button) = chrome.close_button {
                 canvas.fill_rounded(button, self.scale.exact_px(BUTTON_RADIUS), PIN_BUTTON);
                 let icon_area = centered_square(button, self.scale.px(PIN_ICON_SIZE));
-                canvas.icon(icons::CLOSE, icon_area, Tint::opaque(LIGHT));
+                canvas.icon(icons::CLOSE, icon_area, Tint::opaque(WHITE));
             }
 
             if let Some(zoom) = &chrome.zoom {
@@ -196,7 +234,7 @@ impl ChromePainter {
     }
 
     fn paint_handle(&self, canvas: &mut ChromeCanvas, handle: Rect) {
-        canvas.fill_rounded(handle, CIRCLE, Tint::opaque(LIGHT));
+        canvas.fill_rounded(handle, CIRCLE, Tint::opaque(WHITE));
         canvas.outline_rounded(handle, CIRCLE, Tint::opaque(ACCENT), self.scale.exact_px(HANDLE_EDGE));
     }
 
@@ -204,7 +242,7 @@ impl ChromePainter {
         let radius = self.scale.exact_px(LABEL_RADIUS);
         canvas.fill_rounded(label.area, radius, Tint::opaque(PANEL));
         canvas.outline_rounded(label.area, radius, EDGE, self.scale.exact_px(HAIRLINE));
-        write_centered(dc, &label.text, label.area, self.fonts.font(label.text_height), colorref(LIGHT));
+        write_centered(dc, &label.text, label.area, self.fonts.font(label.text_height), colorref(WHITE));
     }
 
     fn paint_toolbar(&self, canvas: &mut ChromeCanvas, chrome: &Chrome) {
@@ -235,11 +273,11 @@ impl ChromePainter {
 
     fn paint_panel(&self, dc: HDC, canvas: &mut ChromeCanvas, chrome: &Chrome, panel: Rect) {
         let radius = self.scale.exact_px(PANEL_RADIUS);
-        canvas.fill_rounded(panel, radius, Tint::opaque(PANEL));
-        canvas.outline_rounded(panel, radius, EDGE, self.scale.exact_px(HAIRLINE));
+        canvas.fill_rounded(panel, radius, Tint::opaque(self.toolbar.panel));
+        canvas.outline_rounded(panel, radius, self.toolbar.edge, self.scale.exact_px(HAIRLINE));
 
         for divider in self.dividers(&chrome.toolbar) {
-            canvas.fill_rounded(divider, 0.0, DIVIDER);
+            canvas.fill_rounded(divider, 0.0, self.toolbar.divider);
         }
 
         for item in &chrome.toolbar {
@@ -253,8 +291,8 @@ impl ChromePainter {
         }
 
         let radius = self.scale.exact_px(PANEL_RADIUS);
-        canvas.fill_rounded(menu.panel, radius, Tint::opaque(PANEL));
-        canvas.outline_rounded(menu.panel, radius, EDGE, self.scale.exact_px(HAIRLINE));
+        canvas.fill_rounded(menu.panel, radius, Tint::opaque(self.toolbar.panel));
+        canvas.outline_rounded(menu.panel, radius, self.toolbar.edge, self.scale.exact_px(HAIRLINE));
 
         if menu.labels.is_empty() {
             menu.items.iter().for_each(|item| self.paint_item(dc, canvas, item, chrome));
@@ -267,7 +305,7 @@ impl ChromePainter {
     }
 
     fn paint_row(&self, dc: HDC, canvas: &mut ChromeCanvas, item: &ToolbarItem, (label, text_height): (&str, i32)) {
-        if let Some(fill) = background_of(item) {
+        if let Some(fill) = self.background_of(item) {
             canvas.fill_rounded(item.area, self.scale.exact_px(BUTTON_RADIUS), fill);
         }
 
@@ -275,7 +313,7 @@ impl ChromePainter {
         let icon_place = Rect { right: item.area.left + height, ..item.area };
         self.paint_button(canvas, &ToolbarItem { area: icon_place, ..*item });
         let text_place = Rect { left: icon_place.right, ..item.area };
-        write_left(dc, label, text_place, self.fonts.font(text_height), colorref(LIGHT));
+        write_left(dc, label, text_place, self.fonts.font(text_height), colorref(self.toolbar.icon));
     }
 
     fn dividers(&self, items: &[ToolbarItem]) -> Vec<Rect> {
@@ -298,7 +336,7 @@ impl ChromePainter {
     }
 
     fn paint_item(&self, dc: HDC, canvas: &mut ChromeCanvas, item: &ToolbarItem, chrome: &Chrome) {
-        if let Some(fill) = background_of(item) {
+        if let Some(fill) = self.background_of(item) {
             canvas.fill_rounded(item.area, self.scale.exact_px(BUTTON_RADIUS), fill);
         }
 
@@ -324,7 +362,7 @@ impl ChromePainter {
             return;
         };
 
-        canvas.icon(icon, centered_square(item.area, self.scale.px(ICON_SIZE)), Tint::opaque(icon_color(item)));
+        canvas.icon(icon, centered_square(item.area, self.scale.px(ICON_SIZE)), Tint::opaque(self.icon_color(item)));
     }
 
     fn paint_swatch(&self, canvas: &mut ChromeCanvas, item: &ToolbarItem, index: usize) {
@@ -362,41 +400,42 @@ impl ChromePainter {
             return;
         };
 
-        write_centered(dc, SIZE_LETTER, area, self.fonts.font(self.scale.px(*height)), colorref(LIGHT));
+        write_centered(dc, SIZE_LETTER, area, self.fonts.font(self.scale.px(*height)), colorref(self.toolbar.icon));
     }
 
     fn paint_dot(&self, canvas: &mut ChromeCanvas, area: Rect, diameter: f32, color: Color) {
         let diameter = self.scale.exact_px(diameter);
         canvas.fill_circle(area, diameter, Tint::opaque(color));
-        canvas.outline_circle(area, diameter, SWATCH_EDGE, self.scale.exact_px(HAIRLINE));
+        canvas.outline_circle(area, diameter, self.toolbar.swatch_edge, self.scale.exact_px(HAIRLINE));
     }
 
     fn paint_ring(&self, canvas: &mut ChromeCanvas, item: &ToolbarItem) {
         if item.is_active {
             let ring = self.scale.exact_px(RING_SIZE);
-            canvas.outline_circle(item.area, ring, Tint::opaque(LIGHT), self.scale.exact_px(RING_WIDTH));
+            canvas.outline_circle(item.area, ring, Tint::opaque(self.toolbar.icon), self.scale.exact_px(RING_WIDTH));
         }
     }
-}
 
-fn background_of(item: &ToolbarItem) -> Option<Tint> {
-    let is_hovered = item.is_hovered && item.is_enabled;
-    let has_icon = icon(item.button).is_some();
+    fn background_of(&self, item: &ToolbarItem) -> Option<Tint> {
+        let is_hovered = item.is_hovered && item.is_enabled;
+        let has_icon = icon(item.button).is_some();
 
-    match (item.is_primary, item.is_active, is_hovered) {
-        (true, _, true) => Some(Tint::opaque(PRIMARY_HOVER)),
-        (true, _, false) => Some(Tint::opaque(ACCENT)),
-        (false, true, _) => has_icon.then_some(CHOSEN),
-        (false, false, true) => Some(HOVER),
-        (false, false, false) => None,
+        match (item.is_primary, item.is_active, is_hovered) {
+            (true, _, true) => Some(Tint::opaque(PRIMARY_HOVER)),
+            (true, _, false) => Some(Tint::opaque(ACCENT)),
+            (false, true, _) => has_icon.then_some(CHOSEN),
+            (false, false, true) => Some(self.toolbar.hover),
+            (false, false, false) => None,
+        }
     }
-}
 
-fn icon_color(item: &ToolbarItem) -> Color {
-    match (item.is_enabled, item.is_active && !item.is_primary) {
-        (false, _) => DISABLED,
-        (true, true) => CHOSEN_ICON,
-        (true, false) => LIGHT,
+    fn icon_color(&self, item: &ToolbarItem) -> Color {
+        match (item.is_enabled, item.is_primary, item.is_active) {
+            (false, _, _) => self.toolbar.disabled,
+            (true, true, _) => WHITE,
+            (true, false, true) => self.toolbar.chosen_icon,
+            (true, false, false) => self.toolbar.icon,
+        }
     }
 }
 
@@ -494,6 +533,7 @@ mod tests {
             frame::{dim, tests::pixel_at},
             gdi::region_areas,
         },
+        interface::settings_painter::tests::{READABLE_CONTRAST, contrast},
     };
 
     const OFF_SCENE: Rect = Rect { left: 50, top: 60, right: 60, bottom: 70 };
@@ -503,7 +543,7 @@ mod tests {
     fn painter() -> ChromePainter {
         let fonts = Rc::new(Fonts::new(TEXT_FACE).unwrap());
 
-        ChromePainter::new(fonts, Scale::from_dpi(96))
+        ChromePainter::new(fonts, Scale::from_dpi(96), Theme::Dark)
     }
 
     fn chrome_with(toolbar: Vec<ToolbarItem>, size_preview: SizePreview) -> Chrome {
@@ -514,7 +554,7 @@ mod tests {
             toolbar_panel: toolbar.iter().map(|item| item.area).reduce(Rect::union),
             toolbar,
             size_preview,
-            style: StylePreview { color: LIGHT, size: 0 },
+            style: StylePreview { color: WHITE, size: 0 },
             menu: None,
             tip: None,
             picked_outline: None,
@@ -550,7 +590,7 @@ mod tests {
             is_primary: false,
         };
 
-        painter().paint(&mut scene, Point::default(), &chrome_with(vec![middle_size], SizePreview::Dots(LIGHT)));
+        painter().paint(&mut scene, Point::default(), &chrome_with(vec![middle_size], SizePreview::Dots(WHITE)));
         let brightness = |x, y| (pixel_at(&scene, Point { x, y }) & BLUE_CHANNEL) as i32;
 
         assert!((brightness(6, 15) - brightness(13, 15)).abs() <= ANTIALIASING_SLACK);
@@ -610,7 +650,7 @@ mod tests {
         let button = Rect { left: 0, top: 0, right: 30, bottom: 30 };
 
         for size in 0..STYLE_DOTS.len() {
-            let scene = painted(item(Button::Open(Menu::Style), button), StylePreview { color: LIGHT, size });
+            let scene = painted(item(Button::Open(Menu::Style), button), StylePreview { color: WHITE, size });
             let across = inked_bounds(&scene, Rect { top: 14, bottom: 16, ..button });
             let down = inked_bounds(&scene, Rect { left: 14, right: 16, ..button });
 
@@ -622,7 +662,7 @@ mod tests {
     #[test]
     fn the_chevron_sits_in_the_middle_of_its_opener() {
         let opener = Rect { left: 0, top: 0, right: 14, bottom: 30 };
-        let scene = painted(item(Button::Open(Menu::Lines), opener), StylePreview { color: LIGHT, size: 0 });
+        let scene = painted(item(Button::Open(Menu::Lines), opener), StylePreview { color: WHITE, size: 0 });
         let chevron = inked_bounds(&scene, opener);
 
         assert_eq!(chevron.left, 14 - chevron.right);
@@ -671,6 +711,14 @@ mod tests {
     }
 
     #[test]
+    fn every_toolbar_palette_keeps_its_icons_and_labels_readable() {
+        for palette in &TOOLBARS {
+            assert!(contrast(palette.icon, palette.panel) >= READABLE_CONTRAST, "{:?}", palette.panel);
+            assert!(contrast(palette.chosen_icon, palette.panel) >= READABLE_CONTRAST, "{:?}", palette.panel);
+        }
+    }
+
+    #[test]
     fn the_screen_shows_through_the_toolbar_corners() {
         let scene = painted_over_background(&painter(), &toolbar_at(Point::default()));
 
@@ -695,7 +743,7 @@ mod tests {
         let size = Size { width: 60, height: 20 };
         let scene = Frame::blank(size).unwrap();
         let (dc, font) = (scene.dc(), painter().fonts.font(16));
-        with_viewport(dc, origin, || write_centered(dc, "MMMM", Rect::sized(origin, size), font, colorref(LIGHT)));
+        with_viewport(dc, origin, || write_centered(dc, "MMMM", Rect::sized(origin, size), font, colorref(WHITE)));
         let points = (0..size.height).flat_map(|y| (0..size.width).map(move |x| Point { x, y }));
         let written = points.filter(|at| pixel_at(&scene, *at) & BLUE_CHANNEL > 0x80).count();
 
@@ -731,7 +779,7 @@ mod tests {
         let fonts = Rc::new(Fonts::new(TEXT_FACE).unwrap());
         let text = ChromeText { measure: fonts.clone(), texts: texts(Language::default()) };
         let mut session = CaptureSession::new(LARGE_SCREEN, scale, fonts.clone(), text);
-        let painter = ChromePainter::new(fonts, scale);
+        let painter = ChromePainter::new(fonts, scale, Theme::Dark);
         let screen = Frame::blank(LARGE_SCREEN.size()).unwrap();
         session.press(LARGE_SELECTION.origin(), Modifiers::default());
         session.move_to(LARGE_CORNER, Modifiers::default());

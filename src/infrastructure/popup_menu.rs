@@ -22,6 +22,7 @@ use super::{
     chrome_canvas::{ChromeCanvas, Tint},
     frame::Frame,
     icons::Icon,
+    theme::system_theme,
 };
 use crate::domain::{
     geometry::{Point, Size},
@@ -30,7 +31,8 @@ use crate::domain::{
 
 const FIRST_COMMAND: i32 = 1;
 const NO_COMMAND: u32 = 0;
-const ICON_COLOR: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
+const ICON_COLORS: [Color; 2] =
+    [Color { red: 0xFF, green: 0xFF, blue: 0xFF }, Color { red: 0x1A, green: 0x1A, blue: 0x1A }];
 
 pub enum Entry {
     Command { id: i32, label: String, icon: Option<Icon> },
@@ -81,11 +83,13 @@ impl Item<'_> {
 struct Menu {
     handle: HMENU,
     icon_side: i32,
+    ink: Color,
     bitmaps: Vec<HBITMAP>,
 }
 
 pub fn show(window: HWND, groups: &[&[Entry]]) -> Result<i32> {
-    let mut menu = Menu::new(small_icon_side(unsafe { GetDpiForWindow(window) }))?;
+    let ink = ICON_COLORS[system_theme() as usize];
+    let mut menu = Menu::new(small_icon_side(unsafe { GetDpiForWindow(window) }), ink)?;
     menu.fill(groups)?;
 
     Ok(track(window, menu.handle))
@@ -100,8 +104,8 @@ pub fn index_of(command: i32) -> Option<usize> {
 }
 
 impl Menu {
-    fn new(icon_side: i32) -> Result<Menu> {
-        Ok(Menu { handle: popup()?, icon_side, bitmaps: Vec::new() })
+    fn new(icon_side: i32, ink: Color) -> Result<Menu> {
+        Ok(Menu { handle: popup()?, icon_side, ink, bitmaps: Vec::new() })
     }
 
     fn fill(&mut self, groups: &[&[Entry]]) -> Result<()> {
@@ -142,7 +146,7 @@ impl Menu {
     }
 
     fn insert(&mut self, menu: HMENU, item: Item) -> Result<()> {
-        let bitmap = item.icon.map(|icon| drawn_icon(icon, self.icon_side)).transpose()?;
+        let bitmap = item.icon.map(|icon| drawn_icon(icon, self.icon_side, self.ink)).transpose()?;
         self.bitmaps.extend(bitmap);
         let mut text: Vec<u16> = item.label.encode_utf16().chain(iter::once(0)).collect();
 
@@ -189,14 +193,14 @@ fn popup() -> Result<HMENU> {
     })
 }
 
-fn drawn_icon(icon: Icon, side: i32) -> Result<HBITMAP> {
-    icon_frame(icon, side).map(Frame::into_bitmap)
+fn drawn_icon(icon: Icon, side: i32, ink: Color) -> Result<HBITMAP> {
+    icon_frame(icon, side, ink).map(Frame::into_bitmap)
 }
 
-fn icon_frame(icon: Icon, side: i32) -> Result<Frame> {
+fn icon_frame(icon: Icon, side: i32, ink: Color) -> Result<Frame> {
     let mut frame = Frame::blank(Size { width: side, height: side })?;
     let area = frame.bounds();
-    ChromeCanvas::new(&mut frame, Point::default()).icon(icon, area, Tint::opaque(ICON_COLOR));
+    ChromeCanvas::new(&mut frame, Point::default()).icon(icon, area, Tint::opaque(ink));
 
     Ok(frame)
 }
@@ -248,7 +252,7 @@ mod tests {
     fn every_menu_icon_sits_in_the_middle_of_its_square() {
         for side in ICON_SIDES {
             for icon in MENU_ICONS {
-                let frame = icon_frame(icon, side).unwrap();
+                let frame = icon_frame(icon, side, ICON_COLORS[0]).unwrap();
                 let ([left, right], [top, bottom]) = inked_columns_and_rows(&frame, side);
 
                 assert!((left - (side - 1 - right)).abs() <= CENTERING_TOLERANCE, "{side}: {left}..{right}");
@@ -259,7 +263,7 @@ mod tests {
 
     #[test]
     fn a_menu_icon_is_a_bitmap_of_the_small_icon_size() {
-        let bitmap = drawn_icon(icons::GEAR, 20).unwrap();
+        let bitmap = drawn_icon(icons::GEAR, 20, ICON_COLORS[0]).unwrap();
         let mut details = BITMAP::default();
         let read = unsafe { GetObjectW(bitmap.into(), size_of::<BITMAP>() as i32, Some((&raw mut details).cast())) };
         let _ = unsafe { DeleteObject(bitmap.into()) };

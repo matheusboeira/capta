@@ -27,6 +27,7 @@ const HIGH_WORD_SHIFT: usize = 16;
 const POINTER_SHIFT: usize = 0x0004;
 const POINTER_CONTROL: usize = 0x0008;
 const WHEEL_NOTCH: i32 = 120;
+const THEME_CHANGE: &str = "ImmersiveColorSet";
 
 pub fn low_word(value: usize) -> u32 {
     (value & LOW_WORD) as u32
@@ -39,6 +40,16 @@ pub fn point_from(lparam: LPARAM) -> Point {
         x: (packed & LOW_WORD) as i16 as i32,
         y: ((packed >> HIGH_WORD_SHIFT) & LOW_WORD) as i16 as i32,
     }
+}
+
+pub fn is_theme_change(lparam: LPARAM) -> bool {
+    let area = PCWSTR(lparam.0 as *const u16);
+
+    if area.is_null() {
+        return false;
+    }
+
+    unsafe { area.to_string() }.is_ok_and(|area| area == THEME_CHANGE)
 }
 
 pub fn wheel_delta(wparam: WPARAM) -> i32 {
@@ -136,6 +147,15 @@ mod tests {
         let packed = LPARAM(((-5i16 as u16 as isize) << 16) | (-3i16 as u16 as isize));
 
         assert_eq!(point_from(packed), Point { x: -3, y: -5 });
+    }
+
+    #[test]
+    fn only_the_color_set_notice_is_a_theme_change() {
+        let notice = |area: &windows::core::HSTRING| LPARAM(area.as_ptr() as isize);
+
+        assert!(is_theme_change(notice(&"ImmersiveColorSet".into())));
+        assert!(!is_theme_change(notice(&"Policy".into())));
+        assert!(!is_theme_change(LPARAM(0)));
     }
 
     #[test]

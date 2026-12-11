@@ -6,8 +6,8 @@ use windows::{
         Graphics::{
             Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
             Gdi::{
-                BeginPaint, BitBlt, CreateSolidBrush, DeleteObject, EndPaint, HBRUSH, HDC, InvalidateRect, PAINTSTRUCT,
-                SRCCOPY, SetBkColor, SetTextColor,
+                BeginPaint, BitBlt, DC_BRUSH, EndPaint, GetStockObject, HDC, InvalidateRect, PAINTSTRUCT, SRCCOPY,
+                SetBkColor, SetDCBrushColor, SetTextColor,
             },
         },
         System::LibraryLoader::GetModuleHandleW,
@@ -23,8 +23,9 @@ use windows::{
                 SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowPos,
                 SetWindowTextW, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_COMMAND,
                 WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
-                WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETFONT, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW, WS_CAPTION,
-                WS_CHILD, WS_CLIPCHILDREN, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP,
+                WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETFONT, WM_SETTINGCHANGE, WM_SYSKEYDOWN, WM_SYSKEYUP,
+                WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+                WS_TABSTOP,
             },
         },
     },
@@ -34,8 +35,8 @@ use windows::{
 use super::{
     AREA_HOTKEY, CaptureKit, PLACEHOLDER,
     app_window::{self, PAUSE_HOTKEYS, RESUME_HOTKEYS},
-    messages::{low_word, point_from},
-    settings_painter::{FIELD, Highlight, LIGHT, SettingsPainter},
+    messages::{is_theme_change, low_word, point_from},
+    settings_painter::{Highlight, SettingsPainter, palette_for},
     window_state::{self, Message},
 };
 use crate::{
@@ -65,7 +66,9 @@ use crate::{
         saved_captures::{self, SavedCapture},
         screen_areas,
         screenshots::{default_folder, now},
-        startup, tray,
+        startup,
+        theme::{self, Theme},
+        tray,
     },
 };
 
@@ -89,13 +92,13 @@ struct SettingsWindow {
     edit: HWND,
     kit: Rc<CaptureKit>,
     heading_fonts: Fonts,
-    field_brush: HBRUSH,
     view: RefCell<View>,
 }
 
 struct View {
     texts: &'static Texts,
     scale: Scale,
+    theme: Theme,
     tab: Tab,
     settings: Settings,
     starts_with_windows: bool,
@@ -207,6 +210,7 @@ fn attach(window: HWND, app_window: HWND, kit: Rc<CaptureKit>, texts: &'static T
     let view = View {
         texts,
         scale: Scale::from_dpi(unsafe { GetDpiForWindow(window) } as i32),
+        theme: theme::system_theme(),
         tab: Tab::General,
         settings,
         starts_with_windows: startup::is_on(),
@@ -222,7 +226,6 @@ fn attach(window: HWND, app_window: HWND, kit: Rc<CaptureKit>, texts: &'static T
         edit,
         kit,
         heading_fonts: Fonts::new(HEADING_FACE)?,
-        field_brush: unsafe { CreateSolidBrush(colorref(FIELD)) },
         view: RefCell::new(view),
     };
 
@@ -238,6 +241,7 @@ fn attach(window: HWND, app_window: HWND, kit: Rc<CaptureKit>, texts: &'static T
     };
 
     state.fit(window);
+    paint_title_bar(window, state.view.borrow().theme);
 
     Ok(())
 }
@@ -261,17 +265,14 @@ fn create_edit(parent: HWND) -> Result<HWND> {
     }
 }
 
+fn paint_title_bar(window: HWND, theme: Theme) {
+    let is_dark = BOOL::from(theme == Theme::Dark);
+    let size = size_of::<BOOL>() as u32;
+    let _ = unsafe { DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const is_dark).cast(), size) };
+}
+
 fn show(window: HWND) {
-    let is_dark = BOOL::from(true);
-
     unsafe {
-        let _ = DwmSetWindowAttribute(
-            window,
-            DWMWA_USE_IMMERSIVE_DARK_MODE,
-            (&raw const is_dark).cast(),
-            size_of::<BOOL>() as u32,
-        );
-
         let _ = ShowWindow(window, SW_SHOW);
         let _ = SetForegroundWindow(window);
     }
@@ -281,12 +282,6 @@ unsafe extern "system" fn settings_proc(window: HWND, id: u32, wparam: WPARAM, l
     let message = Message { window, id, wparam, lparam };
 
     window_state::dispatch(message, |state: &SettingsWindow| state.handle(window, id, wparam, lparam))
-}
-
-impl Drop for SettingsWindow {
-    fn drop(&mut self) {
-        let _ = unsafe { DeleteObject(self.field_brush.into()) };
-    }
 }
 
 impl SettingsWindow {
@@ -306,6 +301,7 @@ impl SettingsWindow {
             WM_CTLCOLOREDIT => return Some(self.color_field(HDC(wparam.0 as _))),
             WM_COMMAND if wparam.0 >> 16 == TEXT_CHANGED as usize => self.file_name_changed(window),
             WM_DPICHANGED => self.rescale(window, low_word(wparam.0), lparam),
+            WM_SETTINGCHANGE if is_theme_change(lparam) => self.follow_theme(window),
             _ => return None,
         }
 
@@ -347,6 +343,7 @@ impl SettingsWindow {
             heading_fonts: &self.heading_fonts,
             scale: view.scale,
             thumbnails: &view.recent.thumbnails,
+            palette: palette_for(view.theme),
         };
         let highlight = Highlight { hovered: view.pointer.hovered(), focused: view.focused };
 
@@ -649,12 +646,22 @@ impl SettingsWindow {
     }
 
     fn color_field(&self, dc: HDC) -> LRESULT {
-        unsafe {
-            SetTextColor(dc, colorref(LIGHT));
-            SetBkColor(dc, colorref(FIELD));
-        }
+        let palette = palette_for(self.view.borrow().theme);
 
-        LRESULT(self.field_brush.0 as isize)
+        unsafe {
+            SetTextColor(dc, colorref(palette.text));
+            SetBkColor(dc, colorref(palette.field));
+            SetDCBrushColor(dc, colorref(palette.field));
+            LRESULT(GetStockObject(DC_BRUSH).0 as isize)
+        }
+    }
+
+    fn follow_theme(&self, window: HWND) {
+        let theme = theme::system_theme();
+        self.view.borrow_mut().theme = theme;
+        paint_title_bar(window, theme);
+        Self::invalidate(window);
+        let _ = unsafe { InvalidateRect(Some(self.edit), None, true) };
     }
 
     fn rescale(&self, window: HWND, dpi: u32, lparam: LPARAM) {

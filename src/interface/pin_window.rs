@@ -56,6 +56,7 @@ use crate::{
         gdi::from_win_rect,
         icons::{self, Icon},
         popup_menu::{self, Entry},
+        theme::Theme,
     },
 };
 
@@ -115,7 +116,7 @@ fn open(kit: Rc<PinKit>, image: &Image, place: Rect) -> Result<()> {
     let window = create_window(window_around(place))?;
     let scale = Scale::from_dpi(unsafe { GetDpiForWindow(window) } as i32);
     let pin = Pin::new(picture.size(), scale, kit.fonts.clone());
-    let painter = ChromePainter::new(Rc::clone(&kit.fonts), scale);
+    let painter = ChromePainter::new(Rc::clone(&kit.fonts), scale, Theme::Dark);
 
     let pinned = PinnedCapture {
         kit,

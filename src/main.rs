@@ -17,6 +17,7 @@ use infrastructure::{
     screenshots::ScreenshotsFolder,
     settings_store::RegistrySettings,
     text_reader::TextCopy,
+    theme,
 };
 use interface::{
     CaptureKit, app_window, overlay,
@@ -37,7 +38,7 @@ fn run() -> Result<()> {
     };
 
     process::use_physical_pixels_and_com()?;
-    process::use_dark_menus();
+    theme::use_for_menus(theme::system_theme());
     overlay::register_class()?;
     pin_window::register_class()?;
     settings_window::register_class()?;

@@ -25,7 +25,7 @@ use windows::{
 
 use super::{
     AREA_HOTKEY, CaptureKit, PLACEHOLDER,
-    messages::low_word,
+    messages::{is_theme_change, low_word},
     overlay, settings_window,
     window_state::{self, Message},
 };
@@ -40,7 +40,7 @@ use crate::{
         settings::{DEFAULT_HOTKEYS, Hotkey},
         texts::Texts,
     },
-    infrastructure::{app_icon::AppIcon, explorer, keys, saved_captures, screen_areas, screenshots, tray},
+    infrastructure::{app_icon::AppIcon, explorer, keys, saved_captures, screen_areas, screenshots, theme, tray},
 };
 
 pub const PAUSE_HOTKEYS: u32 = WM_APP + 2;
@@ -213,6 +213,7 @@ impl App {
             WM_HOTKEY => self.capture(window, preset_for(wparam.0 as i32)),
             tray::TRAY_MESSAGE => self.on_tray(window, lparam.0 as u32),
             WM_DPICHANGED => self.fit_tray_icon(window, low_word(wparam.0)),
+            WM_SETTINGCHANGE if is_theme_change(lparam) => theme::use_for_menus(theme::system_theme()),
             WM_DISPLAYCHANGE | WM_SETTINGCHANGE => self.fit_tray_icon(window, unsafe { GetDpiForWindow(window) }),
             CAPTURE_REQUEST => self.capture(window, None),
             PAUSE_HOTKEYS => unregister_hotkeys(window),

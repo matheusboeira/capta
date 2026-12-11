@@ -49,7 +49,7 @@ use crate::{
         frame::{Frame, dim},
         gdi::{from_win_rect, update_areas, win_rect},
         renderer::FrameCanvas,
-        screen_areas,
+        screen_areas, theme,
     },
 };
 
@@ -188,7 +188,7 @@ fn deliver(handover: Handover) {
 
 impl Overlay {
     fn new(app_window: HWND, kit: Rc<CaptureKit>, screen: Frame, scale: Scale) -> Overlay {
-        let painter = ChromePainter::new(Rc::clone(&kit.chrome_fonts), scale);
+        let painter = ChromePainter::new(Rc::clone(&kit.chrome_fonts), scale, theme::system_theme());
         let chrome = ChromeText { measure: kit.chrome_fonts.clone(), texts: kit.texts() };
         let session = CaptureSession::new(screen.bounds(), scale, kit.text_fonts.clone(), chrome);
 
