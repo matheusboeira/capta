@@ -16,10 +16,14 @@ pub fn with_newest<T: PartialEq + Clone>(items: &[T], newest: T, kept: usize) ->
 }
 
 pub fn capture_label(size: Size, saved_at: Moment, now: Moment, texts: &Texts) -> String {
-    format!("{} × {}\t{}", size.width, size.height, when(saved_at, now, texts))
+    format!("{}\t{}", size_label(size), moment_label(saved_at, now, texts))
 }
 
-fn when(saved_at: Moment, now: Moment, texts: &Texts) -> String {
+pub fn size_label(size: Size) -> String {
+    format!("{} × {}", size.width, size.height)
+}
+
+pub fn moment_label(saved_at: Moment, now: Moment, texts: &Texts) -> String {
     let is_today = (saved_at.year, saved_at.month, saved_at.day) == (now.year, now.month, now.day);
 
     if is_today {

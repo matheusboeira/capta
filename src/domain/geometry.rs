@@ -1,4 +1,6 @@
 const BASE_DPI: i32 = 96;
+const SMALLEST_SIDE: i32 = 1;
+const NATURAL_SIZE: f32 = 1.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Point {
@@ -51,6 +53,19 @@ impl From<Point> for Vector {
 pub struct Size {
     pub width: i32,
     pub height: i32,
+}
+
+impl Size {
+    pub fn shrunk_to_fit(self, bounds: Size) -> Size {
+        let across = bounds.width as f32 / self.width.max(SMALLEST_SIDE) as f32;
+        let down = bounds.height as f32 / self.height.max(SMALLEST_SIDE) as f32;
+        let ratio = across.min(down).min(NATURAL_SIZE);
+
+        Size {
+            width: ((self.width as f32 * ratio).round() as i32).max(SMALLEST_SIDE),
+            height: ((self.height as f32 * ratio).round() as i32).max(SMALLEST_SIDE),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -268,6 +283,16 @@ mod tests {
 
     const SCREEN: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
     const AREA: Rect = Rect { left: 100, top: 100, right: 300, bottom: 200 };
+
+    #[test]
+    fn shrinking_to_fit_keeps_the_proportions_and_never_enlarges() {
+        let bounds = Size { width: 133, height: 83 };
+
+        assert_eq!(Size { width: 1920, height: 1080 }.shrunk_to_fit(bounds), Size { width: 133, height: 75 });
+        assert_eq!(Size { width: 640, height: 480 }.shrunk_to_fit(bounds), Size { width: 111, height: 83 });
+        assert_eq!(Size { width: 60, height: 40 }.shrunk_to_fit(bounds), Size { width: 60, height: 40 });
+        assert_eq!(Size { width: 4000, height: 2 }.shrunk_to_fit(bounds), Size { width: 133, height: 1 });
+    }
 
     #[test]
     fn cutting_holes_leaves_only_the_parts_outside_all_of_them() {

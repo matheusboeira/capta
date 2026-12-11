@@ -1,8 +1,9 @@
 use super::ports::TextMeasure;
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
+    recent::KEPT_CAPTURES,
     settings::{Language, Settings},
-    texts::Texts,
+    texts::{PLACEHOLDER, Texts},
 };
 
 const SIDEBAR_WIDTH: i32 = 168;
@@ -46,6 +47,21 @@ const FIELD_TOP: i32 = 58;
 const FIELD_HEIGHT: i32 = 32;
 const PREVIEW_TOP: i32 = 98;
 const SMALL_TEXT: i32 = 12;
+const TITLE_TEXT: i32 = 14;
+const GRID_COLUMNS: i32 = 3;
+const TILE_GAP: i32 = 12;
+const TILE_PADDING: i32 = 6;
+const TILE_LABEL_GAP: i32 = 8;
+const TILE_LABEL_HEIGHT: i32 = 18;
+const TILE_LABEL_INSET: i32 = 4;
+const TILE_BOTTOM_PADDING: i32 = 8;
+const THUMBNAIL_RATIO: Size = Size { width: 16, height: 10 };
+const ACTION_SIZE: i32 = 28;
+const ACTION_INSET: i32 = 4;
+const ACTION_GAP: i32 = 4;
+const EMPTY_ICON_SIZE: i32 = 32;
+const EMPTY_GAP: i32 = 8;
+const EMPTY_HINT_GAP: i32 = 4;
 const LANGUAGES: [(Language, &str); 2] = [(Language::Portuguese, "Português"), (Language::English, "English")];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,9 +69,18 @@ pub enum Tab {
     General,
     Hotkeys,
     Saving,
+    Recent,
 }
 
-pub const TABS: [Tab; 3] = [Tab::General, Tab::Hotkeys, Tab::Saving];
+pub const TABS: [Tab; 4] = [Tab::General, Tab::Hotkeys, Tab::Saving, Tab::Recent];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptureAction {
+    Copy,
+    Reveal,
+}
+
+pub const CAPTURE_ACTIONS: [CaptureAction; 2] = [CaptureAction::Copy, CaptureAction::Reveal];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
@@ -68,6 +93,17 @@ pub enum Control {
     Folder,
     FileName,
     ChangeHotkey(usize),
+    Capture(usize),
+    CaptureAction(usize, CaptureAction),
+}
+
+impl Control {
+    pub fn capture(self) -> Option<usize> {
+        match self {
+            Control::Capture(index) | Control::CaptureAction(index, _) => Some(index),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +128,10 @@ pub enum Look {
     Key(String),
     Prompt(String),
     Field,
+    Tile,
+    Thumbnail(usize),
+    CaptureAction(CaptureAction),
+    EmptyIcon,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,6 +139,12 @@ pub struct SideTab {
     pub tab: Tab,
     pub label: String,
     pub is_chosen: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecentCapture {
+    pub size: String,
+    pub saved: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,6 +163,7 @@ pub struct PageState<'a> {
     pub hotkeys: &'a [Vec<String>; 3],
     pub recording: Option<usize>,
     pub refusal: Option<Refusal>,
+    pub captures: &'a [RecentCapture],
 }
 
 pub struct Refusal {
@@ -140,9 +187,27 @@ pub fn pieces(state: &PageState, texts: &Texts, scale: Scale, measure: &dyn Text
         Tab::General => page.general(state, texts),
         Tab::Hotkeys => page.hotkeys(state, texts),
         Tab::Saving => page.saving(state, texts),
+        Tab::Recent => page.recent(state, texts),
     }
 
     page.pieces
+}
+
+pub fn thumbnail_size(scale: Scale) -> Size {
+    let width = tile_width(scale) - 2 * scale.px(TILE_PADDING);
+
+    Size {
+        width,
+        height: width * THUMBNAIL_RATIO.height / THUMBNAIL_RATIO.width,
+    }
+}
+
+fn content_width(scale: Scale) -> i32 {
+    scale.px(CONTENT_WIDTH) - 2 * scale.px(PADDING)
+}
+
+fn tile_width(scale: Scale) -> i32 {
+    (content_width(scale) - (GRID_COLUMNS - 1) * scale.px(TILE_GAP)) / GRID_COLUMNS
 }
 
 pub fn control_at(pieces: &[Piece], at: Point) -> Option<Control> {
@@ -190,7 +255,7 @@ impl Page<'_> {
     }
 
     fn content_width(&self) -> i32 {
-        self.px(CONTENT_WIDTH) - 2 * self.px(PADDING)
+        content_width(self.scale)
     }
 
     fn sidebar(&mut self, chosen: Tab, texts: &Texts) {
@@ -211,15 +276,17 @@ impl Page<'_> {
         }
     }
 
-    fn heading(&mut self, text: &str) {
-        let area = Rect {
+    fn heading_row(&self) -> Rect {
+        Rect {
             left: self.px(CONTENT_LEFT),
             top: self.px(HEADING_TOP),
             right: self.px(WIDTH - PADDING),
             bottom: self.px(HEADING_TOP + HEADING_HEIGHT),
-        };
+        }
+    }
 
-        self.text(area, text, TextStyle::Heading);
+    fn heading(&mut self, text: &str) {
+        self.text(self.heading_row(), text, TextStyle::Heading);
     }
 
     fn size(&self, width: i32, height: i32) -> Size {
@@ -421,6 +488,108 @@ impl Page<'_> {
         let preview = format!("{} {}", texts.preview, state.preview);
         self.card_text(card, PREVIEW_TOP, HINT_HEIGHT, &preview, TextStyle::Hint);
     }
+
+    fn recent(&mut self, state: &PageState, texts: &Texts) {
+        if state.captures.is_empty() {
+            self.no_captures(texts);
+            return;
+        }
+
+        let hint = texts.recent_hint.replace(PLACEHOLDER, &KEPT_CAPTURES.to_string());
+        let row = self.heading_row();
+        self.text(Rect { left: row.right - self.width_of(&hint, SMALL_TEXT), ..row }, &hint, TextStyle::Hint);
+        let (size, gap) = (self.tile_size(), self.px(TILE_GAP));
+        let first = Point { x: self.px(CONTENT_LEFT), y: self.px(PANEL_TOP) };
+
+        for (index, capture) in state.captures.iter().enumerate() {
+            let (column, line) = (index as i32 % GRID_COLUMNS, index as i32 / GRID_COLUMNS);
+            let x = first.x + column * (size.width + gap);
+            let y = first.y + line * (size.height + gap);
+            self.tile(Rect::sized(Point { x, y }, size), index, capture);
+        }
+    }
+
+    fn tile_size(&self) -> Size {
+        let thumbnail = thumbnail_size(self.scale);
+        let below = self.px(TILE_LABEL_GAP + TILE_LABEL_HEIGHT + TILE_BOTTOM_PADDING);
+
+        Size {
+            width: tile_width(self.scale),
+            height: self.px(TILE_PADDING) + thumbnail.height + below,
+        }
+    }
+
+    fn tile(&mut self, area: Rect, index: usize, capture: &RecentCapture) {
+        self.add(area, Look::Tile, Some(Control::Capture(index)));
+        let inset = self.px(TILE_PADDING);
+        let thumbnail = Rect::sized(Point { x: area.left + inset, y: area.top + inset }, thumbnail_size(self.scale));
+        self.add(thumbnail, Look::Thumbnail(index), None);
+        self.tile_labels(thumbnail, capture);
+        self.capture_actions(thumbnail, index);
+    }
+
+    fn tile_labels(&mut self, thumbnail: Rect, capture: &RecentCapture) {
+        let inset = self.px(TILE_LABEL_INSET);
+
+        let line = Rect {
+            left: thumbnail.left + inset,
+            top: thumbnail.bottom,
+            right: thumbnail.right - inset,
+            bottom: thumbnail.bottom + self.px(TILE_LABEL_GAP + TILE_LABEL_HEIGHT),
+        };
+
+        let saved_width = self.width_of(&capture.saved, SMALL_TEXT);
+        let saved = Rect { left: line.right - saved_width, ..line };
+        let size = Rect { right: saved.left - inset, ..line };
+        self.text(self.on_bottom(saved, &capture.saved, SMALL_TEXT), &capture.saved, TextStyle::Hint);
+        self.text(self.on_bottom(size, &capture.size, TITLE_TEXT), &capture.size, TextStyle::Title);
+    }
+
+    fn on_bottom(&self, area: Rect, text: &str, size: i32) -> Rect {
+        let height = self.measure.measure(text, self.px(size)).height;
+
+        Rect { top: area.bottom - height, ..area }
+    }
+
+    fn capture_actions(&mut self, thumbnail: Rect, index: usize) {
+        let (side, gap) = (self.px(ACTION_SIZE), self.px(ACTION_GAP));
+        let count = CAPTURE_ACTIONS.len() as i32;
+        let mut left = thumbnail.right - self.px(ACTION_INSET) - count * side - (count - 1) * gap;
+
+        for action in CAPTURE_ACTIONS {
+            let corner = Point { x: left, y: thumbnail.top + self.px(ACTION_INSET) };
+            let area = Rect::sized(corner, Size { width: side, height: side });
+            self.add(area, Look::CaptureAction(action), Some(Control::CaptureAction(index, action)));
+            left = area.right + gap;
+        }
+    }
+
+    fn no_captures(&mut self, texts: &Texts) {
+        let side = self.px(EMPTY_ICON_SIZE);
+        let block = side + self.px(EMPTY_GAP + TITLE_HEIGHT + EMPTY_HINT_GAP + HINT_HEIGHT);
+        let top = self.px(PANEL_TOP) + (self.px(PANEL_HEIGHT) - block) / 2;
+        let corner = Point { x: self.px(CONTENT_LEFT), y: top };
+        let panel = Rect::sized(corner, Size { width: self.content_width(), height: block });
+        let icon_corner = Point { x: panel.left + (panel.width() - side) / 2, y: panel.top };
+        let icon = Rect::sized(icon_corner, Size { width: side, height: side });
+        self.add(icon, Look::EmptyIcon, None);
+        let title = self.line_below(icon, EMPTY_GAP, TITLE_HEIGHT, panel);
+        self.centered_text(title, texts.no_recent, TextStyle::Title, TITLE_TEXT);
+        let hint = self.line_below(title, EMPTY_HINT_GAP, HINT_HEIGHT, panel);
+        self.centered_text(hint, texts.no_recent_hint, TextStyle::Hint, SMALL_TEXT);
+    }
+
+    fn line_below(&self, above: Rect, gap: i32, height: i32, panel: Rect) -> Rect {
+        let top = above.bottom + self.px(gap);
+
+        Rect { top, bottom: top + self.px(height), ..panel }
+    }
+
+    fn centered_text(&mut self, row: Rect, text: &str, style: TextStyle, size: i32) {
+        let width = self.width_of(text, size);
+        let left = row.left + (row.width() - width) / 2;
+        self.text(Rect { left, right: left + width, ..row }, text, style);
+    }
 }
 
 #[cfg(test)]
@@ -451,6 +620,22 @@ mod tests {
     }
 
     fn page_with(tab: Tab, settings: &Settings, recording: Option<usize>, refusal: Option<Refusal>) -> Vec<Piece> {
+        recent_page(tab, settings, Bench { recording, refusal, captures: &captures(KEPT_CAPTURES) })
+    }
+
+    struct Bench<'a> {
+        recording: Option<usize>,
+        refusal: Option<Refusal>,
+        captures: &'a [RecentCapture],
+    }
+
+    fn captures(count: usize) -> Vec<RecentCapture> {
+        let capture = RecentCapture { size: "1920 × 1080".into(), saved: "14:32".into() };
+
+        vec![capture; count]
+    }
+
+    fn recent_page(tab: Tab, settings: &Settings, bench: Bench) -> Vec<Piece> {
         let keycaps = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
         let hotkeys = [keycaps(&["PrtSc"]), keycaps(&["Shift", "PrtSc"]), keycaps(&["Alt", "PrtSc"])];
 
@@ -461,8 +646,9 @@ mod tests {
             folder: "C:\\Fotos",
             preview: "x.png",
             hotkeys: &hotkeys,
-            recording,
-            refusal,
+            recording: bench.recording,
+            refusal: bench.refusal,
+            captures: bench.captures,
         };
 
         pieces(&state, &PORTUGUESE, scale(), &TenPixelsPerCharacter)
@@ -536,9 +722,9 @@ mod tests {
 
         assert_eq!(control_at(&page, center), Some(Control::Startup));
         assert_eq!(control_at(&page, Point { x: 1, y: 1 }), None);
-        assert_eq!(order[..3], TABS.map(Control::Tab));
+        assert_eq!(order[..4], TABS.map(Control::Tab));
         assert_eq!(
-            order[3..],
+            order[4..],
             [
                 Control::Language(Language::Portuguese),
                 Control::Language(Language::English),
@@ -556,7 +742,7 @@ mod tests {
 
         assert!(looks(&page).contains(&&Look::Text("C:\\Fotos".into(), TextStyle::Path)));
         assert!(looks(&page).contains(&&Look::Text("Fica assim: x.png".into(), TextStyle::Hint)));
-        assert_eq!(controls(&page)[3..], [Control::Folder, Control::FileName]);
+        assert_eq!(controls(&page)[4..], [Control::Folder, Control::FileName]);
     }
 
     fn last_area_of(pieces: &[Piece], look: Look) -> Rect {
@@ -573,7 +759,7 @@ mod tests {
         assert_eq!(keycaps, 3);
         assert!(looks(&page).contains(&&Look::Prompt("Aperte as teclas…".into())));
         assert!(alt.right < print_screen.left && alt.top == print_screen.top);
-        assert_eq!(controls(&page)[3..], [0, 1, 2].map(Control::ChangeHotkey));
+        assert_eq!(controls(&page)[4..], [0, 1, 2].map(Control::ChangeHotkey));
     }
 
     #[test]
@@ -585,6 +771,54 @@ mod tests {
 
         assert_eq!(warnings, 1);
         assert!(title.bottom <= warning.top && title.left == warning.left);
+    }
+
+    fn areas_of(pieces: &[Piece], look: &Look) -> Vec<Rect> {
+        pieces.iter().filter(|piece| piece.look == *look).map(|piece| piece.area).collect()
+    }
+
+    fn capture_controls(index: usize) -> [Control; 3] {
+        [
+            Control::Capture(index),
+            Control::CaptureAction(index, CaptureAction::Copy),
+            Control::CaptureAction(index, CaptureAction::Reveal),
+        ]
+    }
+
+    #[test]
+    fn the_recent_section_lays_the_captures_in_rows_of_three_with_their_actions_on_the_picture() {
+        let page = page_of(Tab::Recent, &Settings::default());
+        let tiles = areas_of(&page, &Look::Tile);
+        let thumbnail = areas_of(&page, &Look::Thumbnail(4))[0];
+        let actions = CAPTURE_ACTIONS.map(|action| areas_of(&page, &Look::CaptureAction(action))[4]);
+        let expected: Vec<Control> = (0..KEPT_CAPTURES).flat_map(capture_controls).collect();
+
+        assert_eq!(tiles.len(), KEPT_CAPTURES);
+        assert!(tiles[..3].iter().all(|tile| tile.top == tiles[0].top) && tiles[3].left == tiles[0].left);
+        assert!(tiles[3].top > tiles[0].bottom && tiles[1].left > tiles[0].right);
+        assert_eq!(thumbnail.size(), thumbnail_size(scale()));
+        assert!(actions.iter().all(|action| thumbnail.intersection(*action) == Some(*action)));
+        assert!(actions[0].right < actions[1].left && actions[1].top - thumbnail.top == scale().px(ACTION_INSET));
+        assert_eq!(thumbnail.right - actions[1].right, scale().px(ACTION_INSET));
+        assert!(looks(&page).contains(&&Look::Text("Guarda as 5 últimas salvas".into(), TextStyle::Hint)));
+        assert_eq!(controls(&page)[4..], expected);
+        assert_eq!(Control::CaptureAction(4, CaptureAction::Reveal).capture(), Some(4));
+        assert_eq!(Control::Startup.capture(), None);
+    }
+
+    #[test]
+    fn without_captures_the_recent_section_says_so_in_the_middle() {
+        let empty = Bench { recording: None, refusal: None, captures: &[] };
+        let page = recent_page(Tab::Recent, &Settings::default(), empty);
+        let title = last_area_of(&page, Look::Text(PORTUGUESE.no_recent.into(), TextStyle::Title));
+        let icon = areas_of(&page, &Look::EmptyIcon)[0];
+        let middle_twice = 2 * scale().px(CONTENT_LEFT) + scale().px(CONTENT_WIDTH) - 2 * scale().px(PADDING);
+        let is_centered = |area: Rect| (area.left + area.right - middle_twice).abs() <= 1;
+        let hint = Look::Text(PORTUGUESE.no_recent_hint.into(), TextStyle::Hint);
+
+        assert!(is_centered(title) && is_centered(icon));
+        assert!(icon.bottom < title.top && looks(&page).contains(&&hint));
+        assert_eq!(controls(&page).len(), TABS.len());
     }
 
     #[test]

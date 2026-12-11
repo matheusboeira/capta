@@ -54,7 +54,10 @@ pub struct Texts {
     pub startup_failed: &'static str,
     pub hotkey_taken: &'static str,
     pub settings_title: &'static str,
-    pub tabs: [&'static str; 3],
+    pub tabs: [&'static str; 4],
+    pub recent_hint: &'static str,
+    pub no_recent: &'static str,
+    pub no_recent_hint: &'static str,
     pub language: &'static str,
     pub language_hint: &'static str,
     pub startup: &'static str,
@@ -129,7 +132,10 @@ pub const PORTUGUESE: Texts = Texts {
     startup_failed: "Não foi possível mudar o início com o Windows",
     hotkey_taken: "A tecla Print Screen já está em uso por outro programa.\n\nNo Windows, desligue Configurações > Acessibilidade > Teclado > \"Usar a tecla Print Screen para abrir a captura de tela\" e abra o capta de novo.\n\nAté lá, clique no ícone dele na bandeja para capturar.",
     settings_title: "capta: Configurações",
-    tabs: ["Geral", "Atalhos", "Salvar"],
+    tabs: ["Geral", "Atalhos", "Salvar", "Recentes"],
+    recent_hint: "Guarda as {} últimas salvas",
+    no_recent: "Nenhuma captura salva ainda",
+    no_recent_hint: "As capturas que você salvar aparecem aqui, a mais nova primeiro.",
     language: "Idioma",
     language_hint: "Barra de ferramentas, menu e avisos",
     startup: "Iniciar com o Windows",
@@ -204,7 +210,10 @@ pub const ENGLISH: Texts = Texts {
     startup_failed: "Could not change starting with Windows",
     hotkey_taken: "The Print Screen key is already taken by another program.\n\nIn Windows, turn off Settings > Accessibility > Keyboard > \"Use the Print screen key to open screen capture\" and open capta again.\n\nUntil then, click its icon in the tray to capture.",
     settings_title: "capta: Settings",
-    tabs: ["General", "Hotkeys", "Saving"],
+    tabs: ["General", "Hotkeys", "Saving", "Recent"],
+    recent_hint: "Keeps the last {} saved",
+    no_recent: "No saved captures yet",
+    no_recent_hint: "Captures you save show up here, newest first.",
     language: "Language",
     language_hint: "Toolbar, menu and notifications",
     startup: "Start with Windows",
@@ -241,7 +250,7 @@ mod tests {
 
     #[test]
     fn each_language_has_its_own_texts() {
-        assert_eq!(texts(Language::Portuguese).tabs, ["Geral", "Atalhos", "Salvar"]);
-        assert_eq!(texts(Language::English).tabs, ["General", "Hotkeys", "Saving"]);
+        assert_eq!(texts(Language::Portuguese).tabs, ["Geral", "Atalhos", "Salvar", "Recentes"]);
+        assert_eq!(texts(Language::English).tabs, ["General", "Hotkeys", "Saving", "Recent"]);
     }
 }

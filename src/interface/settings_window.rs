@@ -1,4 +1,4 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 use windows::{
     Win32::{
@@ -43,20 +43,27 @@ use crate::{
         hotkey_recording::{HotkeyChange, HotkeyRecording, Keystroke, Recorded},
         ports::TextMeasure,
         settings_input::{Pointer, PointerChange, next_focus},
-        settings_page::{Control, PageState, Piece, Refusal, Tab, area_of, client_size, control_at, controls, pieces},
+        settings_page::{
+            CaptureAction, Control, PageState, Piece, RecentCapture, Refusal, Tab, area_of, client_size, control_at,
+            controls, pieces, thumbnail_size,
+        },
     },
     domain::{
         geometry::{Point, Scale},
+        image::Image,
+        recent::{moment_label, size_label},
         settings::{Moment, Settings, file_name},
         texts::{Texts, texts},
     },
     infrastructure::{
         app_icon::executable_icon,
-        folder_picker,
+        explorer, folder_picker,
         fonts::{Fonts, HEADING_FACE},
         frame::Frame,
         gdi::colorref,
-        keys, screen_areas,
+        keys,
+        saved_captures::{self, SavedCapture},
+        screen_areas,
         screenshots::{default_folder, now},
         startup, tray,
     },
@@ -96,6 +103,14 @@ struct View {
     focused: Option<Control>,
     recording: HotkeyRecording,
     example_moment: Moment,
+    recent: RecentShelf,
+}
+
+#[derive(Default)]
+struct RecentShelf {
+    files: Vec<PathBuf>,
+    captures: Vec<RecentCapture>,
+    thumbnails: Vec<Option<Image>>,
 }
 
 pub fn register_class() -> Result<()> {
@@ -199,6 +214,7 @@ fn attach(window: HWND, app_window: HWND, kit: Rc<CaptureKit>, texts: &'static T
         focused: None,
         recording: HotkeyRecording::default(),
         example_moment: now(),
+        recent: RecentShelf::default(),
     };
 
     let state = SettingsWindow {
@@ -314,6 +330,7 @@ impl SettingsWindow {
             hotkeys: &hotkeys,
             recording: view.recording.current(),
             refusal,
+            captures: &view.recent.captures,
         };
 
         pieces(&state, view.texts, view.scale, self.kit.chrome_fonts.as_ref())
@@ -329,6 +346,7 @@ impl SettingsWindow {
             fonts: &self.kit.chrome_fonts,
             heading_fonts: &self.heading_fonts,
             scale: view.scale,
+            thumbnails: &view.recent.thumbnails,
         };
         let highlight = Highlight { hovered: view.pointer.hovered(), focused: view.focused };
 
@@ -460,6 +478,52 @@ impl SettingsWindow {
                 let _ = unsafe { SetFocus(Some(self.edit)) };
             }
             Control::ChangeHotkey(index) => self.start_recording(window, index),
+            Control::Capture(index) | Control::CaptureAction(index, CaptureAction::Copy) => self.copy_capture(index),
+            Control::CaptureAction(index, CaptureAction::Reveal) => self.reveal_capture(index),
+        }
+    }
+
+    fn recent_file(&self, index: usize) -> Option<PathBuf> {
+        self.view.borrow().recent.files.get(index).cloned()
+    }
+
+    fn copy_capture(&self, index: usize) {
+        let Some(file) = self.recent_file(index) else {
+            return;
+        };
+
+        app_window::copy_again(self.app_window, &self.kit, &file);
+    }
+
+    fn reveal_capture(&self, index: usize) {
+        let Some(file) = self.recent_file(index) else {
+            return;
+        };
+
+        let _ = explorer::select_in_folder(&file);
+    }
+
+    fn shelf_for(&self, tab: Tab) -> RecentShelf {
+        match tab {
+            Tab::Recent => self.load_shelf(),
+            Tab::General | Tab::Hotkeys | Tab::Saving => RecentShelf::default(),
+        }
+    }
+
+    fn load_shelf(&self) -> RecentShelf {
+        let (texts, today) = (self.view.borrow().texts, now());
+        let bounds = thumbnail_size(self.view.borrow().scale);
+        let saved = self.kit.saved_captures();
+
+        let label = |found: &SavedCapture| RecentCapture {
+            size: size_label(found.size),
+            saved: moment_label(found.saved_at, today, texts),
+        };
+
+        RecentShelf {
+            captures: saved.iter().map(|(_, found)| label(found)).collect(),
+            thumbnails: saved.iter().map(|(file, _)| saved_captures::thumbnail(file, bounds).ok()).collect(),
+            files: saved.into_iter().map(|(file, _)| file).collect(),
         }
     }
 
@@ -518,7 +582,9 @@ impl SettingsWindow {
 
     fn choose_tab(&self, window: HWND, tab: Tab) {
         self.stop_recording(window);
+        let recent = self.shelf_for(tab);
         self.view.borrow_mut().tab = tab;
+        self.view.borrow_mut().recent = recent;
 
         if unsafe { GetFocus() } == self.edit {
             let _ = unsafe { SetFocus(Some(window)) };
@@ -593,6 +659,8 @@ impl SettingsWindow {
 
     fn rescale(&self, window: HWND, dpi: u32, lparam: LPARAM) {
         self.view.borrow_mut().scale = Scale::from_dpi(dpi as i32);
+        let recent = self.shelf_for(self.view.borrow().tab);
+        self.view.borrow_mut().recent = recent;
         let Some(suggested) = (unsafe { (lparam.0 as *const RECT).as_ref() }) else {
             return;
         };

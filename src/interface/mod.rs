@@ -7,7 +7,7 @@ mod settings_painter;
 pub mod settings_window;
 mod window_state;
 
-use std::rc::Rc;
+use std::{path::PathBuf, rc::Rc};
 
 use crate::{
     application::{
@@ -15,7 +15,11 @@ use crate::{
         ports::{AreaMemory, CaptureMemory, ChoiceMemory, SettingsStore},
     },
     domain::texts::{Texts, texts},
-    infrastructure::{fonts::Fonts, keys},
+    infrastructure::{
+        fonts::Fonts,
+        keys,
+        saved_captures::{self, SavedCapture},
+    },
 };
 
 pub const AREA_HOTKEY: usize = 0;
@@ -42,6 +46,12 @@ impl CaptureKit {
 
     pub fn compact_capture_shortcut(&self) -> String {
         keys::compact_label(self.settings.load().hotkeys[AREA_HOTKEY])
+    }
+
+    pub fn saved_captures(&self) -> Vec<(PathBuf, SavedCapture)> {
+        let files = self.recent_captures.recall_captures().into_iter();
+
+        files.filter_map(|file| saved_captures::details(&file).map(|found| (file, found))).collect()
     }
 
     pub fn tray_tooltip(&self) -> String {

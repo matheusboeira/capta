@@ -158,6 +158,18 @@ pub fn announce_failure(window: HWND, title: &'static str, texts: &'static Texts
     remember_announced(window, None);
 }
 
+pub fn copy_again(window: HWND, kit: &CaptureKit, file: &Path) {
+    let texts = kit.texts();
+
+    let Ok(image) = saved_captures::read(file) else {
+        announce_failure(window, texts.reopen_failed, texts);
+        return;
+    };
+
+    let place = Rect::sized(Point::default(), Size { width: image.width, height: image.height });
+    announce(window, &kit.destinations.clipboard.deliver(&image, place), texts);
+}
+
 fn remember_announced(window: HWND, file: Option<PathBuf>) {
     let Some(app) = window_state::state_of::<App>(window) else {
         return;
@@ -272,7 +284,7 @@ impl App {
             }
             Ok(command) => {
                 self.start_countdown(window, tray::delay_of(command));
-                self.copy_again(window, tray::recent_of(command).and_then(|index| files.get(index)));
+                self.copy_recent(window, tray::recent_of(command).and_then(|index| files.get(index)));
             }
             Err(_) => {}
         }
@@ -281,30 +293,17 @@ impl App {
     fn recent_captures(&self) -> Vec<(PathBuf, String)> {
         let (texts, today) = (self.kit.texts(), screenshots::now());
 
-        let labeled = self.kit.recent_captures.recall_captures().into_iter().filter_map(|file| {
-            let found = saved_captures::details(&file)?;
-            let label = capture_label(found.size, found.saved_at, today, texts);
+        let saved = self.kit.saved_captures().into_iter();
 
-            Some((file, label))
-        });
-
-        labeled.collect()
+        saved.map(|(file, found)| (file, capture_label(found.size, found.saved_at, today, texts))).collect()
     }
 
-    fn copy_again(&self, window: HWND, file: Option<&PathBuf>) {
+    fn copy_recent(&self, window: HWND, file: Option<&PathBuf>) {
         let Some(file) = file else {
             return;
         };
 
-        let texts = self.kit.texts();
-
-        let Ok(image) = saved_captures::read(file) else {
-            announce_failure(window, texts.reopen_failed, texts);
-            return;
-        };
-
-        let place = Rect::sized(Point::default(), Size { width: image.width, height: image.height });
-        announce(window, &self.kit.destinations.clipboard.deliver(&image, place), texts);
+        copy_again(window, &self.kit, file);
     }
 
     fn click_tray(&self, window: HWND) {

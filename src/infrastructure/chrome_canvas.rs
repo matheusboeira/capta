@@ -1,4 +1,9 @@
-use tiny_skia::{FillRule, LineCap, LineJoin, Path, PathBuilder, PixmapMut, Stroke, StrokeDash, Transform};
+use std::slice;
+
+use tiny_skia::{
+    FillRule, FilterQuality, LineCap, LineJoin, Paint, Path, PathBuilder, Pattern, PixmapMut, PixmapRef, SpreadMode,
+    Stroke, StrokeDash, Transform,
+};
 
 use super::{
     frame::Frame,
@@ -6,11 +11,13 @@ use super::{
     renderer::{paint_of, push_rounded},
 };
 use crate::domain::{
-    geometry::{Point, Rect, Vector},
+    geometry::{Point, Rect, Size, Vector},
+    image::Image,
     shapes::{Color, FULL_OPACITY},
 };
 
 pub const CIRCLE: f32 = f32::MAX;
+const UNSCALED: f32 = 1.0;
 
 #[derive(Clone, Copy)]
 pub struct Tint {
@@ -104,6 +111,34 @@ impl<'a> ChromeCanvas<'a> {
         self.stroke(&path, &stroke, tint, transform);
     }
 
+    pub fn picture(&mut self, picture: &Image, at: Point, radius: f32) {
+        let size = Size { width: picture.width, height: picture.height };
+        let pixels = picture.bgra_pixels.as_slice();
+        let bytes = unsafe { slice::from_raw_parts(pixels.as_ptr().cast::<u8>(), size_of_val(pixels)) };
+
+        let (Some(source), Some(path)) = (
+            PixmapRef::from_bytes(bytes, size.width as u32, size.height as u32),
+            self.rounded(Rect::sized(at, size), radius, 0.0),
+        ) else {
+            return;
+        };
+
+        let corner = self.local(at);
+        let placed = Transform::from_translate(corner.x, corner.y);
+
+        let paint = Paint {
+            shader: Pattern::new(source, SpreadMode::Pad, FilterQuality::Nearest, UNSCALED, placed),
+            anti_alias: true,
+            ..Paint::default()
+        };
+
+        let Some(mut pixmap) = self.pixmap_touching(path.bounds(), 0.0) else {
+            return;
+        };
+
+        pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+    }
+
     pub fn blend(&mut self, picture: &Frame, at: Point) {
         self.frame.blend(picture, at, self.origin);
     }
@@ -167,10 +202,7 @@ impl<'a> ChromeCanvas<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        domain::{geometry::Size, shapes::PALETTE},
-        infrastructure::frame::tests::pixel_at,
-    };
+    use crate::{domain::shapes::PALETTE, infrastructure::frame::tests::pixel_at};
 
     const ORIGIN: Point = Point { x: 100, y: 200 };
     const WHITE: Tint = Tint::opaque(PALETTE[4]);
@@ -212,6 +244,23 @@ mod tests {
         assert_eq!(pixel_at(&frame, Point { x: 3, y: 12 }), 0xFFFF_FFFF);
         assert_eq!(pixel_at(&frame, Point { x: 12, y: 27 }), 0xFFFF_FFFF);
         assert_eq!(pixel_at(&frame, Point { x: 29, y: 12 }), 0);
+    }
+
+    #[test]
+    fn a_picture_keeps_its_pixels_and_rounds_off_its_corners() {
+        const INK: u32 = 0xFF12_3456;
+        let mut frame = blank();
+        let side = SQUARE.width();
+        let picture = Image {
+            width: side,
+            height: side,
+            bgra_pixels: vec![INK; (side * side) as usize],
+        };
+        ChromeCanvas::new(&mut frame, ORIGIN).picture(&picture, SQUARE.origin(), 8.0);
+
+        assert_eq!(pixel_at(&frame, Point { x: 12, y: 12 }), INK);
+        assert_eq!(pixel_at(&frame, Point { x: 0, y: 0 }), 0);
+        assert_eq!(pixel_at(&frame, Point { x: 25, y: 12 }), 0);
     }
 
     #[test]

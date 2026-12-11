@@ -7,9 +7,10 @@ use windows::Win32::{
 };
 
 use crate::{
-    application::settings_page::{Control, Look, Piece, SideTab, TextStyle},
+    application::settings_page::{CaptureAction, Control, Look, Piece, SideTab, TextStyle},
     domain::{
         geometry::{Point, Rect, Scale, Size},
+        image::Image,
         shapes::Color,
     },
     infrastructure::{
@@ -34,6 +35,10 @@ const ACCENT: Color = Color { red: 0x3B, green: 0x82, blue: 0xF6 };
 const FOCUS: Color = Color { red: 0x60, green: 0xA5, blue: 0xFA };
 const SWITCH_OFF_EDGE: Color = Color { red: 0x9C, green: 0xA3, blue: 0xAF };
 const SWITCH_OFF_KNOB: Color = Color { red: 0xD4, green: 0xD4, blue: 0xD4 };
+const ACTIVE_TILE: Color = Color { red: 0x33, green: 0x33, blue: 0x33 };
+const EMPTY_ICON: Color = Color { red: 0x8A, green: 0x8A, blue: 0x8A };
+const FLOATING_SHADE: Color = Color { red: 0x18, green: 0x18, blue: 0x18 };
+const FLOATING: Tint = Tint { color: FLOATING_SHADE, opacity: 0xE6 };
 const EDGE: Tint = Tint { color: LIGHT, opacity: 0x29 };
 const KEY_EDGE: Tint = Tint { color: LIGHT, opacity: 0x2E };
 const DIVIDER: Tint = Tint { color: LIGHT, opacity: 0x1A };
@@ -41,7 +46,10 @@ const HOVER: Tint = Tint { color: LIGHT, opacity: 0x14 };
 const CHOSEN_TAB: Tint = Tint { color: LIGHT, opacity: 0x14 };
 const HOVERED_TAB: Tint = Tint { color: LIGHT, opacity: 0x0A };
 const TAB_TEXT: [Color; 2] = [Color { red: 0xE0, green: 0xE0, blue: 0xE0 }, LIGHT];
-const TAB_ICONS: [Icon; 3] = [icons::SLIDERS, icons::KEYBOARD, icons::SAVE];
+const TAB_ICONS: [Icon; 4] = [icons::SLIDERS, icons::KEYBOARD, icons::SAVE, icons::RECENT];
+const ACTION_ICONS: [Icon; 2] = [icons::COPY, icons::FOLDER];
+const ACTION_ICON_SIZE: i32 = 16;
+const THUMBNAIL_RADIUS: f32 = 4.0;
 const TAB_PADDING: i32 = 10;
 const TAB_ICON_SIZE: i32 = 18;
 const TAB_ICON_GAP: i32 = 12;
@@ -71,6 +79,13 @@ pub struct SettingsPainter<'a> {
     pub fonts: &'a Fonts,
     pub heading_fonts: &'a Fonts,
     pub scale: Scale,
+    pub thumbnails: &'a [Option<Image>],
+}
+
+#[derive(Clone, Copy)]
+struct Lighting {
+    is_hovered: bool,
+    is_active: bool,
 }
 
 impl SettingsPainter<'_> {
@@ -78,10 +93,16 @@ impl SettingsPainter<'_> {
         let whole = frame.bounds();
         ChromeCanvas::new(frame, Point::default()).fill_rounded(whole, 0.0, Tint::opaque(BACKGROUND));
         unsafe { SetBkMode(frame.dc(), TRANSPARENT) };
+        let focused_capture = highlight.focused.and_then(Control::capture);
+        let active = highlight.hovered.and_then(Control::capture).or(focused_capture);
 
         for piece in pieces {
-            let is_hovered = piece.control.is_some() && piece.control == highlight.hovered;
-            self.paint_piece(frame, piece, is_hovered);
+            let lighting = Lighting {
+                is_hovered: piece.control.is_some() && piece.control == highlight.hovered,
+                is_active: active.is_some() && piece.control.and_then(Control::capture) == active,
+            };
+
+            self.paint_piece(frame, piece, lighting);
         }
 
         let focused = highlight.focused.and_then(|control| pieces.iter().find(|piece| piece.control == Some(control)));
@@ -97,8 +118,8 @@ impl SettingsPainter<'_> {
         self.scale.exact_px(logical)
     }
 
-    fn paint_piece(&self, frame: &mut Frame, piece: &Piece, is_hovered: bool) {
-        let area = piece.area;
+    fn paint_piece(&self, frame: &mut Frame, piece: &Piece, lighting: Lighting) {
+        let (area, is_hovered) = (piece.area, lighting.is_hovered);
 
         match &piece.look {
             Look::Card => self.fill(frame, area, CARD_RADIUS, Tint::opaque(CARD)),
@@ -112,6 +133,10 @@ impl SettingsPainter<'_> {
             Look::Key(label) => self.paint_key(frame, area, label),
             Look::Prompt(label) => self.paint_prompt(frame, area, label),
             Look::Field => self.paint_field(frame, area),
+            Look::Tile => self.paint_tile(frame, area, lighting.is_active),
+            Look::Thumbnail(index) => self.paint_thumbnail(frame, area, *index),
+            Look::CaptureAction(action) => self.paint_capture_action(frame, area, *action, lighting),
+            Look::EmptyIcon => self.paint_empty_icon(frame, area),
         }
     }
 
@@ -248,6 +273,47 @@ impl SettingsPainter<'_> {
         self.small_centered(frame, area, label);
     }
 
+    fn paint_tile(&self, frame: &mut Frame, area: Rect, is_active: bool) {
+        self.fill(frame, area, CARD_RADIUS, Tint::opaque([CARD, ACTIVE_TILE][usize::from(is_active)]));
+
+        if is_active {
+            self.outline(frame, area, CARD_RADIUS, EDGE);
+        }
+    }
+
+    fn paint_thumbnail(&self, frame: &mut Frame, area: Rect, index: usize) {
+        self.fill(frame, area, THUMBNAIL_RADIUS, Tint::opaque(FIELD));
+
+        let Some(Some(picture)) = self.thumbnails.get(index) else {
+            return;
+        };
+
+        let size = Size { width: picture.width, height: picture.height };
+        let corner = centered(area, size).origin();
+        ChromeCanvas::new(frame, Point::default()).picture(picture, corner, self.radius(THUMBNAIL_RADIUS));
+    }
+
+    fn paint_capture_action(&self, frame: &mut Frame, area: Rect, action: CaptureAction, lighting: Lighting) {
+        if !lighting.is_active {
+            return;
+        }
+
+        self.fill(frame, area, CONTROL_RADIUS, FLOATING);
+
+        if lighting.is_hovered {
+            self.fill(frame, area, CONTROL_RADIUS, HOVER);
+        }
+
+        self.outline(frame, area, CONTROL_RADIUS, KEY_EDGE);
+        let side = self.scale.px(ACTION_ICON_SIZE);
+        let icon = centered(area, Size { width: side, height: side });
+        ChromeCanvas::new(frame, Point::default()).icon(ACTION_ICONS[action as usize], icon, Tint::opaque(LIGHT));
+    }
+
+    fn paint_empty_icon(&self, frame: &mut Frame, area: Rect) {
+        ChromeCanvas::new(frame, Point::default()).icon(icons::RECENT, area, Tint::opaque(EMPTY_ICON));
+    }
+
     fn paint_field(&self, frame: &mut Frame, area: Rect) {
         self.fill(frame, area, CONTROL_RADIUS, Tint::opaque(FIELD));
         self.outline(frame, area, CONTROL_RADIUS, EDGE);
@@ -257,6 +323,15 @@ impl SettingsPainter<'_> {
         };
         self.fill(frame, line, 0.0, Tint::opaque(ACCENT));
     }
+}
+
+fn centered(area: Rect, size: Size) -> Rect {
+    let corner = Point {
+        x: area.left + (area.width() - size.width) / 2,
+        y: area.top + (area.height() - size.height) / 2,
+    };
+
+    Rect::sized(corner, size)
 }
 
 struct Written<'a> {
@@ -279,7 +354,7 @@ fn write(frame: &Frame, written: Written) {
 mod tests {
     use super::*;
     use crate::{
-        application::settings_page::{PageState, Tab, client_size, pieces},
+        application::settings_page::{PageState, RecentCapture, Tab, client_size, pieces},
         domain::{settings::Settings, texts::PORTUGUESE},
         infrastructure::fonts::{CHROME_FACE, HEADING_FACE},
     };
@@ -300,11 +375,15 @@ mod tests {
     }
 
     fn page(scale: Scale, fonts: &Fonts) -> Vec<Piece> {
+        page_of(Tab::General, scale, fonts, &[])
+    }
+
+    fn page_of(tab: Tab, scale: Scale, fonts: &Fonts, captures: &[RecentCapture]) -> Vec<Piece> {
         let keycaps =
             [vec!["PrtSc".to_string()], vec!["Shift".into(), "PrtSc".into()], vec!["Alt".into(), "PrtSc".into()]];
 
         let state = PageState {
-            tab: Tab::General,
+            tab,
             settings: &Settings::default(),
             starts_with_windows: false,
             folder: "C:\\Fotos",
@@ -312,6 +391,7 @@ mod tests {
             hotkeys: &keycaps,
             recording: None,
             refusal: None,
+            captures,
         };
 
         pieces(&state, &PORTUGUESE, scale, fonts)
@@ -325,13 +405,49 @@ mod tests {
         Ink { top: rows[0], bottom: rows[rows.len() - 1] }
     }
 
+    fn painter_for<'a>(scale: Scale, fonts: &'a Fonts, heading_fonts: &'a Fonts) -> SettingsPainter<'a> {
+        SettingsPainter { fonts, heading_fonts, scale, thumbnails: &[] }
+    }
+
+    fn text_area(pieces: &[Piece], text: &str, style: TextStyle) -> Rect {
+        let look = Look::Text(text.into(), style);
+
+        pieces.iter().find(|piece| piece.look == look).map(|piece| piece.area).unwrap()
+    }
+
+    #[test]
+    fn a_tile_size_and_time_stand_on_one_baseline() {
+        let (fonts, heading_fonts) = (Fonts::new(CHROME_FACE).unwrap(), Fonts::new(HEADING_FACE).unwrap());
+        let captures = [RecentCapture { size: "1920 × 1080".into(), saved: "14:32".into() }];
+
+        for dpi in DPIS {
+            let scale = Scale::from_dpi(dpi);
+            let painter = painter_for(scale, &fonts, &heading_fonts);
+            let frame = Frame::blank(client_size(scale)).unwrap();
+            let pieces = page_of(Tab::Recent, scale, &fonts, &captures);
+            let size = text_area(&pieces, "1920 × 1080", TextStyle::Title);
+            let saved = text_area(&pieces, "14:32", TextStyle::Hint);
+            painter.paint_text(&frame, size, "1920 × 1080", TextStyle::Title);
+            painter.paint_text(&frame, saved, "14:32", TextStyle::Hint);
+            let size_ink = ink_rows(&frame, size, [size.left, size.right]);
+            let saved_ink = ink_rows(&frame, saved, [saved.left, saved.right]);
+
+            assert!(
+                (size_ink.bottom - saved_ink.bottom).abs() <= CENTERING_TOLERANCE,
+                "{dpi}: {} vs {}",
+                size_ink.bottom,
+                saved_ink.bottom
+            );
+        }
+    }
+
     #[test]
     fn each_sidebar_icon_and_name_share_the_middle_of_their_row() {
         let (fonts, heading_fonts) = (Fonts::new(CHROME_FACE).unwrap(), Fonts::new(HEADING_FACE).unwrap());
 
         for dpi in DPIS {
             let scale = Scale::from_dpi(dpi);
-            let painter = SettingsPainter { fonts: &fonts, heading_fonts: &heading_fonts, scale };
+            let painter = painter_for(scale, &fonts, &heading_fonts);
             let mut frame = Frame::blank(client_size(scale)).unwrap();
 
             for piece in page(scale, &fonts) {
