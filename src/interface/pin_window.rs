@@ -131,9 +131,16 @@ fn open(kit: Rc<PinKit>, image: &Image, placement: Placement) -> Result<()> {
         title: words.pin_titles[kind.index()],
         digit_group: words.digit_group,
     };
-    let pin = Pin::new(picture.size(), look, scale, kit.fonts.clone()).fitted(place.size());
+    let fitted = Pin::new(picture.size(), look, scale, kit.fonts.clone()).fitted(place.size());
+    let work = work_area_around(place);
+
+    let pin = match work {
+        Some(work) => fitted.within(work.size()),
+        None => fitted,
+    };
+
     let around = pin.window_around(place);
-    let area = work_area_around(place).map_or(around, |work| around.moved_inside(work));
+    let area = work.map_or(around, |work| around.moved_inside(work));
     let painter = ChromePainter::new(Rc::clone(&kit.fonts), scale, Theme::Dark);
 
     let pinned = PinnedCapture {

@@ -102,6 +102,21 @@ impl Pin {
         }
     }
 
+    pub fn within(mut self, room: Size) -> Pin {
+        let current = self.percent();
+        let smaller = ZOOMS.iter().rev().filter(|level| **level < current);
+
+        for level in smaller {
+            if self.fits(room) {
+                break;
+            }
+
+            self.zoom = *level as f32 / PERCENT as f32;
+        }
+
+        self
+    }
+
     pub fn window_around(&self, place: Rect) -> Rect {
         let origin = Point {
             x: place.left - BORDER,
@@ -223,6 +238,12 @@ impl Pin {
             title_bar: self.title_bar(),
             scroll_bar: self.is_scrollable().then(|| self.scroll_bar()),
         }
+    }
+
+    fn fits(&self, room: Size) -> bool {
+        let size = self.window_size();
+
+        size.width <= room.width && size.height <= room.height
     }
 
     fn title_height(&self) -> i32 {
@@ -605,6 +626,32 @@ mod tests {
         assert_eq!(pin.view().size(), Size { width: 440, height: 220 });
         assert!(pin.zoom_by(-1));
         assert_eq!(pin.view().size(), Size { width: 400, height: 200 });
+    }
+
+    const WORK_AREA: Size = Size { width: 1920, height: 1032 };
+
+    #[test]
+    fn a_pin_that_fits_its_monitor_keeps_actual_size() {
+        let pin = pin().within(WORK_AREA);
+
+        assert_eq!(pin.window_size(), Size { width: 402, height: 234 });
+    }
+
+    #[test]
+    fn a_pin_larger_than_its_monitor_opens_at_the_largest_zoom_that_fits() {
+        let screen = Pin::new(Size { width: 1920, height: 1080 }, look(), Scale::from_dpi(96), Rc::new(FixedMeasure));
+        let pin = screen.within(WORK_AREA);
+
+        assert_eq!(pin.view().size(), Size { width: 1728, height: 972 });
+        assert_eq!(pin.window_size(), Size { width: 1730, height: 1006 });
+        assert!(pin.chrome().title_bar.info.is_some_and(|label| label.text.ends_with("· 90%")));
+    }
+
+    #[test]
+    fn a_pin_that_fits_nowhere_stops_at_the_smallest_zoom() {
+        let pin = pin().within(Size { width: 10, height: 10 });
+
+        assert_eq!(pin.view().size(), Size { width: 100, height: 50 });
     }
 
     #[test]
