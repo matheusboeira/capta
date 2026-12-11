@@ -92,6 +92,10 @@ impl Menu {
         self != Menu::Style
     }
 
+    pub fn stays_open_after(self, choice: Button) -> bool {
+        self == Menu::Style && self.options().any(|option| option == choice)
+    }
+
     pub fn options(self) -> impl Iterator<Item = Button> {
         self.groups().iter().flat_map(|group| group.iter().copied())
     }
@@ -306,6 +310,14 @@ mod tests {
     const ARROW: Button = Button::Tool(Tool::Stroke(Stroke::Arrow));
     const LINE: Button = Button::Tool(Tool::Stroke(Stroke::Line));
     const ELLIPSE: Button = Button::Tool(Tool::Stroke(Stroke::Ellipse));
+
+    #[test]
+    fn only_the_style_menu_stays_open_after_one_of_its_choices() {
+        assert!(Menu::Style.stays_open_after(Button::Color(0)));
+        assert!(Menu::Style.stays_open_after(Button::Size(2)));
+        assert!(!Menu::Style.stays_open_after(Button::Undo));
+        assert!(!Menu::Lines.stays_open_after(LINES[0]));
+    }
 
     fn button_at(layout: &[(Button, Rect)], at: Point) -> Option<Button> {
         control_at(layout, at).map(|(button, _)| button)

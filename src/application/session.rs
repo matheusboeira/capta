@@ -202,6 +202,10 @@ impl CaptureSession {
             return self.push(button);
         }
 
+        if self.is_on_open_menu(at) {
+            return Reaction::Continue;
+        }
+
         if self.open_menu.is_some() {
             self.set_menu(None);
             return Reaction::Continue;
@@ -717,7 +721,7 @@ impl CaptureSession {
 
     fn push(&mut self, button: Button) -> Reaction {
         let was_open = self.open_menu;
-        self.set_menu(None);
+        self.set_menu(was_open.filter(|menu| menu.stays_open_after(button)));
 
         match button {
             Button::Tool(tool) => self.choose_tool(tool),
@@ -1011,6 +1015,12 @@ impl CaptureSession {
         let is_outside = handle_at(area, at, self.scale.px(GRIP_REACH)).is_none() && !self.is_on_toolbar(at);
 
         self.tool.is_none() && is_outside && self.shape_at(at, modifiers).is_none()
+    }
+
+    fn is_on_open_menu(&self, at: Point) -> bool {
+        let panel = self.chosen_area().and_then(|area| self.menu_panel(area));
+
+        panel.is_some_and(|panel| panel.contains(at))
     }
 
     fn is_on_toolbar(&self, at: Point) -> bool {
@@ -1648,6 +1658,7 @@ mod tests {
         assert_eq!(shape_bounds(&session), vec![drawn[0].inflated(2)]);
 
         session.key(Key::Z, CONTROL);
+        session.key(Key::Escape, NO_MODIFIERS);
         drag(&mut session, point(500, 350), point(700, 350));
 
         assert_eq!(
@@ -2335,13 +2346,35 @@ mod tests {
         let style = session.chrome().map(|chrome| chrome.style);
 
         assert_eq!(style, Some(StylePreview { color: PALETTE[3], size: 2 }));
+    }
+
+    #[test]
+    fn choosing_a_color_or_a_size_keeps_the_style_menu_open_until_a_press_outside() {
+        let mut session = selected();
+        click(&mut session, PEN);
+        click(&mut session, Button::Color(3));
+        click(&mut session, Button::Size(2));
+
+        assert!(open_menu(&session).is_some());
+        assert!(is_active(&session, Button::Color(3)));
+        assert!(is_active(&session, Button::Size(2)));
+
+        let gap = open_menu(&session).map(|panel| point(panel.left + 1, panel.top + 1)).unwrap();
+        drag(&mut session, gap, gap);
+
+        assert!(open_menu(&session).is_some());
+
+        drag(&mut session, point(600, 300), point(700, 300));
+
         assert_eq!(open_menu(&session), None);
+        assert_eq!(session.shapes().count(), 0);
     }
 
     #[test]
     fn the_palette_shows_the_picked_shapes_color_until_it_is_let_go() {
         let mut session = with_line();
         click(&mut session, Button::Color(3));
+        session.key(Key::Escape, NO_MODIFIERS);
         drag(&mut session, point(600, 200), point(600, 200));
 
         assert!(is_active(&session, Button::Color(0)));
