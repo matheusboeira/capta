@@ -115,6 +115,8 @@ const TAB_ICON_SIZE: i32 = 18;
 const TAB_ICON_GAP: i32 = 12;
 const PILL: Size = Size { width: 3, height: 16 };
 const CARD_RADIUS: f32 = 6.0;
+const VEIL_INSET: i32 = 1;
+const VEIL_OPACITY: u8 = 0x99;
 const CONTROL_RADIUS: f32 = 6.0;
 const WELL_RADIUS: f32 = 8.0;
 const KEY_RADIUS: f32 = 4.0;
@@ -207,6 +209,7 @@ impl SettingsPainter<'_> {
             Look::Thumbnail(index) => self.paint_thumbnail(frame, area, *index),
             Look::CaptureAction(action) => self.paint_capture_action(frame, area, *action, lighting),
             Look::EmptyIcon => self.paint_empty_icon(frame, area),
+            Look::Veil => self.paint_veil(frame, area),
         }
     }
 
@@ -221,6 +224,12 @@ impl SettingsPainter<'_> {
     fn paint_card(&self, frame: &mut Frame, area: Rect) {
         self.fill(frame, area, CARD_RADIUS, Tint::opaque(self.palette.card));
         self.outline(frame, area, CARD_RADIUS, self.palette.card_edge);
+    }
+
+    fn paint_veil(&self, frame: &mut Frame, card: Rect) {
+        let inside = card.deflated(self.scale.px(VEIL_INSET));
+        let veil = Tint { color: self.palette.card, opacity: VEIL_OPACITY };
+        self.fill(frame, inside, CARD_RADIUS - VEIL_INSET as f32, veil);
     }
 
     fn paint_text(&self, frame: &Frame, area: Rect, text: &str, style: TextStyle) {

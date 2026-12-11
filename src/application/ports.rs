@@ -34,6 +34,7 @@ pub enum DeliveryFailure {
     NotPinned,
     NotRead,
     NoText,
+    Cancelled,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -61,6 +62,10 @@ pub trait ChoiceMemory {
 
 pub trait Destination {
     fn deliver(&self, image: &Image, place: Rect) -> Result<Receipt, DeliveryFailure>;
+
+    fn asks_first(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

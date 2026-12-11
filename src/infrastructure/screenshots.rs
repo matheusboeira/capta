@@ -16,11 +16,15 @@ use windows::{
             Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree},
             SystemInformation::GetLocalTime,
         },
-        UI::Shell::{FOLDERID_Screenshots, KF_FLAG_CREATE, SHGetKnownFolderPath},
+        UI::{
+            Input::KeyboardAndMouse::GetActiveWindow,
+            Shell::{FOLDERID_Screenshots, KF_FLAG_CREATE, SHGetKnownFolderPath},
+        },
     },
     core::{Error, GUID, HSTRING, Result},
 };
 
+use super::folder_picker;
 use crate::{
     application::ports::{DeliveryFailure, Destination, Receipt, SettingsStore},
     domain::{
@@ -58,6 +62,16 @@ impl ScreenshotsFolder {
 
         chosen.and_then(|folder| save_in(image, &folder, &stem)).or_else(|_| save_in(image, &(self.fallback)()?, &stem))
     }
+
+    fn save_where_asked(&self, image: &Image) -> std::result::Result<Receipt, DeliveryFailure> {
+        let settings = self.settings.load();
+        let stem = file_name(&settings.file_name, now());
+        let start = settings.folder.ok_or_else(Error::empty).or_else(|_| (self.fallback)()).ok();
+        let owner = unsafe { GetActiveWindow() };
+        let path = folder_picker::pick_png_file(owner, start.as_deref(), &stem).ok_or(DeliveryFailure::Cancelled)?;
+
+        write_png(image, &path, SCREENSHOT).map(|_| Receipt::Saved(path)).map_err(|_| DeliveryFailure::NotSaved)
+    }
 }
 
 fn save_in(image: &Image, folder: &Path, stem: &str) -> Result<PathBuf> {
@@ -73,7 +87,15 @@ fn save_in(image: &Image, folder: &Path, stem: &str) -> Result<PathBuf> {
 
 impl Destination for ScreenshotsFolder {
     fn deliver(&self, image: &Image, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
+        if self.asks_first() {
+            return self.save_where_asked(image);
+        }
+
         self.save(image).map(Receipt::Saved).map_err(|_| DeliveryFailure::NotSaved)
+    }
+
+    fn asks_first(&self) -> bool {
+        self.settings.load().asks_where_to_save
     }
 }
 

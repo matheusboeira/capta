@@ -90,6 +90,7 @@ pub enum Control {
     Notifies,
     RemembersArea,
     ShowsLoupe,
+    AsksWhereToSave,
     Folder,
     FileName,
     ChangeHotkey(usize),
@@ -132,6 +133,7 @@ pub enum Look {
     Thumbnail(usize),
     CaptureAction(CaptureAction),
     EmptyIcon,
+    Veil,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -469,14 +471,27 @@ impl Page<'_> {
     }
 
     fn saving(&mut self, state: &PageState, texts: &Texts) {
-        let folder = self.card(self.px(PANEL_TOP), ROW_CARD_HEIGHT);
+        let asks = self.row_card(self.px(PANEL_TOP), texts.asks_where_to_save, texts.asks_where_to_save_hint);
+        self.switch(asks, Control::AsksWhereToSave, state.settings.asks_where_to_save);
+        let folder = self.folder(self.next_card_top(asks), state, texts);
+        self.file_name(self.next_card_top(folder), state, texts);
+    }
+
+    fn folder(&mut self, top: i32, state: &PageState, texts: &Texts) -> Rect {
+        let is_disabled = state.settings.asks_where_to_save;
+        let folder = self.card(top, ROW_CARD_HEIGHT);
         let button_width = self.width_of(texts.change_folder, SMALL_TEXT) + 2 * self.px(BUTTON_PADDING);
         let button = self.trailing(folder, Size { width: button_width, height: self.px(BUTTON_HEIGHT) });
-        self.add(button, Look::Button(texts.change_folder.into()), Some(Control::Folder));
+        self.add(button, Look::Button(texts.change_folder.into()), (!is_disabled).then_some(Control::Folder));
         self.card_text(folder, TITLE_TOP, TITLE_HEIGHT, texts.folder, TextStyle::Title);
         let path = self.card_line(folder, HINT_TOP, HINT_HEIGHT);
         self.text(Rect { right: button.left - self.px(TRAILING_GAP), ..path }, state.folder, TextStyle::Path);
-        self.file_name(self.next_card_top(folder), state, texts);
+
+        if is_disabled {
+            self.add(folder, Look::Veil, None);
+        }
+
+        folder
     }
 
     fn file_name(&mut self, top: i32, state: &PageState, texts: &Texts) {
@@ -738,11 +753,24 @@ mod tests {
 
     #[test]
     fn the_saving_tab_shows_the_folder_the_field_and_the_preview() {
-        let page = page_of(Tab::Saving, &Settings::default());
+        let page = page_of(Tab::Saving, &Settings { asks_where_to_save: false, ..Settings::default() });
 
         assert!(looks(&page).contains(&&Look::Text("C:\\Fotos".into(), TextStyle::Path)));
         assert!(looks(&page).contains(&&Look::Text("Fica assim: x.png".into(), TextStyle::Hint)));
-        assert_eq!(controls(&page)[4..], [Control::Folder, Control::FileName]);
+        assert_eq!(controls(&page)[4..], [Control::AsksWhereToSave, Control::Folder, Control::FileName]);
+        assert!(!looks(&page).contains(&&Look::Veil));
+    }
+
+    #[test]
+    fn asking_where_to_save_is_the_default_and_veils_the_folder_taking_its_button_away() {
+        let page = page_of(Tab::Saving, &Settings::default());
+        let path = page.iter().find(|piece| piece.look == Look::Text("C:\\Fotos".into(), TextStyle::Path)).unwrap();
+        let veil = last_area_of(&page, Look::Veil);
+
+        assert!(looks(&page).contains(&&Look::Switch(true)));
+        assert_eq!(controls(&page)[4..], [Control::AsksWhereToSave, Control::FileName]);
+        assert_eq!(veil.intersection(path.area), Some(path.area));
+        assert!(page.iter().position(|piece| piece.look == Look::Veil) > page.iter().position(|piece| piece == path));
     }
 
     fn last_area_of(pieces: &[Piece], look: Look) -> Rect {

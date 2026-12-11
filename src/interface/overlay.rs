@@ -12,11 +12,11 @@ use windows::{
             HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
             WindowsAndMessaging::{
-                CS_DBLCLKS, CreateWindowExW, DestroyWindow, FindWindowW, IDC_CROSS, KillTimer, LoadCursorW,
-                PostMessageW, RegisterClassExW, SW_SHOW, SetCursor, SetForegroundWindow, SetTimer, ShowWindow,
-                WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-                WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSEXW,
-                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                CS_DBLCLKS, CreateWindowExW, DestroyWindow, FindWindowW, GW_OWNER, GetWindow, IDC_CROSS, KillTimer,
+                LoadCursorW, PostMessageW, RegisterClassExW, SW_SHOW, SetCursor, SetForegroundWindow, SetTimer,
+                ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK,
+                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR,
+                WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -35,7 +35,7 @@ use super::{
 use crate::{
     application::{
         chrome::{Chrome, ChromeText, Loupe},
-        ports::Destination,
+        ports::{DeliveryFailure, Destination, Receipt},
         session::{CaptureSession, Ending, Reaction},
     },
     domain::{
@@ -161,29 +161,56 @@ unsafe extern "system" fn overlay_proc(window: HWND, id: u32, wparam: WPARAM, lp
 fn finish(window: HWND, ending: Ending) -> LRESULT {
     let overlay = window_state::state_of::<Overlay>(window);
     overlay.iter().for_each(|overlay| overlay.kit.last_choices.remember_choices(overlay.session.borrow().choices()));
-    let handover = overlay.and_then(|overlay| overlay.hand_over(window, ending));
-    let _ = unsafe { DestroyWindow(window) };
 
-    if let Some(handover) = handover {
-        deliver(handover);
+    let Some(handover) = overlay.and_then(|overlay| overlay.hand_over(window, ending)) else {
+        close(window);
+        return LRESULT(0);
+    };
+
+    if handover.destination.asks_first() {
+        return deliver_before_closing(window, &handover);
     }
+
+    close(window);
+    handover.announce(handover.deliver());
 
     LRESULT(0)
 }
 
-fn deliver(handover: Handover) {
-    let Ok(image) = handover.image else {
-        app_window::announce_failure(handover.app_window, handover.texts.capture_failed, handover.texts);
-        return;
-    };
+fn deliver_before_closing(window: HWND, handover: &Handover) -> LRESULT {
+    let delivery = handover.deliver();
 
-    let delivery = handover.destination.deliver(&image, handover.place);
-
-    if delivery.is_ok() && !handover.notifies {
-        return;
+    if matches!(delivery, Some(Err(DeliveryFailure::Cancelled))) {
+        return LRESULT(0);
     }
 
-    app_window::announce(handover.app_window, &delivery, handover.texts);
+    close(window);
+    handover.announce(delivery);
+
+    LRESULT(0)
+}
+
+fn close(window: HWND) {
+    let _ = unsafe { DestroyWindow(window) };
+}
+
+impl Handover {
+    fn deliver(&self) -> Option<std::result::Result<Receipt, DeliveryFailure>> {
+        self.image.as_ref().ok().map(|image| self.destination.deliver(image, self.place))
+    }
+
+    fn announce(&self, delivery: Option<std::result::Result<Receipt, DeliveryFailure>>) {
+        let Some(delivery) = delivery else {
+            app_window::announce_failure(self.app_window, self.texts.capture_failed, self.texts);
+            return;
+        };
+
+        if delivery.is_ok() && !self.notifies {
+            return;
+        }
+
+        app_window::announce(self.app_window, &delivery, self.texts);
+    }
 }
 
 impl Overlay {
@@ -215,7 +242,7 @@ impl Overlay {
             WM_CHAR => self.change(window, |session| session.type_unit(wparam.0 as u16)),
             WM_MOUSEWHEEL => self.turn_wheel(window, wheel_delta(wparam)),
             WM_SETCURSOR => self.set_cursor(window),
-            WM_ACTIVATE => close_when_inactive(window, wparam),
+            WM_ACTIVATE => close_when_inactive(window, wparam, lparam),
             WM_RBUTTONUP => self.react(window, CaptureSession::step_back),
             WM_CLOSE => Outcome::Finish(Ending::Cancel),
             _ => Outcome::Default,
@@ -441,8 +468,11 @@ impl Overlay {
     }
 }
 
-fn close_when_inactive(window: HWND, wparam: WPARAM) -> Outcome {
-    if low_word(wparam.0) == WA_INACTIVE {
+fn close_when_inactive(window: HWND, wparam: WPARAM, lparam: LPARAM) -> Outcome {
+    let activated = HWND(lparam.0 as _);
+    let is_own_dialog = unsafe { GetWindow(activated, GW_OWNER) }.is_ok_and(|owner| owner == window);
+
+    if low_word(wparam.0) == WA_INACTIVE && !is_own_dialog {
         let _ = unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
     }
 
