@@ -93,6 +93,11 @@ impl<'a> ChromeCanvas<'a> {
     }
 
     pub fn icon(&mut self, icon: Icon, area: Rect, tint: Tint) {
+        let line_width = icons::STROKE_WIDTH * area.width() as f32 / icons::GRID;
+        self.icon_lined(icon, area, tint, line_width);
+    }
+
+    pub fn icon_lined(&mut self, icon: Icon, area: Rect, tint: Tint, line_width: f32) {
         let Some(path) = icon.path() else {
             return;
         };
@@ -102,7 +107,7 @@ impl<'a> ChromeCanvas<'a> {
         let transform = Transform::from_row(size, 0.0, 0.0, size, corner.x, corner.y);
 
         let stroke = Stroke {
-            width: icons::STROKE_WIDTH,
+            width: line_width / size,
             line_cap: LineCap::Round,
             line_join: LineJoin::Round,
             ..Default::default()

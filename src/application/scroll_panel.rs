@@ -17,6 +17,10 @@ const TEXT_HEIGHT: i32 = 13;
 const DOT: i32 = 10;
 const DISTANCE: i32 = 8;
 const RING: i32 = 2;
+const RESULT_HEIGHT_PERCENT: i32 = 50;
+const SMALL_SCREEN_RESULT_PERCENT: i32 = 65;
+const COMFORTABLE_RESULT_HEIGHT: i32 = 520;
+const PERCENT: i32 = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelControl {
@@ -189,9 +193,18 @@ pub fn ring_width(scale: Scale) -> i32 {
 }
 
 pub fn result_place(picture: Size, area: Rect, screen: Rect) -> Rect {
-    let size = picture.shrunk_to_fit(screen.size());
+    let size = Size {
+        width: picture.width.min(screen.width()),
+        height: picture.height.min(result_height(screen.height())),
+    };
 
     Rect::sized(area.origin(), size).moved_inside(screen)
+}
+
+fn result_height(screen: i32) -> i32 {
+    let share = |percent: i32| screen * percent / PERCENT;
+
+    share(RESULT_HEIGHT_PERCENT).max(COMFORTABLE_RESULT_HEIGHT.min(share(SMALL_SCREEN_RESULT_PERCENT)))
 }
 
 fn size_text(size: Size) -> String {
@@ -274,10 +287,25 @@ mod tests {
     }
 
     #[test]
-    fn a_long_result_shrinks_to_the_screen_height_from_the_area_corner() {
+    fn a_long_result_keeps_its_width_and_is_cut_to_half_the_screen_height_from_the_area_corner() {
         let area = Rect { left: 400, top: 300, right: 1160, bottom: 740 };
         let place = result_place(Size { width: 760, height: 5200 }, area, SCREEN);
+        let wide = result_place(Size { width: 3000, height: 500 }, area, SCREEN);
 
-        assert_eq!(place, Rect { left: 400, top: 0, right: 400 + 152, bottom: 1040 });
+        assert_eq!(place, Rect { left: 400, top: 300, right: 1160, bottom: 820 });
+        assert_eq!(wide, Rect { left: 0, top: 300, right: 1920, bottom: 800 });
+    }
+
+    #[test]
+    fn on_a_small_screen_a_long_result_takes_a_larger_share_of_the_height() {
+        let screen = Rect { left: 0, top: 0, right: 1366, bottom: 728 };
+        let large = Rect { left: 0, top: 0, right: 2560, bottom: 1400 };
+        let tall = Size { width: 760, height: 5200 };
+        let height =
+            |screen: Rect| result_place(tall, Rect { left: 0, top: 0, right: 760, bottom: 400 }, screen).height();
+
+        assert_eq!(height(screen), 473);
+        assert_eq!(height(SCREEN), 520);
+        assert_eq!(height(large), 700);
     }
 }

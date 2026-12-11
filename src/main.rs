@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use windows::{Win32::Foundation::HWND, core::Result};
 
-use application::delivery::Destinations;
+use application::{delivery::Destinations, pin::PinKind};
 use infrastructure::{
     clipboard::{Clipboard, ColorClipboard},
     fonts::{CHROME_FACE, Fonts, TEXT_FACE},
@@ -60,21 +60,23 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
     let file = Rc::new(ScreenshotsFolder::new(settings.clone()));
     let text = Rc::new(TextCopy::new(window, settings.clone()));
 
-    let pins = Rc::new(ScreenPins::new(PinKit {
+    let pin_kit = Rc::new(PinKit {
         app_window: window,
         settings: settings.clone(),
         clipboard: clipboard.clone(),
         text: text.clone(),
         file: file.clone(),
         fonts: chrome_fonts.clone(),
-    }));
+    });
+
+    let pins = Rc::new(ScreenPins::new(pin_kit.clone(), PinKind::Capture));
 
     let scrolling = ScrollingCaptures::new(ScrollKit {
         app_window: window,
         settings: settings.clone(),
         camera: Rc::new(ScreenCamera),
         wheel: Rc::new(PostedWheel),
-        pins: pins.clone(),
+        pins: Rc::new(ScreenPins::new(pin_kit, PinKind::Scrolling)),
         fonts: chrome_fonts.clone(),
     });
 

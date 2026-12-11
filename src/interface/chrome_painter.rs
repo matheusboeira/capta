@@ -15,7 +15,7 @@ use windows::{
 use crate::{
     application::{
         chrome::{Chrome, Label, Loupe, MenuChrome, SizePreview, StylePreview, ToolbarItem},
-        pin::PinChrome,
+        pin::{PinChrome, TitleBar},
         scroll_panel::ScrollPanel,
         scrolling::Phase,
     },
@@ -66,8 +66,14 @@ const DIVIDER_WIDTH: i32 = 1;
 const PICKED_CELL_RING: i32 = 1;
 const PIN_EDGE: Color = Color { red: 0x4A, green: 0x4A, blue: 0x4A };
 const PIN_BORDERS: [Color; 2] = [PIN_EDGE, ACCENT];
-const PIN_BUTTON: Tint = Tint { color: PANEL, opacity: 0xE6 };
-const PIN_ICON_SIZE: i32 = 14;
+const CLOSE_HOVER: Color = Color { red: 0xC4, green: 0x2B, blue: 0x1C };
+const CLOSE_BACKGROUNDS: [Color; 2] = [PANEL, CLOSE_HOVER];
+const TITLE_ICON: Color = Color { red: 0x60, green: 0xA5, blue: 0xFA };
+const PIN_KIND_ICONS: [Icon; 2] = [icons::PIN, icons::SCROLL];
+const SCROLL_BAR: Tint = Tint { color: PANEL, opacity: 0xB0 };
+const LIGHT_EDGE: Tint = Tint { color: WHITE, opacity: 0x80 };
+const LIGHT_EDGE_WIDTH: i32 = 1;
+const CLOSE_ICON_SIZE: i32 = 20;
 const ROLLING: Color = Color { red: 0xEF, green: 0x44, blue: 0x44 };
 const ROLLING_TEXT: Color = Color { red: 0xFC, green: 0xA5, blue: 0xA5 };
 const BY_HAND: Color = Color { red: 0xFB, green: 0xBF, blue: 0x24 };
@@ -216,16 +222,27 @@ impl ChromePainter {
         with_viewport(dc, Point::default(), || {
             outline(dc, chrome.border, pin_border(chrome.is_hovered));
 
-            if let Some(button) = chrome.close_button {
-                canvas.fill_rounded(button, self.scale.exact_px(BUTTON_RADIUS), PIN_BUTTON);
-                let icon_area = centered_square(button, self.scale.px(PIN_ICON_SIZE));
-                canvas.icon(icons::CLOSE, icon_area, Tint::opaque(WHITE));
+            if let Some(bar) = chrome.scroll_bar {
+                fill_with_light_edge(&mut canvas, bar, bar.width() as f32 / 2.0, SCROLL_BAR);
             }
 
-            if let Some(zoom) = &chrome.zoom {
-                self.paint_label(dc, &mut canvas, zoom);
-            }
+            self.paint_title_bar(dc, &mut canvas, &chrome.title_bar);
         });
+    }
+
+    fn paint_title_bar(&self, dc: HDC, canvas: &mut ChromeCanvas, bar: &TitleBar) {
+        canvas.fill_rounded(bar.area, 0.0, Tint::opaque(PANEL));
+        canvas.icon(PIN_KIND_ICONS[bar.kind.index()], bar.icon, Tint::opaque(TITLE_ICON));
+        let close_background = CLOSE_BACKGROUNDS[usize::from(bar.is_close_hovered)];
+        canvas.fill_rounded(bar.close_button, 0.0, Tint::opaque(close_background));
+        let cross = centered_square(bar.close_button, self.scale.px(CLOSE_ICON_SIZE));
+        canvas.icon_lined(icons::CLOSE, cross, Tint::opaque(WHITE), self.scale.exact_px(HAIRLINE));
+        let labels = [(&bar.title, WHITE), (&bar.info, HINT)];
+        let shown = labels.into_iter().filter_map(|(label, color)| label.as_ref().map(|label| (label, color)));
+
+        for (label, color) in shown {
+            write_left(dc, &label.text, label.area, self.fonts.font(label.text_height), colorref(color));
+        }
     }
 
     pub fn paint_scroll_panel(&self, scene: &mut Frame, panel: &ScrollPanel) {
@@ -528,6 +545,12 @@ pub fn pin_border(is_hovered: bool) -> COLORREF {
     colorref(PIN_BORDERS[usize::from(is_hovered)])
 }
 
+fn fill_with_light_edge(canvas: &mut ChromeCanvas, area: Rect, radius: f32, tint: Tint) {
+    let edge = LIGHT_EDGE_WIDTH as f32;
+    canvas.fill_rounded(area.inflated(LIGHT_EDGE_WIDTH), radius + edge, LIGHT_EDGE);
+    canvas.fill_rounded(area, radius, tint);
+}
+
 fn centered_square(area: Rect, side: i32) -> Rect {
     let left = area.left + (area.width() - side) / 2;
     let top = area.top + (area.height() - side) / 2;
@@ -586,7 +609,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        application::{chrome::ChromeText, session::CaptureSession},
+        application::{chrome::ChromeText, pin::PinKind, session::CaptureSession},
         domain::{input::Modifiers, settings::Language, texts::texts},
         infrastructure::{
             fonts::TEXT_FACE,
@@ -657,24 +680,64 @@ mod tests {
         assert!((brightness(10, 11) - brightness(10, 18)).abs() <= ANTIALIASING_SLACK);
     }
 
-    #[test]
-    fn a_hovered_pin_gets_an_accent_border_and_a_close_button() {
-        let border = Rect { left: 0, top: 0, right: 100, bottom: 60 };
-        let close_button = Rect { left: 70, top: 6, right: 94, bottom: 30 };
-        let mut scene = Frame::blank(border.size()).unwrap();
-        let chrome = PinChrome {
-            border,
-            is_hovered: true,
-            close_button: Some(close_button),
-            zoom: None,
+    fn title_bar(kind: PinKind, is_close_hovered: bool) -> TitleBar {
+        let label = |text: &str, left, right| Label {
+            text: text.into(),
+            area: Rect { left, top: 1, right, bottom: 33 },
+            text_height: 12,
         };
+
+        TitleBar {
+            area: Rect { left: 1, top: 1, right: 199, bottom: 33 },
+            kind,
+            icon: Rect { left: 13, top: 9, right: 29, bottom: 25 },
+            title: Some(label("Captura", 39, 90)),
+            info: Some(label("10 × 10", 100, 140)),
+            close_button: Rect { left: 153, top: 1, right: 199, bottom: 33 },
+            is_close_hovered,
+        }
+    }
+
+    fn painted_pin(title_bar: TitleBar, scroll_bar: Option<Rect>) -> Frame {
+        let border = Rect { left: 0, top: 0, right: 200, bottom: 120 };
+        let mut scene = Frame::blank(border.size()).unwrap();
+        let chrome = PinChrome { border, is_hovered: true, title_bar, scroll_bar };
         painter().paint_pin(&mut scene, &chrome);
+
+        scene
+    }
+
+    #[test]
+    fn a_pin_has_a_dark_title_bar_with_a_blue_icon_a_white_title_and_a_close_cross() {
+        let scene = painted_pin(title_bar(PinKind::Capture, false), None);
+        let color = |x, y| Color::from_bgra(pixel_at(&scene, Point { x, y }));
+        let row_has = |left, right, test: &dyn Fn(Color) -> bool| (left..right).any(|x| test(color(x, 17)));
+
+        assert_eq!(color(0, 60), ACCENT);
+        assert_eq!(color(100, 60), Color { red: 0, green: 0, blue: 0 });
+        assert_eq!(color(145, 5), PANEL);
+        assert_eq!(color(155, 5), PANEL);
+        assert!(row_has(13, 29, &|pixel| pixel.blue > 0xC0 && pixel.red < 0x90));
+        assert!(row_has(39, 90, &|pixel| pixel.red > 0xC0));
+        assert!(row_has(165, 188, &|pixel| pixel.red > 0xC0 && pixel.blue > 0xC0));
+    }
+
+    #[test]
+    fn the_close_button_turns_red_under_the_pointer() {
+        let scene = painted_pin(title_bar(PinKind::Scrolling, true), None);
+
+        assert_eq!(Color::from_bgra(pixel_at(&scene, Point { x: 155, y: 5 })), CLOSE_HOVER);
+    }
+
+    #[test]
+    fn a_tall_pin_shows_a_dark_scroll_bar_with_a_light_edge() {
+        let bar = Rect { left: 192, top: 40, right: 197, bottom: 100 };
+        let scene = painted_pin(title_bar(PinKind::Scrolling, false), Some(bar));
         let color = |x, y| Color::from_bgra(pixel_at(&scene, Point { x, y }));
 
-        assert_eq!(color(0, 30), ACCENT);
-        assert_eq!(color(40, 30), Color { red: 0, green: 0, blue: 0 });
-        assert!((0x10..0x20).contains(&color(72, 18).red));
-        assert!(color(82, 18).blue > 0xC0);
+        assert!(color(194, 70).red > 0x10 && color(194, 70).red < 0x40);
+        assert!(color(191, 70).red > 0x60);
+        assert_eq!(color(194, 110), Color { red: 0, green: 0, blue: 0 });
     }
 
     const INKED: i32 = 0x80;

@@ -168,9 +168,7 @@ impl Frame {
         }
     }
 
-    pub fn stretch(&mut self, source: &Frame, to: Rect) {
-        let from = source.size;
-
+    pub fn stretch(&mut self, source: &Frame, from: Rect, to: Rect) {
         unsafe {
             SetStretchBltMode(self.dc, HALFTONE);
             let _ = SetBrushOrgEx(self.dc, 0, 0, None);
@@ -181,10 +179,10 @@ impl Frame {
                 to.width(),
                 to.height(),
                 Some(source.dc),
-                0,
-                0,
-                from.width,
-                from.height,
+                from.left,
+                from.top,
+                from.width(),
+                from.height(),
                 SRCCOPY,
             );
         }

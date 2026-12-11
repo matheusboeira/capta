@@ -40,7 +40,7 @@ use super::{
 };
 use crate::{
     application::{
-        pin::{PIN_MENU, Pin, PinAction, window_around},
+        pin::{PIN_MENU, Pin, PinAction, PinKind, PinLook},
         ports::{DeliveryFailure, Destination, Receipt, SettingsStore},
     },
     domain::{
@@ -56,6 +56,7 @@ use crate::{
         gdi::from_win_rect,
         icons::{self, Icon},
         popup_menu::{self, Entry},
+        screen_areas::work_area_around,
         theme::Theme,
     },
 };
@@ -80,18 +81,26 @@ pub struct PinKit {
 
 pub struct ScreenPins {
     kit: Rc<PinKit>,
+    kind: PinKind,
 }
 
 impl ScreenPins {
-    pub fn new(kit: PinKit) -> ScreenPins {
-        ScreenPins { kit: Rc::new(kit) }
+    pub fn new(kit: Rc<PinKit>, kind: PinKind) -> ScreenPins {
+        ScreenPins { kit, kind }
     }
 }
 
 impl Destination for ScreenPins {
     fn deliver(&self, image: &Image, place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
-        open(Rc::clone(&self.kit), image, place).map(|_| Receipt::Pinned).map_err(|_| DeliveryFailure::NotPinned)
+        let opened = open(Rc::clone(&self.kit), image, Placement { place, kind: self.kind });
+
+        opened.map(|_| Receipt::Pinned).map_err(|_| DeliveryFailure::NotPinned)
     }
+}
+
+struct Placement {
+    place: Rect,
+    kind: PinKind,
 }
 
 pub fn register_class() -> Result<()> {
@@ -111,12 +120,20 @@ pub fn register_class() -> Result<()> {
     }
 }
 
-fn open(kit: Rc<PinKit>, image: &Image, place: Rect) -> Result<()> {
+fn open(kit: Rc<PinKit>, image: &Image, placement: Placement) -> Result<()> {
+    let Placement { place, kind } = placement;
     let picture = Frame::from_image(image)?;
-    let window = create_window(window_around(place))?;
+    let window = create_window(place)?;
     let scale = Scale::from_dpi(unsafe { GetDpiForWindow(window) } as i32);
-    let pin = Pin::new(picture.size(), scale, kit.fonts.clone()).fitted(place.size());
-    let size = pin.window_size();
+    let words = texts(kit.settings.load().language);
+    let look = PinLook {
+        kind,
+        title: words.pin_titles[kind.index()],
+        digit_group: words.digit_group,
+    };
+    let pin = Pin::new(picture.size(), look, scale, kit.fonts.clone()).fitted(place.size());
+    let around = pin.window_around(place);
+    let area = work_area_around(place).map_or(around, |work| around.moved_inside(work));
     let painter = ChromePainter::new(Rc::clone(&kit.fonts), scale, Theme::Dark);
 
     let pinned = PinnedCapture {
@@ -133,7 +150,7 @@ fn open(kit: Rc<PinKit>, image: &Image, place: Rect) -> Result<()> {
     color_frame(window, false);
 
     unsafe {
-        let _ = SetWindowPos(window, None, 0, 0, size.width, size.height, RESIZE_ONLY);
+        let _ = SetWindowPos(window, None, area.left, area.top, area.width(), area.height(), MOVE_AND_RESIZE);
         let _ = ShowWindow(window, SW_SHOW);
         let _ = SetForegroundWindow(window);
     }
@@ -199,7 +216,7 @@ impl PinnedCapture {
             WM_LBUTTONDOWN => self.press(window, point_from(message.lparam)),
             WM_MOUSEMOVE => self.move_pointer(window, point_from(message.lparam)),
             WM_LBUTTONUP => self.release(),
-            WM_MOUSELEAVE => self.hover(window, false),
+            WM_MOUSELEAVE => self.hover(window, None),
             WM_LBUTTONDBLCLK => close(window),
             WM_MOUSEWHEEL => self.turn_wheel(window, wheel_delta(message.wparam)),
             WM_RBUTTONUP => self.show_menu(window),
@@ -240,7 +257,7 @@ impl PinnedCapture {
 
     fn move_pointer(&self, window: HWND, at: Point) -> Option<LRESULT> {
         match self.grip.get() {
-            None => self.hover(window, true),
+            None => self.hover(window, Some(at)),
             Some(Grip::Move { grab }) => drag(window, at, grab),
             Some(Grip::Resize(resizing)) => self.resize(window, at, resizing),
         }
@@ -271,8 +288,8 @@ impl PinnedCapture {
         HANDLED
     }
 
-    fn hover(&self, window: HWND, is_hovered: bool) -> Option<LRESULT> {
-        if !self.pin.borrow_mut().hover(is_hovered) {
+    fn hover(&self, window: HWND, pointer: Option<Point>) -> Option<LRESULT> {
+        if !self.pin.borrow_mut().hover(pointer) {
             return HANDLED;
         }
 
@@ -288,7 +305,7 @@ impl PinnedCapture {
             let _ = InvalidateRect(Some(window), None, false);
         }
 
-        color_frame(window, is_hovered);
+        color_frame(window, pointer.is_some());
 
         HANDLED
     }
@@ -297,7 +314,7 @@ impl PinnedCapture {
         let (steps, rest) = whole_notches(self.wheel_rest.get() + delta);
         self.wheel_rest.set(rest);
 
-        if !self.pin.borrow_mut().zoom_by(steps) {
+        if !self.pin.borrow_mut().turn_wheel(steps, held_modifiers()) {
             return HANDLED;
         }
 
@@ -358,7 +375,7 @@ impl PinnedCapture {
         let size = pin.window_size();
 
         if let Ok(mut scene) = Frame::blank(size) {
-            scene.stretch(&self.picture, pin.view());
+            scene.stretch(&self.picture, pin.shown_part(), pin.view());
             self.painter.paint_pin(&mut scene, &pin.chrome());
             let _ = unsafe { BitBlt(dc, 0, 0, size.width, size.height, Some(scene.dc()), 0, 0, SRCCOPY) };
         }
