@@ -206,7 +206,7 @@ pub fn copy_again(window: HWND, kit: &CaptureKit, file: &Path) {
     };
 
     let place = Rect::sized(Point::default(), Size { width: image.width, height: image.height });
-    announce(window, &kit.destinations.clipboard.deliver(&image, place), texts);
+    announce(window, &kit.clipboard_as_is.deliver(&image, place), texts);
 }
 
 fn remember_announced(window: HWND, file: Option<PathBuf>) {

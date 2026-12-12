@@ -287,6 +287,19 @@ impl Scale {
     pub fn exact_px(self, logical: f32) -> f32 {
         logical * self.dpi as f32 / BASE_DPI as f32
     }
+
+    pub fn is_zoomed(self) -> bool {
+        self.dpi > BASE_DPI
+    }
+
+    pub fn logical_size(self, physical: Size) -> Size {
+        let logical = |length: i32| ((length * BASE_DPI + self.dpi / 2) / self.dpi).max(1);
+
+        Size {
+            width: logical(physical.width),
+            height: logical(physical.height),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -295,6 +308,16 @@ mod tests {
 
     const SCREEN: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
     const AREA: Rect = Rect { left: 100, top: 100, right: 300, bottom: 200 };
+
+    #[test]
+    fn the_logical_size_undoes_the_screen_zoom() {
+        let physical = Size { width: 1500, height: 901 };
+
+        assert_eq!(Scale::from_dpi(144).logical_size(physical), Size { width: 1000, height: 601 });
+        assert_eq!(Scale::from_dpi(120).logical_size(Size { width: 1001, height: 1 }), Size { width: 801, height: 1 });
+        assert_eq!(Scale::from_dpi(96).logical_size(physical), physical);
+        assert!(Scale::from_dpi(120).is_zoomed() && !Scale::from_dpi(96).is_zoomed());
+    }
 
     #[test]
     fn shrinking_to_fit_keeps_the_proportions_and_never_enlarges() {

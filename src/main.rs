@@ -9,13 +9,14 @@ use std::rc::Rc;
 
 use windows::{Win32::Foundation::HWND, core::Result};
 
-use application::{delivery::Destinations, pin::PinKind, update::Updates};
+use application::{delivery::Destinations, pin::PinKind, ports::Destination, update::Updates};
 use domain::release::Version;
 use infrastructure::{
     accessible_elements::AccessibleElements,
     clipboard::{Clipboard, ColorClipboard},
     executable_swap::{self, RunningExecutable},
     fonts::{CHROME_FACE, Fonts, TEXT_FACE},
+    logical_size::LogicalSize,
     process::{self, SingleInstance},
     release_feed::PublishedReleases,
     screen_camera::ScreenCamera,
@@ -72,8 +73,10 @@ fn updates() -> Updates {
 fn capture_kit(window: HWND) -> Result<CaptureKit> {
     let settings = Rc::new(RegistrySettings::new());
     let chrome_fonts = Rc::new(Fonts::new(CHROME_FACE)?);
-    let clipboard = Rc::new(Clipboard::new(window));
-    let file = Rc::new(ScreenshotsFolder::new(settings.clone()));
+    let clipboard_as_is = Rc::new(Clipboard::new(window));
+    let clipboard: Rc<dyn Destination> = Rc::new(LogicalSize::new(clipboard_as_is.clone(), settings.clone()));
+    let screenshots = Rc::new(ScreenshotsFolder::new(settings.clone()));
+    let file: Rc<dyn Destination> = Rc::new(LogicalSize::new(screenshots, settings.clone()));
     let text = Rc::new(TextCopy::new(window, settings.clone()));
 
     let pin_kit = Rc::new(PinKit {
@@ -112,6 +115,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         elements: Rc::new(AccessibleElements::default()),
         settings,
         destinations,
+        clipboard_as_is,
         text_fonts: Rc::new(Fonts::new(TEXT_FACE)?),
         chrome_fonts,
     })

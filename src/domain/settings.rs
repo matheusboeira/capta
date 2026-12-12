@@ -127,6 +127,7 @@ pub struct Settings {
     pub file_name: String,
     pub format: ImageFormat,
     pub jpeg_quality: u8,
+    pub shrinks_zoomed: bool,
     pub color_format: ColorFormat,
     pub hotkeys: [Hotkey; 3],
 }
@@ -146,6 +147,7 @@ impl Default for Settings {
             file_name: DEFAULT_FILE_NAME.into(),
             format: ImageFormat::default(),
             jpeg_quality: DEFAULT_JPEG_QUALITY,
+            shrinks_zoomed: false,
             color_format: ColorFormat::default(),
             hotkeys: DEFAULT_HOTKEYS,
         }

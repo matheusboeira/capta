@@ -28,6 +28,7 @@ const FILE_NAME: PCWSTR = w!("FileName");
 const IMAGE_FORMAT: PCWSTR = w!("ImageFormat");
 const JPEG_QUALITY: PCWSTR = w!("JpegQuality");
 const COLOR_FORMAT: PCWSTR = w!("ColorFormat");
+const SHRINKS_ZOOMED: PCWSTR = w!("ShrinksZoomed");
 const HOTKEYS: [PCWSTR; 3] = [w!("AreaHotkey"), w!("ScreenHotkey"), w!("WindowHotkey")];
 const REMEMBERS_AREA: PCWSTR = w!("RemembersArea");
 const SHOWS_LOUPE: PCWSTR = w!("ShowsLoupe");
@@ -74,6 +75,7 @@ impl RegistrySettings {
         registry::write_number(self.key, IMAGE_FORMAT, settings.format as u32)?;
         registry::write_number(self.key, JPEG_QUALITY, u32::from(settings.jpeg_quality))?;
         registry::write_number(self.key, COLOR_FORMAT, settings.color_format as u32)?;
+        registry::write_number(self.key, SHRINKS_ZOOMED, u32::from(settings.shrinks_zoomed))?;
 
         for (name, hotkey) in HOTKEYS.into_iter().zip(settings.hotkeys) {
             registry::write_number(self.key, name, packed(hotkey))?;
@@ -146,6 +148,8 @@ impl SettingsStore for RegistrySettings {
             format: format.copied().unwrap_or(defaults.format),
             jpeg_quality: registry::read_number(self.key, JPEG_QUALITY)
                 .map_or(defaults.jpeg_quality, |number| jpeg_quality(i32::try_from(number).unwrap_or(i32::MAX))),
+            shrinks_zoomed: registry::read_number(self.key, SHRINKS_ZOOMED)
+                .map_or(defaults.shrinks_zoomed, |number| number != 0),
             color_format: color_format.copied().unwrap_or(defaults.color_format),
             hotkeys: self.hotkeys(),
         }
@@ -251,6 +255,7 @@ mod tests {
             file_name: "tela {time}".into(),
             format: ImageFormat::Jpeg,
             jpeg_quality: 75,
+            shrinks_zoomed: true,
             color_format: ColorFormat::Hsl,
             hotkeys: [
                 DEFAULT_HOTKEYS[1],

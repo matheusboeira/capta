@@ -110,6 +110,7 @@ pub enum Control {
     FileName,
     Format(ImageFormat),
     JpegQuality,
+    ShrinksZoomed,
     ColorFormat(ColorFormat),
     ChangeHotkey(usize),
     Capture(usize),
@@ -596,7 +597,9 @@ impl Page<'_> {
         let option = |format: ImageFormat| (Control::Format(format), FORMAT_LABELS[format as usize], format == chosen);
         self.segments(card, &IMAGE_FORMATS.map(option));
         let quality = self.jpeg_quality(self.next_card_top(card), state, texts);
-        self.color_format(self.next_card_top(quality), state.settings.color_format, texts);
+        let zoom = self.row_card(self.next_card_top(quality), texts.shrinks_zoomed, texts.shrinks_zoomed_hint);
+        self.switch(zoom, Control::ShrinksZoomed, state.settings.shrinks_zoomed);
+        self.color_format(self.next_card_top(zoom), state.settings.color_format, texts);
     }
 
     fn color_format(&mut self, top: i32, chosen: ColorFormat, texts: &Texts) {
@@ -1014,6 +1017,7 @@ mod tests {
             [
                 Control::Format(ImageFormat::Png),
                 Control::Format(ImageFormat::Jpeg),
+                Control::ShrinksZoomed,
                 Control::ColorFormat(ColorFormat::Hex),
                 Control::ColorFormat(ColorFormat::Rgb),
                 Control::ColorFormat(ColorFormat::Hsl),

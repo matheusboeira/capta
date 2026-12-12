@@ -554,6 +554,9 @@ impl SettingsWindow {
             Control::Folder => self.pick_folder(window),
             Control::Format(format) => self.change(window, |settings| settings.format = format),
             Control::JpegQuality => {}
+            Control::ShrinksZoomed => {
+                self.change(window, |settings| settings.shrinks_zoomed = !settings.shrinks_zoomed)
+            }
             Control::ColorFormat(format) => self.change(window, |settings| settings.color_format = format),
             Control::FileName => {
                 let _ = unsafe { SetFocus(Some(self.edit)) };
@@ -895,6 +898,7 @@ mod tests {
                 pins: Rc::new(Nowhere),
                 scrolling: Rc::new(Nowhere),
             },
+            clipboard_as_is: Rc::new(Nowhere),
             text_fonts: Rc::clone(&fonts),
             chrome_fonts: fonts,
         }

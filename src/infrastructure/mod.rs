@@ -11,6 +11,7 @@ pub mod frame;
 pub mod gdi;
 pub mod icons;
 pub mod keys;
+pub mod logical_size;
 pub mod popup_menu;
 pub mod process;
 pub mod registry;
