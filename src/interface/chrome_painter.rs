@@ -21,6 +21,7 @@ use crate::{
     },
     domain::{
         geometry::{Point, Rect, Scale, Size},
+        settings::ColorFormat,
         shapes::{Color, PALETTE, Stroke, Tool},
         toolbar::{Button, Menu},
     },
@@ -153,6 +154,7 @@ pub struct ChromePainter {
     scale: Scale,
     toolbar: &'static ToolbarPalette,
     drawn_toolbar: RefCell<Option<DrawnToolbar>>,
+    color_format: ColorFormat,
 }
 
 struct DrawnToolbar {
@@ -189,7 +191,12 @@ impl ChromePainter {
             scale,
             toolbar: &TOOLBARS[theme as usize],
             drawn_toolbar: RefCell::new(None),
+            color_format: ColorFormat::default(),
         }
+    }
+
+    pub fn writing_colors_as(self, color_format: ColorFormat) -> ChromePainter {
+        ChromePainter { color_format, ..self }
     }
 
     pub fn paint(&self, scene: &mut Frame, origin: Point, chrome: &Chrome) {
@@ -203,7 +210,7 @@ impl ChromePainter {
         canvas.fill_rounded(loupe.panel, radius, Tint::opaque(PANEL));
         canvas.outline_rounded(loupe.panel, radius, EDGE, self.scale.exact_px(HAIRLINE));
         scene.magnify(screen, loupe.source, loupe.view, origin);
-        let hex = screen.pixel(loupe.pixel).map(|pixel| Color::from_bgra(pixel).hex()).unwrap_or_default();
+        let color = screen.pixel(loupe.pixel).map(|pixel| self.color_format.write(Color::from_bgra(pixel)));
         let font = self.fonts.font(loupe.text_height);
         let dc = scene.dc();
 
@@ -211,7 +218,7 @@ impl ChromePainter {
             outline(dc, loupe.picked_cell.inflated(PICKED_CELL_RING), colorref(PANEL));
             outline(dc, loupe.picked_cell, colorref(WHITE));
             write_centered(dc, &loupe.position, loupe.lines[0], font, colorref(WHITE));
-            write_centered(dc, &hex, loupe.lines[1], font, colorref(WHITE));
+            write_centered(dc, &color.unwrap_or_default(), loupe.lines[1], font, colorref(WHITE));
         });
     }
 
@@ -609,10 +616,10 @@ mod tests {
 
     use super::*;
     use crate::{
-        application::{chrome::ChromeText, pin::PinKind, session::CaptureSession},
+        application::{chrome::ChromeText, loupe::loupe_at, pin::PinKind, ports::TextMeasure, session::CaptureSession},
         domain::{input::Modifiers, settings::Language, texts::texts},
         infrastructure::{
-            fonts::TEXT_FACE,
+            fonts::{CHROME_FACE, TEXT_FACE},
             frame::{dim, tests::pixel_at},
             gdi::region_areas,
         },
@@ -622,6 +629,23 @@ mod tests {
     const OFF_SCENE: Rect = Rect { left: 50, top: 60, right: 60, bottom: 70 };
     const ANTIALIASING_SLACK: i32 = 24;
     const BLUE_CHANNEL: u32 = 0xFF;
+
+    #[test]
+    fn the_widest_colors_fit_on_the_loupe_line() {
+        let fonts = Fonts::new(CHROME_FACE).unwrap();
+        let screen = Rect::sized(Point::default(), Size { width: 1920, height: 1080 });
+
+        for dpi in [96, 120, 144, 192] {
+            let scale = Scale::from_dpi(dpi);
+            let loupe = loupe_at(Point { x: 500, y: 500 }, scale, screen, &fonts);
+
+            for color in ["rgb(255, 255, 255)", "hsl(300, 100%, 50%)", "hsl(280, 100%, 100%)"] {
+                let width = fonts.measure(color, loupe.text_height).width;
+
+                assert!(width <= loupe.lines[1].width(), "{dpi}: {color} is {width} wide");
+            }
+        }
+    }
 
     fn painter() -> ChromePainter {
         let fonts = Rc::new(Fonts::new(TEXT_FACE).unwrap());

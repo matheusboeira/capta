@@ -232,7 +232,9 @@ impl Handover {
 
 impl Overlay {
     fn new(app_window: HWND, kit: Rc<CaptureKit>, screen: Frame, scale: Scale) -> Overlay {
+        let color_format = kit.settings.load().color_format;
         let painter = ChromePainter::new(Rc::clone(&kit.chrome_fonts), scale, theme::system_theme());
+        let painter = painter.writing_colors_as(color_format);
         let chrome = ChromeText { measure: kit.chrome_fonts.clone(), texts: kit.texts() };
         let session = CaptureSession::new(screen.bounds(), scale, kit.text_fonts.clone(), chrome);
 

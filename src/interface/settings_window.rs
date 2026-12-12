@@ -554,6 +554,7 @@ impl SettingsWindow {
             Control::Folder => self.pick_folder(window),
             Control::Format(format) => self.change(window, |settings| settings.format = format),
             Control::JpegQuality => {}
+            Control::ColorFormat(format) => self.change(window, |settings| settings.color_format = format),
             Control::FileName => {
                 let _ = unsafe { SetFocus(Some(self.edit)) };
             }

@@ -38,7 +38,53 @@ impl Color {
     pub fn hex(self) -> String {
         format!("#{:02X}{:02X}{:02X}", self.red, self.green, self.blue)
     }
+
+    pub fn rgb(self) -> String {
+        format!("rgb({}, {}, {})", self.red, self.green, self.blue)
+    }
+
+    pub fn hsl(self) -> String {
+        let [red, green, blue] = [self.red, self.green, self.blue].map(|channel| f32::from(channel) / CHANNEL_MAX);
+        let (max, min) = (red.max(green).max(blue), red.min(green).min(blue));
+        let lightness = (max + min) / 2.0;
+        let hue = hue_of([red, green, blue], max, max - min).round() as u32 % FULL_TURN;
+        let saturation = percent(saturation_of(max - min, lightness));
+
+        format!("hsl({hue}, {saturation}%, {}%)", percent(lightness))
+    }
 }
+
+fn hue_of([red, green, blue]: [f32; 3], max: f32, chroma: f32) -> f32 {
+    if chroma == 0.0 {
+        return 0.0;
+    }
+
+    if max == red {
+        return SIXTH_OF_A_TURN * ((green - blue) / chroma).rem_euclid(6.0);
+    }
+
+    if max == green {
+        return SIXTH_OF_A_TURN * ((blue - red) / chroma + 2.0);
+    }
+
+    SIXTH_OF_A_TURN * ((red - green) / chroma + 4.0)
+}
+
+fn saturation_of(chroma: f32, lightness: f32) -> f32 {
+    if chroma == 0.0 {
+        return 0.0;
+    }
+
+    chroma / (1.0 - (2.0 * lightness - 1.0).abs())
+}
+
+fn percent(fraction: f32) -> u32 {
+    (fraction * 100.0).round() as u32
+}
+
+const CHANNEL_MAX: f32 = 255.0;
+const SIXTH_OF_A_TURN: f32 = 60.0;
+const FULL_TURN: u32 = 360;
 
 pub const PALETTE: [Color; 6] = [
     Color { red: 0xE5, green: 0x39, blue: 0x35 },
@@ -206,6 +252,21 @@ pub mod tests {
     #[test]
     fn a_screen_pixel_reads_as_an_uppercase_hex_color() {
         assert_eq!(Color::from_bgra(0xFF12_34AB).hex(), "#1234AB");
+    }
+
+    #[test]
+    fn a_color_is_written_as_css_rgb_and_hsl() {
+        let orange = Color::from_bgra(0xFFF9_7316);
+
+        assert_eq!(orange.rgb(), "rgb(249, 115, 22)");
+        assert_eq!(orange.hsl(), "hsl(25, 95%, 53%)");
+        assert_eq!(Color::from_bgra(0xFF00_0000).hsl(), "hsl(0, 0%, 0%)");
+        assert_eq!(Color::from_bgra(0xFFFF_FFFF).hsl(), "hsl(0, 0%, 100%)");
+        assert_eq!(Color::from_bgra(0xFF80_8080).hsl(), "hsl(0, 0%, 50%)");
+        assert_eq!(Color::from_bgra(0xFF00_00FF).hsl(), "hsl(240, 100%, 50%)");
+        assert_eq!(Color::from_bgra(0xFF00_FF00).hsl(), "hsl(120, 100%, 50%)");
+        assert_eq!(Color::from_bgra(0xFFFF_0080).hsl(), "hsl(330, 100%, 50%)");
+        assert_eq!(Color::from_bgra(0xFFFF_00FF).hsl(), "hsl(300, 100%, 50%)");
     }
 
     #[derive(Debug, PartialEq)]

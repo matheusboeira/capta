@@ -109,6 +109,7 @@ pub struct Texts {
     pub image_format_hint: &'static str,
     pub jpeg_quality: &'static str,
     pub jpeg_quality_hint: &'static str,
+    pub loupe_color: &'static str,
     pub settings_not_saved: &'static str,
 }
 
@@ -217,6 +218,7 @@ pub const PORTUGUESE: Texts = Texts {
     image_format_hint: "Ao salvar e no Salvar como",
     jpeg_quality: "Qualidade do JPEG",
     jpeg_quality_hint: "Menos qualidade, arquivo menor",
+    loupe_color: "Cor copiada pela lupa (C)",
     settings_not_saved: "Não foi possível guardar as configurações.",
 };
 
@@ -325,6 +327,7 @@ pub const ENGLISH: Texts = Texts {
     image_format_hint: "When saving and in Save As",
     jpeg_quality: "JPEG quality",
     jpeg_quality_hint: "Lower quality, smaller file",
+    loupe_color: "Color copied by the magnifier (C)",
     settings_not_saved: "Could not keep the settings.",
 };
 

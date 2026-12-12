@@ -1,4 +1,4 @@
-use std::{ptr, thread, time::Duration};
+use std::{ptr, rc::Rc, thread, time::Duration};
 
 use windows::{
     Win32::{
@@ -14,7 +14,7 @@ use windows::{
 };
 
 use crate::{
-    application::ports::{DeliveryFailure, Destination, Receipt},
+    application::ports::{DeliveryFailure, Destination, Receipt, SettingsStore},
     domain::{geometry::Rect, image::Image, shapes::Color},
 };
 
@@ -41,18 +41,20 @@ impl Destination for Clipboard {
 
 pub struct ColorClipboard {
     owner: HWND,
+    settings: Rc<dyn SettingsStore>,
 }
 
 impl ColorClipboard {
-    pub fn new(owner: HWND) -> ColorClipboard {
-        ColorClipboard { owner }
+    pub fn new(owner: HWND, settings: Rc<dyn SettingsStore>) -> ColorClipboard {
+        ColorClipboard { owner, settings }
     }
 }
 
 impl Destination for ColorClipboard {
     fn deliver(&self, image: &Image, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
-        let hex = image.bgra_pixels.first().map(|pixel| Color::from_bgra(*pixel).hex());
-        let copied = hex.ok_or_else(Error::empty).and_then(|hex| copy_text(self.owner, &hex));
+        let format = self.settings.load().color_format;
+        let color = image.bgra_pixels.first().map(|pixel| format.write(Color::from_bgra(*pixel)));
+        let copied = color.ok_or_else(Error::empty).and_then(|color| copy_text(self.owner, &color));
 
         copied.map(|_| Receipt::Copied).map_err(|_| DeliveryFailure::ClipboardBusy)
     }

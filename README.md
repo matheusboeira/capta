@@ -5,7 +5,7 @@ A small, fast screen capture tool for Windows, written in Rust. It waits in the 
 ## Features
 
 - Freezes every monitor, then lets you select, move and resize an area, or click a window to take it whole
-- A magnifier beside the pointer while you pick the area, with the pixel position and its color: press C to copy it as hex (it can be turned off in the settings)
+- A magnifier beside the pointer while you pick the area, with the pixel position and its color: press C to copy it as HEX, RGB or HSL, as chosen in the settings (the magnifier can be turned off there too)
 - Capture in 3 or 5 seconds from the tray menu, to catch open menus and tooltips: the tray icon counts down, and a click on it cancels
 - The last 5 saved captures, in the tray menu and with thumbnails in the settings window: a click copies the image again, and the settings can also show it in its folder
 - Remembers the last 10 areas copied, saved or pinned: U goes back through them and Shift+U forward, with the position beside the size, or every capture starts on the latest
@@ -42,7 +42,7 @@ A small, fast screen capture tool for Windows, written in Rust. It waits in the 
 | S                     | Spotlight                                                |
 | N                     | Numbered steps (1, 2, 3...)                              |
 | U / Shift+U           | Older / newer of the last 10 areas copied, saved, pinned |
-| C while picking       | Copy the color under the pointer as hex                  |
+| C while picking       | Copy the color under the pointer (HEX, RGB or HSL)       |
 | Mouse wheel           | Thickness                                                |
 | Double click a text   | Edit it                                                  |
 | Ctrl+drag with a tool | Draw over a kept shape                                   |

@@ -17,7 +17,7 @@ The first public version of capta: a small, fast screen capture tool for Windows
 ### Picking the area
 
 - **Move and resize the area** with the mouse, with the arrows (1 pixel) and Shift+arrows (resize). Its size shows beside it.
-- **A magnifier beside the pointer** shows the pixels around it, their position and color: C copies the color as hex. It can be turned off in the settings.
+- **A magnifier beside the pointer** shows the pixels around it, their position and color: C copies the color as HEX, RGB or HSL, chosen in the Formats tab of the settings, and the magnifier shows it the same way. It can be turned off in the settings.
 - **The last 10 areas come back**: U goes back through the areas copied, saved or pinned and Shift+U forward, or every capture can start on the latest.
 - **Right click clears the area**, and a second one cancels.
 

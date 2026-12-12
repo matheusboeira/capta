@@ -2,7 +2,8 @@ use super::ports::TextMeasure;
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
     recent::KEPT_CAPTURES,
-    settings::{IMAGE_FORMATS, ImageFormat, JPEG_QUALITIES, Language, Settings},
+    settings::{COLOR_FORMATS, ColorFormat, IMAGE_FORMATS, ImageFormat, JPEG_QUALITIES, Language, Settings},
+    shapes::Color,
     texts::{PLACEHOLDER, Texts},
 };
 
@@ -71,6 +72,8 @@ const SLIDER_TRACK_HEIGHT: i32 = 4;
 const WIDEST_QUALITY: &str = "100";
 const LANGUAGES: [(Language, &str); 2] = [(Language::Portuguese, "Português"), (Language::English, "English")];
 const FORMAT_LABELS: [&str; 2] = ["PNG", "JPEG"];
+const COLOR_FORMAT_LABELS: [&str; 3] = ["HEX", "RGB", "HSL"];
+const EXAMPLE_COLOR: Color = Color { red: 0xF9, green: 0x73, blue: 0x16 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -107,6 +110,7 @@ pub enum Control {
     FileName,
     Format(ImageFormat),
     JpegQuality,
+    ColorFormat(ColorFormat),
     ChangeHotkey(usize),
     Capture(usize),
     CaptureAction(usize, CaptureAction),
@@ -591,10 +595,18 @@ impl Page<'_> {
         let card = self.row_card(self.px(PANEL_TOP), texts.image_format, texts.image_format_hint);
         let option = |format: ImageFormat| (Control::Format(format), FORMAT_LABELS[format as usize], format == chosen);
         self.segments(card, &IMAGE_FORMATS.map(option));
-        self.jpeg_quality(self.next_card_top(card), state, texts);
+        let quality = self.jpeg_quality(self.next_card_top(card), state, texts);
+        self.color_format(self.next_card_top(quality), state.settings.color_format, texts);
     }
 
-    fn jpeg_quality(&mut self, top: i32, state: &PageState, texts: &Texts) {
+    fn color_format(&mut self, top: i32, chosen: ColorFormat, texts: &Texts) {
+        let card = self.row_card(top, texts.loupe_color, &chosen.write(EXAMPLE_COLOR));
+        let label = |format: ColorFormat| COLOR_FORMAT_LABELS[format as usize];
+        let option = |format: ColorFormat| (Control::ColorFormat(format), label(format), format == chosen);
+        self.segments(card, &COLOR_FORMATS.map(option));
+    }
+
+    fn jpeg_quality(&mut self, top: i32, state: &PageState, texts: &Texts) -> Rect {
         let is_disabled = state.settings.format != ImageFormat::Jpeg;
         let quality = state.settings.jpeg_quality;
         let card = self.row_card(top, texts.jpeg_quality, texts.jpeg_quality_hint);
@@ -605,6 +617,8 @@ impl Page<'_> {
         if is_disabled {
             self.add(card, Look::Veil, None);
         }
+
+        card
     }
 
     fn quality_value(&mut self, card: Rect, quality: u8) -> Rect {
@@ -994,7 +1008,17 @@ mod tests {
         assert!(looks(&page).contains(&&Look::Segment("JPEG".into(), false)));
         assert!(looks(&page).contains(&&Look::Slider(DEFAULT_JPEG_QUALITY)));
         assert!(looks(&page).contains(&&Look::Veil));
-        assert_eq!(controls(&page)[5..], [Control::Format(ImageFormat::Png), Control::Format(ImageFormat::Jpeg)]);
+
+        assert_eq!(
+            controls(&page)[5..],
+            [
+                Control::Format(ImageFormat::Png),
+                Control::Format(ImageFormat::Jpeg),
+                Control::ColorFormat(ColorFormat::Hex),
+                Control::ColorFormat(ColorFormat::Rgb),
+                Control::ColorFormat(ColorFormat::Hsl),
+            ]
+        );
     }
 
     #[test]
@@ -1004,16 +1028,28 @@ mod tests {
             jpeg_quality: 75,
             ..Settings::default()
         };
+
         let page = page_of(Tab::Formats, &settings);
         let slider = area_of(&page, Control::JpegQuality).unwrap();
         let value = last_area_of(&page, Look::Segment("75".into(), false));
 
         assert!(!looks(&page).contains(&&Look::Veil));
         assert!(slider.right < value.left && slider.top + slider.bottom == value.top + value.bottom);
+
         assert_eq!(
-            controls(&page)[5..],
+            controls(&page)[5..8],
             [Control::Format(ImageFormat::Png), Control::Format(ImageFormat::Jpeg), Control::JpegQuality]
         );
+    }
+
+    #[test]
+    fn the_loupe_color_row_shows_an_example_in_the_chosen_format() {
+        let settings = Settings { color_format: ColorFormat::Rgb, ..Settings::default() };
+        let page = page_of(Tab::Formats, &settings);
+
+        assert!(looks(&page).contains(&&Look::Text("rgb(249, 115, 22)".into(), TextStyle::Hint)));
+        assert!(looks(&page).contains(&&Look::Segment("RGB".into(), true)));
+        assert!(looks(&page).contains(&&Look::Segment("HEX".into(), false)));
     }
 
     #[test]

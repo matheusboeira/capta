@@ -1,5 +1,7 @@
 use std::{ops::RangeInclusive, path::PathBuf};
 
+use super::shapes::Color;
+
 pub const DEFAULT_FILE_NAME: &str = "Captura {date} {time}";
 const FALLBACK_FILE_NAME: &str = "capta";
 const FORBIDDEN_IN_FILE_NAMES: &[char] = &['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
@@ -16,6 +18,8 @@ const EXTENSIONS: [&str; 2] = ["png", "jpg"];
 pub const JPEG_QUALITIES: RangeInclusive<u8> = 10..=100;
 pub const DEFAULT_JPEG_QUALITY: u8 = 90;
 const JPEG_QUALITY_STEP: i32 = 5;
+pub const COLOR_FORMATS: [ColorFormat; 3] = [ColorFormat::Hex, ColorFormat::Rgb, ColorFormat::Hsl];
+const COLOR_WRITERS: [fn(Color) -> String; 3] = [Color::hex, Color::rgb, Color::hsl];
 
 pub const DEFAULT_HOTKEYS: [Hotkey; 3] = [
     Hotkey {
@@ -87,6 +91,20 @@ impl ImageFormat {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ColorFormat {
+    #[default]
+    Hex,
+    Rgb,
+    Hsl,
+}
+
+impl ColorFormat {
+    pub fn write(self, color: Color) -> String {
+        COLOR_WRITERS[self as usize](color)
+    }
+}
+
 pub fn jpeg_quality(value: i32) -> u8 {
     value.clamp(i32::from(*JPEG_QUALITIES.start()), i32::from(*JPEG_QUALITIES.end())) as u8
 }
@@ -109,6 +127,7 @@ pub struct Settings {
     pub file_name: String,
     pub format: ImageFormat,
     pub jpeg_quality: u8,
+    pub color_format: ColorFormat,
     pub hotkeys: [Hotkey; 3],
 }
 
@@ -127,6 +146,7 @@ impl Default for Settings {
             file_name: DEFAULT_FILE_NAME.into(),
             format: ImageFormat::default(),
             jpeg_quality: DEFAULT_JPEG_QUALITY,
+            color_format: ColorFormat::default(),
             hotkeys: DEFAULT_HOTKEYS,
         }
     }
@@ -221,6 +241,18 @@ mod tests {
     fn png_is_the_default_format_and_each_format_names_its_extension() {
         assert_eq!(Settings::default().format, ImageFormat::Png);
         assert_eq!(IMAGE_FORMATS.map(ImageFormat::extension), ["png", "jpg"]);
+    }
+
+    #[test]
+    fn hex_is_the_default_color_format_and_each_format_writes_the_color_its_own_way() {
+        let orange = Color { red: 0xF9, green: 0x73, blue: 0x16 };
+
+        assert_eq!(Settings::default().color_format, ColorFormat::Hex);
+
+        assert_eq!(
+            COLOR_FORMATS.map(|format| format.write(orange)),
+            ["#F97316", "rgb(249, 115, 22)", "hsl(25, 95%, 53%)"]
+        );
     }
 
     #[test]

@@ -100,7 +100,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         clipboard,
         text,
         file,
-        color: Rc::new(ColorClipboard::new(window)),
+        color: Rc::new(ColorClipboard::new(window, settings.clone())),
         pins,
         scrolling: Rc::new(scrolling),
     };
