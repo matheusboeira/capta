@@ -65,4 +65,6 @@ Raise `version` in `Cargo.toml`, add its entry to `CHANGELOG.md` and commit, the
 
 ## License
 
-[GPL-3.0](LICENSE) or later.
+Copyright © 2026 Matheus Boeira Dias
+
+capta is free software: you can redistribute it and modify it under the terms of the [GNU General Public License](LICENSE), version 3 or (at your option) any later version.
