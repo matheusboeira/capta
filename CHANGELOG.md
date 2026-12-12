@@ -5,6 +5,8 @@
 ### Fixes
 
 - **Detect elements no longer weighs on the browser** while the mouse moves: capta asks for the element under the pointer only once it rests, and stops asking a window that answers slowly. Moving the mouse over a large page took about a third of a core in Chrome and now takes almost none.
+- **Detect elements answers sooner**: an element already found lights up again as soon as the pointer comes back over it, and a new one about a tenth of a second after the pointer stops.
+- **Moving the mouse in a capture costs less**: the magnifier is drawn once per move instead of up to three times, and the capture repaints at most once per screen refresh, so a 1000 Hz mouse takes about a fifth of a core instead of more than half.
 
 ## 0.1.0-0.7.0 — 2026-12-12
 

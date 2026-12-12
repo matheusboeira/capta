@@ -1842,6 +1842,19 @@ mod tests {
     }
 
     #[test]
+    fn an_element_found_before_lights_at_once_when_the_pointer_comes_back() {
+        let mut session = with_one_button();
+        move_and_receive(&mut session, point(550, 330));
+        session.move_to(point(650, 380), NO_MODIFIERS);
+
+        assert_eq!(session.lit_area(), Some(SMALL_WINDOW));
+
+        session.move_to(point(545, 325), NO_MODIFIERS);
+
+        assert_eq!(session.lit_area(), Some(BUTTON));
+    }
+
+    #[test]
     fn a_click_on_an_element_selects_just_that_element() {
         let mut session = with_one_button();
         move_and_receive(&mut session, point(550, 330));

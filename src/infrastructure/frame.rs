@@ -1,4 +1,4 @@
-use std::{ffi::c_void, mem::ManuallyDrop, ptr, slice};
+use std::{ffi::c_void, iter, mem::ManuallyDrop, ptr, slice};
 
 use tiny_skia::PixmapMut;
 use windows::{
@@ -195,17 +195,21 @@ impl Frame {
 
         let zoom = to.width() / from.width();
         let width = self.size.width;
-        let read = |at: Point| source.bounds().contains(at).then(|| at.y * source.size.width + at.x);
-        let (colors, pixels) = (source.pixels(), self.pixels_mut());
+        let colors = source.pixels();
+        let read = |at: Point| source.bounds().contains(at).then(|| colors[(at.y * source.size.width + at.x) as usize]);
+        let pixels = self.pixels_mut();
+        let skipped = visible.left - to.left;
+        let lead = (zoom - skipped % zoom).min(visible.width()) as usize;
+        let first_column = from.left + skipped / zoom;
 
         for y in visible.top..visible.bottom {
-            for x in visible.left..visible.right {
-                let at = Point {
-                    x: from.left + (x - to.left) / zoom,
-                    y: from.top + (y - to.top) / zoom,
-                };
-                let color = read(at).map_or(OPAQUE, |index| colors[index as usize]);
-                pixels[((y - origin.y) * width + x - origin.x) as usize] = color;
+            let start = ((y - origin.y) * width + visible.left - origin.x) as usize;
+            let (first, rest) = pixels[start..start + visible.width() as usize].split_at_mut(lead);
+            let runs = iter::once(first).chain(rest.chunks_mut(zoom as usize));
+            let source_row = from.top + (y - to.top) / zoom;
+
+            for (column, run) in (first_column..).zip(runs) {
+                run.fill(read(Point { x: column, y: source_row }).unwrap_or(OPAQUE));
             }
         }
     }
@@ -349,6 +353,17 @@ pub mod tests {
             [2, 2, OPAQUE, OPAQUE, 2, 2, OPAQUE, OPAQUE, 4, 4, OPAQUE, OPAQUE, 4, 4, OPAQUE, OPAQUE]
         );
         assert_eq!(source.pixel(Point { x: 2, y: 0 }), None);
+    }
+
+    #[test]
+    fn a_magnified_view_cut_by_the_scene_edge_keeps_each_pixel_in_its_place() {
+        let source = frame_of(3, &[1, 2, 3, 4, 5, 6]);
+        let mut scene = frame_of(4, &[0; 4]);
+        let from = Rect { left: 0, top: 1, right: 3, bottom: 2 };
+        let to = Rect { left: 10, top: 10, right: 19, bottom: 13 };
+        scene.magnify(&source, from, to, Point { x: 12, y: 11 });
+
+        assert_eq!(scene.pixels(), [4, 5, 5, 5]);
     }
 
     #[test]

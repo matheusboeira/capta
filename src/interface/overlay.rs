@@ -6,7 +6,10 @@ use std::{
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, WPARAM},
-        Graphics::Gdi::{BeginPaint, BitBlt, EndPaint, HDC, InvalidateRect, PAINTSTRUCT, SRCCOPY, UpdateWindow},
+        Graphics::{
+            Dwm::DwmFlush,
+            Gdi::{BeginPaint, BitBlt, EndPaint, HDC, InvalidateRect, PAINTSTRUCT, SRCCOPY, UpdateWindow},
+        },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             HiDpi::GetDpiForWindow,
@@ -368,13 +371,14 @@ impl Overlay {
     }
 
     fn paint(&self, window: HWND) -> Outcome {
-        let pieces = update_areas(window);
+        let pieces = Rect::joined_when_compact(&update_areas(window));
         let mut paint = PAINTSTRUCT::default();
         let dc = unsafe { BeginPaint(window, &mut paint) };
         let whole = from_win_rect(paint.rcPaint);
         let areas = Some(pieces).filter(|pieces| !pieces.is_empty()).unwrap_or_else(|| vec![whole]);
         self.paint_areas(dc, &areas);
         let _ = unsafe { EndPaint(window, &paint) };
+        wait_for_the_next_frame();
 
         Outcome::Handled
     }
@@ -513,6 +517,10 @@ fn close_when_inactive(window: HWND, wparam: WPARAM, lparam: LPARAM) -> Outcome 
     }
 
     Outcome::Default
+}
+
+fn wait_for_the_next_frame() {
+    let _ = unsafe { DwmFlush() };
 }
 
 fn show(dc: HDC, scene: &Frame, area: Rect) {

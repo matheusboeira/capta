@@ -27,7 +27,8 @@ use crate::{
     domain::geometry::{Point, Rect, Size},
 };
 
-const REST_BEFORE_ASKING: Duration = Duration::from_millis(100);
+const REST_BEFORE_ASKING: Duration = Duration::from_millis(50);
+const REST_BEFORE_ASKING_AGAIN: Duration = Duration::from_millis(25);
 const SLOW_ANSWER: Duration = Duration::from_millis(150);
 const SLOW_ANSWERS_BEFORE_GIVING_UP: u32 = 2;
 const DEEPEST_LEVEL: u32 = 64;
@@ -89,23 +90,51 @@ impl Worker {
 
 fn answer_questions(search: Search, questions: Receiver<Question>, answers: Sender<FoundElement>) {
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-    let mut known = KnownWindow::default();
+    let mut answering = Answering { search, known: KnownWindow::default(), previous: None };
 
     for first in questions.iter() {
-        let question = once_at_rest(first, &questions);
-        let element = search(&mut known, question);
-        let answer = FoundElement { at: question.at, window: question.window, element };
-
-        if answers.send(answer).is_err() {
+        if answers.send(answering.answer(first, &questions)).is_err() {
             return;
         }
     }
 }
 
+struct Answering {
+    search: Search,
+    known: KnownWindow,
+    previous: Option<Rect>,
+}
+
+impl Answering {
+    fn answer(&mut self, first: Question, questions: &Receiver<Question>) -> FoundElement {
+        let previous = self.previous;
+        let question = once_at_rest(first, questions);
+        let found = self.ask(question);
+        let may_repeat_the_last_hover = found.element.is_some() && found.element == previous;
+
+        if !may_repeat_the_last_hover {
+            return found;
+        }
+
+        self.ask(once_at_rest_for(REST_BEFORE_ASKING_AGAIN, question, questions))
+    }
+
+    fn ask(&mut self, question: Question) -> FoundElement {
+        let element = (self.search)(&mut self.known, question);
+        self.previous = element;
+
+        FoundElement { at: question.at, window: question.window, element }
+    }
+}
+
 fn once_at_rest(first: Question, questions: &Receiver<Question>) -> Question {
+    once_at_rest_for(REST_BEFORE_ASKING, first, questions)
+}
+
+fn once_at_rest_for(rest: Duration, first: Question, questions: &Receiver<Question>) -> Question {
     let mut latest = first;
 
-    while let Ok(newer) = questions.recv_timeout(REST_BEFORE_ASKING) {
+    while let Ok(newer) = questions.recv_timeout(rest) {
         latest = newer;
     }
 
@@ -286,6 +315,25 @@ mod tests {
         assert!(answers_while_moving.is_empty());
         assert!(clock.elapsed() >= REST_BEFORE_ASKING);
         assert_eq!(answers.iter().map(|found| found.at).collect::<Vec<Point>>(), [resting_spot]);
+    }
+
+    fn answer_to(worker: &Worker, at: Point) -> bool {
+        (0..POLLS).filter_map(|_| polled(worker)).any(|found| found.at == at)
+    }
+
+    #[test]
+    fn an_answer_equal_to_the_last_one_is_asked_again_before_it_is_given() {
+        let worker = Worker::start(dot_under);
+        let spot = Point { x: 40, y: 40 };
+        ask(&worker, spot);
+
+        assert!(answer_to(&worker, spot));
+
+        let clock = Instant::now();
+        ask(&worker, spot);
+
+        assert!(answer_to(&worker, spot));
+        assert!(clock.elapsed() >= REST_BEFORE_ASKING + REST_BEFORE_ASKING_AGAIN);
     }
 
     #[test]

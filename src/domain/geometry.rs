@@ -1,6 +1,7 @@
 const BASE_DPI: i32 = 96;
 const SMALLEST_SIDE: i32 = 1;
 const NATURAL_SIZE: f32 = 1.0;
+const JOINED_GROWTH_LIMIT: i64 = 2;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Point {
@@ -205,6 +206,24 @@ impl Rect {
         }
     }
 
+    pub fn joined_when_compact(pieces: &[Rect]) -> Vec<Rect> {
+        let Some(bounds) = pieces.iter().copied().reduce(Rect::union) else {
+            return Vec::new();
+        };
+
+        let covered: i64 = pieces.iter().map(|piece| piece.pixel_count()).sum();
+
+        if bounds.pixel_count() <= JOINED_GROWTH_LIMIT * covered {
+            return vec![bounds];
+        }
+
+        pieces.to_vec()
+    }
+
+    pub fn pixel_count(self) -> i64 {
+        i64::from(self.width()) * i64::from(self.height())
+    }
+
     pub fn intersection(self, other: Rect) -> Option<Rect> {
         let overlap = Rect {
             left: self.left.max(other.left),
@@ -308,6 +327,23 @@ mod tests {
 
     const SCREEN: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
     const AREA: Rect = Rect { left: 100, top: 100, right: 300, bottom: 200 };
+
+    #[test]
+    fn nearby_pieces_are_painted_as_one_and_scattered_ones_apart() {
+        let old_loupe = Rect { left: 100, top: 100, right: 250, bottom: 270 };
+        let new_loupe = old_loupe.translated(Point { x: 3, y: 2 });
+        let bands = [
+            Rect { bottom: 102, ..old_loupe },
+            Rect { top: 102, right: 253, ..old_loupe },
+            Rect { top: 270, bottom: 272, ..new_loupe },
+        ];
+        let selection_edges =
+            [Rect { left: 0, top: 0, right: 1000, bottom: 2 }, Rect { left: 0, top: 798, right: 1000, bottom: 800 }];
+
+        assert_eq!(Rect::joined_when_compact(&bands), [old_loupe.union(new_loupe)]);
+        assert_eq!(Rect::joined_when_compact(&selection_edges), selection_edges);
+        assert_eq!(Rect::joined_when_compact(&[]), []);
+    }
 
     #[test]
     fn the_logical_size_undoes_the_screen_zoom() {

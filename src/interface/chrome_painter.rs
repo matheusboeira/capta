@@ -963,6 +963,82 @@ mod tests {
         (total / 2, chrome_time / 2)
     }
 
+    const FULL_HD: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
+    const HOVER_START: Point = Point { x: 300, y: 300 };
+
+    #[derive(Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+    struct HoverTimes {
+        total: Duration,
+        blank: Duration,
+        copy: Duration,
+        chrome: Duration,
+        loupe: Duration,
+        pieces: usize,
+    }
+
+    #[test]
+    #[ignore]
+    fn hovering_with_the_loupe_repaints_quickly() {
+        for (dpi, bounds) in [(96, FULL_HD), (LARGE_DPI, LARGE_SCREEN)] {
+            let scale = Scale::from_dpi(dpi);
+            let fonts = Rc::new(Fonts::new(TEXT_FACE).unwrap());
+            let text = ChromeText { measure: fonts.clone(), texts: texts(Language::default()) };
+            let mut session = CaptureSession::new(bounds, scale, fonts.clone(), text);
+            let painter = ChromePainter::new(fonts, scale, Theme::Dark);
+            let screen = Frame::blank(bounds.size()).unwrap();
+            session.move_to(HOVER_START, Modifiers::default());
+            session.take_dirty();
+            let times = (0..ROUNDS).map(|_| hover_round(&painter, &mut session, &screen)).min().unwrap();
+
+            println!("per move at {dpi} dpi: {times:?}");
+        }
+    }
+
+    fn hover_round(painter: &ChromePainter, session: &mut CaptureSession, screen: &Frame) -> HoverTimes {
+        let path = (1..=MOVES as i32).chain((0..MOVES as i32).rev());
+        let mut times = HoverTimes::default();
+
+        for step in path {
+            let started = Instant::now();
+            session.move_to(Point { x: HOVER_START.x + 3 * step, y: HOVER_START.y + 2 * step }, Modifiers::default());
+            let loupe = session.loupe().unwrap();
+            let pieces = Rect::joined_when_compact(&update_region(&session.take_dirty()));
+            times.pieces += pieces.len();
+
+            for area in pieces {
+                let clock = Instant::now();
+                let mut scene = Frame::blank(area.size()).unwrap();
+                times.blank += clock.elapsed();
+                let clock = Instant::now();
+                scene.copy_area(screen, area, area.origin(), dim);
+                times.copy += clock.elapsed();
+                let clock = Instant::now();
+
+                if let Some(chrome) = session.chrome() {
+                    painter.paint(&mut scene, area.origin(), &chrome);
+                }
+
+                times.chrome += clock.elapsed();
+                let clock = Instant::now();
+                painter.paint_loupe(&mut scene, area.origin(), &loupe, screen);
+                times.loupe += clock.elapsed();
+            }
+
+            times.total += started.elapsed();
+        }
+
+        let moves = 2 * MOVES;
+
+        HoverTimes {
+            total: times.total / moves,
+            blank: times.blank / moves,
+            copy: times.copy / moves,
+            chrome: times.chrome / moves,
+            loupe: times.loupe / moves,
+            pieces: times.pieces / moves as usize,
+        }
+    }
+
     #[test]
     fn an_icon_is_a_centered_square_inside_its_button() {
         let button = Rect { left: 0, top: 0, right: 20, bottom: 30 };
