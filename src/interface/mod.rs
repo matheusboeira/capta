@@ -13,7 +13,7 @@ use std::{path::PathBuf, rc::Rc};
 use crate::{
     application::{
         delivery::Destinations,
-        ports::{AreaMemory, CaptureMemory, ChoiceMemory, SettingsStore},
+        ports::{AreaMemory, CaptureMemory, ChoiceMemory, ElementFinder, SettingsStore},
     },
     domain::texts::{Texts, texts},
     infrastructure::{
@@ -31,6 +31,7 @@ pub struct CaptureKit {
     pub recent_areas: Rc<dyn AreaMemory>,
     pub recent_captures: Rc<dyn CaptureMemory>,
     pub last_choices: Rc<dyn ChoiceMemory>,
+    pub elements: Rc<dyn ElementFinder>,
     pub destinations: Destinations,
     pub text_fonts: Rc<Fonts>,
     pub chrome_fonts: Rc<Fonts>,

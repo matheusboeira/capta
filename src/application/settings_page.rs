@@ -19,7 +19,7 @@ const HEADING_TOP: i32 = 14;
 const HEADING_HEIGHT: i32 = 32;
 const HAIRLINE: i32 = 1;
 const PANEL_TOP: i32 = 60;
-const GENERAL_CARDS: i32 = 6;
+const GENERAL_CARDS: i32 = 7;
 const PANEL_HEIGHT: i32 = GENERAL_CARDS * ROW_CARD_HEIGHT + (GENERAL_CARDS - 1) * CARD_GAP;
 const CARD_GAP: i32 = 4;
 const CARD_PADDING: i32 = 16;
@@ -91,6 +91,7 @@ pub enum Control {
     RemembersArea,
     ShowsLoupe,
     CapturesCursor,
+    DetectsElements,
     AsksWhereToSave,
     Folder,
     FileName,
@@ -352,6 +353,8 @@ impl Page<'_> {
         self.switch(loupe, Control::ShowsLoupe, state.settings.shows_loupe);
         let cursor = self.row_card(self.next_card_top(loupe), texts.captures_cursor, texts.captures_cursor_hint);
         self.switch(cursor, Control::CapturesCursor, state.settings.captures_cursor);
+        let elements = self.row_card(self.next_card_top(cursor), texts.detects_elements, texts.detects_elements_hint);
+        self.switch(elements, Control::DetectsElements, state.settings.detects_elements);
     }
 
     fn switch(&mut self, card: Rect, control: Control, is_on: bool) {
@@ -690,7 +693,7 @@ mod tests {
         assert!(looks(&page).contains(&&Look::Segment("English".into(), true)));
         assert!(looks(&page).contains(&&Look::Segment("Português".into(), false)));
         assert_eq!(page.iter().filter(|piece| piece.look == Look::Switch(true)).count(), 2);
-        assert_eq!(page.iter().filter(|piece| piece.look == Look::Switch(false)).count(), 3);
+        assert_eq!(page.iter().filter(|piece| piece.look == Look::Switch(false)).count(), 4);
     }
 
     fn side_tabs(pieces: &[Piece]) -> Vec<(Rect, &SideTab)> {
@@ -751,6 +754,7 @@ mod tests {
                 Control::RemembersArea,
                 Control::ShowsLoupe,
                 Control::CapturesCursor,
+                Control::DetectsElements,
             ]
         );
     }

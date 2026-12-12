@@ -472,6 +472,9 @@ impl SettingsWindow {
             Control::CapturesCursor => {
                 self.change(window, |settings| settings.captures_cursor = !settings.captures_cursor)
             }
+            Control::DetectsElements => {
+                self.change(window, |settings| settings.detects_elements = !settings.detects_elements)
+            }
             Control::AsksWhereToSave => {
                 self.change(window, |settings| settings.asks_where_to_save = !settings.asks_where_to_save)
             }
@@ -728,11 +731,15 @@ mod tests {
         application::{
             delivery::Destinations,
             ports::{
-                AreaMemory, CaptureMemory, ChoiceMemory, DeliveryFailure, Destination, Receipt, SettingsNotSaved,
-                SettingsStore,
+                AreaMemory, CaptureMemory, ChoiceMemory, DeliveryFailure, Destination, ElementFinder, FoundElement,
+                Receipt, SettingsNotSaved, SettingsStore,
             },
         },
-        domain::{geometry::Rect, image::Image, toolbar::LastChoices},
+        domain::{
+            geometry::{Point, Rect},
+            image::Image,
+            toolbar::LastChoices,
+        },
         infrastructure::fonts::CHROME_FACE,
     };
 
@@ -776,6 +783,18 @@ mod tests {
         fn remember_choices(&self, _choices: LastChoices) {}
     }
 
+    struct NoElements;
+
+    impl ElementFinder for NoElements {
+        fn forget_windows(&self) {}
+
+        fn look_for(&self, _at: Point, _window: Rect) {}
+
+        fn found(&self) -> Option<FoundElement> {
+            None
+        }
+    }
+
     struct Nowhere;
 
     impl Destination for Nowhere {
@@ -792,6 +811,7 @@ mod tests {
             recent_areas: Rc::new(NoArea),
             recent_captures: Rc::new(NoArea),
             last_choices: Rc::new(NoArea),
+            elements: Rc::new(NoElements),
             destinations: Destinations {
                 clipboard: Rc::new(Nowhere),
                 text: Rc::new(Nowhere),

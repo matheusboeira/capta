@@ -66,6 +66,19 @@ pub trait AreaCamera {
     fn shoot(&self, area: Rect) -> Option<Image>;
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FoundElement {
+    pub at: Point,
+    pub window: Rect,
+    pub element: Option<Rect>,
+}
+
+pub trait ElementFinder {
+    fn forget_windows(&self);
+    fn look_for(&self, at: Point, window: Rect);
+    fn found(&self) -> Option<FoundElement>;
+}
+
 pub trait Wheel {
     fn turn(&self, at: Point, delta: i32);
 }

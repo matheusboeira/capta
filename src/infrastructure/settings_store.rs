@@ -23,6 +23,7 @@ const REMEMBERS_AREA: PCWSTR = w!("RemembersArea");
 const SHOWS_LOUPE: PCWSTR = w!("ShowsLoupe");
 const ASKS_WHERE_TO_SAVE: PCWSTR = w!("AsksWhereToSave");
 const CAPTURES_CURSOR: PCWSTR = w!("CapturesCursor");
+const DETECTS_ELEMENTS: PCWSTR = w!("DetectsElements");
 const LAST_AREA: [PCWSTR; 4] = [w!("LastAreaLeft"), w!("LastAreaTop"), w!("LastAreaRight"), w!("LastAreaBottom")];
 const RECENT_AREAS: PCWSTR = w!("RecentAreas");
 const RECENT_CAPTURES: PCWSTR = w!("RecentCaptures");
@@ -52,6 +53,7 @@ impl RegistrySettings {
         registry::write_number(self.key, SHOWS_LOUPE, u32::from(settings.shows_loupe))?;
         registry::write_number(self.key, ASKS_WHERE_TO_SAVE, u32::from(settings.asks_where_to_save))?;
         registry::write_number(self.key, CAPTURES_CURSOR, u32::from(settings.captures_cursor))?;
+        registry::write_number(self.key, DETECTS_ELEMENTS, u32::from(settings.detects_elements))?;
         registry::write_text(self.key, FILE_NAME, &settings.file_name)?;
 
         for (name, hotkey) in HOTKEYS.into_iter().zip(settings.hotkeys) {
@@ -104,6 +106,8 @@ impl SettingsStore for RegistrySettings {
                 .map_or(defaults.asks_where_to_save, |number| number != 0),
             captures_cursor: registry::read_number(self.key, CAPTURES_CURSOR)
                 .map_or(defaults.captures_cursor, |number| number != 0),
+            detects_elements: registry::read_number(self.key, DETECTS_ELEMENTS)
+                .map_or(defaults.detects_elements, |number| number != 0),
             folder: registry::read_text(self.key, FOLDER).map(PathBuf::from),
             file_name: registry::read_text(self.key, FILE_NAME)
                 .map_or(defaults.file_name, |name| with_english_tokens(&name)),
@@ -202,6 +206,7 @@ mod tests {
             shows_loupe: false,
             asks_where_to_save: false,
             captures_cursor: true,
+            detects_elements: true,
             folder: Some(PathBuf::from("C:\\Capturas")),
             file_name: "tela {time}".into(),
             hotkeys: [

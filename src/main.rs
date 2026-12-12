@@ -11,6 +11,7 @@ use windows::{Win32::Foundation::HWND, core::Result};
 
 use application::{delivery::Destinations, pin::PinKind};
 use infrastructure::{
+    accessible_elements::AccessibleElements,
     clipboard::{Clipboard, ColorClipboard},
     fonts::{CHROME_FACE, Fonts, TEXT_FACE},
     process::{self, SingleInstance},
@@ -93,6 +94,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         recent_areas: settings.clone(),
         recent_captures: settings.clone(),
         last_choices: settings.clone(),
+        elements: Rc::new(AccessibleElements::default()),
         settings,
         destinations,
         text_fonts: Rc::new(Fonts::new(TEXT_FACE)?),

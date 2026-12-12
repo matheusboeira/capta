@@ -23,6 +23,14 @@ impl Point {
         (point.x - nearest.x).hypot(point.y - nearest.y) <= distance as f32
     }
 
+    pub fn translated(self, by: Point) -> Point {
+        Point { x: self.x + by.x, y: self.y + by.y }
+    }
+
+    pub fn opposite(self) -> Point {
+        Point { x: -self.x, y: -self.y }
+    }
+
     pub fn clamped(self, bounds: Rect) -> Point {
         Point {
             x: self.x.clamp(bounds.left, bounds.right),

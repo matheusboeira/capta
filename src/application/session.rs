@@ -2,9 +2,10 @@ use std::rc::Rc;
 
 use super::{
     chrome::{Chrome, ChromeText, Label, Loupe, MenuChrome, SizePreview, StylePreview, ToolbarItem},
+    element_search::ElementSearch,
     loupe::loupe_at,
     picking::{Grab, Picking},
-    ports::TextMeasure,
+    ports::{ElementFinder, TextMeasure},
     tips::tip_text,
 };
 use crate::domain::{
@@ -105,6 +106,8 @@ pub struct CaptureSession {
     recent_areas: Vec<Rect>,
     recalled: Option<(usize, Rect)>,
     windows: Vec<Rect>,
+    elements: Option<ElementSearch>,
+    pointer_window: Option<Rect>,
     hovered_window: Option<Rect>,
     pointer: Option<Point>,
     shows_loupe: bool,
@@ -138,6 +141,8 @@ impl CaptureSession {
             recent_areas: Vec::new(),
             recalled: None,
             windows: Vec::new(),
+            elements: None,
+            pointer_window: None,
             hovered_window: None,
             pointer: None,
             shows_loupe: true,
@@ -167,6 +172,24 @@ impl CaptureSession {
     pub fn keep_windows(&mut self, windows: impl IntoIterator<Item = Rect>) {
         let on_screen = windows.into_iter().filter_map(|window| self.on_screen(window)).collect();
         self.windows = on_screen;
+    }
+
+    pub fn find_elements_with(&mut self, finder: Rc<dyn ElementFinder>, to_screen: Point) {
+        finder.forget_windows();
+        self.elements = Some(ElementSearch::new(finder, to_screen));
+    }
+
+    pub fn receive_element(&mut self) {
+        let Some(search) = self.elements.as_mut() else {
+            return;
+        };
+
+        search.receive();
+        self.show_window(self.pointer_window.map(|window| self.element_or(window)));
+    }
+
+    pub fn is_looking_for_element(&self) -> bool {
+        self.elements.as_ref().is_some_and(ElementSearch::is_waiting)
     }
 
     pub fn lit_area(&self) -> Option<Rect> {
@@ -1001,14 +1024,32 @@ impl CaptureSession {
     }
 
     fn window_at(&self, at: Point) -> Option<Rect> {
+        self.window_under(at).map(|window| self.element_or(window))
+    }
+
+    fn window_under(&self, at: Point) -> Option<Rect> {
         self.windows.iter().copied().find(|window| window.contains(at))
+    }
+
+    fn element_or(&self, window: Rect) -> Rect {
+        self.elements.as_ref().and_then(|search| search.element_in(window)).unwrap_or(window)
+    }
+
+    fn look_for_element(&mut self, at: Point, window: Option<Rect>) {
+        let (Some(search), Some(window)) = (self.elements.as_mut(), window) else {
+            return;
+        };
+
+        search.look_for(at, window);
     }
 
     fn hover_window(&mut self, at: Point, modifiers: Modifiers) {
         let is_free = self.drag.is_none() && self.stroke.is_none() && !self.picking.is_editing();
         let selects_window = self.is_pending_click() || (is_free && self.press_selects_window(at, modifiers));
-        let window = self.window_at(at).filter(|_| selects_window);
-        self.show_window(window);
+        let window = selects_window.then(|| self.window_under(at)).flatten();
+        self.pointer_window = window;
+        self.look_for_element(at, window);
+        self.show_window(window.map(|window| self.element_or(window)));
     }
 
     fn press_selects_window(&self, at: Point, modifiers: Modifiers) -> bool {
@@ -1371,8 +1412,13 @@ fn measured(text_measure: &dyn TextMeasure, text: &Text) -> Size {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
-    use crate::domain::{shapes::tests::colors_of, texts::PORTUGUESE};
+    use crate::{
+        application::ports::FoundElement,
+        domain::{shapes::tests::colors_of, texts::PORTUGUESE},
+    };
 
     const SCREEN: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
     const AREA: Rect = Rect { left: 400, top: 100, right: 1000, bottom: 500 };
@@ -1722,6 +1768,82 @@ mod tests {
 
         assert_eq!(session.selection(), Some(Rect::spanning(point(200, 200), point(400, 450))));
         assert_eq!(session.lit_area(), session.selection());
+    }
+
+    const SCREEN_OFFSET: Point = Point { x: 100, y: 50 };
+    const BUTTON_ON_SCREEN: Rect = Rect { left: 640, top: 370, right: 700, bottom: 400 };
+    const BUTTON: Rect = Rect { left: 540, top: 320, right: 600, bottom: 350 };
+
+    #[derive(Default)]
+    struct OneButton {
+        answer: Cell<Option<FoundElement>>,
+    }
+
+    impl ElementFinder for OneButton {
+        fn forget_windows(&self) {}
+
+        fn look_for(&self, at: Point, window: Rect) {
+            let is_on_button = window == SMALL_WINDOW.translated(SCREEN_OFFSET) && BUTTON_ON_SCREEN.contains(at);
+            let element = is_on_button.then_some(BUTTON_ON_SCREEN);
+            self.answer.set(Some(FoundElement { at, window, element }));
+        }
+
+        fn found(&self) -> Option<FoundElement> {
+            self.answer.take()
+        }
+    }
+
+    fn with_one_button() -> CaptureSession {
+        let mut session = with_windows();
+        session.find_elements_with(Rc::new(OneButton::default()), SCREEN_OFFSET);
+
+        session
+    }
+
+    fn move_and_receive(session: &mut CaptureSession, at: Point) {
+        session.move_to(at, NO_MODIFIERS);
+        session.receive_element();
+    }
+
+    #[test]
+    fn the_element_under_the_pointer_lights_up_once_its_answer_arrives() {
+        let mut session = with_one_button();
+        session.move_to(point(550, 330), NO_MODIFIERS);
+
+        assert_eq!(session.lit_area(), Some(SMALL_WINDOW));
+        assert!(session.is_looking_for_element());
+
+        session.receive_element();
+
+        assert_eq!(session.lit_area(), Some(BUTTON));
+        assert!(!session.is_looking_for_element());
+    }
+
+    #[test]
+    fn the_last_element_stays_lit_until_the_next_answer_arrives() {
+        let mut session = with_one_button();
+        move_and_receive(&mut session, point(550, 330));
+        session.move_to(point(650, 380), NO_MODIFIERS);
+
+        assert_eq!(session.lit_area(), Some(BUTTON));
+
+        session.receive_element();
+
+        assert_eq!(session.lit_area(), Some(SMALL_WINDOW));
+
+        session.move_to(point(200, 200), NO_MODIFIERS);
+
+        assert_eq!(session.lit_area(), Some(BIG_WINDOW));
+    }
+
+    #[test]
+    fn a_click_on_an_element_selects_just_that_element() {
+        let mut session = with_one_button();
+        move_and_receive(&mut session, point(550, 330));
+        session.press(point(550, 330), NO_MODIFIERS);
+        session.release();
+
+        assert_eq!(session.selection(), Some(BUTTON));
     }
 
     fn window_outline(session: &CaptureSession) -> Option<Rect> {

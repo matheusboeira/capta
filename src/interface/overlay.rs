@@ -58,6 +58,16 @@ const CLASS_NAME: PCWSTR = w!("capta.overlay");
 const CURSOR_WAS_SET: LRESULT = LRESULT(1);
 const TIP_TIMER: usize = 1;
 const TIP_DELAY_MS: u32 = 500;
+const ELEMENT_TIMER: usize = 2;
+const ELEMENT_POLL_MS: u32 = 10;
+
+fn start_polling_element(window: HWND) {
+    unsafe { SetTimer(Some(window), ELEMENT_TIMER, ELEMENT_POLL_MS, None) };
+}
+
+fn stop_polling_element(window: HWND) {
+    let _ = unsafe { KillTimer(Some(window), ELEMENT_TIMER) };
+}
 
 pub fn register_class() -> Result<()> {
     let class = WNDCLASSEXW {
@@ -137,6 +147,7 @@ struct Overlay {
     painter: ChromePainter,
     session: RefCell<CaptureSession>,
     wheel_rest: Cell<i32>,
+    is_polling_element: Cell<bool>,
 }
 
 struct Handover {
@@ -232,6 +243,7 @@ impl Overlay {
             painter,
             session: RefCell::new(session),
             wheel_rest: Cell::new(0),
+            is_polling_element: Cell::new(false),
         }
     }
 
@@ -241,6 +253,7 @@ impl Overlay {
             WM_LBUTTONDOWN => self.press(window, point_from(lparam), pointer_modifiers(wparam)),
             WM_LBUTTONDBLCLK => self.double_press(window, point_from(lparam), pointer_modifiers(wparam)),
             WM_MOUSEMOVE => self.move_pointer(window, point_from(lparam), pointer_modifiers(wparam)),
+            WM_TIMER if wparam.0 == ELEMENT_TIMER => self.change(window, CaptureSession::receive_element),
             WM_TIMER => self.show_tip(window),
             WM_LBUTTONUP => self.release(window),
             WM_KEYDOWN | WM_KEYUP if is_modifier_key(wparam) => self.follow_modifiers(window),
@@ -314,21 +327,32 @@ impl Overlay {
     }
 
     fn react(&self, window: HWND, act: impl FnOnce(&mut CaptureSession) -> Reaction) -> Outcome {
-        let (reaction, dirty) = {
+        let (reaction, dirty, is_looking) = {
             let mut session = self.session.borrow_mut();
             let reaction = act(&mut session);
 
-            (reaction, session.take_dirty())
+            (reaction, session.take_dirty(), session.is_looking_for_element())
         };
 
         for area in dirty {
             let _ = unsafe { InvalidateRect(Some(window), Some(&win_rect(area)), false) };
         }
 
+        self.poll_element(window, is_looking);
+
         match reaction {
             Reaction::Continue => Outcome::Handled,
             Reaction::Finish(ending) => Outcome::Finish(ending),
         }
+    }
+
+    fn poll_element(&self, window: HWND, is_looking: bool) {
+        if self.is_polling_element.replace(is_looking) == is_looking {
+            return;
+        }
+
+        let changes: [fn(HWND); 2] = [stop_polling_element, start_polling_element];
+        changes[usize::from(is_looking)](window);
     }
 
     fn set_cursor(&self, window: HWND) -> Outcome {
@@ -425,6 +449,10 @@ impl Overlay {
         session.keep_recent_areas(recent_areas.collect());
         session.keep_choices(self.kit.last_choices.recall_choices());
         let settings = self.kit.settings.load();
+
+        if settings.detects_elements {
+            session.find_elements_with(self.kit.elements.clone(), to_window.opposite());
+        }
 
         if settings.remembers_area {
             session.select_newest_area();

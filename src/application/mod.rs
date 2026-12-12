@@ -1,5 +1,6 @@
 pub mod chrome;
 pub mod delivery;
+pub mod element_search;
 pub mod hotkey_recording;
 pub mod loupe;
 pub mod picking;
