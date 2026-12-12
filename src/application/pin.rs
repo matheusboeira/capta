@@ -20,6 +20,7 @@ const TITLE_ICON: i32 = 16;
 const TITLE_ICON_LEFT: i32 = 12;
 const TITLE_GAP: i32 = 10;
 const TITLE_TEXT_HEIGHT: i32 = 12;
+const TITLE_TEXT_DROP: i32 = 1;
 const NARROWEST_WINDOW: i32 = 200;
 const DIGIT_GROUP: usize = 3;
 const SMALLEST_SIDE: i32 = 1;
@@ -343,11 +344,17 @@ impl Pin {
         let width = self.measure.measure(&text, text_height).width;
         let left = after + gap;
         let area = self.title_area();
+        let drop = self.scale.px(TITLE_TEXT_DROP);
         let fits = left + width + gap <= before;
 
         fits.then(|| Label {
             text,
-            area: Rect { left, right: left + width, ..area },
+            area: Rect {
+                left,
+                top: area.top + drop,
+                right: left + width,
+                bottom: area.bottom + drop,
+            },
             text_height,
         })
     }
@@ -537,6 +544,15 @@ mod tests {
         assert_eq!(text_of(bar.title), Some(("Captura fixada".into(), 39, 137)));
         assert_eq!(text_of(bar.info), Some(("400 × 200 px · 100%".into(), 147, 280)));
         assert_eq!(bar.close_button, Rect { left: 355, top: 1, right: 401, bottom: 33 });
+    }
+
+    #[test]
+    fn the_title_texts_sit_one_pixel_below_the_middle_of_the_bar() {
+        let bar = pin().chrome().title_bar;
+        let rows_of = |label: Option<Label>| label.map(|label| (label.area.top, label.area.bottom));
+
+        assert_eq!(rows_of(bar.title), Some((2, 34)));
+        assert_eq!(rows_of(bar.info), Some((2, 34)));
     }
 
     #[test]
