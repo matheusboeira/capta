@@ -34,6 +34,9 @@ const BUTTON_PADDING: i32 = 14;
 const WELL_PADDING: i32 = 2;
 const SEGMENT_HEIGHT: i32 = 28;
 const SEGMENT_PADDING: i32 = 12;
+const BADGE_HEIGHT: i32 = 18;
+const BADGE_PADDING: i32 = 7;
+const BADGE_GAP: i32 = 8;
 const KEY_HEIGHT: i32 = 26;
 const KEY_PADDING: i32 = 8;
 const KEY_GAP: i32 = 4;
@@ -130,6 +133,7 @@ pub enum Look {
     Button(String),
     Key(String),
     Prompt(String),
+    Badge(String),
     Field,
     Tile,
     Thumbnail(usize),
@@ -355,6 +359,16 @@ impl Page<'_> {
         self.switch(cursor, Control::CapturesCursor, state.settings.captures_cursor);
         let elements = self.row_card(self.next_card_top(cursor), texts.detects_elements, texts.detects_elements_hint);
         self.switch(elements, Control::DetectsElements, state.settings.detects_elements);
+        self.badge_after_title(elements, texts.detects_elements, texts.experimental);
+    }
+
+    fn badge_after_title(&mut self, card: Rect, title: &str, label: &str) {
+        let line = self.card_line(card, TITLE_TOP, TITLE_HEIGHT);
+        let height = self.px(BADGE_HEIGHT);
+        let width = self.width_of(label, SMALL_TEXT) + 2 * self.px(BADGE_PADDING);
+        let left = line.left + self.width_of(title, TITLE_TEXT) + self.px(BADGE_GAP);
+        let corner = Point { x: left, y: line.top + (line.height() - height) / 2 };
+        self.add(Rect::sized(corner, Size { width, height }), Look::Badge(label.into()), None);
     }
 
     fn switch(&mut self, card: Rect, control: Control, is_on: bool) {
@@ -796,6 +810,17 @@ mod tests {
         assert!(looks(&page).contains(&&Look::Prompt("Aperte as teclas…".into())));
         assert!(alt.right < print_screen.left && alt.top == print_screen.top);
         assert_eq!(controls(&page)[4..], [0, 1, 2].map(Control::ChangeHotkey));
+    }
+
+    #[test]
+    fn the_experimental_badge_follows_the_detect_elements_title_on_its_middle_line() {
+        let page = page_of(Tab::General, &Settings::default());
+        let title = last_area_of(&page, Look::Text(PORTUGUESE.detects_elements.into(), TextStyle::Title));
+        let badge = last_area_of(&page, Look::Badge(PORTUGUESE.experimental.into()));
+        let title_width = 10 * PORTUGUESE.detects_elements.chars().count() as i32;
+
+        assert_eq!(badge.left, title.left + title_width + BADGE_GAP);
+        assert_eq!(badge.top + badge.bottom, title.top + title.bottom);
     }
 
     #[test]

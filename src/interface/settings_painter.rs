@@ -29,6 +29,7 @@ const CHOSEN: Color = Color { red: 0x25, green: 0x63, blue: 0xEB };
 const ACCENT: Color = Color { red: 0x3B, green: 0x82, blue: 0xF6 };
 const EMPTY_ICON: Color = Color { red: 0x8A, green: 0x8A, blue: 0x8A };
 const NO_EDGE: Tint = Tint { color: BLACK, opacity: 0x00 };
+const BADGE_FILL: Tint = Tint { color: ACCENT, opacity: 0x2E };
 
 pub struct Palette {
     pub background: Color,
@@ -204,6 +205,7 @@ impl SettingsPainter<'_> {
             Look::Button(label) => self.paint_button(frame, area, label, is_hovered),
             Look::Key(label) => self.paint_key(frame, area, label),
             Look::Prompt(label) => self.paint_prompt(frame, area, label),
+            Look::Badge(label) => self.paint_badge(frame, area, label),
             Look::Field => self.paint_field(frame, area),
             Look::Tile => self.paint_tile(frame, area, lighting.is_active),
             Look::Thumbnail(index) => self.paint_thumbnail(frame, area, *index),
@@ -356,6 +358,12 @@ impl SettingsPainter<'_> {
         self.fill(frame, area, KEY_RADIUS, Tint::opaque(self.palette.field));
         self.outline(frame, area, KEY_RADIUS, Tint::opaque(ACCENT));
         self.small_centered(frame, area, label, self.palette.text);
+    }
+
+    fn paint_badge(&self, frame: &mut Frame, area: Rect, label: &str) {
+        let radius = area.height() as f32 / 2.0;
+        ChromeCanvas::new(frame, Point::default()).fill_rounded(area, radius, BADGE_FILL);
+        self.small_centered(frame, area, label, self.palette.focus);
     }
 
     fn paint_tile(&self, frame: &mut Frame, area: Rect, is_active: bool) {
