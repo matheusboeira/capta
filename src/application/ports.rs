@@ -83,6 +83,19 @@ pub trait Wheel {
     fn turn(&self, at: Point, delta: i32);
 }
 
+pub trait ReleaseFeed: Send + Sync {
+    fn manifest(&self) -> Option<String>;
+    fn download(&self, url: &str) -> Option<Vec<u8>>;
+}
+
+pub trait SignatureCheck: Send + Sync {
+    fn is_authentic(&self, content: &[u8], signature: &[u8]) -> bool;
+}
+
+pub trait ExecutableSwap: Send + Sync {
+    fn replace_and_restart(&self, executable: &[u8]) -> bool;
+}
+
 pub trait Destination {
     fn deliver(&self, image: &Image, place: Rect) -> Result<Receipt, DeliveryFailure>;
 

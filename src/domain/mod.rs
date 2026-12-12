@@ -4,6 +4,7 @@ pub mod image;
 pub mod input;
 pub mod layers;
 pub mod recent;
+pub mod release;
 pub mod selection;
 pub mod settings;
 pub mod shapes;

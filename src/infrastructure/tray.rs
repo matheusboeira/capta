@@ -19,8 +19,14 @@ use super::{
     popup_menu::{self, Entry},
 };
 use crate::{
-    application::ports::{DeliveryFailure, Receipt},
-    domain::texts::{PLACEHOLDER, Texts},
+    application::{
+        ports::{DeliveryFailure, Receipt},
+        update::UpdateFailure,
+    },
+    domain::{
+        release::Version,
+        texts::{PLACEHOLDER, Texts},
+    },
 };
 
 pub const TRAY_MESSAGE: u32 = WM_APP + 1;
@@ -28,14 +34,21 @@ pub const BALLOON_CLICK: u32 = NIN_BALLOONUSERCLICK;
 pub const CAPTURE_COMMAND: i32 = 1;
 pub const SETTINGS_COMMAND: i32 = 2;
 pub const EXIT_COMMAND: i32 = 3;
-const FIRST_DELAYED_COMMAND: i32 = 4;
+pub const UPDATE_COMMAND: i32 = 4;
+const FIRST_DELAYED_COMMAND: i32 = 5;
 const DELAYS: [usize; 2] = [3, 5];
 const FIRST_RECENT_COMMAND: i32 = FIRST_DELAYED_COMMAND + DELAYS.len() as i32;
 const ICON_ID: u32 = 1;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-struct Balloon {
-    title: &'static str,
+pub struct TrayMenu<'a> {
+    pub shortcut: &'a str,
+    pub recent: &'a [String],
+    pub update: Option<Version>,
+}
+
+struct Balloon<'a> {
+    title: &'a str,
     text: String,
     flags: NOTIFY_ICON_INFOTIP_FLAGS,
 }
@@ -121,22 +134,59 @@ pub fn announce_failure(window: HWND, title: &'static str, texts: &'static Texts
     show(window, Balloon { title, text: texts.try_again.into(), flags: NIIF_ERROR });
 }
 
-pub fn show_menu(window: HWND, texts: &Texts, shortcut: &str, recent: &[String]) -> Result<i32> {
-    let groups = menu(texts, shortcut, recent);
+pub fn announce_update(window: HWND, version: Version, texts: &'static Texts) {
+    let title = texts.update_available.replace(PLACEHOLDER, &version.to_string());
+    show(
+        window,
+        Balloon {
+            title: &title,
+            text: texts.update_hint.into(),
+            flags: NIIF_INFO,
+        },
+    );
+}
+
+pub fn announce_update_failure(window: HWND, failure: UpdateFailure, texts: &'static Texts) {
+    let text = match failure {
+        UpdateFailure::Download => texts.update_not_downloaded,
+        UpdateFailure::Signature => texts.update_not_authentic,
+        UpdateFailure::Replacement => texts.update_not_replaced,
+    };
+
+    show(
+        window,
+        Balloon {
+            title: texts.update_failed,
+            text: text.into(),
+            flags: NIIF_ERROR,
+        },
+    );
+}
+
+pub fn show_menu(window: HWND, texts: &Texts, state: &TrayMenu) -> Result<i32> {
+    let groups = menu(texts, state);
 
     popup_menu::show(window, &groups.each_ref().map(Vec::as_slice))
 }
 
-fn menu(texts: &Texts, shortcut: &str, recent: &[String]) -> [Vec<Entry>; 4] {
+fn menu(texts: &Texts, state: &TrayMenu) -> [Vec<Entry>; 4] {
     [
-        captures(texts, shortcut),
-        recent_captures(texts, recent),
-        vec![
-            Entry::Note(texts.version_menu.replace(PLACEHOLDER, VERSION)),
-            Entry::command(SETTINGS_COMMAND, texts.settings_menu, icons::GEAR),
-        ],
+        captures(texts, state.shortcut),
+        recent_captures(texts, state.recent),
+        app_entries(texts, state.update),
         vec![Entry::command(EXIT_COMMAND, texts.exit_menu, icons::POWER)],
     ]
+}
+
+fn app_entries(texts: &Texts, update: Option<Version>) -> Vec<Entry> {
+    let version = Entry::Note(texts.version_menu.replace(PLACEHOLDER, VERSION));
+    let settings = Entry::command(SETTINGS_COMMAND, texts.settings_menu, icons::GEAR);
+
+    let update = update.map(|version| {
+        Entry::command(UPDATE_COMMAND, &texts.update_menu.replace(PLACEHOLDER, &version.to_string()), icons::SAVE)
+    });
+
+    iter::once(version).chain(update).chain(iter::once(settings)).collect()
 }
 
 fn captures(texts: &Texts, shortcut: &str) -> Vec<Entry> {
@@ -267,7 +317,8 @@ mod tests {
     #[test]
     fn the_menu_keeps_captures_recent_ones_the_app_and_exit_apart() {
         let recent = ["1920 × 1080\t14:32".to_string()];
-        let [captures, recent, app, leaving] = menu(&PORTUGUESE, "PrtSc", &recent);
+        let [captures, recent, app, leaving] =
+            menu(&PORTUGUESE, &TrayMenu { shortcut: "PrtSc", recent: &recent, update: None });
 
         assert_eq!(labels(&captures), ["Capturar tela\tPrtSc", "Capturar em 3 s", "Capturar em 5 s"]);
         assert_eq!(labels(&recent), ["Capturas recentes"]);
@@ -279,7 +330,7 @@ mod tests {
     #[test]
     fn the_recent_captures_open_in_their_own_menu_with_their_commands() {
         let recent = ["1920 × 1080\t14:32".to_string(), "640 × 480\t09/12".to_string()];
-        let [_, recent, _, _] = menu(&PORTUGUESE, "PrtSc", &recent);
+        let [_, recent, _, _] = menu(&PORTUGUESE, &TrayMenu { shortcut: "PrtSc", recent: &recent, update: None });
 
         let Entry::Submenu { entries, .. } = &recent[0] else {
             panic!("the recent captures are not a submenu");
@@ -298,8 +349,29 @@ mod tests {
     }
 
     #[test]
+    fn a_newer_version_adds_its_update_between_the_version_and_the_settings() {
+        let state = TrayMenu {
+            shortcut: "PrtSc",
+            recent: &[],
+            update: Version::parse("0.8.0"),
+        };
+        let [_, _, app, _] = menu(&PORTUGUESE, &state);
+
+        assert_eq!(labels(&app)[1], "Atualizar para a versão 0.8.0");
+        assert!(matches!(app[1], Entry::Command { id: UPDATE_COMMAND, .. }));
+        assert_eq!(app.len(), 3);
+    }
+
+    #[test]
+    fn each_command_has_its_own_number() {
+        let fixed = [CAPTURE_COMMAND, SETTINGS_COMMAND, EXIT_COMMAND, UPDATE_COMMAND];
+
+        assert!(fixed.iter().all(|command| delay_of(*command).is_none() && recent_of(*command).is_none()));
+    }
+
+    #[test]
     fn without_recent_captures_their_group_stays_empty() {
-        let [_, recent, _, _] = menu(&PORTUGUESE, "PrtSc", &[]);
+        let [_, recent, _, _] = menu(&PORTUGUESE, &TrayMenu { shortcut: "PrtSc", recent: &[], update: None });
 
         assert!(recent.is_empty());
     }

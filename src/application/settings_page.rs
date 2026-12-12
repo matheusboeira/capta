@@ -19,7 +19,7 @@ const HEADING_TOP: i32 = 14;
 const HEADING_HEIGHT: i32 = 32;
 const HAIRLINE: i32 = 1;
 const PANEL_TOP: i32 = 60;
-const GENERAL_CARDS: i32 = 7;
+const GENERAL_CARDS: i32 = 8;
 const PANEL_HEIGHT: i32 = GENERAL_CARDS * ROW_CARD_HEIGHT + (GENERAL_CARDS - 1) * CARD_GAP;
 const CARD_GAP: i32 = 4;
 const CARD_PADDING: i32 = 16;
@@ -90,6 +90,7 @@ pub enum Control {
     Tab(Tab),
     Language(Language),
     Startup,
+    ChecksUpdates,
     Notifies,
     RemembersArea,
     ShowsLoupe,
@@ -349,7 +350,9 @@ impl Page<'_> {
         self.languages(language, state.settings.language);
         let startup = self.row_card(self.next_card_top(language), texts.startup, texts.startup_hint);
         self.switch(startup, Control::Startup, state.starts_with_windows);
-        let notifies = self.row_card(self.next_card_top(startup), texts.notifies, texts.notifies_hint);
+        let updates = self.row_card(self.next_card_top(startup), texts.checks_updates, texts.checks_updates_hint);
+        self.switch(updates, Control::ChecksUpdates, state.settings.checks_updates);
+        let notifies = self.row_card(self.next_card_top(updates), texts.notifies, texts.notifies_hint);
         self.switch(notifies, Control::Notifies, state.settings.notifies);
         let remembers = self.row_card(self.next_card_top(notifies), texts.remembers_area, texts.remembers_area_hint);
         self.switch(remembers, Control::RemembersArea, state.settings.remembers_area);
@@ -706,7 +709,7 @@ mod tests {
 
         assert!(looks(&page).contains(&&Look::Segment("English".into(), true)));
         assert!(looks(&page).contains(&&Look::Segment("Português".into(), false)));
-        assert_eq!(page.iter().filter(|piece| piece.look == Look::Switch(true)).count(), 2);
+        assert_eq!(page.iter().filter(|piece| piece.look == Look::Switch(true)).count(), 3);
         assert_eq!(page.iter().filter(|piece| piece.look == Look::Switch(false)).count(), 4);
     }
 
@@ -764,6 +767,7 @@ mod tests {
                 Control::Language(Language::Portuguese),
                 Control::Language(Language::English),
                 Control::Startup,
+                Control::ChecksUpdates,
                 Control::Notifies,
                 Control::RemembersArea,
                 Control::ShowsLoupe,

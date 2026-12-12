@@ -73,6 +73,7 @@ pub enum Language {
 pub struct Settings {
     pub language: Language,
     pub notifies: bool,
+    pub checks_updates: bool,
     pub remembers_area: bool,
     pub shows_loupe: bool,
     pub asks_where_to_save: bool,
@@ -88,6 +89,7 @@ impl Default for Settings {
         Settings {
             language: Language::default(),
             notifies: true,
+            checks_updates: true,
             remembers_area: false,
             shows_loupe: true,
             asks_where_to_save: true,

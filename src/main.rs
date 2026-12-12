@@ -9,15 +9,19 @@ use std::rc::Rc;
 
 use windows::{Win32::Foundation::HWND, core::Result};
 
-use application::{delivery::Destinations, pin::PinKind};
+use application::{delivery::Destinations, pin::PinKind, update::Updates};
+use domain::release::Version;
 use infrastructure::{
     accessible_elements::AccessibleElements,
     clipboard::{Clipboard, ColorClipboard},
+    executable_swap::{self, RunningExecutable},
     fonts::{CHROME_FACE, Fonts, TEXT_FACE},
     process::{self, SingleInstance},
+    release_feed::PublishedReleases,
     screen_camera::ScreenCamera,
     screenshots::ScreenshotsFolder,
     settings_store::RegistrySettings,
+    signature::PublishedKey,
     text_reader::TextCopy,
     theme,
     wheel::PostedWheel,
@@ -36,6 +40,8 @@ fn main() {
 }
 
 fn run() -> Result<()> {
+    executable_swap::finish_replacing();
+
     let Some(_instance) = SingleInstance::claim()? else {
         app_window::ask_running_to_capture();
         return Ok(());
@@ -48,10 +54,19 @@ fn run() -> Result<()> {
     scroll_window::register_classes()?;
     settings_window::register_class()?;
     let window = app_window::create()?;
-    app_window::start(window, capture_kit(window)?);
+    app_window::start(window, capture_kit(window)?, updates());
     app_window::pump_messages();
 
     Ok(())
+}
+
+fn updates() -> Updates {
+    Updates::new(
+        Box::new(PublishedReleases),
+        Box::new(PublishedKey),
+        Box::new(RunningExecutable),
+        Version::of_this_build(),
+    )
 }
 
 fn capture_kit(window: HWND) -> Result<CaptureKit> {

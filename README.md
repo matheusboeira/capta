@@ -18,6 +18,7 @@ A small, fast screen capture tool for Windows, written in Rust. It waits in the 
 - Copies to the clipboard or saves a PNG to `Pictures\Screenshots`
 - Copies the text in the area, read by Windows' own text recognition (it needs a Windows language with text recognition)
 - Pins the capture on the screen, in a window that stays on top: drag it, resize it from the corners (keeping its proportions) or zoom it with the mouse wheel, copy it again with Ctrl+C or its text with Ctrl+Shift+C, save it with Ctrl+S, close it with Esc or a double click
+- Updates itself: once a day it looks for a newer version and offers it in a notification and in the tray menu; a click downloads it, checks its signature, replaces `capta.exe` in its own folder and opens it again (it can be turned off in the settings)
 - Light: nothing screen-sized stays in memory between captures
 
 ## Shortcuts
@@ -57,3 +58,11 @@ cargo build --release
 ```
 
 Needs Rust 1.85 or later and the Windows SDK (it comes with the Visual Studio Build Tools), whose resource compiler puts the icon into the binary. The binary is `target/release/capta.exe`.
+
+## Publishing a version
+
+Raise `version` in `Cargo.toml`, add its entry to `CHANGELOG.md` and commit, then run `scripts/publish.ps1`: it builds the release, signs `capta.exe` with the key in `%USERPROFILE%\.capta\update-key.bin`, tags the commit `v<version>` and creates its GitHub release with `capta.exe` and `latest.txt`, the manifest the installed copies read through `releases/latest/download/latest.txt`. The release notes are the version's entry in `CHANGELOG.md`, followed by the commits since the previous tag. It needs the GitHub CLI (`gh`) signed in. `scripts/update-keys.ps1` made the signing key once and put its public half in `assets/update-key.pub`: keep a copy of `%USERPROFILE%\.capta\`, since an installed copy takes only updates signed with that key.
+
+## License
+
+[GPL-3.0](LICENSE) or later.

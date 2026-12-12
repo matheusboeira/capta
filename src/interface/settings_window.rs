@@ -464,6 +464,9 @@ impl SettingsWindow {
         match control {
             Control::Tab(tab) => self.choose_tab(window, tab),
             Control::Language(language) => self.change(window, |settings| settings.language = language),
+            Control::ChecksUpdates => {
+                self.change(window, |settings| settings.checks_updates = !settings.checks_updates)
+            }
             Control::Notifies => self.change(window, |settings| settings.notifies = !settings.notifies),
             Control::RemembersArea => {
                 self.change(window, |settings| settings.remembers_area = !settings.remembers_area)

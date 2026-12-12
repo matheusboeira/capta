@@ -1,0 +1,115 @@
+use std::fmt;
+
+const VERSION_KEY: &str = "version";
+const URL_KEY: &str = "url";
+const SIGNATURE_KEY: &str = "signature";
+const KEY_SEPARATOR: char = '=';
+const HEX_RADIX: u32 = 16;
+const HEX_DIGITS_PER_BYTE: usize = 2;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Version([u32; 3]);
+
+impl Version {
+    pub fn parse(text: &str) -> Option<Version> {
+        let mut parts = text.trim().split('.').map(|part| part.parse().ok());
+        let numbers = [parts.next()??, parts.next()??, parts.next()??];
+
+        parts.next().is_none().then_some(Version(numbers))
+    }
+
+    pub fn of_this_build() -> Version {
+        Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or_default()
+    }
+}
+
+impl fmt::Display for Version {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        let [major, minor, patch] = self.0;
+
+        write!(formatter, "{major}.{minor}.{patch}")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Release {
+    pub version: Version,
+    pub url: String,
+    pub signature: Vec<u8>,
+}
+
+impl Release {
+    pub fn parse(manifest: &str) -> Option<Release> {
+        Some(Release {
+            version: Version::parse(value_of(manifest, VERSION_KEY)?)?,
+            url: value_of(manifest, URL_KEY)?.into(),
+            signature: bytes_of_hex(value_of(manifest, SIGNATURE_KEY)?)?,
+        })
+    }
+}
+
+fn value_of<'a>(manifest: &'a str, key: &str) -> Option<&'a str> {
+    let values = manifest.lines().filter_map(|line| line.trim().split_once(KEY_SEPARATOR));
+
+    values.filter(|(name, _)| *name == key).map(|(_, value)| value).next()
+}
+
+fn bytes_of_hex(text: &str) -> Option<Vec<u8>> {
+    let starts = (0..text.len()).step_by(HEX_DIGITS_PER_BYTE);
+
+    starts.map(|at| u8::from_str_radix(text.get(at..at + HEX_DIGITS_PER_BYTE)?, HEX_RADIX).ok()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MANIFEST: &str = "version=0.7.0\nurl=https://example.com/capta/0.7.0/capta.exe\nsignature=00ff7a\n";
+
+    #[test]
+    fn versions_compare_by_number_not_by_text() {
+        assert!(Version::parse("0.10.0") > Version::parse("0.9.1"));
+        assert!(Version::parse("1.0.0") > Version::parse("0.99.99"));
+        assert_eq!(Version::parse("0.7.0"), Version::parse(" 0.7.0\r"));
+    }
+
+    #[test]
+    fn a_version_has_exactly_three_numbers() {
+        assert_eq!(Version::parse("0.7"), None);
+        assert_eq!(Version::parse("0.7.0.1"), None);
+        assert_eq!(Version::parse("0.7.x"), None);
+        assert_eq!(Version::parse(""), None);
+    }
+
+    #[test]
+    fn a_version_shows_as_it_is_written() {
+        assert_eq!(Version::parse("0.10.2").unwrap().to_string(), "0.10.2");
+    }
+
+    #[test]
+    fn this_build_knows_its_own_version() {
+        assert_eq!(Version::of_this_build().to_string(), env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn the_manifest_names_the_version_the_file_and_its_signature() {
+        let release = Release::parse(MANIFEST).unwrap();
+
+        assert_eq!(release.version, Version::parse("0.7.0").unwrap());
+        assert_eq!(release.url, "https://example.com/capta/0.7.0/capta.exe");
+        assert_eq!(release.signature, [0x00, 0xff, 0x7a]);
+    }
+
+    #[test]
+    fn a_manifest_with_windows_line_endings_reads_the_same() {
+        assert_eq!(Release::parse(&MANIFEST.replace('\n', "\r\n")), Release::parse(MANIFEST));
+    }
+
+    #[test]
+    fn a_manifest_missing_a_line_or_with_a_broken_signature_is_refused() {
+        assert_eq!(Release::parse("version=0.7.0\nurl=https://example.com/capta.exe\n"), None);
+        assert_eq!(Release::parse(&MANIFEST.replace("00ff7a", "00ff7")), None);
+        assert_eq!(Release::parse(&MANIFEST.replace("00ff7a", "00fg7a")), None);
+        assert_eq!(Release::parse("<html>Not found</html>"), None);
+    }
+}

@@ -1,6 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use windows::core::{PCWSTR, w};
+use windows::{
+    Win32::Globalization::GetUserDefaultUILanguage,
+    core::{PCWSTR, w},
+};
 
 use super::registry;
 use crate::{
@@ -16,6 +19,7 @@ use crate::{
 const SETTINGS_KEY: PCWSTR = w!("Software\\capta");
 const LANGUAGE: PCWSTR = w!("Language");
 const NOTIFIES: PCWSTR = w!("Notifies");
+const CHECKS_UPDATES: PCWSTR = w!("ChecksUpdates");
 const FOLDER: PCWSTR = w!("Folder");
 const FILE_NAME: PCWSTR = w!("FileName");
 const HOTKEYS: [PCWSTR; 3] = [w!("AreaHotkey"), w!("ScreenHotkey"), w!("WindowHotkey")];
@@ -32,6 +36,8 @@ const AREA_SEPARATOR: &str = ";";
 const SIDE_SEPARATOR: &str = ",";
 const LAST_CHOICES: [PCWSTR; 4] = [w!("LastLineTool"), w!("LastBoxTool"), w!("LastEffect"), w!("LastEnding")];
 const LANGUAGES: [Language; 2] = [Language::Portuguese, Language::English];
+const PRIMARY_LANGUAGE_BITS: u16 = 0x3FF;
+const PORTUGUESE: u16 = 0x16;
 const KEY_BITS: u32 = 0xFFFF;
 const CONTROL_BIT: u32 = 1 << 16;
 const ALT_BIT: u32 = 1 << 17;
@@ -39,16 +45,20 @@ const SHIFT_BIT: u32 = 1 << 18;
 
 pub struct RegistrySettings {
     key: PCWSTR,
+    windows_language: Language,
 }
 
 impl RegistrySettings {
     pub fn new() -> RegistrySettings {
-        RegistrySettings { key: SETTINGS_KEY }
+        let windows_language = language_of(unsafe { GetUserDefaultUILanguage() });
+
+        RegistrySettings { key: SETTINGS_KEY, windows_language }
     }
 
     fn write(&self, settings: &Settings) -> windows::core::Result<()> {
         registry::write_number(self.key, LANGUAGE, settings.language as u32)?;
         registry::write_number(self.key, NOTIFIES, u32::from(settings.notifies))?;
+        registry::write_number(self.key, CHECKS_UPDATES, u32::from(settings.checks_updates))?;
         registry::write_number(self.key, REMEMBERS_AREA, u32::from(settings.remembers_area))?;
         registry::write_number(self.key, SHOWS_LOUPE, u32::from(settings.shows_loupe))?;
         registry::write_number(self.key, ASKS_WHERE_TO_SAVE, u32::from(settings.asks_where_to_save))?;
@@ -75,6 +85,13 @@ impl RegistrySettings {
     }
 }
 
+fn language_of(windows_language: u16) -> Language {
+    match windows_language & PRIMARY_LANGUAGE_BITS {
+        PORTUGUESE => Language::Portuguese,
+        _ => Language::English,
+    }
+}
+
 fn packed(hotkey: Hotkey) -> u32 {
     let flags = [(hotkey.is_control, CONTROL_BIT), (hotkey.is_alt, ALT_BIT), (hotkey.is_shift, SHIFT_BIT)];
 
@@ -96,8 +113,10 @@ impl SettingsStore for RegistrySettings {
         let language = registry::read_number(self.key, LANGUAGE).and_then(|index| LANGUAGES.get(index as usize));
 
         Settings {
-            language: language.copied().unwrap_or(defaults.language),
+            language: language.copied().unwrap_or(self.windows_language),
             notifies: registry::read_number(self.key, NOTIFIES).map_or(defaults.notifies, |number| number != 0),
+            checks_updates: registry::read_number(self.key, CHECKS_UPDATES)
+                .map_or(defaults.checks_updates, |number| number != 0),
             remembers_area: registry::read_number(self.key, REMEMBERS_AREA)
                 .map_or(defaults.remembers_area, |number| number != 0),
             shows_loupe: registry::read_number(self.key, SHOWS_LOUPE)
@@ -196,12 +215,13 @@ mod tests {
     #[test]
     fn nothing_saved_loads_the_defaults_and_saved_settings_come_back() {
         let key = w!("Software\\capta-tests\\settings");
-        let store = RegistrySettings { key };
+        let store = RegistrySettings { key, windows_language: Language::Portuguese };
         let first = store.load();
 
         let changed = Settings {
             language: Language::English,
             notifies: false,
+            checks_updates: false,
             remembers_area: true,
             shows_loupe: false,
             asks_where_to_save: false,
@@ -228,9 +248,35 @@ mod tests {
     }
 
     #[test]
+    fn with_no_language_saved_the_one_of_windows_is_used_until_one_is_chosen() {
+        let key = w!("Software\\capta-tests\\language");
+        let store = RegistrySettings { key, windows_language: Language::English };
+        let first = store.load().language;
+        store.save(&Settings { language: Language::Portuguese, ..Settings::default() }).unwrap();
+        let chosen = store.load().language;
+        clean_up(key);
+
+        assert_eq!(first, Language::English);
+        assert_eq!(chosen, Language::Portuguese);
+    }
+
+    #[test]
+    fn portuguese_of_any_country_opens_in_portuguese_and_any_other_language_in_english() {
+        let brazil = 0x0416;
+        let portugal = 0x0816;
+        let united_states = 0x0409;
+        let spain = 0x0C0A;
+
+        assert_eq!(language_of(brazil), Language::Portuguese);
+        assert_eq!(language_of(portugal), Language::Portuguese);
+        assert_eq!(language_of(united_states), Language::English);
+        assert_eq!(language_of(spain), Language::English);
+    }
+
+    #[test]
     fn the_faces_of_the_split_buttons_come_back_and_start_on_the_first_option() {
         let key = w!("Software\\capta-tests\\last-choices");
-        let store = RegistrySettings { key };
+        let store = RegistrySettings { key, windows_language: Language::Portuguese };
         let nothing = store.recall_choices();
         let chosen = LastChoices::from_positions([1, 0, 1, 2]);
         store.remember_choices(chosen);
@@ -244,7 +290,7 @@ mod tests {
     #[test]
     fn recent_areas_come_back_newest_first_also_on_a_monitor_left_of_the_main_one() {
         let key = w!("Software\\capta-tests\\recent-areas");
-        let store = RegistrySettings { key };
+        let store = RegistrySettings { key, windows_language: Language::Portuguese };
         let left_monitor = Rect { left: -1920, top: -200, right: -100, bottom: 900 };
         let main_monitor = Rect { left: 100, top: 100, right: 600, bottom: 400 };
         let nothing = store.recall();
@@ -261,7 +307,7 @@ mod tests {
     #[test]
     fn recent_captures_come_back_newest_first_without_repeating() {
         let key = w!("Software\\capta-tests\\recent-captures");
-        let store = RegistrySettings { key };
+        let store = RegistrySettings { key, windows_language: Language::Portuguese };
         let [first, second] = [Path::new("C:\\Capturas\\a b.png"), Path::new("D:\\Outra\\c (2).png")];
         let nothing = store.recall_captures();
         store.remember_capture(first);
@@ -277,7 +323,7 @@ mod tests {
     #[test]
     fn the_area_kept_before_the_history_comes_back_as_the_newest() {
         let key = w!("Software\\capta-tests\\single-area");
-        let store = RegistrySettings { key };
+        let store = RegistrySettings { key, windows_language: Language::Portuguese };
         let single = Rect { left: -50, top: 20, right: 300, bottom: 200 };
 
         for (name, side) in LAST_AREA.into_iter().zip([single.left, single.top, single.right, single.bottom]) {

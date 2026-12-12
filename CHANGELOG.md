@@ -1,0 +1,53 @@
+# Changelog
+
+## 0.1.0-0.7.0 — 2026-12-12
+
+The first public version of capta: a small, fast screen capture tool for Windows that waits in the tray. Press PrtSc, pick an area, draw on it, then copy, save or pin it. From this version on, capta updates itself.
+
+### Capture
+
+- **PrtSc freezes every monitor** and lets you pick an area across all of them. Shift+PrtSc takes the whole monitor under the pointer and Alt+PrtSc the active window. The three hotkeys can be changed in the settings, which say when another program already holds one.
+- **Click a window to take it whole**: the window under the pointer lights up while you hover, and on the desktop the monitor does.
+- **Detect elements**, an experimental option: the button, field or block under the pointer lights up as well as its window, and a click selects just it. Turn it on in the settings.
+- **Capture in 3 or 5 seconds** from the tray menu, to catch open menus and tooltips. The tray icon counts down, and a click on it cancels.
+- **Scrolling capture**: from the area's menu, capta turns the page under the area and stitches what goes by into one tall image, up to 20 000 px. It opens as a pinned capture, scrolled with the mouse wheel or by dragging its scroll bar.
+- **Capture the cursor**, an option in the settings: the pointer is drawn where it was when the screen froze, at its monitor's size.
+- **A click on the tray icon** opens a capture, like PrtSc.
+
+### Picking the area
+
+- **Move and resize the area** with the mouse, with the arrows (1 pixel) and Shift+arrows (resize). Its size shows beside it.
+- **A magnifier beside the pointer** shows the pixels around it, their position and color: C copies the color as hex. It can be turned off in the settings.
+- **The last 10 areas come back**: U goes back through the areas copied, saved or pinned and Shift+U forward, or every capture can start on the latest.
+- **Right click clears the area**, and a second one cancels.
+
+### Drawing
+
+- **Pen, line, arrow, rectangle, ellipse, marker and text**, picked from the toolbar or by letter (P, L, A, R, E, M, T).
+- **Pixelate** (X) hides what is under an area, and **spotlight** (S) darkens everything but the areas you drag.
+- **Numbered steps** (N): each click places the next number, and deleting one renumbers the rest.
+- **Shift keeps shapes true**: square rectangles, round ellipses, and lines and arrows at 45°.
+- **Pick a drawn shape** to move, resize, recolor or delete it. Lines and arrows get a handle on each end, the arrows nudge a picked shape (Shift by 10 pixels), and a double click on a text edits it again. Ctrl draws a new shape over a kept one.
+- **Six colors and three sizes** in one menu that stays open while you choose; the mouse wheel fine-tunes the size.
+- **Undo and redo** with Ctrl+Z and Ctrl+Y.
+- **A compact toolbar**: tools that go together share a split button that shows the last one used, each button names itself and its key on hover, and Esc closes a menu, then drops the tool, then cancels.
+
+### Copy, save and pin
+
+- **Copy** (Ctrl+C) puts the image on the clipboard. Enter does what the blue button shows.
+- **Save** (Ctrl+S) writes a PNG to `Pictures\Screenshots`, or asks where to save each capture (on by default). The folder and the file name, with its date and time tokens, are set in the settings. The notification shows the file in its folder when clicked.
+- **Copy the text in the area** (Ctrl+Shift+C), read by Windows' own text recognition in Portuguese or English.
+- **Pin the capture on the screen** (F), in a window that stays on top: drag it, resize it from the corners, zoom it with the mouse wheel, copy it again or copy its text, save it, close it with Esc. A large capture opens at a zoom that fits its monitor.
+
+### App
+
+- **A settings window** with a sidebar: general options, hotkeys, saving, and the last five saved captures as thumbnails, each one copied again with a click or shown in its folder.
+- **The tray menu** lists the recent captures, the delayed captures, the settings and Quit, with icons.
+- **Follows Windows' light or dark mode**: the settings window, the menus and the capture toolbar.
+- **In Portuguese or English**: capta opens in Portuguese on a Windows in Portuguese and in English on any other, and the settings change it.
+- **Starts with Windows**, from the settings.
+- **Light**: idle, capta holds nothing screen-sized, and everything a capture uses is freed when it closes. The overlay repaints only what changed.
+
+### Updates
+
+- **capta updates itself**: once a day it looks for a newer version and offers it in a notification and in the tray menu. A click downloads it, checks its signature, replaces `capta.exe` in its own folder and opens it again. It can be turned off in the settings.

@@ -2,6 +2,11 @@ use std::{
     cell::{Cell, RefCell},
     path::{Path, PathBuf},
     rc::Rc,
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, Sender},
+    },
+    thread,
 };
 
 use windows::{
@@ -15,7 +20,7 @@ use windows::{
                 ASFW_ANY, AllowSetForegroundWindow, CreateWindowExW, DestroyWindow, DispatchMessageW, FindWindowW,
                 GetMessageW, KillTimer, MB_ICONERROR, MB_ICONWARNING, MSG, MessageBoxW, PostMessageW, PostQuitMessage,
                 RegisterClassExW, RegisterWindowMessageW, SetTimer, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE,
-                WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_LBUTTONUP, WM_RBUTTONUP,
+                WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_LBUTTONUP, WM_RBUTTONUP,
                 WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW,
             },
         },
@@ -33,10 +38,12 @@ use crate::{
     application::{
         hotkey_recording::has_failed,
         ports::{DeliveryFailure, Receipt},
+        update::{UpdateFailure, Updates},
     },
     domain::{
         geometry::{Point, Rect, Size},
         recent::capture_label,
+        release::Release,
         settings::{DEFAULT_HOTKEYS, Hotkey},
         texts::Texts,
     },
@@ -46,6 +53,7 @@ use crate::{
 pub const PAUSE_HOTKEYS: u32 = WM_APP + 2;
 pub const RESUME_HOTKEYS: u32 = WM_APP + 3;
 const CAPTURE_REQUEST: u32 = WM_APP + 4;
+const UPDATE_EVENT: u32 = WM_APP + 5;
 
 const CLASS_NAME: PCWSTR = w!("capta.app");
 const TITLE: PCWSTR = w!("capta");
@@ -57,6 +65,22 @@ const TRAY_RETRY_TIMER: usize = 1;
 const TRAY_RETRY_MS: u32 = 2000;
 const COUNTDOWN_TIMER: usize = 2;
 const COUNTDOWN_STEP_MS: u32 = 1000;
+const UPDATE_TIMER: usize = 3;
+const FIRST_UPDATE_CHECK_MS: u32 = 60 * 1000;
+const UPDATE_CHECK_INTERVAL_MS: u32 = 24 * 60 * 60 * 1000;
+const CHECKS_UPDATES_IN_THIS_BUILD: bool = !cfg!(debug_assertions);
+
+#[derive(Clone)]
+enum Announcement {
+    Nothing,
+    File(PathBuf),
+    Update,
+}
+
+enum UpdateEvent {
+    Found(Option<Release>),
+    Installed(std::result::Result<(), UpdateFailure>),
+}
 
 struct App {
     taskbar_created: u32,
@@ -64,7 +88,12 @@ struct App {
     tray_icon: RefCell<Option<AppIcon>>,
     countdown: Cell<usize>,
     count_icon: RefCell<Option<AppIcon>>,
-    announced_file: RefCell<Option<PathBuf>>,
+    announced: RefCell<Announcement>,
+    updates: Arc<Updates>,
+    update_events: Sender<UpdateEvent>,
+    update_inbox: Receiver<UpdateEvent>,
+    available: RefCell<Option<Release>>,
+    is_installing: Cell<bool>,
 }
 
 pub fn create() -> Result<HWND> {
@@ -100,10 +129,11 @@ pub fn create() -> Result<HWND> {
     }
 }
 
-pub fn start(window: HWND, kit: CaptureKit) {
+pub fn start(window: HWND, kit: CaptureKit, updates: Updates) {
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     let settings = kit.settings.load();
     let texts = kit.texts();
+    let (update_events, update_inbox) = mpsc::channel();
 
     let app = App {
         taskbar_created,
@@ -111,11 +141,20 @@ pub fn start(window: HWND, kit: CaptureKit) {
         tray_icon: RefCell::new(AppIcon::for_window(window).ok()),
         countdown: Cell::new(0),
         count_icon: RefCell::new(None),
-        announced_file: RefCell::new(None),
+        announced: RefCell::new(Announcement::Nothing),
+        updates: Arc::new(updates),
+        update_events,
+        update_inbox,
+        available: RefCell::new(None),
+        is_installing: Cell::new(false),
     };
 
     if app.show_tray_icon(window).is_err() {
         unsafe { SetTimer(Some(window), TRAY_RETRY_TIMER, TRAY_RETRY_MS, None) };
+    }
+
+    if CHECKS_UPDATES_IN_THIS_BUILD {
+        unsafe { SetTimer(Some(window), UPDATE_TIMER, FIRST_UPDATE_CHECK_MS, None) };
     }
 
     window_state::attach(window, app);
@@ -179,7 +218,7 @@ fn remember_announced(window: HWND, file: Option<PathBuf>) {
         app.kit.recent_captures.remember_capture(saved);
     }
 
-    app.announced_file.replace(file);
+    app.announced.replace(file.map_or(Announcement::Nothing, Announcement::File));
 }
 
 pub fn pump_messages() {
@@ -220,6 +259,8 @@ impl App {
             RESUME_HOTKEYS => return Some(LRESULT(self.resume_hotkeys(window) as isize)),
             WM_TIMER if wparam.0 == TRAY_RETRY_TIMER => self.retry_tray_icon(window),
             WM_TIMER if wparam.0 == COUNTDOWN_TIMER => self.count_down(window),
+            WM_TIMER if wparam.0 == UPDATE_TIMER => self.check_for_update(window),
+            UPDATE_EVENT => self.receive_update_events(window),
             WM_DESTROY => quit(window),
             _ if message == self.taskbar_created => self.retry_tray_icon(window),
             _ => return None,
@@ -261,25 +302,36 @@ impl App {
         match event {
             WM_LBUTTONUP => self.click_tray(window),
             WM_RBUTTONUP => self.show_menu(window),
-            tray::BALLOON_CLICK => self.open_announced_file(),
+            tray::BALLOON_CLICK => self.follow_announcement(window),
             _ => {}
         }
     }
 
-    fn open_announced_file(&self) {
-        let Some(file) = self.announced_file.borrow().clone() else {
-            return;
-        };
+    fn follow_announcement(&self, window: HWND) {
+        let announced = self.announced.borrow().clone();
 
-        let _ = explorer::select_in_folder(&file);
+        match announced {
+            Announcement::File(file) => {
+                let _ = explorer::select_in_folder(&file);
+            }
+            Announcement::Update => self.install_update(window),
+            Announcement::Nothing => {}
+        }
     }
 
     fn show_menu(&self, window: HWND) {
         let (files, labels): (Vec<PathBuf>, Vec<String>) = self.recent_captures().into_iter().unzip();
 
-        match tray::show_menu(window, self.kit.texts(), &self.kit.compact_capture_shortcut(), &labels) {
+        let state = tray::TrayMenu {
+            shortcut: &self.kit.compact_capture_shortcut(),
+            recent: &labels,
+            update: self.available.borrow().as_ref().map(|release| release.version),
+        };
+
+        match tray::show_menu(window, self.kit.texts(), &state) {
             Ok(tray::CAPTURE_COMMAND) => self.capture(window, None),
             Ok(tray::SETTINGS_COMMAND) => self.open_settings(window),
+            Ok(tray::UPDATE_COMMAND) => self.install_update(window),
             Ok(tray::EXIT_COMMAND) => {
                 let _ = unsafe { DestroyWindow(window) };
             }
@@ -367,6 +419,70 @@ impl App {
         if let Err(error) = settings_window::open(window, Rc::clone(&self.kit)) {
             show_error(&error);
         }
+    }
+
+    fn check_for_update(&self, window: HWND) {
+        unsafe { SetTimer(Some(window), UPDATE_TIMER, UPDATE_CHECK_INTERVAL_MS, None) };
+
+        if !self.kit.settings.load().checks_updates {
+            return;
+        }
+
+        self.in_background(window, |updates| UpdateEvent::Found(updates.newer()));
+    }
+
+    fn install_update(&self, window: HWND) {
+        let Some(release) = self.available.borrow().clone() else {
+            return;
+        };
+
+        if self.is_installing.replace(true) {
+            return;
+        }
+
+        self.in_background(window, move |updates| UpdateEvent::Installed(updates.install(&release)));
+    }
+
+    fn in_background(&self, window: HWND, work: impl FnOnce(&Updates) -> UpdateEvent + Send + 'static) {
+        let (updates, events) = (Arc::clone(&self.updates), self.update_events.clone());
+        let target = window.0 as isize;
+
+        thread::spawn(move || {
+            let _ = events.send(work(&updates));
+            let _ = unsafe { PostMessageW(Some(HWND(target as _)), UPDATE_EVENT, WPARAM(0), LPARAM(0)) };
+        });
+    }
+
+    fn receive_update_events(&self, window: HWND) {
+        for event in self.update_inbox.try_iter() {
+            match event {
+                UpdateEvent::Found(release) => self.offer(window, release),
+                UpdateEvent::Installed(Ok(())) => {
+                    let _ = unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+                }
+                UpdateEvent::Installed(Err(failure)) => self.fail_update(window, failure),
+            }
+        }
+    }
+
+    fn offer(&self, window: HWND, release: Option<Release>) {
+        let Some(release) = release else {
+            return;
+        };
+
+        if self.available.borrow().as_ref().is_some_and(|known| known.version == release.version) {
+            return;
+        }
+
+        tray::announce_update(window, release.version, self.kit.texts());
+        self.announced.replace(Announcement::Update);
+        self.available.replace(Some(release));
+    }
+
+    fn fail_update(&self, window: HWND, failure: UpdateFailure) {
+        self.is_installing.set(false);
+        tray::announce_update_failure(window, failure, self.kit.texts());
+        self.announced.replace(Announcement::Nothing);
     }
 
     fn fit_tray_icon(&self, window: HWND, dpi: u32) {
