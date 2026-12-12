@@ -40,7 +40,7 @@ use super::{
 };
 use crate::{
     application::{
-        pin::{PIN_MENU, Pin, PinAction, PinKind, PinLook},
+        pin::{BarPress, PIN_MENU, Pin, PinAction, PinKind, PinLook},
         ports::{DeliveryFailure, Destination, Receipt, SettingsStore},
     },
     domain::{
@@ -190,6 +190,7 @@ fn create_window(area: Rect) -> Result<HWND> {
 enum Grip {
     Move { grab: Point },
     Resize(Resizing),
+    Scroll { grab: i32 },
 }
 
 #[derive(Clone, Copy)]
@@ -248,18 +249,29 @@ impl PinnedCapture {
             return close(window);
         }
 
-        let corner = self.pin.borrow().corner_at(at);
-
-        let resizing = corner.map(|corner| Resizing {
-            corner,
-            start: window_area(window),
-            grab: on_screen(window, at),
-        });
-
         unsafe { SetCapture(window) };
-        self.grip.set(Some(resizing.map_or(Grip::Move { grab: at }, Grip::Resize)));
+        self.grip.set(self.grip_at(window, at));
 
         HANDLED
+    }
+
+    fn grip_at(&self, window: HWND, at: Point) -> Option<Grip> {
+        let corner = self.pin.borrow().corner_at(at);
+
+        if let Some(corner) = corner {
+            let start = window_area(window);
+
+            return Some(Grip::Resize(Resizing { corner, start, grab: on_screen(window, at) }));
+        }
+
+        let pressed = self.pin.borrow_mut().press_bar(at);
+        repaint(window);
+
+        match pressed {
+            Some(BarPress::Thumb { grab }) => Some(Grip::Scroll { grab }),
+            Some(BarPress::Paged) => None,
+            None => Some(Grip::Move { grab: at }),
+        }
     }
 
     fn move_pointer(&self, window: HWND, at: Point) -> Option<LRESULT> {
@@ -267,7 +279,16 @@ impl PinnedCapture {
             None => self.hover(window, Some(at)),
             Some(Grip::Move { grab }) => drag(window, at, grab),
             Some(Grip::Resize(resizing)) => self.resize(window, at, resizing),
+            Some(Grip::Scroll { grab }) => self.scroll(window, at, grab),
         }
+    }
+
+    fn scroll(&self, window: HWND, at: Point, grab: i32) -> Option<LRESULT> {
+        if self.pin.borrow_mut().drag_bar(at.y, grab) {
+            repaint(window);
+        }
+
+        HANDLED
     }
 
     fn resize(&self, window: HWND, at: Point, resizing: Resizing) -> Option<LRESULT> {
@@ -422,6 +443,10 @@ fn color_frame(window: HWND, is_hovered: bool) {
     let color = pin_border(is_hovered);
     let size = size_of_val(&color) as u32;
     let _ = unsafe { DwmSetWindowAttribute(window, DWMWA_BORDER_COLOR, (&raw const color).cast(), size) };
+}
+
+fn repaint(window: HWND) {
+    let _ = unsafe { InvalidateRect(Some(window), None, false) };
 }
 
 fn close(window: HWND) -> Option<LRESULT> {

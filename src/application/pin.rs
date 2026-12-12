@@ -26,7 +26,8 @@ const DIGIT_GROUP: usize = 3;
 const SMALLEST_SIDE: i32 = 1;
 const UNLIMITED: i32 = i32::MAX;
 const SCROLL_STEP: i32 = 120;
-const BAR_WIDTH: i32 = 5;
+const BAR_WIDTHS: [i32; 2] = [5, 9];
+const BAR_REACH: i32 = 14;
 const BAR_INSET: i32 = 3;
 const SMALLEST_BAR: i32 = 24;
 const CURSORS: [Cursor; 2] = [Cursor::Move, Cursor::Arrow];
@@ -40,6 +41,12 @@ pub enum PinAction {
 }
 
 pub const PIN_MENU: [PinAction; 4] = [PinAction::Copy, PinAction::CopyText, PinAction::Save, PinAction::Close];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarPress {
+    Thumb { grab: i32 },
+    Paged,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PinKind {
@@ -84,6 +91,7 @@ pub struct Pin {
     top: i32,
     is_hovered: bool,
     is_close_hovered: bool,
+    is_bar_hovered: bool,
     scale: Scale,
     measure: Rc<dyn TextMeasure>,
 }
@@ -98,6 +106,7 @@ impl Pin {
             top: 0,
             is_hovered: false,
             is_close_hovered: false,
+            is_bar_hovered: false,
             scale,
             measure,
         }
@@ -215,9 +224,10 @@ impl Pin {
     pub fn hover(&mut self, pointer: Option<Point>) -> bool {
         let is_hovered = pointer.is_some();
         let is_close_hovered = pointer.is_some_and(|at| self.is_on_close_button(at));
-        let has_changed = (is_hovered, is_close_hovered) != (self.is_hovered, self.is_close_hovered);
-        self.is_hovered = is_hovered;
-        self.is_close_hovered = is_close_hovered;
+        let is_bar_hovered = pointer.is_some_and(|at| self.is_on_bar(at));
+        let now = (is_hovered, is_close_hovered, is_bar_hovered);
+        let has_changed = now != (self.is_hovered, self.is_close_hovered, self.is_bar_hovered);
+        (self.is_hovered, self.is_close_hovered, self.is_bar_hovered) = now;
 
         has_changed
     }
@@ -226,8 +236,33 @@ impl Pin {
         self.close_button().contains(at)
     }
 
+    pub fn press_bar(&mut self, at: Point) -> Option<BarPress> {
+        if !self.is_on_bar(at) {
+            return None;
+        }
+
+        let thumb = self.scroll_bar();
+
+        if (thumb.top..thumb.bottom).contains(&at.y) {
+            return Some(BarPress::Thumb { grab: at.y - thumb.top });
+        }
+
+        let direction = [1, -1][usize::from(at.y < thumb.top)];
+        self.scroll_rows(direction * self.shown_rows());
+
+        Some(BarPress::Paged)
+    }
+
+    pub fn drag_bar(&mut self, pointer_y: i32, grab: i32) -> bool {
+        let room = self.thumb_room();
+        let offset = (pointer_y - grab - self.track().top).clamp(0, room);
+        let top = (offset as f32 * self.lowest_top() as f32 / room.max(1) as f32).round() as i32;
+
+        self.scroll_rows(top - self.top())
+    }
+
     pub fn cursor_at(&self, at: Point) -> Cursor {
-        let body = CURSORS[usize::from(self.is_on_close_button(at))];
+        let body = CURSORS[usize::from(self.is_on_close_button(at) || self.is_on_bar(at))];
 
         self.corner_at(at).map_or(body, Handle::cursor)
     }
@@ -275,24 +310,55 @@ impl Pin {
 
     fn scroll_by(&mut self, steps: i32) -> bool {
         let step = (self.scale.px(SCROLL_STEP) as f32 / self.zoom).round() as i32;
-        let top = (self.top() - steps * step).clamp(0, self.lowest_top());
+
+        self.scroll_rows(-steps * step)
+    }
+
+    fn scroll_rows(&mut self, rows: i32) -> bool {
+        let top = (self.top() + rows).clamp(0, self.lowest_top());
         let has_moved = top != self.top();
         self.top = top;
 
         has_moved
     }
 
-    fn scroll_bar(&self) -> Rect {
+    fn track(&self) -> Rect {
         let view = self.view();
         let inset = self.scale.px(BAR_INSET);
-        let track = view.height() - 2 * inset;
-        let share = |part: i32, whole: i32| (i64::from(track) * i64::from(part) / i64::from(whole.max(1))) as i32;
-        let length = share(self.shown_rows(), self.picture.height).max(self.scale.px(SMALLEST_BAR)).min(track);
-        let offset = (i64::from(track - length) * i64::from(self.top()) / i64::from(self.lowest_top().max(1))) as i32;
-        let width = self.scale.px(BAR_WIDTH);
-        let origin = Point { x: view.right - inset - width, y: view.top + inset + offset };
 
-        Rect::sized(origin, Size { width, height: length })
+        Rect {
+            left: view.right - self.scale.px(BAR_REACH),
+            top: view.top + inset,
+            right: view.right,
+            bottom: view.bottom - inset,
+        }
+    }
+
+    fn is_on_bar(&self, at: Point) -> bool {
+        self.is_scrollable() && self.track().contains(at)
+    }
+
+    fn thumb_length(&self) -> i32 {
+        let track = self.track().height();
+        let share = (i64::from(track) * i64::from(self.shown_rows()) / i64::from(self.picture.height.max(1))) as i32;
+
+        share.max(self.scale.px(SMALLEST_BAR)).min(track)
+    }
+
+    fn thumb_room(&self) -> i32 {
+        self.track().height() - self.thumb_length()
+    }
+
+    fn scroll_bar(&self) -> Rect {
+        let track = self.track();
+        let offset = (self.thumb_room() as f32 * self.top() as f32 / self.lowest_top().max(1) as f32).round() as i32;
+        let width = self.scale.px(BAR_WIDTHS[usize::from(self.is_bar_hovered)]);
+        let origin = Point {
+            x: track.right - self.scale.px(BAR_INSET) - width,
+            y: track.top + offset,
+        };
+
+        Rect::sized(origin, Size { width, height: self.thumb_length() })
     }
 
     fn percent(&self) -> i32 {
@@ -486,6 +552,46 @@ mod tests {
         assert_eq!(pin.chrome().scroll_bar.map(|bar| bar.bottom), Some(530));
         assert!(!pin.turn_wheel(-1, NO_KEYS));
         assert_eq!(pin.window_size(), Size { width: 402, height: 534 });
+    }
+
+    #[test]
+    fn the_scroll_bar_widens_under_the_pointer_and_shows_an_arrow_there() {
+        let mut tall = tall_pin();
+
+        assert!(tall.hover(Some(Point { x: 390, y: 300 })));
+        assert_eq!(tall.chrome().scroll_bar, Some(Rect { left: 389, top: 36, right: 398, bottom: 159 }));
+        assert_eq!(tall.cursor_at(Point { x: 390, y: 300 }), Cursor::Arrow);
+        assert_eq!(tall.cursor_at(Point { x: 380, y: 300 }), Cursor::Move);
+        assert!(tall.hover(Some(Point { x: 200, y: 300 })));
+        assert_eq!(tall.chrome().scroll_bar.map(|bar| bar.width()), Some(5));
+        assert_eq!(pin().cursor_at(Point { x: 395, y: 100 }), Cursor::Move);
+    }
+
+    #[test]
+    fn dragging_the_scroll_bar_scrolls_the_picture_and_stops_at_both_ends() {
+        let mut pin = tall_pin();
+
+        assert_eq!(pin.press_bar(Point { x: 394, y: 50 }), Some(BarPress::Thumb { grab: 14 }));
+        assert!(pin.drag_bar(150, 14));
+        assert_eq!(pin.shown_part().top, 404);
+        assert_eq!(pin.chrome().scroll_bar.map(|bar| bar.top), Some(136));
+        assert!(pin.drag_bar(10_000, 14));
+        assert_eq!(pin.shown_part().top, 1500);
+        assert!(pin.drag_bar(-100, 14));
+        assert_eq!(pin.shown_part().top, 0);
+        assert!(!pin.drag_bar(-200, 14));
+    }
+
+    #[test]
+    fn a_click_on_the_track_turns_one_page_toward_it_and_elsewhere_is_not_the_bar() {
+        let mut tall = tall_pin();
+
+        assert_eq!(tall.press_bar(Point { x: 394, y: 400 }), Some(BarPress::Paged));
+        assert_eq!(tall.shown_part().top, 500);
+        assert_eq!(tall.press_bar(Point { x: 394, y: 40 }), Some(BarPress::Paged));
+        assert_eq!(tall.shown_part().top, 0);
+        assert_eq!(tall.press_bar(Point { x: 200, y: 100 }), None);
+        assert_eq!(pin().press_bar(Point { x: 394, y: 100 }), None);
     }
 
     #[test]
