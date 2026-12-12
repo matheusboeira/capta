@@ -57,7 +57,7 @@ function Get-CommitsSince([string] $Tag) {
 
 function Get-ReleaseNotes([string] $Version) {
     $entry = Get-ChangelogEntry $Version
-    $previous = git describe --tags --abbrev=0 2>$null
+    $previous = git tag --list 'v*' --sort=-v:refname | Select-Object -First 1
 
     if (-not $previous) {
         return $entry
