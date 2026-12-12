@@ -21,7 +21,7 @@ use crate::domain::{
     shapes::Color,
 };
 
-const BACKGROUND: Color = Color { red: 0x3B, green: 0x82, blue: 0xF6 };
+const BACKGROUND: Color = Color { red: 0xF9, green: 0x73, blue: 0x16 };
 const MARK: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
 const CORNER_RADIUS_PER_SIDE: f32 = 7.0 / 30.0;
 const COLOR_BITS: u32 = 32;
@@ -250,7 +250,7 @@ mod tests {
     fn the_icon_is_opaque_in_the_middle_and_clear_in_the_corners() {
         let side = 16;
         let pixels = drawn(side, icons::VIEWFINDER).unwrap();
-        let background = 0xFF3B_82F6;
+        let background = 0xFFF9_7316;
         let dot = pixels[(side * side / 2 + side / 2) as usize];
 
         assert_eq!(pixels[0] >> ALPHA_SHIFT, 0);
