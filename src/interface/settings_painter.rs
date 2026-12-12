@@ -7,7 +7,7 @@ use windows::Win32::{
 };
 
 use crate::{
-    application::settings_page::{CaptureAction, Control, Look, Piece, SideTab, TextStyle},
+    application::settings_page::{CaptureAction, Control, Look, Piece, SideTab, TextStyle, slider_knob, slider_track},
     domain::{
         geometry::{Point, Rect, Scale, Size},
         image::Image,
@@ -107,7 +107,7 @@ const LIGHT: Palette = Palette {
 };
 
 const PALETTES: [Palette; 2] = [DARK, LIGHT];
-const TAB_ICONS: [Icon; 4] = [icons::SLIDERS, icons::KEYBOARD, icons::SAVE, icons::RECENT];
+const TAB_ICONS: [Icon; 5] = [icons::SLIDERS, icons::KEYBOARD, icons::SAVE, icons::IMAGE, icons::RECENT];
 const ACTION_ICONS: [Icon; 2] = [icons::COPY, icons::FOLDER];
 const ACTION_ICON_SIZE: i32 = 16;
 const THUMBNAIL_RADIUS: f32 = 4.0;
@@ -129,6 +129,7 @@ const FOCUS_GAP: i32 = 3;
 const FIELD_LINE: i32 = 2;
 const KNOB_SIZE: i32 = 12;
 const KNOB_INSET: i32 = 4;
+const SLIDER_DOT_INSETS: [i32; 2] = [5, 4];
 const HEADING_TEXT: i32 = 22;
 const BODY_TEXT: i32 = 14;
 const SMALL_TEXT: i32 = 12;
@@ -202,6 +203,7 @@ impl SettingsPainter<'_> {
             Look::Text(text, style) => self.paint_text(frame, area, text, *style),
             Look::Segment(label, is_chosen) => self.paint_segment(frame, area, label, *is_chosen, is_hovered),
             Look::Switch(is_on) => self.paint_switch(frame, area, *is_on),
+            Look::Slider(quality) => self.paint_slider(frame, area, *quality, is_hovered),
             Look::Button(label) => self.paint_button(frame, area, label, is_hovered),
             Look::Key(label) => self.paint_key(frame, area, label),
             Look::Prompt(label) => self.paint_prompt(frame, area, label),
@@ -335,6 +337,18 @@ impl SettingsPainter<'_> {
         self.fill(frame, knob, CIRCLE, Tint::opaque([self.palette.switch_off_knob, WHITE][usize::from(is_on)]));
     }
 
+    fn paint_slider(&self, frame: &mut Frame, area: Rect, quality: u8, is_hovered: bool) {
+        let track = slider_track(area, self.scale);
+        let knob = slider_knob(area, quality, self.scale);
+        let reached = Rect { right: (knob.left + knob.right) / 2, ..track };
+        self.fill(frame, track, CIRCLE, self.palette.edge);
+        self.fill(frame, reached, CIRCLE, Tint::opaque(CHOSEN));
+        self.fill(frame, knob, CIRCLE, Tint::opaque(self.palette.button));
+        self.outline(frame, knob, CIRCLE, self.palette.edge);
+        let dot = knob.deflated(self.scale.px(SLIDER_DOT_INSETS[usize::from(is_hovered)]));
+        self.fill(frame, dot, CIRCLE, Tint::opaque(CHOSEN));
+    }
+
     fn paint_button(&self, frame: &mut Frame, area: Rect, label: &str, is_hovered: bool) {
         self.fill(frame, area, CONTROL_RADIUS, Tint::opaque(self.palette.button));
 
@@ -446,7 +460,10 @@ pub mod tests {
     use super::*;
     use crate::{
         application::settings_page::{PageState, RecentCapture, Tab, client_size, pieces},
-        domain::{settings::Settings, texts::PORTUGUESE},
+        domain::{
+            settings::{DEFAULT_JPEG_QUALITY, Settings},
+            texts::PORTUGUESE,
+        },
         infrastructure::fonts::{CHROME_FACE, HEADING_FACE},
     };
 
@@ -557,6 +574,31 @@ pub mod tests {
                 "{dpi}: {} vs {}",
                 size_ink.bottom,
                 saved_ink.bottom
+            );
+        }
+    }
+
+    #[test]
+    fn the_slider_knob_sits_on_the_middle_of_its_track() {
+        let (fonts, heading_fonts) = (Fonts::new(CHROME_FACE).unwrap(), Fonts::new(HEADING_FACE).unwrap());
+
+        for dpi in DPIS {
+            let scale = Scale::from_dpi(dpi);
+            let painter = painter_for(scale, &fonts, &heading_fonts);
+            let mut frame = Frame::blank(client_size(scale)).unwrap();
+            let pieces = page_of(Tab::Formats, scale, &fonts, &[]);
+            let slider = pieces.iter().find(|piece| matches!(piece.look, Look::Slider(_))).unwrap().area;
+            painter.paint_slider(&mut frame, slider, DEFAULT_JPEG_QUALITY, false);
+            let (track, knob) = (slider_track(slider, scale), slider_knob(slider, DEFAULT_JPEG_QUALITY, scale));
+            let quarter = track.left + track.width() / 4;
+            let track_ink = ink_rows(&frame, slider, [quarter, quarter + 1]);
+            let knob_ink = ink_rows(&frame, slider, [knob.left, knob.right]);
+
+            assert!(
+                (track_ink.middle_twice() - knob_ink.middle_twice()).abs() <= 2 * CENTERING_TOLERANCE,
+                "{dpi}: {} vs {}",
+                track_ink.middle_twice(),
+                knob_ink.middle_twice()
             );
         }
     }

@@ -2,7 +2,7 @@ use super::ports::TextMeasure;
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
     recent::KEPT_CAPTURES,
-    settings::{Language, Settings},
+    settings::{IMAGE_FORMATS, ImageFormat, JPEG_QUALITIES, Language, Settings},
     texts::{PLACEHOLDER, Texts},
 };
 
@@ -65,17 +65,23 @@ const ACTION_GAP: i32 = 4;
 const EMPTY_ICON_SIZE: i32 = 32;
 const EMPTY_GAP: i32 = 8;
 const EMPTY_HINT_GAP: i32 = 4;
+const SLIDER: Size = Size { width: 180, height: 28 };
+const SLIDER_KNOB: i32 = 18;
+const SLIDER_TRACK_HEIGHT: i32 = 4;
+const WIDEST_QUALITY: &str = "100";
 const LANGUAGES: [(Language, &str); 2] = [(Language::Portuguese, "Português"), (Language::English, "English")];
+const FORMAT_LABELS: [&str; 2] = ["PNG", "JPEG"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     General,
     Hotkeys,
     Saving,
+    Formats,
     Recent,
 }
 
-pub const TABS: [Tab; 4] = [Tab::General, Tab::Hotkeys, Tab::Saving, Tab::Recent];
+pub const TABS: [Tab; 5] = [Tab::General, Tab::Hotkeys, Tab::Saving, Tab::Formats, Tab::Recent];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureAction {
@@ -99,6 +105,8 @@ pub enum Control {
     AsksWhereToSave,
     Folder,
     FileName,
+    Format(ImageFormat),
+    JpegQuality,
     ChangeHotkey(usize),
     Capture(usize),
     CaptureAction(usize, CaptureAction),
@@ -131,6 +139,7 @@ pub enum Look {
     Text(String, TextStyle),
     Segment(String, bool),
     Switch(bool),
+    Slider(u8),
     Button(String),
     Key(String),
     Prompt(String),
@@ -196,6 +205,7 @@ pub fn pieces(state: &PageState, texts: &Texts, scale: Scale, measure: &dyn Text
         Tab::General => page.general(state, texts),
         Tab::Hotkeys => page.hotkeys(state, texts),
         Tab::Saving => page.saving(state, texts),
+        Tab::Formats => page.formats(state, texts),
         Tab::Recent => page.recent(state, texts),
     }
 
@@ -217,6 +227,46 @@ fn content_width(scale: Scale) -> i32 {
 
 fn tile_width(scale: Scale) -> i32 {
     (content_width(scale) - (GRID_COLUMNS - 1) * scale.px(TILE_GAP)) / GRID_COLUMNS
+}
+
+pub fn slider_track(slider: Rect, scale: Scale) -> Rect {
+    let (inset, height) = (scale.px(SLIDER_KNOB) / 2, scale.px(SLIDER_TRACK_HEIGHT));
+    let top = slider.top + (slider.height() - height) / 2;
+
+    Rect {
+        left: slider.left + inset,
+        top,
+        right: slider.right - inset,
+        bottom: top + height,
+    }
+}
+
+pub fn slider_knob(slider: Rect, quality: u8, scale: Scale) -> Rect {
+    let track = slider_track(slider, scale);
+    let (lowest, steps) = quality_steps();
+    let center = track.left + (i32::from(quality) - lowest) * track.width() / steps;
+    let side = scale.px(SLIDER_KNOB);
+    let corner = Point {
+        x: center - side / 2,
+        y: slider.top + (slider.height() - side) / 2,
+    };
+
+    Rect::sized(corner, Size { width: side, height: side })
+}
+
+pub fn quality_at(slider: Rect, x: i32, scale: Scale) -> u8 {
+    let track = slider_track(slider, scale);
+    let span = track.width().max(1);
+    let offset = (x - track.left).clamp(0, span);
+    let (lowest, steps) = quality_steps();
+
+    (lowest + (offset * steps + span / 2) / span) as u8
+}
+
+fn quality_steps() -> (i32, i32) {
+    let lowest = i32::from(*JPEG_QUALITIES.start());
+
+    (lowest, i32::from(*JPEG_QUALITIES.end()) - lowest)
 }
 
 pub fn control_at(pieces: &[Piece], at: Point) -> Option<Control> {
@@ -380,7 +430,16 @@ impl Page<'_> {
     }
 
     fn languages(&mut self, card: Rect, chosen: Language) {
-        let widths = LANGUAGES.map(|(_, label)| self.width_of(label, SMALL_TEXT) + 2 * self.px(SEGMENT_PADDING));
+        let options = LANGUAGES.map(|(language, label)| (Control::Language(language), label, language == chosen));
+        self.segments(card, &options);
+    }
+
+    fn segment_width(&self, label: &str) -> i32 {
+        self.width_of(label, SMALL_TEXT) + 2 * self.px(SEGMENT_PADDING)
+    }
+
+    fn segments(&mut self, card: Rect, options: &[(Control, &str, bool)]) {
+        let widths: Vec<i32> = options.iter().map(|(_, label, _)| self.segment_width(label)).collect();
         let inner = widths.iter().sum::<i32>() + self.px(WELL_PADDING) * (widths.len() as i32 - 1);
         let outer = Size {
             width: inner + 2 * self.px(WELL_PADDING),
@@ -390,10 +449,10 @@ impl Page<'_> {
         self.add(well, Look::Well, None);
         let mut left = well.left + self.px(WELL_PADDING);
 
-        for ((language, label), width) in LANGUAGES.into_iter().zip(widths) {
+        for ((control, label, is_chosen), width) in options.iter().zip(widths) {
             let corner = Point { x: left, y: well.top + self.px(WELL_PADDING) };
             let area = Rect::sized(corner, Size { width, height: self.px(SEGMENT_HEIGHT) });
-            self.add(area, Look::Segment(label.into(), language == chosen), Some(Control::Language(language)));
+            self.add(area, Look::Segment((*label).into(), *is_chosen), Some(*control));
             left = area.right + self.px(WELL_PADDING);
         }
     }
@@ -527,6 +586,47 @@ impl Page<'_> {
         self.card_text(card, PREVIEW_TOP, HINT_HEIGHT, &preview, TextStyle::Hint);
     }
 
+    fn formats(&mut self, state: &PageState, texts: &Texts) {
+        let chosen = state.settings.format;
+        let card = self.row_card(self.px(PANEL_TOP), texts.image_format, texts.image_format_hint);
+        let option = |format: ImageFormat| (Control::Format(format), FORMAT_LABELS[format as usize], format == chosen);
+        self.segments(card, &IMAGE_FORMATS.map(option));
+        self.jpeg_quality(self.next_card_top(card), state, texts);
+    }
+
+    fn jpeg_quality(&mut self, top: i32, state: &PageState, texts: &Texts) {
+        let is_disabled = state.settings.format != ImageFormat::Jpeg;
+        let quality = state.settings.jpeg_quality;
+        let card = self.row_card(top, texts.jpeg_quality, texts.jpeg_quality_hint);
+        let value = self.quality_value(card, quality);
+        let slider = self.slider_before(card, value);
+        self.add(slider, Look::Slider(quality), (!is_disabled).then_some(Control::JpegQuality));
+
+        if is_disabled {
+            self.add(card, Look::Veil, None);
+        }
+    }
+
+    fn quality_value(&mut self, card: Rect, quality: u8) -> Rect {
+        let height = self.px(SEGMENT_HEIGHT + 2 * WELL_PADDING);
+        let well = self.trailing(card, Size { width: self.segment_width(WIDEST_QUALITY), height });
+        self.add(well, Look::Well, None);
+        self.add(well.deflated(self.px(WELL_PADDING)), Look::Segment(quality.to_string(), false), None);
+
+        well
+    }
+
+    fn slider_before(&self, card: Rect, next: Rect) -> Rect {
+        let size = self.size(SLIDER.width, SLIDER.height);
+
+        let corner = Point {
+            x: next.left - self.px(TRAILING_GAP) - size.width,
+            y: card.top + (card.height() - size.height) / 2,
+        };
+
+        Rect::sized(corner, size)
+    }
+
     fn recent(&mut self, state: &PageState, texts: &Texts) {
         if state.captures.is_empty() {
             self.no_captures(texts);
@@ -633,7 +733,7 @@ impl Page<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::texts::PORTUGUESE;
+    use crate::domain::{settings::DEFAULT_JPEG_QUALITY, texts::PORTUGUESE};
 
     struct TenPixelsPerCharacter;
 
@@ -760,9 +860,9 @@ mod tests {
 
         assert_eq!(control_at(&page, center), Some(Control::Startup));
         assert_eq!(control_at(&page, Point { x: 1, y: 1 }), None);
-        assert_eq!(order[..4], TABS.map(Control::Tab));
+        assert_eq!(order[..5], TABS.map(Control::Tab));
         assert_eq!(
-            order[4..],
+            order[5..],
             [
                 Control::Language(Language::Portuguese),
                 Control::Language(Language::English),
@@ -783,7 +883,7 @@ mod tests {
 
         assert!(looks(&page).contains(&&Look::Text("C:\\Fotos".into(), TextStyle::Path)));
         assert!(looks(&page).contains(&&Look::Text("Fica assim: x.png".into(), TextStyle::Hint)));
-        assert_eq!(controls(&page)[4..], [Control::AsksWhereToSave, Control::Folder, Control::FileName]);
+        assert_eq!(controls(&page)[5..], [Control::AsksWhereToSave, Control::Folder, Control::FileName]);
         assert!(!looks(&page).contains(&&Look::Veil));
     }
 
@@ -794,7 +894,7 @@ mod tests {
         let veil = last_area_of(&page, Look::Veil);
 
         assert!(looks(&page).contains(&&Look::Switch(true)));
-        assert_eq!(controls(&page)[4..], [Control::AsksWhereToSave, Control::FileName]);
+        assert_eq!(controls(&page)[5..], [Control::AsksWhereToSave, Control::FileName]);
         assert_eq!(veil.intersection(path.area), Some(path.area));
         assert!(page.iter().position(|piece| piece.look == Look::Veil) > page.iter().position(|piece| piece == path));
     }
@@ -813,7 +913,7 @@ mod tests {
         assert_eq!(keycaps, 3);
         assert!(looks(&page).contains(&&Look::Prompt("Aperte as teclas…".into())));
         assert!(alt.right < print_screen.left && alt.top == print_screen.top);
-        assert_eq!(controls(&page)[4..], [0, 1, 2].map(Control::ChangeHotkey));
+        assert_eq!(controls(&page)[5..], [0, 1, 2].map(Control::ChangeHotkey));
     }
 
     #[test]
@@ -866,7 +966,7 @@ mod tests {
         assert!(actions[0].right < actions[1].left && actions[1].top - thumbnail.top == scale().px(ACTION_INSET));
         assert_eq!(thumbnail.right - actions[1].right, scale().px(ACTION_INSET));
         assert!(looks(&page).contains(&&Look::Text("Guarda as 5 últimas salvas".into(), TextStyle::Hint)));
-        assert_eq!(controls(&page)[4..], expected);
+        assert_eq!(controls(&page)[5..], expected);
         assert_eq!(Control::CaptureAction(4, CaptureAction::Reveal).capture(), Some(4));
         assert_eq!(Control::Startup.capture(), None);
     }
@@ -884,6 +984,52 @@ mod tests {
         assert!(is_centered(title) && is_centered(icon));
         assert!(icon.bottom < title.top && looks(&page).contains(&&hint));
         assert_eq!(controls(&page).len(), TABS.len());
+    }
+
+    #[test]
+    fn the_formats_tab_offers_png_and_jpeg_and_veils_the_quality_while_png_is_chosen() {
+        let page = page_of(Tab::Formats, &Settings::default());
+
+        assert!(looks(&page).contains(&&Look::Segment("PNG".into(), true)));
+        assert!(looks(&page).contains(&&Look::Segment("JPEG".into(), false)));
+        assert!(looks(&page).contains(&&Look::Slider(DEFAULT_JPEG_QUALITY)));
+        assert!(looks(&page).contains(&&Look::Veil));
+        assert_eq!(controls(&page)[5..], [Control::Format(ImageFormat::Png), Control::Format(ImageFormat::Jpeg)]);
+    }
+
+    #[test]
+    fn with_jpeg_chosen_the_slider_takes_the_pointer_and_its_value_shows_beside_it() {
+        let settings = Settings {
+            format: ImageFormat::Jpeg,
+            jpeg_quality: 75,
+            ..Settings::default()
+        };
+        let page = page_of(Tab::Formats, &settings);
+        let slider = area_of(&page, Control::JpegQuality).unwrap();
+        let value = last_area_of(&page, Look::Segment("75".into(), false));
+
+        assert!(!looks(&page).contains(&&Look::Veil));
+        assert!(slider.right < value.left && slider.top + slider.bottom == value.top + value.bottom);
+        assert_eq!(
+            controls(&page)[5..],
+            [Control::Format(ImageFormat::Png), Control::Format(ImageFormat::Jpeg), Control::JpegQuality]
+        );
+    }
+
+    #[test]
+    fn the_slider_ends_give_the_lowest_and_highest_quality_and_the_knob_follows_the_pointer() {
+        let slider = Rect::sized(Point { x: 300, y: 100 }, Size { width: SLIDER.width, height: SLIDER.height });
+        let track = slider_track(slider, scale());
+        let knob_center = |x: i32| {
+            let knob = slider_knob(slider, quality_at(slider, x, scale()), scale());
+
+            (knob.left + knob.right) / 2
+        };
+
+        assert_eq!(quality_at(slider, slider.left, scale()), *JPEG_QUALITIES.start());
+        assert_eq!(quality_at(slider, slider.right, scale()), *JPEG_QUALITIES.end());
+        assert!((track.left..=track.right).all(|x| (knob_center(x) - x).abs() <= 1));
+        assert_eq!(slider_knob(slider, *JPEG_QUALITIES.end(), scale()).right, slider.right);
     }
 
     #[test]

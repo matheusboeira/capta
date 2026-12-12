@@ -37,6 +37,7 @@ pub const POWER: Icon = Icon(power);
 pub const SLIDERS: Icon = Icon(sliders);
 pub const KEYBOARD: Icon = Icon(keyboard);
 pub const FOLDER: Icon = Icon(folder);
+pub const IMAGE: Icon = Icon(image);
 pub const DIGITS: [Icon; 5] = [Icon(one), Icon(two), Icon(three), Icon(four), Icon(five)];
 
 const QUARTER_TURN: f32 = 90.0;
@@ -183,6 +184,12 @@ fn folder(path: &mut PathBuilder) {
     path.line_to(5.0, 19.0);
     path.quad_to(3.0, 19.0, 3.0, 17.0);
     path.close();
+}
+
+fn image(path: &mut PathBuilder) {
+    push_rounded(path, at(3.0, 5.0), at(21.0, 19.0), 2.0);
+    path.push_circle(8.5, 9.5, 1.5);
+    lines(path, &[at(3.0, 16.0), at(8.0, 12.0), at(12.0, 15.0), at(15.5, 11.5), at(21.0, 16.5)]);
 }
 
 fn close(path: &mut PathBuilder) {
@@ -337,10 +344,10 @@ fn handle(center: Vector, radius: f32, degrees: f32, reach: f32) -> Vector {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 32] = [
+    const ALL: [Icon; 33] = [
         PIN, PEN, LINE, ARROW, RECTANGLE, ELLIPSE, MARKER, PIXELATE, SPOTLIGHT, TEXT, BADGE, UNDO, REDO, COPY,
         COPY_TEXT, SAVE, CLOSE, VIEWFINDER, CHEVRON, CARET, TIMER, RECENT, GEAR, POWER, SLIDERS, KEYBOARD, FOLDER,
-        DIGITS[0], DIGITS[1], DIGITS[2], DIGITS[3], DIGITS[4],
+        IMAGE, DIGITS[0], DIGITS[1], DIGITS[2], DIGITS[3], DIGITS[4],
     ];
 
     #[test]

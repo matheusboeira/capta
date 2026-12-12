@@ -14,18 +14,19 @@ use windows::{
         UI::{
             HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow},
             Input::KeyboardAndMouse::{
-                GetFocus, GetKeyState, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_ESCAPE,
-                VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB,
+                GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT,
+                TrackMouseEvent, VIRTUAL_KEY, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE,
+                VK_TAB, VK_UP,
             },
             WindowsAndMessaging::{
                 CreateWindowExW, DestroyWindow, FindWindowW, GetParent, GetWindowTextLengthW, GetWindowTextW,
                 IDC_ARROW, LoadCursorW, MB_ICONERROR, MSG, MessageBoxW, MoveWindow, RegisterClassExW, SW_HIDE,
                 SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowPos,
-                SetWindowTextW, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_COMMAND,
-                WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
-                WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETFONT, WM_SETTINGCHANGE, WM_SYSKEYDOWN, WM_SYSKEYUP,
-                WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
-                WS_TABSTOP,
+                SetWindowTextW, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_CAPTURECHANGED,
+                WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP,
+                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETFONT, WM_SETTINGCHANGE, WM_SYSKEYDOWN,
+                WM_SYSKEYUP, WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_MINIMIZEBOX, WS_OVERLAPPED,
+                WS_SYSMENU, WS_TABSTOP,
             },
         },
     },
@@ -46,14 +47,14 @@ use crate::{
         settings_input::{Pointer, PointerChange, next_focus},
         settings_page::{
             CaptureAction, Control, PageState, Piece, RecentCapture, Refusal, Tab, area_of, client_size, control_at,
-            controls, pieces, thumbnail_size,
+            controls, pieces, quality_at, thumbnail_size,
         },
     },
     domain::{
         geometry::{Point, Scale},
         image::Image,
         recent::{moment_label, size_label},
-        settings::{Moment, Settings, file_name},
+        settings::{Moment, Settings, file_name, nudged_quality},
         texts::{Texts, texts},
     },
     infrastructure::{
@@ -85,7 +86,8 @@ const EDIT_TEXT_SIZE: i32 = 13;
 const EDIT_INSET: i32 = 10;
 const LEAVING_KEYS: [VIRTUAL_KEY; 3] = [VK_TAB, VK_ESCAPE, VK_RETURN];
 const FOCUS_STEPS: [isize; 2] = [1, -1];
-const PNG_EXTENSION: &str = ".png";
+const STEP_DOWN: i32 = -1;
+const STEP_UP: i32 = 1;
 
 struct SettingsWindow {
     app_window: HWND,
@@ -104,6 +106,7 @@ struct View {
     starts_with_windows: bool,
     pointer: Pointer,
     focused: Option<Control>,
+    is_sliding: bool,
     recording: HotkeyRecording,
     example_moment: Moment,
     recent: RecentShelf,
@@ -216,6 +219,7 @@ fn attach(window: HWND, app_window: HWND, kit: Rc<CaptureKit>, texts: &'static T
         starts_with_windows: startup::is_on(),
         pointer: Pointer::default(),
         focused: None,
+        is_sliding: false,
         recording: HotkeyRecording::default(),
         example_moment: now(),
         recent: RecentShelf::default(),
@@ -289,10 +293,13 @@ impl SettingsWindow {
         match message {
             WM_PAINT => self.paint(window),
             WM_ERASEBKGND => return Some(LRESULT(1)),
-            WM_MOUSEMOVE => self.hover(window, point_from(lparam)),
+            WM_MOUSEMOVE => self.pointer_moved(window, point_from(lparam)),
             POINTER_LEFT => self.leave(window),
-            WM_LBUTTONDOWN => self.view.borrow_mut().focused = None,
-            WM_LBUTTONUP => self.click(window, point_from(lparam)),
+            WM_LBUTTONDOWN => self.press(window, point_from(lparam)),
+            WM_LBUTTONUP => self.release(window, point_from(lparam)),
+            WM_CAPTURECHANGED => {
+                self.stop_sliding(window);
+            }
             WM_KEYDOWN | WM_SYSKEYDOWN if self.is_recording() => self.record(window, pressed(key_of(wparam))),
             WM_KEYUP | WM_SYSKEYUP if self.is_recording() => self.record(window, released(key_of(wparam))),
             WM_KEYDOWN => self.key(window, key_of(wparam)),
@@ -312,7 +319,8 @@ impl SettingsWindow {
         let view = self.view.borrow();
         let folder = view.settings.folder.clone().or_else(|| default_folder().ok());
         let folder = folder.map(|path| path.display().to_string()).unwrap_or_default();
-        let preview = file_name(&view.settings.file_name, view.example_moment) + PNG_EXTENSION;
+        let stem = file_name(&view.settings.file_name, view.example_moment);
+        let preview = format!("{stem}.{}", view.settings.format.extension());
         let hotkeys = view.settings.hotkeys.map(keys::keycaps);
         let refused = view.recording.refused();
         let refusal = refused.map(|change| Refusal { index: change.index, hotkey: keys::label(change.to) });
@@ -397,6 +405,65 @@ impl SettingsWindow {
         let _ = unsafe { InvalidateRect(Some(window), None, false) };
     }
 
+    fn pointer_moved(&self, window: HWND, at: Point) {
+        if self.view.borrow().is_sliding {
+            self.slide(window, at.x);
+            return;
+        }
+
+        self.hover(window, at);
+    }
+
+    fn press(&self, window: HWND, at: Point) {
+        self.view.borrow_mut().focused = None;
+
+        if control_at(&self.pieces(), at) != Some(Control::JpegQuality) {
+            return;
+        }
+
+        self.view.borrow_mut().is_sliding = true;
+        unsafe { SetCapture(window) };
+        self.slide(window, at.x);
+    }
+
+    fn slide(&self, window: HWND, x: i32) {
+        let Some(slider) = area_of(&self.pieces(), Control::JpegQuality) else {
+            return;
+        };
+
+        let quality = quality_at(slider, x, self.view.borrow().scale);
+        self.view.borrow_mut().settings.jpeg_quality = quality;
+        Self::invalidate(window);
+    }
+
+    fn release(&self, window: HWND, at: Point) {
+        if self.stop_sliding(window) {
+            return;
+        }
+
+        self.click(window, at);
+    }
+
+    fn stop_sliding(&self, window: HWND) -> bool {
+        let was_sliding = std::mem::take(&mut self.view.borrow_mut().is_sliding);
+
+        if was_sliding {
+            let _ = unsafe { ReleaseCapture() };
+            let quality = self.view.borrow().settings.jpeg_quality;
+            self.change(window, |settings| settings.jpeg_quality = quality);
+        }
+
+        was_sliding
+    }
+
+    fn nudge(&self, window: HWND, steps: i32) {
+        if self.view.borrow().focused != Some(Control::JpegQuality) {
+            return;
+        }
+
+        self.change(window, |settings| settings.jpeg_quality = nudged_quality(settings.jpeg_quality, steps));
+    }
+
     fn hover(&self, window: HWND, at: Point) {
         let over = control_at(&self.pieces(), at);
         let change = self.view.borrow_mut().pointer.moved_over(over);
@@ -434,6 +501,8 @@ impl SettingsWindow {
             }
             VK_TAB => self.move_focus(window, FOCUS_STEPS[usize::from(is_shift_held())]),
             VK_RETURN | VK_SPACE => self.activate_focused(window),
+            VK_LEFT | VK_DOWN => self.nudge(window, STEP_DOWN),
+            VK_RIGHT | VK_UP => self.nudge(window, STEP_UP),
             _ => {}
         }
     }
@@ -483,6 +552,8 @@ impl SettingsWindow {
             }
             Control::Startup => self.toggle_startup(window),
             Control::Folder => self.pick_folder(window),
+            Control::Format(format) => self.change(window, |settings| settings.format = format),
+            Control::JpegQuality => {}
             Control::FileName => {
                 let _ = unsafe { SetFocus(Some(self.edit)) };
             }
@@ -515,7 +586,7 @@ impl SettingsWindow {
     fn shelf_for(&self, tab: Tab) -> RecentShelf {
         match tab {
             Tab::Recent => self.load_shelf(),
-            Tab::General | Tab::Hotkeys | Tab::Saving => RecentShelf::default(),
+            Tab::General | Tab::Hotkeys | Tab::Saving | Tab::Formats => RecentShelf::default(),
         }
     }
 

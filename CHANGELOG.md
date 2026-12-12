@@ -35,7 +35,7 @@ The first public version of capta: a small, fast screen capture tool for Windows
 ### Copy, save and pin
 
 - **Copy** (Ctrl+C) puts the image on the clipboard. Enter does what the blue button shows.
-- **Save** (Ctrl+S) writes a PNG to `Pictures\Screenshots`, or asks where to save each capture (on by default). The folder and the file name, with its date and time tokens, are set in the settings. The notification shows the file in its folder when clicked.
+- **Save** (Ctrl+S) writes a PNG, or a JPEG with the quality set in the new Formats tab of the settings, to `Pictures\Screenshots`, or asks where to save each capture (on by default). The folder and the file name, with its date and time tokens, are set in the settings. The notification shows the file in its folder when clicked.
 - **Copy the text in the area** (Ctrl+Shift+C), read by Windows' own text recognition in Portuguese or English.
 - **Pin the capture on the screen** (F), in a window that stays on top: drag it, resize it from the corners, zoom it with the mouse wheel, copy it again or copy its text, save it, close it with Esc. A large capture opens at a zoom that fits its monitor.
 

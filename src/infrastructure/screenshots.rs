@@ -1,4 +1,5 @@
 use std::{
+    mem::ManuallyDrop,
     path::{Path, PathBuf},
     ptr,
     rc::Rc,
@@ -9,19 +10,23 @@ use windows::{
     Win32::{
         Foundation::{GENERIC_WRITE, SYSTEMTIME},
         Graphics::Imaging::{
-            CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat24bppBGR, GUID_WICPixelFormat32bppBGR,
-            IWICImagingFactory, WICBitmapEncoderNoCache,
+            CLSID_WICImagingFactory, GUID_ContainerFormatJpeg, GUID_ContainerFormatPng, GUID_WICPixelFormat24bppBGR,
+            GUID_WICPixelFormat32bppBGR, IWICImagingFactory, WICBitmapEncoderNoCache,
         },
         System::{
-            Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree},
+            Com::{
+                CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree,
+                StructuredStorage::{IPropertyBag2, PROPBAG2},
+            },
             SystemInformation::GetLocalTime,
+            Variant::{VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_R4},
         },
         UI::{
             Input::KeyboardAndMouse::GetActiveWindow,
             Shell::{FOLDERID_Screenshots, KF_FLAG_CREATE, SHGetKnownFolderPath},
         },
     },
-    core::{Error, GUID, HSTRING, Result},
+    core::{Error, GUID, HSTRING, PCWSTR, PWSTR, Result, w},
 };
 
 use super::folder_picker;
@@ -30,19 +35,35 @@ use crate::{
     domain::{
         geometry::Rect,
         image::Image,
-        settings::{Moment, file_name},
+        settings::{ImageFormat, Moment, Settings, file_name},
     },
 };
 
 const BYTES_PER_PIXEL: u32 = 4;
-pub const SCREENSHOT: PngLayout = PngLayout {
+const PERCENT: f32 = 100.0;
+const IMAGE_QUALITY: PCWSTR = w!("ImageQuality");
+pub const SCREENSHOT: PixelLayout = PixelLayout {
     source: GUID_WICPixelFormat32bppBGR,
     stored: GUID_WICPixelFormat24bppBGR,
 };
+const PNG: Encoding = Encoding { container: GUID_ContainerFormatPng, quality: None };
 
-pub struct PngLayout {
+pub struct PixelLayout {
     pub source: GUID,
     pub stored: GUID,
+}
+
+#[derive(Clone, Copy)]
+struct Encoding {
+    container: GUID,
+    quality: Option<f32>,
+}
+
+fn encoding_of(settings: &Settings) -> Encoding {
+    let quality = f32::from(settings.jpeg_quality) / PERCENT;
+    let jpeg = Encoding { container: GUID_ContainerFormatJpeg, quality: Some(quality) };
+
+    [PNG, jpeg][settings.format as usize]
 }
 
 pub struct ScreenshotsFolder {
@@ -58,25 +79,33 @@ impl ScreenshotsFolder {
     fn save(&self, image: &Image) -> Result<PathBuf> {
         let settings = self.settings.load();
         let stem = file_name(&settings.file_name, now());
-        let chosen = settings.folder.ok_or_else(Error::empty);
+        let file = FileToWrite { stem, settings: &settings };
+        let chosen = settings.folder.clone().ok_or_else(Error::empty);
 
-        chosen.and_then(|folder| save_in(image, &folder, &stem)).or_else(|_| save_in(image, &(self.fallback)()?, &stem))
+        chosen.and_then(|folder| save_in(image, &folder, &file)).or_else(|_| save_in(image, &(self.fallback)()?, &file))
     }
 
     fn save_where_asked(&self, image: &Image) -> std::result::Result<Receipt, DeliveryFailure> {
         let settings = self.settings.load();
         let stem = file_name(&settings.file_name, now());
-        let start = settings.folder.ok_or_else(Error::empty).or_else(|_| (self.fallback)()).ok();
+        let start = settings.folder.clone().ok_or_else(Error::empty).or_else(|_| (self.fallback)()).ok();
         let owner = unsafe { GetActiveWindow() };
-        let path = folder_picker::pick_png_file(owner, start.as_deref(), &stem).ok_or(DeliveryFailure::Cancelled)?;
+        let picked = folder_picker::pick_image_file(owner, start.as_deref(), &stem, settings.format);
+        let path = picked.ok_or(DeliveryFailure::Cancelled)?;
+        let written = write_image(image, &path, SCREENSHOT, &encoding_of(&settings));
 
-        write_png(image, &path, SCREENSHOT).map(|_| Receipt::Saved(path)).map_err(|_| DeliveryFailure::NotSaved)
+        written.map(|_| Receipt::Saved(path)).map_err(|_| DeliveryFailure::NotSaved)
     }
 }
 
-fn save_in(image: &Image, folder: &Path, stem: &str) -> Result<PathBuf> {
-    let path = free_path(folder, stem);
-    let written = write_png(image, &path, SCREENSHOT);
+struct FileToWrite<'a> {
+    stem: String,
+    settings: &'a Settings,
+}
+
+fn save_in(image: &Image, folder: &Path, file: &FileToWrite) -> Result<PathBuf> {
+    let path = free_path(folder, &file.stem, file.settings.format);
+    let written = write_image(image, &path, SCREENSHOT, &encoding_of(file.settings));
 
     if written.is_err() {
         let _ = std::fs::remove_file(&path);
@@ -124,19 +153,20 @@ pub fn moment_of(time: SYSTEMTIME) -> Moment {
     }
 }
 
-fn free_path(folder: &Path, stem: &str) -> PathBuf {
-    let mut path = folder.join(format!("{stem}.png"));
+fn free_path(folder: &Path, stem: &str, format: ImageFormat) -> PathBuf {
+    let extension = format.extension();
+    let mut path = folder.join(format!("{stem}.{extension}"));
     let mut number = 1;
 
     while path.exists() {
         number += 1;
-        path = folder.join(format!("{stem} ({number}).png"));
+        path = folder.join(format!("{stem} ({number}).{extension}"));
     }
 
     path
 }
 
-pub fn write_png(image: &Image, path: &Path, layout: PngLayout) -> Result<()> {
+fn write_image(image: &Image, path: &Path, layout: PixelLayout, encoding: &Encoding) -> Result<()> {
     let (width, height) = (image.width as u32, image.height as u32);
     let pixels = image.bgra_pixels.as_slice();
     let bytes = unsafe { slice::from_raw_parts(pixels.as_ptr().cast::<u8>(), size_of_val(pixels)) };
@@ -145,12 +175,13 @@ pub fn write_png(image: &Image, path: &Path, layout: PngLayout) -> Result<()> {
         let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
         let stream = factory.CreateStream()?;
         stream.InitializeFromFilename(&HSTRING::from(path), GENERIC_WRITE.0)?;
-        let encoder = factory.CreateEncoder(&GUID_ContainerFormatPng, ptr::null())?;
+        let encoder = factory.CreateEncoder(&encoding.container, ptr::null())?;
         encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
-        let mut frame = None;
-        encoder.CreateNewFrame(&mut frame, ptr::null_mut())?;
+        let (mut frame, mut options) = (None, None);
+        encoder.CreateNewFrame(&mut frame, &mut options)?;
         let frame = frame.ok_or_else(Error::empty)?;
-        frame.Initialize(None)?;
+        set_quality(options.as_ref(), encoding.quality)?;
+        frame.Initialize(options.as_ref())?;
         frame.SetSize(width, height)?;
         let mut format = layout.stored;
         frame.SetPixelFormat(&mut format)?;
@@ -162,20 +193,49 @@ pub fn write_png(image: &Image, path: &Path, layout: PngLayout) -> Result<()> {
     }
 }
 
+fn set_quality(options: Option<&IPropertyBag2>, quality: Option<f32>) -> Result<()> {
+    let (Some(options), Some(quality)) = (options, quality) else {
+        return Ok(());
+    };
+
+    let property = PROPBAG2 {
+        pstrName: PWSTR(IMAGE_QUALITY.as_ptr().cast_mut()),
+        ..Default::default()
+    };
+
+    let value = VARIANT {
+        Anonymous: VARIANT_0 {
+            Anonymous: ManuallyDrop::new(VARIANT_0_0 {
+                vt: VT_R4,
+                Anonymous: VARIANT_0_0_0 { fltVal: quality },
+                ..Default::default()
+            }),
+        },
+    };
+
+    unsafe { options.Write(1, &property, &value) }
+}
+
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 
     use super::*;
     use crate::{application::ports::SettingsNotSaved, domain::settings::Settings};
 
-    struct MissingFolder;
+    struct MissingFolder(Settings);
+
+    impl MissingFolder {
+        fn saving_as(format: ImageFormat) -> MissingFolder {
+            let folder = std::env::temp_dir().join("capta-test-missing-folder").join("gone");
+
+            MissingFolder(Settings { folder: Some(folder), format, ..Settings::default() })
+        }
+    }
 
     impl SettingsStore for MissingFolder {
         fn load(&self) -> Settings {
-            let folder = std::env::temp_dir().join("capta-test-missing-folder").join("gone");
-
-            Settings { folder: Some(folder), ..Settings::default() }
+            self.0.clone()
         }
 
         fn save(&self, _settings: &Settings) -> std::result::Result<(), SettingsNotSaved> {
@@ -185,6 +245,10 @@ mod tests {
 
     fn fallback_folder() -> Result<PathBuf> {
         Ok(scratch_folder("fallback"))
+    }
+
+    fn jpeg_fallback_folder() -> Result<PathBuf> {
+        Ok(scratch_folder("jpeg-fallback"))
     }
 
     fn scratch_folder(name: &str) -> PathBuf {
@@ -198,12 +262,13 @@ mod tests {
     #[test]
     fn a_taken_name_gets_the_next_number() {
         let folder = scratch_folder("names");
-        let first = free_path(&folder, "shot");
+        let first = free_path(&folder, "shot", ImageFormat::Png);
         std::fs::write(folder.join("shot.png"), b"").unwrap();
         std::fs::write(folder.join("shot (2).png"), b"").unwrap();
 
         assert_eq!(first, folder.join("shot.png"));
-        assert_eq!(free_path(&folder, "shot"), folder.join("shot (3).png"));
+        assert_eq!(free_path(&folder, "shot", ImageFormat::Png), folder.join("shot (3).png"));
+        assert_eq!(free_path(&folder, "shot", ImageFormat::Jpeg), folder.join("shot.jpg"));
         std::fs::remove_dir_all(folder).unwrap();
     }
 
@@ -225,7 +290,8 @@ mod tests {
         let folder = scratch_folder("broken");
         let image = Image { width: 4, height: 4, bgra_pixels: vec![0xFF00_0000] };
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        let saved = save_in(&image, &folder, "broken");
+        let settings = Settings::default();
+        let saved = save_in(&image, &folder, &FileToWrite { stem: "broken".into(), settings: &settings });
         let is_left_behind = folder.join("broken.png").exists();
         std::fs::remove_dir_all(folder).unwrap();
 
@@ -235,7 +301,11 @@ mod tests {
 
     #[test]
     fn a_missing_chosen_folder_saves_in_the_fallback_instead() {
-        let screenshots = ScreenshotsFolder { settings: Rc::new(MissingFolder), fallback: fallback_folder };
+        let screenshots = ScreenshotsFolder {
+            settings: Rc::new(MissingFolder::saving_as(ImageFormat::Png)),
+            fallback: fallback_folder,
+        };
+
         let image = Image { width: 1, height: 1, bgra_pixels: vec![0xFF00_0000] };
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let saved = screenshots.save(&image).unwrap();
@@ -244,5 +314,59 @@ mod tests {
         assert!(saved.exists());
         assert_eq!(folder, std::env::temp_dir().join(format!("capta-test-fallback-{}", std::process::id())));
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    fn noisy_image() -> Image {
+        let bgra_pixels = (0..64 * 64u32).map(|index| 0xFF00_0000 | index.wrapping_mul(2_654_435_761) >> 8).collect();
+
+        Image { width: 64, height: 64, bgra_pixels }
+    }
+
+    pub fn write_png(image: &Image, path: &Path, layout: PixelLayout) -> Result<()> {
+        write_image(image, path, layout, &PNG)
+    }
+
+    pub fn write_jpeg(image: &Image, path: &Path, jpeg_quality: u8) {
+        let settings = Settings {
+            format: ImageFormat::Jpeg,
+            jpeg_quality,
+            ..Settings::default()
+        };
+
+        write_image(image, path, SCREENSHOT, &encoding_of(&settings)).unwrap();
+    }
+
+    fn jpeg_of(image: &Image, path: &Path, jpeg_quality: u8) -> Vec<u8> {
+        write_jpeg(image, path, jpeg_quality);
+
+        std::fs::read(path).unwrap()
+    }
+
+    #[test]
+    fn a_capture_saved_as_jpeg_gets_its_extension_and_the_jpeg_signature() {
+        let screenshots = ScreenshotsFolder {
+            settings: Rc::new(MissingFolder::saving_as(ImageFormat::Jpeg)),
+            fallback: jpeg_fallback_folder,
+        };
+
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let saved = screenshots.save(&noisy_image()).unwrap();
+        let bytes = std::fs::read(&saved).unwrap();
+        std::fs::remove_dir_all(saved.parent().unwrap()).unwrap();
+
+        assert_eq!(saved.extension().unwrap(), "jpg");
+        assert!(bytes.starts_with(&[0xFF, 0xD8, 0xFF]));
+    }
+
+    #[test]
+    fn a_lower_jpeg_quality_writes_a_smaller_file() {
+        let folder = scratch_folder("quality");
+        let image = noisy_image();
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let low = jpeg_of(&image, &folder.join("low.jpg"), 20);
+        let high = jpeg_of(&image, &folder.join("high.jpg"), 100);
+        std::fs::remove_dir_all(folder).unwrap();
+
+        assert!(low.len() * 2 < high.len(), "{} vs {}", low.len(), high.len());
     }
 }

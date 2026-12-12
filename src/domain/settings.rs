@@ -11,6 +11,11 @@ const FUNCTION_KEYS: RangeInclusive<u16> = 0x70..=0x87;
 const KEY_SEPARATOR: &str = " + ";
 const COMPACT_KEY_SEPARATOR: &str = "+";
 pub const PRINT_SCREEN: u16 = 0x2C;
+pub const IMAGE_FORMATS: [ImageFormat; 2] = [ImageFormat::Png, ImageFormat::Jpeg];
+const EXTENSIONS: [&str; 2] = ["png", "jpg"];
+pub const JPEG_QUALITIES: RangeInclusive<u8> = 10..=100;
+pub const DEFAULT_JPEG_QUALITY: u8 = 90;
+const JPEG_QUALITY_STEP: i32 = 5;
 
 pub const DEFAULT_HOTKEYS: [Hotkey; 3] = [
     Hotkey {
@@ -69,6 +74,27 @@ pub enum Language {
     English,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ImageFormat {
+    #[default]
+    Png,
+    Jpeg,
+}
+
+impl ImageFormat {
+    pub fn extension(self) -> &'static str {
+        EXTENSIONS[self as usize]
+    }
+}
+
+pub fn jpeg_quality(value: i32) -> u8 {
+    value.clamp(i32::from(*JPEG_QUALITIES.start()), i32::from(*JPEG_QUALITIES.end())) as u8
+}
+
+pub fn nudged_quality(quality: u8, steps: i32) -> u8 {
+    jpeg_quality(i32::from(quality) + steps * JPEG_QUALITY_STEP)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub language: Language,
@@ -81,6 +107,8 @@ pub struct Settings {
     pub detects_elements: bool,
     pub folder: Option<PathBuf>,
     pub file_name: String,
+    pub format: ImageFormat,
+    pub jpeg_quality: u8,
     pub hotkeys: [Hotkey; 3],
 }
 
@@ -97,6 +125,8 @@ impl Default for Settings {
             detects_elements: false,
             folder: None,
             file_name: DEFAULT_FILE_NAME.into(),
+            format: ImageFormat::default(),
+            jpeg_quality: DEFAULT_JPEG_QUALITY,
             hotkeys: DEFAULT_HOTKEYS,
         }
     }
@@ -185,6 +215,22 @@ mod tests {
         assert!(Hotkey { is_control: true, ..plain(0x41) }.is_usable());
         assert!(plain(0x74).is_usable());
         assert!(DEFAULT_HOTKEYS.iter().all(|hotkey| hotkey.is_usable()));
+    }
+
+    #[test]
+    fn png_is_the_default_format_and_each_format_names_its_extension() {
+        assert_eq!(Settings::default().format, ImageFormat::Png);
+        assert_eq!(IMAGE_FORMATS.map(ImageFormat::extension), ["png", "jpg"]);
+    }
+
+    #[test]
+    fn the_jpeg_quality_stays_between_its_lowest_and_highest_and_moves_in_steps_of_five() {
+        assert_eq!(jpeg_quality(0), 10);
+        assert_eq!(jpeg_quality(250), 100);
+        assert_eq!(jpeg_quality(73), 73);
+        assert_eq!(nudged_quality(90, 1), 95);
+        assert_eq!(nudged_quality(98, 1), 100);
+        assert_eq!(nudged_quality(12, -1), 10);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use std::{fs::File, io::Read, os::windows::fs::MetadataExt, path::Path, ptr, slice};
+use std::{fs::File, io::Read, ops::RangeInclusive, os::windows::fs::MetadataExt, path::Path, ptr, slice};
 
 use windows::{
     Win32::{
@@ -19,9 +19,17 @@ use windows::{
 use super::screenshots::moment_of;
 use crate::domain::{geometry::Size, image::Image, settings::Moment};
 
-const PNG_HEADER_LENGTH: usize = 24;
+const HEADER_LIMIT: u64 = 16 * 1024;
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 const PNG_WIDTH_AT: usize = 16;
 const PNG_HEIGHT_AT: usize = 20;
+const JPEG_SIGNATURE: &[u8] = &[0xFF, 0xD8];
+const JPEG_MARKER_START: u8 = 0xFF;
+const JPEG_FRAME_MARKERS: RangeInclusive<u8> = 0xC0..=0xCF;
+const JPEG_MARKERS_THAT_ARE_NOT_FRAMES: [u8; 3] = [0xC4, 0xC8, 0xCC];
+const JPEG_MARKER_LENGTH: usize = 2;
+const JPEG_HEIGHT_AT: usize = 5;
+const JPEG_WIDTH_AT: usize = 7;
 const HIGH_HALF_SHIFT: u32 = 32;
 const FIRST_FRAME: u32 = 0;
 const BYTES_PER_PIXEL: u32 = 4;
@@ -33,21 +41,62 @@ pub struct SavedCapture {
 }
 
 pub fn details(file: &Path) -> Option<SavedCapture> {
-    Some(SavedCapture { size: png_size(file)?, saved_at: written_at(file)? })
+    Some(SavedCapture { size: image_size(file)?, saved_at: written_at(file)? })
 }
 
-fn png_size(file: &Path) -> Option<Size> {
-    let mut header = [0u8; PNG_HEADER_LENGTH];
-    File::open(file).ok()?.read_exact(&mut header).ok()?;
+fn image_size(file: &Path) -> Option<Size> {
+    let mut header = Vec::new();
+    File::open(file).ok()?.take(HEADER_LIMIT).read_to_end(&mut header).ok()?;
+
+    png_size(&header).or_else(|| jpeg_size(&header))
+}
+
+fn png_size(header: &[u8]) -> Option<Size> {
+    if !header.starts_with(PNG_SIGNATURE) {
+        return None;
+    }
 
     Some(Size {
-        width: number_at(&header, PNG_WIDTH_AT),
-        height: number_at(&header, PNG_HEIGHT_AT),
+        width: four_bytes_at(header, PNG_WIDTH_AT)?,
+        height: four_bytes_at(header, PNG_HEIGHT_AT)?,
     })
 }
 
-fn number_at(header: &[u8; PNG_HEADER_LENGTH], at: usize) -> i32 {
-    u32::from_be_bytes([header[at], header[at + 1], header[at + 2], header[at + 3]]) as i32
+fn jpeg_size(header: &[u8]) -> Option<Size> {
+    if !header.starts_with(JPEG_SIGNATURE) {
+        return None;
+    }
+
+    let mut at = JPEG_SIGNATURE.len();
+
+    while let [JPEG_MARKER_START, marker, ..] = header.get(at..)? {
+        if is_frame(*marker) {
+            return Some(Size {
+                width: two_bytes_at(header, at + JPEG_WIDTH_AT)?,
+                height: two_bytes_at(header, at + JPEG_HEIGHT_AT)?,
+            });
+        }
+
+        at += JPEG_MARKER_LENGTH + two_bytes_at(header, at + JPEG_MARKER_LENGTH)? as usize;
+    }
+
+    None
+}
+
+fn is_frame(marker: u8) -> bool {
+    JPEG_FRAME_MARKERS.contains(&marker) && !JPEG_MARKERS_THAT_ARE_NOT_FRAMES.contains(&marker)
+}
+
+fn four_bytes_at(header: &[u8], at: usize) -> Option<i32> {
+    let bytes = header.get(at..at + 4)?;
+
+    Some(u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as i32)
+}
+
+fn two_bytes_at(header: &[u8], at: usize) -> Option<i32> {
+    let bytes = header.get(at..at + 2)?;
+
+    Some(i32::from(u16::from_be_bytes([bytes[0], bytes[1]])))
 }
 
 fn written_at(file: &Path) -> Option<Moment> {
@@ -138,7 +187,13 @@ mod tests {
     use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 
     use super::*;
-    use crate::infrastructure::screenshots::{SCREENSHOT, now, write_png};
+    use crate::{
+        domain::settings::DEFAULT_JPEG_QUALITY,
+        infrastructure::screenshots::{
+            SCREENSHOT, now,
+            tests::{write_jpeg, write_png},
+        },
+    };
 
     const OPAQUE: u32 = 0xFF00_0000;
 
@@ -175,6 +230,32 @@ mod tests {
 
         assert_eq!((small.width, small.height), (10, 5));
         assert!(small.bgra_pixels.iter().all(|pixel| *pixel == INK | OPAQUE));
+    }
+
+    #[test]
+    fn the_size_of_a_jpeg_is_read_from_its_frame_header_past_the_other_segments() {
+        let header = [
+            0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x4A, 0x46, 0xFF, 0xDB, 0x00, 0x03, 0x00, 0xFF, 0xC0, 0x00, 0x11, 0x08,
+            0x04, 0x38, 0x07, 0x80,
+        ];
+
+        assert_eq!(jpeg_size(&header), Some(Size { width: 1920, height: 1080 }));
+        assert_eq!(jpeg_size(&header[..18]), None);
+        assert_eq!(png_size(&header), None);
+    }
+
+    #[test]
+    fn a_saved_jpeg_gives_back_its_size_and_pixels() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let file = std::env::temp_dir().join(format!("capta-test-saved-jpeg-{}.jpg", std::process::id()));
+        let image = Image { width: 30, height: 20, bgra_pixels: vec![0xFF80_8080; 600] };
+        write_jpeg(&image, &file, DEFAULT_JPEG_QUALITY);
+        let found = details(&file).unwrap();
+        let read_back = read(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+
+        assert_eq!(found.size, Size { width: 30, height: 20 });
+        assert_eq!((read_back.width, read_back.height), (30, 20));
     }
 
     #[test]

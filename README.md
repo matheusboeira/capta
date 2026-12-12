@@ -15,7 +15,7 @@ A small, fast screen capture tool for Windows, written in Rust. It waits in the 
 - A compact toolbar: line and arrow, rectangle and ellipse, pixelate and spotlight, and copy, save, pin and copy text share a button that shows the last one used, and one button opens the six colors and three sizes (fine-tuned with the mouse wheel)
 - Undo and redo
 - Follows Windows' light or dark mode: the settings window, the menus and the toolbar
-- Copies to the clipboard or saves a PNG to `Pictures\Screenshots`
+- Copies to the clipboard or saves a PNG or a JPEG (with its quality set in the settings) to `Pictures\Screenshots`
 - Copies the text in the area, read by Windows' own text recognition (it needs a Windows language with text recognition)
 - Pins the capture on the screen, in a window that stays on top: drag it, resize it from the corners (keeping its proportions) or zoom it with the mouse wheel, copy it again with Ctrl+C or its text with Ctrl+Shift+C, save it with Ctrl+S, close it with Esc or a double click
 - Updates itself: once a day it looks for a newer version and offers it in a notification and in the tray menu; a click downloads it, checks its signature, replaces `capta.exe` in its own folder and opens it again (it can be turned off in the settings)

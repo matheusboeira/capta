@@ -135,7 +135,7 @@ mod tests {
     use super::*;
     use crate::{
         domain::image::Image,
-        infrastructure::screenshots::{PngLayout, write_png},
+        infrastructure::screenshots::{PixelLayout, tests::write_png},
     };
 
     const ICON_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/capta.ico");
@@ -147,7 +147,7 @@ mod tests {
     const BITMAP_HEADER_SIZE: i32 = 40;
     const BITMAP_HEADER_ZEROS: usize = 6;
     const COLOR_AND_MASK: i32 = 2;
-    const WITH_ALPHA: PngLayout = PngLayout {
+    const WITH_ALPHA: PixelLayout = PixelLayout {
         source: GUID_WICPixelFormat32bppBGRA,
         stored: GUID_WICPixelFormat32bppBGRA,
     };

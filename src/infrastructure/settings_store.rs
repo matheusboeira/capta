@@ -11,7 +11,7 @@ use crate::{
     domain::{
         geometry::Rect,
         recent::{self, KEPT_AREAS, KEPT_CAPTURES},
-        settings::{DEFAULT_HOTKEYS, Hotkey, Language, Settings, with_english_tokens},
+        settings::{DEFAULT_HOTKEYS, Hotkey, IMAGE_FORMATS, Language, Settings, jpeg_quality, with_english_tokens},
         toolbar::LastChoices,
     },
 };
@@ -22,6 +22,8 @@ const NOTIFIES: PCWSTR = w!("Notifies");
 const CHECKS_UPDATES: PCWSTR = w!("ChecksUpdates");
 const FOLDER: PCWSTR = w!("Folder");
 const FILE_NAME: PCWSTR = w!("FileName");
+const IMAGE_FORMAT: PCWSTR = w!("ImageFormat");
+const JPEG_QUALITY: PCWSTR = w!("JpegQuality");
 const HOTKEYS: [PCWSTR; 3] = [w!("AreaHotkey"), w!("ScreenHotkey"), w!("WindowHotkey")];
 const REMEMBERS_AREA: PCWSTR = w!("RemembersArea");
 const SHOWS_LOUPE: PCWSTR = w!("ShowsLoupe");
@@ -65,6 +67,8 @@ impl RegistrySettings {
         registry::write_number(self.key, CAPTURES_CURSOR, u32::from(settings.captures_cursor))?;
         registry::write_number(self.key, DETECTS_ELEMENTS, u32::from(settings.detects_elements))?;
         registry::write_text(self.key, FILE_NAME, &settings.file_name)?;
+        registry::write_number(self.key, IMAGE_FORMAT, settings.format as u32)?;
+        registry::write_number(self.key, JPEG_QUALITY, u32::from(settings.jpeg_quality))?;
 
         for (name, hotkey) in HOTKEYS.into_iter().zip(settings.hotkeys) {
             registry::write_number(self.key, name, packed(hotkey))?;
@@ -111,6 +115,7 @@ impl SettingsStore for RegistrySettings {
     fn load(&self) -> Settings {
         let defaults = Settings::default();
         let language = registry::read_number(self.key, LANGUAGE).and_then(|index| LANGUAGES.get(index as usize));
+        let format = registry::read_number(self.key, IMAGE_FORMAT).and_then(|index| IMAGE_FORMATS.get(index as usize));
 
         Settings {
             language: language.copied().unwrap_or(self.windows_language),
@@ -130,6 +135,9 @@ impl SettingsStore for RegistrySettings {
             folder: registry::read_text(self.key, FOLDER).map(PathBuf::from),
             file_name: registry::read_text(self.key, FILE_NAME)
                 .map_or(defaults.file_name, |name| with_english_tokens(&name)),
+            format: format.copied().unwrap_or(defaults.format),
+            jpeg_quality: registry::read_number(self.key, JPEG_QUALITY)
+                .map_or(defaults.jpeg_quality, |number| jpeg_quality(i32::try_from(number).unwrap_or(i32::MAX))),
             hotkeys: self.hotkeys(),
         }
     }
@@ -210,7 +218,7 @@ impl ChoiceMemory for RegistrySettings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::infrastructure::registry::tests::clean_up;
+    use crate::{domain::settings::ImageFormat, infrastructure::registry::tests::clean_up};
 
     #[test]
     fn nothing_saved_loads_the_defaults_and_saved_settings_come_back() {
@@ -229,6 +237,8 @@ mod tests {
             detects_elements: true,
             folder: Some(PathBuf::from("C:\\Capturas")),
             file_name: "tela {time}".into(),
+            format: ImageFormat::Jpeg,
+            jpeg_quality: 75,
             hotkeys: [
                 DEFAULT_HOTKEYS[1],
                 Hotkey { key: 0x53, is_control: true, is_alt: true, is_shift: false },
