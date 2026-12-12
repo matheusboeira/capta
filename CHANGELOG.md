@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **Detect elements no longer weighs on the browser** while the mouse moves: capta asks for the element under the pointer only once it rests, and stops asking a window that answers slowly. Moving the mouse over a large page took about a third of a core in Chrome and now takes almost none.
+
 ## 0.1.0-0.7.0 — 2026-12-12
 
 The first public version of capta: a small, fast screen capture tool for Windows that waits in the tray. Press PrtSc, pick an area, draw on it, then copy, save or pin it. From this version on, capta updates itself.

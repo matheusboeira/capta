@@ -185,7 +185,8 @@ impl CaptureSession {
         };
 
         search.receive();
-        self.show_window(self.pointer_window.map(|window| self.element_or(window)));
+        let lit = self.pointer_window.zip(self.pointer).map(|(window, at)| self.element_or(window, at));
+        self.show_window(lit);
     }
 
     pub fn is_looking_for_element(&self) -> bool {
@@ -1024,15 +1025,15 @@ impl CaptureSession {
     }
 
     fn window_at(&self, at: Point) -> Option<Rect> {
-        self.window_under(at).map(|window| self.element_or(window))
+        self.window_under(at).map(|window| self.element_or(window, at))
     }
 
     fn window_under(&self, at: Point) -> Option<Rect> {
         self.windows.iter().copied().find(|window| window.contains(at))
     }
 
-    fn element_or(&self, window: Rect) -> Rect {
-        self.elements.as_ref().and_then(|search| search.element_in(window)).unwrap_or(window)
+    fn element_or(&self, window: Rect, at: Point) -> Rect {
+        self.elements.as_ref().and_then(|search| search.element_at(at, window)).unwrap_or(window)
     }
 
     fn look_for_element(&mut self, at: Point, window: Option<Rect>) {
@@ -1049,7 +1050,7 @@ impl CaptureSession {
         let window = selects_window.then(|| self.window_under(at)).flatten();
         self.pointer_window = window;
         self.look_for_element(at, window);
-        self.show_window(window.map(|window| self.element_or(window)));
+        self.show_window(window.map(|window| self.element_or(window, at)));
     }
 
     fn press_selects_window(&self, at: Point, modifiers: Modifiers) -> bool {
@@ -1820,12 +1821,16 @@ mod tests {
     }
 
     #[test]
-    fn the_last_element_stays_lit_until_the_next_answer_arrives() {
+    fn the_element_stays_lit_while_the_pointer_is_on_it_and_its_window_lights_once_it_leaves() {
         let mut session = with_one_button();
         move_and_receive(&mut session, point(550, 330));
-        session.move_to(point(650, 380), NO_MODIFIERS);
+        session.move_to(point(560, 340), NO_MODIFIERS);
 
         assert_eq!(session.lit_area(), Some(BUTTON));
+
+        session.move_to(point(650, 380), NO_MODIFIERS);
+
+        assert_eq!(session.lit_area(), Some(SMALL_WINDOW));
 
         session.receive_element();
 

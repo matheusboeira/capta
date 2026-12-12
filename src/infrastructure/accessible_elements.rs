@@ -27,7 +27,9 @@ use crate::{
     domain::geometry::{Point, Rect, Size},
 };
 
-const QUESTION_INTERVAL: Duration = Duration::from_millis(30);
+const REST_BEFORE_ASKING: Duration = Duration::from_millis(100);
+const SLOW_ANSWER: Duration = Duration::from_millis(150);
+const SLOW_ANSWERS_BEFORE_GIVING_UP: u32 = 2;
 const DEEPEST_LEVEL: u32 = 64;
 const ITSELF: i32 = CHILDID_SELF as i32;
 const TEXT_ROLE: i32 = ROLE_SYSTEM_STATICTEXT as i32;
@@ -88,12 +90,9 @@ impl Worker {
 fn answer_questions(search: Search, questions: Receiver<Question>, answers: Sender<FoundElement>) {
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let mut known = KnownWindow::default();
-    let mut last_search = None;
 
     for first in questions.iter() {
-        thread::sleep(rest_after(last_search));
-        let question = questions.try_iter().last().unwrap_or(first);
-        last_search = Some(Instant::now());
+        let question = once_at_rest(first, &questions);
         let element = search(&mut known, question);
         let answer = FoundElement { at: question.at, window: question.window, element };
 
@@ -103,16 +102,39 @@ fn answer_questions(search: Search, questions: Receiver<Question>, answers: Send
     }
 }
 
-fn rest_after(last_search: Option<Instant>) -> Duration {
-    last_search.map_or(Duration::ZERO, |started| QUESTION_INTERVAL.saturating_sub(started.elapsed()))
+fn once_at_rest(first: Question, questions: &Receiver<Question>) -> Question {
+    let mut latest = first;
+
+    while let Ok(newer) = questions.recv_timeout(REST_BEFORE_ASKING) {
+        latest = newer;
+    }
+
+    latest
 }
 
 #[derive(Default)]
 struct KnownWindow {
     last: Option<((u64, Rect), HWND)>,
+    slow_streak: Option<(u64, HWND, u32)>,
+    given_up: Vec<(u64, HWND)>,
 }
 
 impl KnownWindow {
+    fn has_given_up(&self, capture: u64, window: HWND) -> bool {
+        self.given_up.contains(&(capture, window))
+    }
+
+    fn note_answer_time(&mut self, capture: u64, window: HWND, took: Duration) {
+        let same_window = self.slow_streak.filter(|(known, handle, _)| (*known, *handle) == (capture, window));
+        let streak = [0, same_window.map_or(0, |(_, _, count)| count) + 1][usize::from(took > SLOW_ANSWER)];
+        self.slow_streak = Some((capture, window, streak));
+
+        if streak >= SLOW_ANSWERS_BEFORE_GIVING_UP {
+            self.given_up.retain(|(known, _)| *known == capture);
+            self.given_up.push((capture, window));
+        }
+    }
+
     fn framed_by(&mut self, capture: u64, frame: Rect) -> Option<HWND> {
         let key = (capture, frame);
         let known = self.last.filter(|(known_key, _)| *known_key == key).map(|(_, handle)| handle);
@@ -125,7 +147,15 @@ impl KnownWindow {
 
 fn element_in_window(known: &mut KnownWindow, question: Question) -> Option<Rect> {
     let Question { capture, at, window } = question;
-    let handle = known.framed_by(capture, window)?;
+    let handle = known.framed_by(capture, window).filter(|handle| !known.has_given_up(capture, *handle))?;
+    let started = Instant::now();
+    let element = element_at(handle, at, window);
+    known.note_answer_time(capture, handle, started.elapsed());
+
+    element
+}
+
+fn element_at(handle: HWND, at: Point, window: Rect) -> Option<Rect> {
     let root = accessible_window(handle)?;
     let (deepest, child) = deepest_at(root.clone(), at, DEEPEST_LEVEL);
 
@@ -217,19 +247,13 @@ mod tests {
     use super::*;
 
     const WINDOW: Rect = Rect { left: 0, top: 0, right: 500, bottom: 500 };
-    const SLOW_SPOT: i32 = 1;
-    const DELAYS: [Duration; 2] = [Duration::ZERO, Duration::from_millis(130)];
     const POLL: Duration = Duration::from_millis(10);
     const POLLS: usize = 100;
+    const QUICK: Duration = Duration::from_millis(20);
+    const SLOW: Duration = Duration::from_millis(400);
 
-    fn dot(at: Point) -> Rect {
-        Rect::sized(at, Size { width: 1, height: 1 })
-    }
-
-    fn dot_after_a_delay(_known: &mut KnownWindow, question: Question) -> Option<Rect> {
-        thread::sleep(DELAYS[usize::from(question.at.x == SLOW_SPOT)]);
-
-        Some(dot(question.at))
+    fn dot_under(_known: &mut KnownWindow, question: Question) -> Option<Rect> {
+        Some(Rect::sized(question.at, Size { width: 1, height: 1 }))
     }
 
     fn ask(worker: &Worker, at: Point) {
@@ -243,36 +267,45 @@ mod tests {
     }
 
     #[test]
-    fn asking_never_waits_and_the_latest_question_is_answered_later() {
-        let worker = Worker::start(dot_after_a_delay);
-        let quick_spot = Point { x: 40, y: 40 };
-        ask(&worker, Point { x: SLOW_SPOT, y: 0 });
-        ask(&worker, quick_spot);
+    fn while_the_pointer_moves_nothing_is_asked_and_only_where_it_rests_is_answered() {
+        let worker = Worker::start(dot_under);
+        let moves = (0..8).map(|step| Point { x: 40 + 10 * step, y: 40 });
+        let resting_spot = Point { x: 110, y: 40 };
+        let clock = std::time::Instant::now();
 
-        assert_eq!(worker.found(), None);
+        let answers_while_moving: Vec<FoundElement> = moves
+            .filter_map(|at| {
+                ask(&worker, at);
 
-        let mut answers = (0..POLLS).filter_map(|_| polled(&worker));
+                polled(&worker)
+            })
+            .collect();
 
-        assert!(answers.any(|found| found.at == quick_spot && found.element == Some(dot(quick_spot))));
-    }
+        let answers: Vec<FoundElement> = (0..POLLS).filter_map(|_| polled(&worker)).collect();
 
-    fn answer_to(worker: &Worker, at: Point) -> bool {
-        (0..POLLS).filter_map(|_| polled(worker)).any(|found| found.at == at)
+        assert!(answers_while_moving.is_empty());
+        assert!(clock.elapsed() >= REST_BEFORE_ASKING);
+        assert_eq!(answers.iter().map(|found| found.at).collect::<Vec<Point>>(), [resting_spot]);
     }
 
     #[test]
-    fn a_question_right_after_an_answer_waits_for_the_interval() {
-        let worker = Worker::start(dot_after_a_delay);
-        let first = Point { x: 40, y: 40 };
-        let second = Point { x: 80, y: 80 };
-        let clock = Instant::now();
-        ask(&worker, first);
+    fn a_window_that_answers_slowly_twice_in_a_row_is_not_asked_again_in_that_capture() {
+        let (first, second) = (HWND(1 as _), HWND(2 as _));
+        let mut known = KnownWindow::default();
+        known.note_answer_time(0, first, SLOW);
+        known.note_answer_time(0, first, QUICK);
+        known.note_answer_time(0, first, SLOW);
 
-        assert!(answer_to(&worker, first));
+        assert!(!known.has_given_up(0, first));
 
-        ask(&worker, second);
+        known.note_answer_time(0, second, SLOW);
+        known.note_answer_time(0, first, SLOW);
 
-        assert!(answer_to(&worker, second));
-        assert!(clock.elapsed() >= QUESTION_INTERVAL);
+        assert!(!known.has_given_up(0, first));
+
+        known.note_answer_time(0, first, SLOW);
+
+        assert!(known.has_given_up(0, first) && !known.has_given_up(0, second));
+        assert!(!known.has_given_up(1, first));
     }
 }

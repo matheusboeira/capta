@@ -41,7 +41,7 @@ impl ElementSearch {
         self.asked.is_some()
     }
 
-    pub fn element_in(&self, window: Rect) -> Option<Rect> {
-        self.found.filter(|found| found.window == window)?.element
+    pub fn element_at(&self, at: Point, window: Rect) -> Option<Rect> {
+        self.found.filter(|found| found.window == window)?.element.filter(|element| element.contains(at))
     }
 }
