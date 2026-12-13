@@ -36,6 +36,7 @@ use super::{
 };
 use crate::{
     application::{
+        delivery::is_announced,
         hotkey_recording::has_failed,
         ports::{DeliveryFailure, Receipt},
         update::{UpdateFailure, Updates},
@@ -184,17 +185,26 @@ pub fn ask_running_to_capture() {
 }
 
 pub fn announce(window: HWND, delivery: &std::result::Result<Receipt, DeliveryFailure>, texts: &'static Texts) {
-    if !tray::announce(window, delivery, texts) {
+    let Some(app) = window_state::state_of::<App>(window) else {
+        return;
+    };
+
+    let file = delivery.as_ref().ok().and_then(Receipt::file);
+    file.inspect(|saved| app.kit.recent_captures.remember_capture(saved));
+
+    if !is_announced(delivery, app.kit.settings.load().notifies) || !tray::announce(window, delivery, texts) {
         return;
     }
 
-    let file = delivery.as_ref().ok().and_then(Receipt::file);
-    remember_announced(window, file.map(Path::to_path_buf));
+    app.announced.replace(file.map_or(Announcement::Nothing, |saved| Announcement::File(saved.to_path_buf())));
 }
 
 pub fn announce_failure(window: HWND, title: &'static str, texts: &'static Texts) {
     tray::announce_failure(window, title, texts);
-    remember_announced(window, None);
+
+    if let Some(app) = window_state::state_of::<App>(window) {
+        app.announced.replace(Announcement::Nothing);
+    }
 }
 
 pub fn copy_again(window: HWND, kit: &CaptureKit, file: &Path) {
@@ -207,18 +217,6 @@ pub fn copy_again(window: HWND, kit: &CaptureKit, file: &Path) {
 
     let place = Rect::sized(Point::default(), Size { width: image.width, height: image.height });
     announce(window, &kit.clipboard_as_is.deliver(&image, place), texts);
-}
-
-fn remember_announced(window: HWND, file: Option<PathBuf>) {
-    let Some(app) = window_state::state_of::<App>(window) else {
-        return;
-    };
-
-    if let Some(saved) = &file {
-        app.kit.recent_captures.remember_capture(saved);
-    }
-
-    app.announced.replace(file.map_or(Announcement::Nothing, Announcement::File));
 }
 
 pub fn pump_messages() {

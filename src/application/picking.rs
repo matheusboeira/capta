@@ -60,8 +60,13 @@ impl Picking {
 
     pub fn pick(&mut self, layer: Layer) -> Vec<Rect> {
         let before = self.picked.replace(Rc::clone(&layer));
+        self.forget_hover_of(before.as_ref());
 
         before.iter().chain([&layer]).map(|layer| layer.bounds()).collect()
+    }
+
+    fn forget_hover_of(&mut self, replaced: Option<&Layer>) {
+        self.hovered.take_if(|hovered| is_same(replaced, Some(hovered)));
     }
 
     pub fn grab(&mut self, grab: Grab) {
@@ -82,6 +87,7 @@ impl Picking {
     pub fn drop(&mut self) -> Option<(Layer, Layer)> {
         let moved = self.editing.take()?.preview;
         let original = self.picked.replace(Rc::clone(&moved))?;
+        self.forget_hover_of(Some(&original));
 
         (!Rc::ptr_eq(&original, &moved)).then_some((original, moved))
     }
@@ -166,6 +172,17 @@ mod tests {
 
         assert!(picking.drop().is_none());
         assert!(picking.picked().is_some());
+    }
+
+    #[test]
+    fn changing_the_picked_shape_drops_the_hover_outline_of_its_old_version() {
+        let mut picking = Picking::default();
+        let shape = line();
+        picking.hover(Some(Rc::clone(&shape)));
+        picking.pick(Rc::clone(&shape));
+        picking.pick(Rc::from(shape.reshaped(shape.bounds().translated(point(0, 30)), &no_measure)));
+
+        assert_eq!(picking.hovered_bounds(), None);
     }
 
     #[test]

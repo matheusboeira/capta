@@ -34,7 +34,7 @@ impl Updates {
     pub fn install(&self, release: &Release) -> Result<(), UpdateFailure> {
         let executable = self.feed.download(&release.url).ok_or(UpdateFailure::Download)?;
 
-        if !self.signature.is_authentic(&executable, &release.signature) {
+        if !self.signature.is_authentic(&release.signed_content(&executable), &release.signature) {
             return Err(UpdateFailure::Signature);
         }
 
@@ -48,7 +48,6 @@ mod tests {
 
     use super::*;
 
-    const AUTHENTIC: &[u8] = b"signed";
     const EXECUTABLE: &[u8] = b"capta.exe";
 
     struct FixedFeed {
@@ -69,9 +68,13 @@ mod tests {
     struct KnownSignature;
 
     impl SignatureCheck for KnownSignature {
-        fn is_authentic(&self, _content: &[u8], signature: &[u8]) -> bool {
-            signature == AUTHENTIC
+        fn is_authentic(&self, content: &[u8], signature: &[u8]) -> bool {
+            signature == content
         }
+    }
+
+    fn signed_for(version: &str) -> Vec<u8> {
+        [format!("version={version}\n").as_bytes(), EXECUTABLE].concat()
     }
 
     struct RecordingSwap {
@@ -90,7 +93,7 @@ mod tests {
     fn manifest(version: &str, signature: &[u8]) -> String {
         let hex: String = signature.iter().map(|byte| format!("{byte:02x}")).collect();
 
-        format!("version={version}\nurl=https://example.com/capta.exe\nsignature={hex}\n")
+        format!("version={version}\nurl=https://example.com/capta.exe\nrelease_signature={hex}\n")
     }
 
     fn updates(feed: FixedFeed, succeeds: bool) -> (Updates, Arc<Mutex<Vec<Vec<u8>>>>) {
@@ -110,9 +113,9 @@ mod tests {
 
     #[test]
     fn only_a_newer_version_is_offered() {
-        assert_eq!(updates(published("0.7.1", AUTHENTIC), true).0.newer().unwrap().version.to_string(), "0.7.1");
-        assert_eq!(updates(published("0.7.0", AUTHENTIC), true).0.newer(), None);
-        assert_eq!(updates(published("0.6.9", AUTHENTIC), true).0.newer(), None);
+        assert_eq!(updates(published("0.7.1", b"any"), true).0.newer().unwrap().version.to_string(), "0.7.1");
+        assert_eq!(updates(published("0.7.0", b"any"), true).0.newer(), None);
+        assert_eq!(updates(published("0.6.9", b"any"), true).0.newer(), None);
     }
 
     #[test]
@@ -126,7 +129,7 @@ mod tests {
 
     #[test]
     fn an_authentic_download_replaces_the_executable() {
-        let (updates, swapped) = updates(published("0.8.0", AUTHENTIC), true);
+        let (updates, swapped) = updates(published("0.8.0", &signed_for("0.8.0")), true);
         let release = updates.newer().unwrap();
 
         assert_eq!(updates.install(&release), Ok(()));
@@ -143,13 +146,22 @@ mod tests {
     }
 
     #[test]
+    fn an_older_signed_build_announced_as_a_newer_version_is_refused() {
+        let (updates, swapped) = updates(published("9.9.9", &signed_for("0.8.0")), true);
+        let release = updates.newer().unwrap();
+
+        assert_eq!(updates.install(&release), Err(UpdateFailure::Signature));
+        assert!(swapped.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn a_failed_download_or_swap_is_reported() {
         let feed = FixedFeed {
-            manifest: Some(manifest("0.8.0", AUTHENTIC)),
+            manifest: Some(manifest("0.8.0", &signed_for("0.8.0"))),
             executable: None,
         };
         let (offline, _) = updates(feed, true);
-        let (locked, _) = updates(published("0.8.0", AUTHENTIC), false);
+        let (locked, _) = updates(published("0.8.0", &signed_for("0.8.0")), false);
 
         assert_eq!(offline.install(&offline.newer().unwrap()), Err(UpdateFailure::Download));
         assert_eq!(locked.install(&locked.newer().unwrap()), Err(UpdateFailure::Replacement));

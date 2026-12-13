@@ -34,6 +34,10 @@ impl HotkeyChange {
     pub fn is_refused(self, failures: usize) -> bool {
         has_failed(failures, self.index)
     }
+
+    pub fn is_taken(self, hotkeys: &[Hotkey]) -> bool {
+        hotkeys.iter().enumerate().any(|(index, hotkey)| index != self.index && *hotkey == self.to)
+    }
 }
 
 #[derive(Default)]
@@ -126,6 +130,17 @@ mod tests {
         recording.start(1, SHIFT_PRINT_SCREEN);
 
         recording
+    }
+
+    #[test]
+    fn a_hotkey_another_row_already_uses_is_taken_and_its_own_is_not() {
+        let to_whole_screen = HotkeyChange { index: 0, from: DEFAULT_HOTKEYS[0], to: SHIFT_PRINT_SCREEN };
+        let unchanged = HotkeyChange { index: 1, from: SHIFT_PRINT_SCREEN, to: SHIFT_PRINT_SCREEN };
+        let free = HotkeyChange { index: 2, from: DEFAULT_HOTKEYS[2], to: CONTROL_K };
+
+        assert!(to_whole_screen.is_taken(&DEFAULT_HOTKEYS));
+        assert!(!unchanged.is_taken(&DEFAULT_HOTKEYS));
+        assert!(!free.is_taken(&DEFAULT_HOTKEYS));
     }
 
     #[test]

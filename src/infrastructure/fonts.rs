@@ -75,6 +75,12 @@ impl Fonts {
         cached.unwrap_or_else(|| self.create(height))
     }
 
+    pub fn forget(&self) {
+        for (_, font) in self.by_height.borrow_mut().drain(..) {
+            let _ = unsafe { DeleteObject(font.into()) };
+        }
+    }
+
     pub fn write(&self, dc: HDC, corner: Point, text: &str, font: Font) {
         let mut area = win_rect(Rect::sized(corner, Size::default()));
 
@@ -139,10 +145,7 @@ impl TextMeasure for Fonts {
 
 impl Drop for Fonts {
     fn drop(&mut self) {
-        for (_, font) in self.by_height.get_mut().drain(..) {
-            let _ = unsafe { DeleteObject(font.into()) };
-        }
-
+        self.forget();
         let _ = unsafe { DeleteDC(self.measure_dc) };
     }
 }
@@ -185,6 +188,18 @@ mod tests {
         let fonts = Fonts::new(TEXT_FACE).unwrap();
 
         assert_eq!(fonts.font(12), fonts.font(12));
+        assert_eq!(fonts.by_height.borrow().len(), 1);
+    }
+
+    #[test]
+    fn forgetting_empties_the_cache_and_fonts_come_back_on_use() {
+        let fonts = Fonts::new(TEXT_FACE).unwrap();
+        fonts.font(12);
+        fonts.font(13);
+        fonts.forget();
+
+        assert!(fonts.by_height.borrow().is_empty());
+        assert!(fonts.measure("capta", 12).width > 0);
         assert_eq!(fonts.by_height.borrow().len(), 1);
     }
 }

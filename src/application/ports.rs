@@ -32,9 +32,11 @@ impl Receipt {
 pub enum DeliveryFailure {
     ClipboardBusy,
     NotSaved,
+    NotSavedWhereAsked,
     NotPinned,
     NotStarted,
     NotRead,
+    TooWideToRead(i32),
     NoText,
     Cancelled,
 }

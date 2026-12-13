@@ -9,7 +9,7 @@ use windows::{
             IFileOpenDialog, IFileSaveDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
         },
     },
-    core::{HSTRING, PCWSTR, w},
+    core::{HSTRING, w},
 };
 
 use crate::domain::settings::ImageFormat;
@@ -18,7 +18,6 @@ const FILE_TYPES: [[COMDLG_FILTERSPEC; 1]; 2] = [
     [COMDLG_FILTERSPEC { pszName: w!("PNG"), pszSpec: w!("*.png") }],
     [COMDLG_FILTERSPEC { pszName: w!("JPEG"), pszSpec: w!("*.jpg;*.jpeg") }],
 ];
-const EXTENSIONS: [PCWSTR; 2] = [w!("png"), w!("jpg")];
 
 pub fn pick_folder(owner: HWND) -> Option<PathBuf> {
     unsafe {
@@ -37,7 +36,7 @@ pub fn pick_image_file(owner: HWND, start: Option<&Path>, name: &str, format: Im
         let options = dialog.GetOptions().ok()?;
         dialog.SetOptions(options | FOS_FORCEFILESYSTEM).ok()?;
         dialog.SetFileTypes(&FILE_TYPES[format as usize]).ok()?;
-        dialog.SetDefaultExtension(EXTENSIONS[format as usize]).ok()?;
+        dialog.SetDefaultExtension(&HSTRING::from(format.extension())).ok()?;
         dialog.SetFileName(&HSTRING::from(name)).ok()?;
 
         if let Some(folder) = start.and_then(shell_item) {

@@ -1,6 +1,9 @@
 use std::rc::Rc;
 
-use super::{ports::Destination, session::Ending};
+use super::{
+    ports::{DeliveryFailure, Destination, Receipt},
+    session::Ending,
+};
 
 pub struct Destinations {
     pub clipboard: Rc<dyn Destination>,
@@ -22,5 +25,25 @@ impl Destinations {
             Ending::Pin => Some(Rc::clone(&self.pins)),
             Ending::Scroll => Some(Rc::clone(&self.scrolling)),
         }
+    }
+}
+
+pub fn is_announced(delivery: &Result<Receipt, DeliveryFailure>, notifies: bool) -> bool {
+    delivery.is_err() || notifies
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    #[test]
+    fn a_success_is_announced_only_when_notices_are_on_and_a_failure_always() {
+        let saved = Ok(Receipt::Saved(PathBuf::from("C:\\Capturas\\captura.png")));
+
+        assert!(is_announced(&saved, true));
+        assert!(!is_announced(&saved, false));
+        assert!(is_announced(&Err(DeliveryFailure::NotSaved), false));
     }
 }

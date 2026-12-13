@@ -92,9 +92,9 @@ impl ScreenshotsFolder {
         let owner = unsafe { GetActiveWindow() };
         let picked = folder_picker::pick_image_file(owner, start.as_deref(), &stem, settings.format);
         let path = picked.ok_or(DeliveryFailure::Cancelled)?;
-        let written = write_image(image, &path, SCREENSHOT, &encoding_of(&settings));
+        let written = write_without_leftovers(image, &path, &settings);
 
-        written.map(|_| Receipt::Saved(path)).map_err(|_| DeliveryFailure::NotSaved)
+        written.map(|_| Receipt::Saved(path)).map_err(|_| DeliveryFailure::NotSavedWhereAsked)
     }
 }
 
@@ -105,13 +105,19 @@ struct FileToWrite<'a> {
 
 fn save_in(image: &Image, folder: &Path, file: &FileToWrite) -> Result<PathBuf> {
     let path = free_path(folder, &file.stem, file.settings.format);
-    let written = write_image(image, &path, SCREENSHOT, &encoding_of(file.settings));
 
-    if written.is_err() {
-        let _ = std::fs::remove_file(&path);
+    write_without_leftovers(image, &path, file.settings).map(|_| path)
+}
+
+fn write_without_leftovers(image: &Image, path: &Path, settings: &Settings) -> Result<()> {
+    let is_new = !path.exists();
+    let written = write_image(image, path, SCREENSHOT, &encoding_of(settings));
+
+    if written.is_err() && is_new {
+        let _ = std::fs::remove_file(path);
     }
 
-    written.map(|_| path)
+    written
 }
 
 impl Destination for ScreenshotsFolder {
@@ -297,6 +303,23 @@ pub mod tests {
 
         assert!(saved.is_err());
         assert!(!is_left_behind);
+    }
+
+    #[test]
+    fn a_failed_write_removes_the_file_it_started_but_never_one_that_was_there() {
+        let folder = scratch_folder("leftovers");
+        let (started, chosen) = (folder.join("started.png"), folder.join("chosen.png"));
+        std::fs::write(&chosen, b"kept").unwrap();
+        let broken = Image { width: 4, height: 4, bgra_pixels: vec![0xFF00_0000] };
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let settings = Settings::default();
+        let results = [&started, &chosen].map(|path| write_without_leftovers(&broken, path, &settings).is_err());
+        let (is_started_left, is_chosen_kept) = (started.exists(), chosen.exists());
+        std::fs::remove_dir_all(folder).unwrap();
+
+        assert_eq!(results, [true, true]);
+        assert!(!is_started_left);
+        assert!(is_chosen_kept);
     }
 
     #[test]

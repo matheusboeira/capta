@@ -34,7 +34,7 @@ use windows::{
 };
 
 use super::{
-    AREA_HOTKEY, CaptureKit, PLACEHOLDER,
+    CaptureKit,
     app_window::{self, PAUSE_HOTKEYS, RESUME_HOTKEYS},
     messages::{is_theme_change, low_word, point_from},
     settings_painter::{Highlight, SettingsPainter, palette_for},
@@ -109,6 +109,7 @@ struct View {
     is_sliding: bool,
     recording: HotkeyRecording,
     example_moment: Moment,
+    default_folder: String,
     recent: RecentShelf,
 }
 
@@ -222,6 +223,7 @@ fn attach(window: HWND, app_window: HWND, kit: Rc<CaptureKit>, texts: &'static T
         is_sliding: false,
         recording: HotkeyRecording::default(),
         example_moment: now(),
+        default_folder: default_folder().map(|path| path.display().to_string()).unwrap_or_default(),
         recent: RecentShelf::default(),
     };
 
@@ -317,8 +319,8 @@ impl SettingsWindow {
 
     fn pieces(&self) -> Vec<Piece> {
         let view = self.view.borrow();
-        let folder = view.settings.folder.clone().or_else(|| default_folder().ok());
-        let folder = folder.map(|path| path.display().to_string()).unwrap_or_default();
+        let folder = view.settings.folder.as_ref().map(|path| path.display().to_string());
+        let folder = folder.unwrap_or_else(|| view.default_folder.clone());
         let stem = file_name(&view.settings.file_name, view.example_moment);
         let preview = format!("{stem}.{}", view.settings.format.extension());
         let hotkeys = view.settings.hotkeys.map(keys::keycaps);
@@ -653,6 +655,14 @@ impl SettingsWindow {
     }
 
     fn change_hotkey(&self, window: HWND, change: HotkeyChange) {
+        let is_taken = change.is_taken(&self.view.borrow().settings.hotkeys);
+
+        if is_taken {
+            self.view.borrow_mut().recording.refuse(change);
+            self.recording_stopped(window);
+            return;
+        }
+
         self.change(window, |settings| change.apply(settings));
 
         if !change.is_refused(self.resume_hotkeys()) {
@@ -697,8 +707,7 @@ impl SettingsWindow {
 
     fn retitle(&self, window: HWND, texts: &'static Texts) {
         let _ = unsafe { SetWindowTextW(window, &HSTRING::from(texts.settings_title)) };
-        let shortcut = keys::label(self.view.borrow().settings.hotkeys[AREA_HOTKEY]);
-        tray::retitle(self.app_window, &texts.tray_tooltip.replace(PLACEHOLDER, &shortcut));
+        tray::retitle(self.app_window, &self.kit.tray_tooltip());
     }
 
     fn toggle_startup(&self, window: HWND) {

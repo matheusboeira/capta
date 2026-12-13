@@ -167,7 +167,7 @@ pub struct Moment {
 pub fn file_name(pattern: &str, at: Moment) -> String {
     let date = format!("{:04}-{:02}-{:02}", at.year, at.month, at.day);
     let time = format!("{:02}-{:02}-{:02}", at.hour, at.minute, at.second);
-    let timed = pattern.replace(DATE_TOKEN, &date).replace(TIME_TOKEN, &time);
+    let timed = with_english_tokens(pattern).replace(DATE_TOKEN, &date).replace(TIME_TOKEN, &time);
     let safe: String = timed.chars().map(|unit| if is_forbidden(unit) { REPLACEMENT } else { unit }).collect();
     let trimmed = safe.trim().trim_end_matches('.');
 
@@ -177,7 +177,7 @@ pub fn file_name(pattern: &str, at: Moment) -> String {
     }
 }
 
-pub fn with_english_tokens(pattern: &str) -> String {
+fn with_english_tokens(pattern: &str) -> String {
     PORTUGUESE_TOKENS.iter().fold(pattern.to_owned(), |name, (portuguese, english)| name.replace(portuguese, english))
 }
 
@@ -209,8 +209,8 @@ mod tests {
     }
 
     #[test]
-    fn names_saved_with_portuguese_tokens_switch_to_english() {
-        assert_eq!(with_english_tokens("Captura {data} {hora} {date}"), "Captura {date} {time} {date}");
+    fn names_with_the_old_portuguese_tokens_still_get_the_date_and_time() {
+        assert_eq!(file_name("Captura {data} {hora} {date}", MOMENT), "Captura 2026-12-09 14-32-05 2026-12-09");
     }
 
     #[test]

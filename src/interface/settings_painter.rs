@@ -7,7 +7,9 @@ use windows::Win32::{
 };
 
 use crate::{
-    application::settings_page::{CaptureAction, Control, Look, Piece, SideTab, TextStyle, slider_knob, slider_track},
+    application::settings_page::{
+        CaptureAction, Control, Look, Piece, SMALL_TEXT, SideTab, TITLE_TEXT, TextStyle, slider_knob, slider_track,
+    },
     domain::{
         geometry::{Point, Rect, Scale, Size},
         image::Image,
@@ -131,8 +133,6 @@ const KNOB_SIZE: i32 = 12;
 const KNOB_INSET: i32 = 4;
 const SLIDER_DOT_INSETS: [i32; 2] = [5, 4];
 const HEADING_TEXT: i32 = 22;
-const BODY_TEXT: i32 = 14;
-const SMALL_TEXT: i32 = 12;
 
 pub struct Highlight {
     pub hovered: Option<Control>,
@@ -240,7 +240,7 @@ impl SettingsPainter<'_> {
         let palette = self.palette;
         let (font, color, format) = match style {
             TextStyle::Heading => (self.heading_fonts.font(self.scale.px(HEADING_TEXT)), palette.text, DT_END_ELLIPSIS),
-            TextStyle::Title => (self.fonts.font(self.scale.px(BODY_TEXT)), palette.text, DT_END_ELLIPSIS),
+            TextStyle::Title => (self.fonts.font(self.scale.px(TITLE_TEXT)), palette.text, DT_END_ELLIPSIS),
             TextStyle::Hint => (self.fonts.font(self.scale.px(SMALL_TEXT)), palette.muted, DT_END_ELLIPSIS),
             TextStyle::Warning => (self.fonts.font(self.scale.px(SMALL_TEXT)), palette.warning, DT_END_ELLIPSIS),
             TextStyle::Path => (self.fonts.font(self.scale.px(SMALL_TEXT)), palette.muted, DT_PATH_ELLIPSIS),
@@ -264,7 +264,7 @@ impl SettingsPainter<'_> {
             right: area.right - self.scale.px(TAB_PADDING),
             ..area
         };
-        let font = self.fonts.font(self.scale.px(BODY_TEXT));
+        let font = self.fonts.font(self.scale.px(TITLE_TEXT));
 
         write(
             frame,

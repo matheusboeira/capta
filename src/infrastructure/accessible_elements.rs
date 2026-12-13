@@ -55,7 +55,7 @@ impl ElementFinder for AccessibleElements {
     }
 
     fn found(&self) -> Option<FoundElement> {
-        self.worker.get().and_then(Worker::found)
+        self.worker.get().and_then(|worker| worker.found(self.capture.get()))
     }
 }
 
@@ -66,9 +66,14 @@ struct Question {
     window: Rect,
 }
 
+struct Answer {
+    capture: u64,
+    found: FoundElement,
+}
+
 struct Worker {
     questions: Sender<Question>,
-    answers: Receiver<FoundElement>,
+    answers: Receiver<Answer>,
 }
 
 impl Worker {
@@ -84,12 +89,12 @@ impl Worker {
         let _ = self.questions.send(question);
     }
 
-    fn found(&self) -> Option<FoundElement> {
-        self.answers.try_iter().last()
+    fn found(&self, capture: u64) -> Option<FoundElement> {
+        self.answers.try_iter().filter(|answer| answer.capture == capture).last().map(|answer| answer.found)
     }
 }
 
-fn answer_questions(search: Search, questions: Receiver<Question>, answers: Sender<FoundElement>) {
+fn answer_questions(search: Search, questions: Receiver<Question>, answers: Sender<Answer>) {
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let mut answering = Answering { search, known: KnownWindow::default(), previous: None };
 
@@ -107,24 +112,25 @@ struct Answering {
 }
 
 impl Answering {
-    fn answer(&mut self, first: Question, questions: &Receiver<Question>) -> FoundElement {
+    fn answer(&mut self, first: Question, questions: &Receiver<Question>) -> Answer {
         let previous = self.previous;
         let question = next_to_ask(first, questions);
-        let found = self.ask(question);
-        let may_repeat_the_last_hover = found.element.is_some() && found.element == previous;
+        let answer = self.ask(question);
+        let may_repeat_the_last_hover = answer.found.element.is_some() && answer.found.element == previous;
 
         if !may_repeat_the_last_hover {
-            return found;
+            return answer;
         }
 
         self.ask(next_to_ask_after(REST_BEFORE_ASKING_AGAIN, question, questions))
     }
 
-    fn ask(&mut self, question: Question) -> FoundElement {
+    fn ask(&mut self, question: Question) -> Answer {
         let element = (self.search)(&mut self.known, question);
         self.previous = element;
+        let found = FoundElement { at: question.at, window: question.window, element };
 
-        FoundElement { at: question.at, window: question.window, element }
+        Answer { capture: question.capture, found }
     }
 }
 
@@ -295,9 +301,13 @@ mod tests {
     }
 
     fn polled(worker: &Worker) -> Option<FoundElement> {
+        polled_in(worker, 0)
+    }
+
+    fn polled_in(worker: &Worker, capture: u64) -> Option<FoundElement> {
         thread::sleep(POLL);
 
-        worker.found()
+        worker.found(capture)
     }
 
     fn answers_while_moving(worker: &Worker, moves: i32) -> Vec<FoundElement> {
@@ -353,6 +363,18 @@ mod tests {
 
         assert!(answer_to(&worker, spot));
         assert!(clock.elapsed() >= REST_BEFORE_ASKING + REST_BEFORE_ASKING_AGAIN);
+    }
+
+    #[test]
+    fn an_answer_that_arrives_after_its_capture_closed_is_dropped() {
+        let worker = Worker::start(dot_under);
+        let (earlier, later) = (Point { x: 10, y: 10 }, Point { x: 20, y: 20 });
+        worker.ask(Question { capture: 0, at: earlier, window: WINDOW });
+        thread::sleep(3 * REST_BEFORE_ASKING);
+        worker.ask(Question { capture: 1, at: later, window: WINDOW });
+        let spots: Vec<Point> = (0..POLLS).filter_map(|_| polled_in(&worker, 1)).map(|found| found.at).collect();
+
+        assert_eq!(spots, [later]);
     }
 
     #[test]

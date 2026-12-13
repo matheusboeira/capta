@@ -103,6 +103,11 @@ pub fn announce(window: HWND, delivery: &std::result::Result<Receipt, DeliveryFa
             text: texts.check_folder.into(),
             flags: NIIF_ERROR,
         },
+        Err(DeliveryFailure::NotSavedWhereAsked) => Balloon {
+            title: texts.save_failed,
+            text: texts.try_again.into(),
+            flags: NIIF_ERROR,
+        },
         Err(DeliveryFailure::NotPinned) => Balloon {
             title: texts.pin_failed,
             text: texts.try_again.into(),
@@ -116,6 +121,11 @@ pub fn announce(window: HWND, delivery: &std::result::Result<Receipt, DeliveryFa
         Err(DeliveryFailure::NotRead) => Balloon {
             title: texts.read_failed,
             text: texts.needs_text_language.into(),
+            flags: NIIF_ERROR,
+        },
+        Err(DeliveryFailure::TooWideToRead(widest)) => Balloon {
+            title: texts.read_failed,
+            text: texts.narrower_area.replace(PLACEHOLDER, &widest.to_string()),
             flags: NIIF_ERROR,
         },
         Err(DeliveryFailure::NoText) => Balloon {

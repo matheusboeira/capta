@@ -18,11 +18,11 @@ use windows::{
             HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent},
             WindowsAndMessaging::{
-                CS_DBLCLKS, CS_DROPSHADOW, CreateWindowExW, DestroyWindow, GetWindowRect, IDC_SIZEALL, LoadCursorW,
-                RegisterClassExW, SET_WINDOW_POS_FLAGS, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-                SetCursor, SetForegroundWindow, SetWindowPos, ShowWindow, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-                WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WNDCLASSEXW,
-                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                CS_DBLCLKS, CS_DROPSHADOW, CreateWindowExW, GetWindowRect, IDC_SIZEALL, LoadCursorW, RegisterClassExW,
+                SET_WINDOW_POS_FLAGS, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetCursor,
+                SetForegroundWindow, SetWindowPos, ShowWindow, WM_CAPTURECHANGED, WM_KEYDOWN, WM_LBUTTONDBLCLK,
+                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR,
+                WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -40,14 +40,13 @@ use super::{
 };
 use crate::{
     application::{
-        pin::{BarPress, PIN_MENU, Pin, PinAction, PinKind, PinLook},
+        pin::{BarPress, HeldCorner, PIN_MENU, Pin, PinAction, PinKind, PinLook},
         ports::{DeliveryFailure, Destination, Receipt, SettingsStore},
     },
     domain::{
         geometry::{Point, Rect, Scale},
         image::Image,
         input::{Key, Modifiers},
-        selection::Handle,
         texts::texts,
     },
     infrastructure::{
@@ -189,15 +188,8 @@ fn create_window(area: Rect) -> Result<HWND> {
 #[derive(Clone, Copy)]
 enum Grip {
     Move { grab: Point },
-    Resize(Resizing),
+    Resize { held: HeldCorner, grab: Point },
     Scroll { grab: i32 },
-}
-
-#[derive(Clone, Copy)]
-struct Resizing {
-    corner: Handle,
-    start: Rect,
-    grab: Point,
 }
 
 struct PinnedCapture {
@@ -224,8 +216,9 @@ impl PinnedCapture {
             WM_LBUTTONDOWN => self.press(window, point_from(message.lparam)),
             WM_MOUSEMOVE => self.move_pointer(window, point_from(message.lparam)),
             WM_LBUTTONUP => self.release(),
+            WM_CAPTURECHANGED => self.let_go(),
             WM_MOUSELEAVE => self.hover(window, None),
-            WM_LBUTTONDBLCLK => close(window),
+            WM_LBUTTONDBLCLK => self.double_click(window, point_from(message.lparam)),
             WM_MOUSEWHEEL => self.turn_wheel(window, wheel_delta(message.wparam)),
             WM_RBUTTONUP => self.show_menu(window),
             WM_SETCURSOR => self.set_cursor(window),
@@ -255,13 +248,21 @@ impl PinnedCapture {
         HANDLED
     }
 
+    fn double_click(&self, window: HWND, at: Point) -> Option<LRESULT> {
+        if self.pin.borrow().closes_on_double_click(at) {
+            return close(window);
+        }
+
+        self.press(window, at)
+    }
+
     fn grip_at(&self, window: HWND, at: Point) -> Option<Grip> {
         let corner = self.pin.borrow().corner_at(at);
 
         if let Some(corner) = corner {
-            let start = window_area(window);
+            let held = self.pin.borrow().hold_corner(corner, window_area(window));
 
-            return Some(Grip::Resize(Resizing { corner, start, grab: on_screen(window, at) }));
+            return Some(Grip::Resize { held, grab: on_screen(window, at) });
         }
 
         let pressed = self.pin.borrow_mut().press_bar(at);
@@ -278,7 +279,7 @@ impl PinnedCapture {
         match self.grip.get() {
             None => self.hover(window, Some(at)),
             Some(Grip::Move { grab }) => drag(window, at, grab),
-            Some(Grip::Resize(resizing)) => self.resize(window, at, resizing),
+            Some(Grip::Resize { held, grab }) => self.resize(window, held, on_screen(window, at), grab),
             Some(Grip::Scroll { grab }) => self.scroll(window, at, grab),
         }
     }
@@ -291,15 +292,9 @@ impl PinnedCapture {
         HANDLED
     }
 
-    fn resize(&self, window: HWND, at: Point, resizing: Resizing) -> Option<LRESULT> {
-        let pointer = on_screen(window, at);
-
-        let pull = Point {
-            x: pointer.x - resizing.grab.x,
-            y: pointer.y - resizing.grab.y,
-        };
-
-        let area = self.pin.borrow_mut().resize(resizing.corner, resizing.start, pull);
+    fn resize(&self, window: HWND, held: HeldCorner, pointer: Point, grab: Point) -> Option<LRESULT> {
+        let pull = Point { x: pointer.x - grab.x, y: pointer.y - grab.y };
+        let area = self.pin.borrow_mut().resize(held, pull);
 
         unsafe {
             let _ = SetWindowPos(window, None, area.left, area.top, area.width(), area.height(), MOVE_AND_RESIZE);
@@ -310,8 +305,13 @@ impl PinnedCapture {
     }
 
     fn release(&self) -> Option<LRESULT> {
-        self.grip.set(None);
         let _ = unsafe { ReleaseCapture() };
+
+        self.let_go()
+    }
+
+    fn let_go(&self) -> Option<LRESULT> {
+        self.grip.set(None);
 
         HANDLED
     }
@@ -387,11 +387,7 @@ impl PinnedCapture {
 
     fn deliver_to(&self, window: HWND, destination: &dyn Destination) -> Option<LRESULT> {
         let delivery = destination.deliver(&self.picture.image(), window_area(window));
-        let settings = self.kit.settings.load();
-
-        if delivery.is_err() || settings.notifies {
-            app_window::announce(self.kit.app_window, &delivery, texts(settings.language));
-        }
+        app_window::announce(self.kit.app_window, &delivery, texts(self.kit.settings.load().language));
 
         HANDLED
     }
@@ -450,7 +446,7 @@ fn repaint(window: HWND) {
 }
 
 fn close(window: HWND) -> Option<LRESULT> {
-    let _ = unsafe { DestroyWindow(window) };
+    window_state::close(window);
 
     HANDLED
 }

@@ -31,6 +31,12 @@ impl TextCopy {
 
 impl Destination for TextCopy {
     fn deliver(&self, image: &Image, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
+        let largest = largest_side().map_err(|_| DeliveryFailure::NotRead)?;
+
+        if image.width > largest {
+            return Err(DeliveryFailure::TooWideToRead(largest));
+        }
+
         let text = read(image, self.settings.load().language).map_err(|_| DeliveryFailure::NotRead)?;
 
         if text.is_empty() {
@@ -42,10 +48,56 @@ impl Destination for TextCopy {
 }
 
 pub fn read(image: &Image, language: Language) -> Result<String> {
-    let recognized = engine(language)?.RecognizeAsync(&bitmap(&with_margin(image))?)?.join()?;
+    let engine = engine(language)?;
+    let texts =
+        bands(image, largest_side()?).iter().map(|band| read_band(&engine, band)).collect::<Result<Vec<_>>>()?;
+
+    Ok(texts.into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join(LINE_BREAK))
+}
+
+fn read_band(engine: &OcrEngine, band: &Image) -> Result<String> {
+    let recognized = engine.RecognizeAsync(&bitmap(&with_margin(band))?)?.join()?;
     let lines = recognized.Lines()?.into_iter().map(|line| line.Text().map(|text| text.to_string_lossy()));
 
     Ok(lines.collect::<Result<Vec<String>>>()?.join(LINE_BREAK))
+}
+
+fn largest_side() -> Result<i32> {
+    Ok(OcrEngine::MaxImageDimension()? as i32 - 2 * MARGIN)
+}
+
+fn bands(image: &Image, tallest: i32) -> Vec<Image> {
+    let next_cut = |start: &i32| (*start < image.height).then(|| band_end(image, *start, tallest.max(1)));
+    let cuts: Vec<i32> = std::iter::successors(Some(0), next_cut).collect();
+
+    cuts.windows(2).map(|cut| rows_of(image, cut[0], cut[1])).collect()
+}
+
+fn band_end(image: &Image, start: i32, tallest: i32) -> i32 {
+    let limit = (start + tallest).min(image.height);
+
+    if limit == image.height {
+        return limit;
+    }
+
+    (start + tallest / 2 + 1..limit).rev().find(|row| is_plain_row(image, *row)).unwrap_or(limit)
+}
+
+fn is_plain_row(image: &Image, row: i32) -> bool {
+    let pixels = rows_of(image, row, row + 1).bgra_pixels;
+
+    pixels.iter().all(|pixel| Some(pixel) == pixels.first())
+}
+
+fn rows_of(image: &Image, top: i32, bottom: i32) -> Image {
+    let width = image.width as usize;
+    let pixels = image.bgra_pixels.get(top as usize * width..bottom as usize * width).unwrap_or_default();
+
+    Image {
+        width: image.width,
+        height: bottom - top,
+        bgra_pixels: pixels.to_vec(),
+    }
 }
 
 fn engine(language: Language) -> Result<OcrEngine> {
@@ -152,6 +204,27 @@ mod tests {
         frame
     }
 
+    fn striped(rows: &[u32], width: i32) -> Image {
+        let bgra_pixels = rows.iter().flat_map(|row| (0..width).map(move |column| row + column as u32 % 2)).collect();
+
+        Image { width, height: rows.len() as i32, bgra_pixels }
+    }
+
+    #[test]
+    fn a_tall_image_is_cut_into_bands_at_a_plain_row_no_taller_than_the_largest_side() {
+        let image = Image { width: 2, height: 10, bgra_pixels: (0..20).collect() };
+        let mut ruled = image.bgra_pixels.clone();
+        ruled[12..14].fill(5);
+        let ruled = Image { bgra_pixels: ruled, ..image };
+        let heights = |image: &Image| bands(image, 7).iter().map(|band| band.height).collect::<Vec<_>>();
+
+        assert_eq!(heights(&ruled), [6, 4]);
+        assert_eq!(bands(&ruled, 7)[1].bgra_pixels[..2], [5, 5]);
+        assert_eq!(heights(&striped(&[0; 10], 2)), [7, 3]);
+        assert_eq!(heights(&striped(&[0; 3], 2)), [3]);
+        assert!(bands(&Image { width: 0, height: 0, bgra_pixels: Vec::new() }, 7).is_empty());
+    }
+
     #[test]
     fn the_margin_takes_the_corner_color_around_the_image() {
         let image = Image { width: 2, height: 1, bgra_pixels: vec![7, 9] };
@@ -196,6 +269,24 @@ mod tests {
         for height in [16, 20] {
             assert_eq!(read(&written(&[line], height), Language::Portuguese).unwrap(), line, "{height}");
         }
+    }
+
+    #[test]
+    #[ignore = "needs a Windows language with text recognition"]
+    fn a_capture_taller_than_the_engine_reads_is_read_whole() {
+        let size = Size { width: 600, height: 12_000 };
+        let mut frame = paper(size, WHITE_PAPER);
+        let screen = Frame::blank(size).unwrap();
+        let fonts = Fonts::new(TEXT_FACE).unwrap();
+        let mut canvas = FrameCanvas::new(&mut frame, Point::default(), &screen, &fonts);
+        let font = Font { color: PALETTE[BLACK_INK], height: 20 };
+        canvas.write(Point { x: 20, y: 20 }, "Primeira linha", font);
+        canvas.write(Point { x: 20, y: 11_900 }, "Fim da captura", font);
+
+        assert_eq!(
+            read(&frame.image(), Language::Portuguese).unwrap(),
+            ["Primeira linha", "Fim da captura"].join(LINE_BREAK)
+        );
     }
 
     #[test]

@@ -11,10 +11,7 @@ use crate::{
     domain::{
         geometry::Rect,
         recent::{self, KEPT_AREAS, KEPT_CAPTURES},
-        settings::{
-            COLOR_FORMATS, DEFAULT_HOTKEYS, Hotkey, IMAGE_FORMATS, Language, Settings, jpeg_quality,
-            with_english_tokens,
-        },
+        settings::{COLOR_FORMATS, DEFAULT_HOTKEYS, Hotkey, IMAGE_FORMATS, Language, Settings, jpeg_quality},
         toolbar::LastChoices,
     },
 };
@@ -143,8 +140,7 @@ impl SettingsStore for RegistrySettings {
             detects_elements: registry::read_number(self.key, DETECTS_ELEMENTS)
                 .map_or(defaults.detects_elements, |number| number != 0),
             folder: registry::read_text(self.key, FOLDER).map(PathBuf::from),
-            file_name: registry::read_text(self.key, FILE_NAME)
-                .map_or(defaults.file_name, |name| with_english_tokens(&name)),
+            file_name: registry::read_text(self.key, FILE_NAME).unwrap_or(defaults.file_name),
             format: format.copied().unwrap_or(defaults.format),
             jpeg_quality: registry::read_number(self.key, JPEG_QUALITY)
                 .map_or(defaults.jpeg_quality, |number| jpeg_quality(i32::try_from(number).unwrap_or(i32::MAX))),

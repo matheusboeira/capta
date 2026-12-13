@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **A double click on a pinned capture's scroll bar turns the page** instead of closing the pin, so two quick clicks no longer lose a scrolling capture.
+- **Saved captures reach the recent list with "Notify when saving" off**: the tray menu and the Recent tab of the settings kept only the captures announced.
+- **A hotkey another action already uses is refused** in the settings, instead of being saved and leaving the other action without its hotkey.
+- **A Save As that fails keeps the capture open** to try again, and leaves no broken file behind.
+- **Copy the text reads captures taller than 10 000 px**, such as long scrolling captures, in bands; an area wider than Windows reads is refused with a message saying how wide it can be.
+- **A capture frees everything when it closes** again: resizing a text left a font behind for each size it went through.
+- **Detect elements no longer lights an old rectangle**: an answer that arrived after a capture closed could light the next capture over content that had moved.
+- **The size buttons bring back a text or number stretched by its corner**, however far it was stretched.
+- **A pinned capture at 25, 33 or 67% zooms with the wheel** instead of scrolling by one row.
+- **Pulling a corner of a small pinned capture grows it smoothly** instead of jumping to a much larger zoom.
+- **A pinned capture lets go of the mouse** when another window takes it in the middle of a drag, instead of following the pointer.
+- **C copies the color the magnifier shows**, also over a darkened area.
+- **Opening a text again and leaving it unchanged** no longer adds a step to undo.
+- **No outline is left behind** where a picked shape was before it was moved with the arrows or resized with the wheel.
+- **The file name preview reads {data} and {hora}** like saving does, and Ctrl+Break shows as "Ctrl + Break" instead of "Ctrl + Scroll Lock".
+- **Updates check the version too**: the signature now covers the version announced, so an older signed build can't be offered as a newer one.
+
 ## 0.7.2 — 2026-12-12
 
 ### Fixes

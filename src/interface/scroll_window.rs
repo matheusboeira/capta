@@ -344,7 +344,7 @@ fn forget_escape(window: HWND) -> Option<LRESULT> {
 }
 
 fn close(window: HWND) -> Option<LRESULT> {
-    let _ = unsafe { DestroyWindow(window) };
+    window_state::close(window);
 
     HANDLED
 }

@@ -83,6 +83,13 @@ pub struct PinLook {
     pub digit_group: char,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeldCorner {
+    corner: Handle,
+    start: Rect,
+    view: Size,
+}
+
 pub struct Pin {
     picture: Size,
     look: PinLook,
@@ -204,16 +211,22 @@ impl Pin {
         (is_corner && !self.is_on_close_button(at)).then_some(handle)
     }
 
-    pub fn resize(&mut self, corner: Handle, start: Rect, pull: Point) -> Rect {
+    pub fn hold_corner(&self, corner: Handle, start: Rect) -> HeldCorner {
+        HeldCorner { corner, start, view: self.view().size() }
+    }
+
+    pub fn resize(&mut self, held: HeldCorner, pull: Point) -> Rect {
+        let HeldCorner { corner, start, view } = held;
+
         let (Some(horizontal), Some(vertical)) = (corner.horizontal, corner.vertical) else {
             return start;
         };
 
         let across = Axis::of(start.left, start.right, horizontal);
         let down = Axis::of(start.top, start.bottom, vertical);
-        let ratio = |reach: i32, original: i32| (reach - 2 * BORDER) as f32 / original as f32;
-        let wide = ratio(across.reach(pull.x), self.picture.width);
-        let tall = ratio(down.reach(pull.y) - self.title_height(), self.picture.height);
+        let ratio = |grown: i32, original: i32| grown as f32 / original.max(SMALLEST_SIDE) as f32;
+        let wide = ratio(view.width + across.reach(pull.x) - start.width(), self.picture.width);
+        let tall = ratio(view.height + down.reach(pull.y) - start.height(), self.picture.height);
         self.zoom = wide.max(tall).clamp(SMALLEST_ZOOM, LARGEST_ZOOM);
         let size = self.window_size();
         let origin = Point { x: across.origin(size.width), y: down.origin(size.height) };
@@ -234,6 +247,10 @@ impl Pin {
 
     pub fn is_on_close_button(&self, at: Point) -> bool {
         self.close_button().contains(at)
+    }
+
+    pub fn closes_on_double_click(&self, at: Point) -> bool {
+        !self.is_on_bar(at)
     }
 
     pub fn press_bar(&mut self, at: Point) -> Option<BarPress> {
@@ -291,6 +308,10 @@ impl Pin {
     }
 
     fn shown_rows(&self) -> i32 {
+        if self.zoomed(self.picture.height) <= self.tallest {
+            return self.picture.height.max(SMALLEST_SIDE);
+        }
+
         let rows = (self.view().height() as f32 / self.zoom).round() as i32;
 
         rows.clamp(SMALLEST_SIDE, self.picture.height.max(SMALLEST_SIDE))
@@ -595,6 +616,27 @@ mod tests {
     }
 
     #[test]
+    fn a_double_click_on_the_scroll_bar_pages_instead_of_closing_the_pin() {
+        let tall = tall_pin();
+
+        assert!(!tall.closes_on_double_click(Point { x: 394, y: 400 }));
+        assert!(tall.closes_on_double_click(Point { x: 200, y: 300 }));
+        assert!(pin().closes_on_double_click(Point { x: 394, y: 100 }));
+    }
+
+    #[test]
+    fn a_whole_picture_shown_at_a_rounded_zoom_has_no_scroll_bar_and_the_wheel_zooms_it() {
+        let mut pin = Pin::new(Size { width: 400, height: 201 }, look(), Scale::from_dpi(96), Rc::new(FixedMeasure));
+        pin.zoom_by(-5);
+
+        assert_eq!(pin.view().size(), Size { width: 132, height: 66 });
+        assert_eq!(pin.shown_part(), Rect { left: 0, top: 0, right: 400, bottom: 201 });
+        assert!(pin.chrome().scroll_bar.is_none());
+        assert!(pin.turn_wheel(1, NO_KEYS));
+        assert_eq!(pin.view().size(), Size { width: 200, height: 101 });
+    }
+
+    #[test]
     fn control_and_the_wheel_zoom_a_tall_pin_until_it_fits_and_then_the_wheel_zooms() {
         let mut pin = tall_pin();
         pin.turn_wheel(-100, NO_KEYS);
@@ -715,14 +757,12 @@ mod tests {
     #[test]
     fn pulling_a_corner_keeps_the_proportions_and_the_opposite_corner_in_place() {
         let mut pin = pin();
+        let (growing, shrinking) = (pin.hold_corner(BOTTOM_RIGHT, WINDOW), pin.hold_corner(TOP_LEFT, WINDOW));
 
-        assert_eq!(
-            pin.resize(BOTTOM_RIGHT, WINDOW, Point { x: 200, y: 0 }),
-            Rect { left: 99, top: 49, right: 701, bottom: 383 }
-        );
+        assert_eq!(pin.resize(growing, Point { x: 200, y: 0 }), Rect { left: 99, top: 49, right: 701, bottom: 383 });
         assert_eq!(pin.view().size(), Size { width: 600, height: 300 });
         assert_eq!(
-            pin.resize(TOP_LEFT, WINDOW, Point { x: 100, y: 100 }),
+            pin.resize(shrinking, Point { x: 100, y: 100 }),
             Rect { left: 199, top: 99, right: 501, bottom: 283 }
         );
     }
@@ -730,18 +770,30 @@ mod tests {
     #[test]
     fn a_corner_pulled_past_its_opposite_stops_at_the_smallest_zoom_without_flipping() {
         let mut pin = pin();
+        let held = pin.hold_corner(BOTTOM_RIGHT, WINDOW);
 
-        assert_eq!(
-            pin.resize(BOTTOM_RIGHT, WINDOW, Point { x: -1000, y: -1000 }),
-            Rect { left: 99, top: 49, right: 299, bottom: 133 }
-        );
-        assert_eq!(pin.resize(BOTTOM_RIGHT, WINDOW, Point { x: 5000, y: 0 }).width(), 1602);
+        assert_eq!(pin.resize(held, Point { x: -1000, y: -1000 }), Rect { left: 99, top: 49, right: 299, bottom: 133 });
+        assert_eq!(pin.resize(held, Point { x: 5000, y: 0 }).width(), 1602);
+    }
+
+    #[test]
+    fn a_pin_narrower_than_its_window_grows_by_the_pull_without_a_jump() {
+        let mut pin = Pin::new(Size { width: 150, height: 100 }, look(), Scale::from_dpi(96), Rc::new(FixedMeasure));
+        let window = Rect::sized(Point { x: 99, y: 49 }, pin.window_size());
+        let held = pin.hold_corner(BOTTOM_RIGHT, window);
+
+        assert_eq!(window.width(), 200);
+        pin.resize(held, Point { x: 1, y: 0 });
+        assert_eq!(pin.view().size(), Size { width: 151, height: 101 });
+        pin.resize(held, Point { x: 0, y: 50 });
+        assert_eq!(pin.view().size(), Size { width: 225, height: 150 });
     }
 
     #[test]
     fn after_a_resize_the_wheel_goes_on_from_the_size_it_has() {
         let mut pin = pin();
-        pin.resize(BOTTOM_RIGHT, WINDOW, Point { x: 30, y: 0 });
+        let held = pin.hold_corner(BOTTOM_RIGHT, WINDOW);
+        pin.resize(held, Point { x: 30, y: 0 });
 
         assert!(pin.chrome().title_bar.info.is_some_and(|label| label.text.ends_with("· 108%")));
         assert!(pin.zoom_by(1));

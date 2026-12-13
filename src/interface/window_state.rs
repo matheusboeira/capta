@@ -1,6 +1,8 @@
 use windows::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, WPARAM},
-    UI::WindowsAndMessaging::{DefWindowProcW, GWLP_USERDATA, GetWindowLongPtrW, SetWindowLongPtrW, WM_NCDESTROY},
+    UI::WindowsAndMessaging::{
+        DefWindowProcW, GWLP_USERDATA, GetWindowLongPtrW, PostMessageW, SetWindowLongPtrW, WM_CLOSE, WM_NCDESTROY,
+    },
 };
 
 #[derive(Clone, Copy)]
@@ -43,4 +45,8 @@ pub fn dispatch<T>(message: Message, handle: impl FnOnce(&T) -> Option<LRESULT>)
 
 pub fn default_handling(message: Message) -> LRESULT {
     unsafe { DefWindowProcW(message.window, message.id, message.wparam, message.lparam) }
+}
+
+pub fn close(window: HWND) {
+    let _ = unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
 }

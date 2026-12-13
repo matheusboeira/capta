@@ -90,6 +90,12 @@ pub enum Ending {
     CopyColor,
 }
 
+impl Ending {
+    pub fn shows_drawings(self) -> bool {
+        self != Ending::CopyColor
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reaction {
     Continue,
@@ -320,8 +326,8 @@ impl CaptureSession {
             (Key::C, true, false) => self.push(Button::Copy),
             (Key::C, true, true) => self.push(Button::CopyText),
             (Key::S, true, _) => self.push(Button::Save),
-            (Key::Z, true, false) => self.undo(),
-            (Key::Z, true, true) | (Key::Y, true, _) => self.redo(),
+            (Key::Z, true, false) => self.walk_history(Layers::undo),
+            (Key::Z, true, true) | (Key::Y, true, _) => self.walk_history(Layers::redo),
             (Key::U, false, false) => self.recall_older_area(),
             (Key::U, false, true) => self.recall_newer_area(),
             (Key::C, false, false) if self.loupe().is_some() => Reaction::Finish(Ending::CopyColor),
@@ -717,6 +723,12 @@ impl CaptureSession {
             return;
         }
 
+        let is_unchanged = original.editable_text().is_some_and(|before| is_same_text(&before, &text));
+
+        if is_unchanged {
+            return;
+        }
+
         self.layers.replace(original, Rc::new(text));
     }
 
@@ -755,8 +767,8 @@ impl CaptureSession {
             Button::Color(index) => self.choose_color(index),
             Button::Size(index) => self.choose_size(index),
             Button::Open(menu) => self.set_menu(Some(menu).filter(|menu| was_open != Some(*menu))),
-            Button::Undo => self.undo(),
-            Button::Redo => self.redo(),
+            Button::Undo => self.walk_history(Layers::undo),
+            Button::Redo => self.walk_history(Layers::redo),
             Button::Copy => self.end_with(button, Ending::Copy),
             Button::CopyText => self.end_with(button, Ending::CopyText),
             Button::Save => self.end_with(button, Ending::Save),
@@ -822,7 +834,8 @@ impl CaptureSession {
     }
 
     fn resize_picked(&mut self) {
-        let thinnest = self.thickening(MINIMUM_THICKNESS - MAXIMUM_THICKNESS);
+        let steps_past_any_size_on_screen = self.bounds.width().max(self.bounds.height());
+        let thinnest = self.thickening(-steps_past_any_size_on_screen);
         let chosen = self.thickening(self.thickness - MINIMUM_THICKNESS);
         let text_measure = Rc::clone(&self.text_measure);
         let measure = |text: &str, height: i32| text_measure.measure(text, height);
@@ -864,21 +877,11 @@ impl CaptureSession {
         self.extend_outlines(bounds);
     }
 
-    fn undo(&mut self) -> Reaction {
+    fn walk_history(&mut self, step: fn(&mut Layers) -> Vec<Rect>) -> Reaction {
         self.finish_editing();
         self.clear_picking();
-        let undone = self.layers.undo();
-        self.dirty.extend(undone);
-        self.refresh_toolbar();
-
-        Reaction::Continue
-    }
-
-    fn redo(&mut self) -> Reaction {
-        self.finish_editing();
-        self.clear_picking();
-        let redone = self.layers.redo();
-        self.dirty.extend(redone);
+        let changed = step(&mut self.layers);
+        self.dirty.extend(changed);
         self.refresh_toolbar();
 
         Reaction::Continue
@@ -1407,6 +1410,10 @@ fn refit(layer: &Layer, bounds: Rect, text_measure: &dyn TextMeasure) -> Layer {
     Rc::from(layer.reshaped(bounds, &measure))
 }
 
+fn is_same_text(before: &Text, after: &Text) -> bool {
+    before.content() == after.content() && before.font() == after.font()
+}
+
 fn measured(text_measure: &dyn TextMeasure, text: &Text) -> Size {
     text_measure.measure(text.content(), text.font().height)
 }
@@ -1672,6 +1679,57 @@ mod tests {
         assert_eq!(shape_bounds(&session), vec![Rect { right: typed[0].right + 11, ..typed[0] }]);
 
         session.key(Key::Z, CONTROL);
+
+        assert_eq!(shape_bounds(&session), typed);
+    }
+
+    #[test]
+    fn the_copied_color_is_the_screens_as_the_loupe_shows_it_without_drawings() {
+        assert!(!Ending::CopyColor.shows_drawings());
+        assert!(
+            [Ending::Copy, Ending::Save, Ending::Pin, Ending::CopyText].iter().all(|ending| ending.shows_drawings())
+        );
+    }
+
+    #[test]
+    fn reopening_a_text_and_leaving_it_unchanged_adds_no_undo_step() {
+        let mut session = selected();
+        click(&mut session, TEXT);
+        session.press(point(500, 200), NO_MODIFIERS);
+        session.release();
+        type_text(&mut session, "hi");
+        session.key(Key::Escape, NO_MODIFIERS);
+        session.press(point(505, 205), NO_MODIFIERS);
+        session.release();
+        session.double_press(point(505, 205), NO_MODIFIERS);
+        session.release();
+        session.key(Key::Escape, NO_MODIFIERS);
+
+        assert_eq!(session.shapes().count(), 1);
+
+        session.key(Key::Z, CONTROL);
+
+        assert_eq!(session.shapes().count(), 0);
+    }
+
+    #[test]
+    fn a_size_brings_a_text_stretched_by_its_corner_back_to_that_size() {
+        let mut session = selected();
+        click(&mut session, TEXT);
+        click(&mut session, Button::Size(0));
+        drag(&mut session, point(900, 450), point(900, 450));
+        session.press(point(500, 200), NO_MODIFIERS);
+        session.release();
+        type_text(&mut session, "hi");
+        session.key(Key::Escape, NO_MODIFIERS);
+        let typed = shape_bounds(&session);
+        drag(&mut session, point(505, 205), point(505, 205));
+        let corner = outlines(&session).0.map(|frame| point(frame.right, frame.bottom)).unwrap_or_default();
+        drag(&mut session, corner, point(corner.x + 300, corner.y + 300));
+
+        assert!(shape_bounds(&session)[0].height() > 5 * typed[0].height());
+
+        click(&mut session, Button::Size(0));
 
         assert_eq!(shape_bounds(&session), typed);
     }

@@ -46,7 +46,7 @@ use crate::{
         image::Image,
         input::Modifiers,
         shapes::Shape,
-        texts::{Texts, texts},
+        texts::Texts,
     },
     infrastructure::{
         cursor,
@@ -155,7 +155,6 @@ struct Overlay {
 
 struct Handover {
     app_window: HWND,
-    notifies: bool,
     texts: &'static Texts,
     destination: Rc<dyn Destination>,
     image: Result<Image>,
@@ -199,12 +198,13 @@ fn finish(window: HWND, ending: Ending) -> LRESULT {
 
 fn deliver_before_closing(window: HWND, handover: &Handover) -> LRESULT {
     let delivery = handover.deliver();
+    let keeps_the_capture =
+        matches!(delivery, Some(Err(DeliveryFailure::Cancelled | DeliveryFailure::NotSavedWhereAsked)));
 
-    if matches!(delivery, Some(Err(DeliveryFailure::Cancelled))) {
-        return LRESULT(0);
+    if !keeps_the_capture {
+        close(window);
     }
 
-    close(window);
     handover.announce(delivery);
 
     LRESULT(0)
@@ -212,6 +212,12 @@ fn deliver_before_closing(window: HWND, handover: &Handover) -> LRESULT {
 
 fn close(window: HWND) {
     let _ = unsafe { DestroyWindow(window) };
+}
+
+impl Drop for Overlay {
+    fn drop(&mut self) {
+        self.kit.text_fonts.forget();
+    }
 }
 
 impl Handover {
@@ -224,10 +230,6 @@ impl Handover {
             app_window::announce_failure(self.app_window, self.texts.capture_failed, self.texts);
             return;
         };
-
-        if delivery.is_ok() && !self.notifies {
-            return;
-        }
 
         app_window::announce(self.app_window, &delivery, self.texts);
     }
@@ -476,13 +478,11 @@ impl Overlay {
     fn hand_over(&self, window: HWND, ending: Ending) -> Option<Handover> {
         let destination = self.kit.destinations.for_ending(ending)?;
         let place = self.session.borrow().exported_area(ending)?.translated(client_origin(window));
-        let settings = self.kit.settings.load();
         self.remember_area(window);
 
         Some(Handover {
             app_window: self.app_window,
-            notifies: settings.notifies,
-            texts: texts(settings.language),
+            texts: self.kit.texts(),
             destination,
             image: self.export(ending),
             place,
@@ -501,6 +501,11 @@ impl Overlay {
         let session = self.session.borrow();
         let area = session.exported_area(ending).ok_or_else(Error::empty)?;
         let mut region = self.screen.region(area)?;
+
+        if !ending.shows_drawings() {
+            return Ok(region.image());
+        }
+
         self.veil(&mut region, area.origin(), area, &session);
         self.draw_shapes(&mut region, area.origin(), area, session.shapes());
 

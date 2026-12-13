@@ -24,6 +24,18 @@ function Get-Signature([byte[]] $Bytes) {
     $signer.SignData($Bytes)
 }
 
+function Join-Bytes([byte[]] $First, [byte[]] $Second) {
+    $joined = New-Object byte[] ($First.Length + $Second.Length)
+    [Array]::Copy($First, $joined, $First.Length)
+    [Array]::Copy($Second, 0, $joined, $First.Length, $Second.Length)
+
+    return ,$joined
+}
+
+function ConvertTo-Hex([byte[]] $Bytes) {
+    -join ($Bytes | ForEach-Object { $_.ToString('x2') })
+}
+
 function Test-Signature([byte[]] $Bytes, [byte[]] $Signature) {
     $key = [System.Security.Cryptography.CngKey]::Import([System.IO.File]::ReadAllBytes($PublicKeyFile), [System.Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob)
     $verifier = New-Object System.Security.Cryptography.ECDsaCng($key)
@@ -87,15 +99,17 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $bytes = [System.IO.File]::ReadAllBytes($Executable)
+$released = Join-Bytes ([System.Text.Encoding]::ASCII.GetBytes("version=$version`n")) $bytes
 $signature = Get-Signature $bytes
+$releaseSignature = Get-Signature $released
 
-if (-not (Test-Signature $bytes $signature)) {
+if (-not ((Test-Signature $bytes $signature) -and (Test-Signature $released $releaseSignature))) {
     throw 'The signature does not match assets\update-key.pub: the private key in .capta is not the one the app checks with'
 }
 
 $url = "https://github.com/$Repository/releases/download/$tag/capta.exe"
-$hex = -join ($signature | ForEach-Object { $_.ToString('x2') })
-[System.IO.File]::WriteAllText($Manifest, "version=$version`nurl=$url`nsignature=$hex`n")
+$lines = "version=$version", "url=$url", "signature=$(ConvertTo-Hex $signature)", "release_signature=$(ConvertTo-Hex $releaseSignature)"
+[System.IO.File]::WriteAllText($Manifest, ($lines -join "`n") + "`n")
 [System.IO.File]::WriteAllText($Notes, (Get-ReleaseNotes $version))
 
 git tag $tag

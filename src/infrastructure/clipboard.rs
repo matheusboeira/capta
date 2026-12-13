@@ -155,3 +155,28 @@ fn open_or_wait(owner: HWND) -> bool {
 
     is_open
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_copied_image_is_stored_bottom_row_first_under_its_header() {
+        let image = Image { width: 2, height: 2, bgra_pixels: vec![1, 2, 3, 4] };
+        let memory = bottom_up_dib(&image).unwrap();
+
+        let (header, pixels) = unsafe {
+            let bytes = GlobalLock(memory).cast::<u8>();
+            let header = bytes.cast::<BITMAPINFOHEADER>().read_unaligned();
+            let rows = bytes.add(size_of::<BITMAPINFOHEADER>()).cast::<u32>();
+            let pixels: Vec<u32> = (0..4).map(|index| rows.add(index).read_unaligned()).collect();
+            let _ = GlobalUnlock(memory);
+            let _ = GlobalFree(Some(memory));
+
+            (header, pixels)
+        };
+
+        assert_eq!((header.biWidth, header.biHeight, header.biBitCount, header.biSizeImage), (2, 2, 32, 16));
+        assert_eq!(pixels, [3, 4, 1, 2]);
+    }
+}

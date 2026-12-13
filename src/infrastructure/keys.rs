@@ -1,8 +1,8 @@
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyNameTextW, GetKeyState, HOT_KEY_MODIFIERS, MAPVK_VK_TO_VSC, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
-    MapVirtualKeyW, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_DIVIDE, VK_DOWN, VK_END, VK_HOME, VK_INSERT, VK_LCONTROL,
-    VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NEXT, VK_NUMLOCK, VK_PRIOR, VK_RCONTROL, VK_RIGHT, VK_RMENU,
-    VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_UP,
+    MapVirtualKeyW, VIRTUAL_KEY, VK_CANCEL, VK_CONTROL, VK_DELETE, VK_DIVIDE, VK_DOWN, VK_END, VK_HOME, VK_INSERT,
+    VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NEXT, VK_NUMLOCK, VK_PRIOR, VK_RCONTROL, VK_RIGHT,
+    VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_UP,
 };
 
 use crate::domain::settings::{Hotkey, PRINT_SCREEN};
@@ -12,8 +12,9 @@ const NAME_LENGTH: usize = 64;
 const SCAN_CODE_SHIFT: u32 = 16;
 const EXTENDED_BIT: u32 = 1 << 24;
 
-const EXTENDED_KEYS: [VIRTUAL_KEY; 12] = [
+const EXTENDED_KEYS: [VIRTUAL_KEY; 13] = [
     VK_INSERT, VK_DELETE, VK_HOME, VK_END, VK_PRIOR, VK_NEXT, VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_NUMLOCK, VK_DIVIDE,
+    VK_CANCEL,
 ];
 
 const MODIFIER_KEYS: [VIRTUAL_KEY; 11] = [
@@ -83,12 +84,19 @@ fn is_held(key: VIRTUAL_KEY) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_SCROLL;
+
     use super::*;
     use crate::domain::settings::DEFAULT_HOTKEYS;
 
     #[test]
     fn the_default_hotkeys_read_as_print_screen_combinations() {
         assert_eq!(DEFAULT_HOTKEYS.map(label), ["PrtSc", "Shift + PrtSc", "Alt + PrtSc"]);
+    }
+
+    #[test]
+    fn control_break_is_not_named_after_scroll_lock() {
+        assert_ne!(key_name(VK_CANCEL.0), key_name(VK_SCROLL.0));
     }
 
     #[test]

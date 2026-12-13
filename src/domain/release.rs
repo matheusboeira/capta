@@ -2,7 +2,7 @@ use std::fmt;
 
 const VERSION_KEY: &str = "version";
 const URL_KEY: &str = "url";
-const SIGNATURE_KEY: &str = "signature";
+const SIGNATURE_KEY: &str = "release_signature";
 const KEY_SEPARATOR: char = '=';
 const HEX_RADIX: u32 = 16;
 const HEX_DIGITS_PER_BYTE: usize = 2;
@@ -46,6 +46,10 @@ impl Release {
             signature: bytes_of_hex(value_of(manifest, SIGNATURE_KEY)?)?,
         })
     }
+
+    pub fn signed_content(&self, executable: &[u8]) -> Vec<u8> {
+        [format!("{VERSION_KEY}{KEY_SEPARATOR}{}\n", self.version).as_bytes(), executable].concat()
+    }
 }
 
 fn value_of<'a>(manifest: &'a str, key: &str) -> Option<&'a str> {
@@ -64,7 +68,8 @@ fn bytes_of_hex(text: &str) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
 
-    const MANIFEST: &str = "version=0.7.0\nurl=https://example.com/capta/0.7.0/capta.exe\nsignature=00ff7a\n";
+    const MANIFEST: &str =
+        "version=0.7.0\nurl=https://example.com/capta/0.7.0/capta.exe\nsignature=11\nrelease_signature=00ff7a\n";
 
     #[test]
     fn versions_compare_by_number_not_by_text() {
@@ -98,6 +103,18 @@ mod tests {
         assert_eq!(release.version, Version::parse("0.7.0").unwrap());
         assert_eq!(release.url, "https://example.com/capta/0.7.0/capta.exe");
         assert_eq!(release.signature, [0x00, 0xff, 0x7a]);
+    }
+
+    #[test]
+    fn a_manifest_signed_only_the_old_way_is_refused() {
+        assert_eq!(Release::parse("version=0.7.0\nurl=https://example.com/capta.exe\nsignature=00ff7a\n"), None);
+    }
+
+    #[test]
+    fn the_signed_content_starts_with_the_version_line() {
+        let release = Release::parse(MANIFEST).unwrap();
+
+        assert_eq!(release.signed_content(b"MZ"), b"version=0.7.0\nMZ");
     }
 
     #[test]
