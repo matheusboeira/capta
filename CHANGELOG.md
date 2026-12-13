@@ -4,6 +4,7 @@
 
 ### Fixes
 
+- **Detect elements follows the mouse again**: while the pointer moves, capta asks for the element under it at most every 125 ms, so the highlight keeps up with the movement instead of waiting for the pointer to stop.
 - **Scrolling capture of a low area no longer stops after the first lines**: in an area under 300 px tall the wheel turns slower, in proportion, so each shot still overlaps the one before.
 
 ## 0.7.1 — 2026-12-12

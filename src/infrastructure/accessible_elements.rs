@@ -29,6 +29,7 @@ use crate::{
 
 const REST_BEFORE_ASKING: Duration = Duration::from_millis(50);
 const REST_BEFORE_ASKING_AGAIN: Duration = Duration::from_millis(25);
+const ASKING_WHILE_MOVING_EVERY: Duration = Duration::from_millis(125);
 const SLOW_ANSWER: Duration = Duration::from_millis(150);
 const SLOW_ANSWERS_BEFORE_GIVING_UP: u32 = 2;
 const DEEPEST_LEVEL: u32 = 64;
@@ -108,7 +109,7 @@ struct Answering {
 impl Answering {
     fn answer(&mut self, first: Question, questions: &Receiver<Question>) -> FoundElement {
         let previous = self.previous;
-        let question = once_at_rest(first, questions);
+        let question = next_to_ask(first, questions);
         let found = self.ask(question);
         let may_repeat_the_last_hover = found.element.is_some() && found.element == previous;
 
@@ -116,7 +117,7 @@ impl Answering {
             return found;
         }
 
-        self.ask(once_at_rest_for(REST_BEFORE_ASKING_AGAIN, question, questions))
+        self.ask(next_to_ask_after(REST_BEFORE_ASKING_AGAIN, question, questions))
     }
 
     fn ask(&mut self, question: Question) -> FoundElement {
@@ -127,14 +128,16 @@ impl Answering {
     }
 }
 
-fn once_at_rest(first: Question, questions: &Receiver<Question>) -> Question {
-    once_at_rest_for(REST_BEFORE_ASKING, first, questions)
+fn next_to_ask(first: Question, questions: &Receiver<Question>) -> Question {
+    next_to_ask_after(REST_BEFORE_ASKING, first, questions)
 }
 
-fn once_at_rest_for(rest: Duration, first: Question, questions: &Receiver<Question>) -> Question {
+fn next_to_ask_after(rest: Duration, first: Question, questions: &Receiver<Question>) -> Question {
+    let due = Instant::now() + ASKING_WHILE_MOVING_EVERY;
+    let wait = || rest.min(due.saturating_duration_since(Instant::now()));
     let mut latest = first;
 
-    while let Ok(newer) = questions.recv_timeout(rest) {
+    while let Ok(newer) = questions.recv_timeout(wait()) {
         latest = newer;
     }
 
@@ -280,6 +283,8 @@ mod tests {
     const POLLS: usize = 100;
     const QUICK: Duration = Duration::from_millis(20);
     const SLOW: Duration = Duration::from_millis(400);
+    const SHORT_MOVE: i32 = 4;
+    const LONG_MOVE: i32 = 40;
 
     fn dot_under(_known: &mut KnownWindow, question: Question) -> Option<Rect> {
         Some(Rect::sized(question.at, Size { width: 1, height: 1 }))
@@ -295,26 +300,40 @@ mod tests {
         worker.found()
     }
 
-    #[test]
-    fn while_the_pointer_moves_nothing_is_asked_and_only_where_it_rests_is_answered() {
-        let worker = Worker::start(dot_under);
-        let moves = (0..8).map(|step| Point { x: 40 + 10 * step, y: 40 });
-        let resting_spot = Point { x: 110, y: 40 };
-        let clock = std::time::Instant::now();
+    fn answers_while_moving(worker: &Worker, moves: i32) -> Vec<FoundElement> {
+        (0..moves)
+            .filter_map(|step| {
+                ask(worker, Point { x: 40 + step, y: 40 });
 
-        let answers_while_moving: Vec<FoundElement> = moves
-            .filter_map(|at| {
-                ask(&worker, at);
-
-                polled(&worker)
+                polled(worker)
             })
-            .collect();
+            .collect()
+    }
 
-        let answers: Vec<FoundElement> = (0..POLLS).filter_map(|_| polled(&worker)).collect();
+    fn answered_spots(worker: &Worker) -> Vec<Point> {
+        (0..POLLS).filter_map(|_| polled(worker)).map(|found| found.at).collect()
+    }
 
-        assert!(answers_while_moving.is_empty());
-        assert!(clock.elapsed() >= REST_BEFORE_ASKING);
-        assert_eq!(answers.iter().map(|found| found.at).collect::<Vec<Point>>(), [resting_spot]);
+    #[test]
+    fn a_short_move_is_answered_only_where_the_pointer_rests() {
+        let worker = Worker::start(dot_under);
+        let clock = Instant::now();
+        let answers = answers_while_moving(&worker, SHORT_MOVE);
+
+        assert!(answers.is_empty() && clock.elapsed() < ASKING_WHILE_MOVING_EVERY);
+        assert_eq!(answered_spots(&worker), [Point { x: 40 + SHORT_MOVE - 1, y: 40 }]);
+    }
+
+    #[test]
+    fn while_the_pointer_moves_it_is_asked_at_most_once_in_each_period_and_last_where_it_rests() {
+        let worker = Worker::start(dot_under);
+        let clock = Instant::now();
+        let answers = answers_while_moving(&worker, LONG_MOVE);
+        let periods = clock.elapsed().as_millis() / ASKING_WHILE_MOVING_EVERY.as_millis();
+        let spots: Vec<Point> = answers.iter().map(|found| found.at).chain(answered_spots(&worker)).collect();
+
+        assert!((2..=periods).contains(&(answers.len() as u128)));
+        assert_eq!(spots.last(), Some(&Point { x: 40 + LONG_MOVE - 1, y: 40 }));
     }
 
     fn answer_to(worker: &Worker, at: Point) -> bool {
