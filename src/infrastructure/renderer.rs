@@ -134,16 +134,18 @@ impl Canvas for FrameCanvas<'_> {
 }
 
 pub(super) fn paint_of(color: Color, opacity: u8) -> Paint<'static> {
-    let bgra_order = tiny_skia::Color::from_rgba8(color.blue, color.green, color.red, opacity);
-
     Paint {
-        shader: Shader::SolidColor(bgra_order),
+        shader: Shader::SolidColor(in_bgra_order(color, opacity)),
         anti_alias: true,
         ..Paint::default()
     }
 }
 
-fn traced(points: impl IntoIterator<Item = Vector>) -> Option<PathBuilder> {
+pub(super) fn in_bgra_order(color: Color, opacity: u8) -> tiny_skia::Color {
+    tiny_skia::Color::from_rgba8(color.blue, color.green, color.red, opacity)
+}
+
+pub(super) fn traced(points: impl IntoIterator<Item = Vector>) -> Option<PathBuilder> {
     let mut points = points.into_iter();
     let first = points.next()?;
     let mut builder = PathBuilder::new();

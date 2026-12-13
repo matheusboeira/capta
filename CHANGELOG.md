@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### App
+
+- **A new icon**: a light-blue six-petal flower on a night-blue square, cut like the blades of a camera's aperture, in the tray, on `capta.exe` and in the settings window. The tray countdown shows its digits on the same night blue.
+
 ## 0.7.3 — 2026-12-13
 
 ### Fixes

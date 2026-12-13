@@ -11,19 +11,39 @@ use windows::{
     core::{Error, PCWSTR, Result},
 };
 
+use tiny_skia::{
+    FillRule, GradientStop, LinearGradient, Mask, Paint, Path, PathBuilder, PixmapMut, SpreadMode, Stroke, Transform,
+};
+
 use super::{
     chrome_canvas::{ChromeCanvas, Tint},
     frame::Frame,
     icons::{self, Icon},
+    renderer::{in_bgra_order, paint_of, push_rounded, traced},
 };
 use crate::domain::{
-    geometry::{Point, Size},
-    shapes::Color,
+    geometry::{Point, Size, Vector},
+    shapes::{Color, FULL_OPACITY},
 };
 
-const BACKGROUND: Color = Color { red: 0xF9, green: 0x73, blue: 0x16 };
-const MARK: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
-const CORNER_RADIUS_PER_SIDE: f32 = 7.0 / 30.0;
+const TOP: Color = Color { red: 0x1E, green: 0x3A, blue: 0x8A };
+const BOTTOM: Color = Color { red: 0x0B, green: 0x1A, blue: 0x45 };
+const PETAL: Color = Color { red: 0x60, green: 0xA5, blue: 0xFA };
+const OVERLAP: Color = Color { red: 0xE0, green: 0xF0, blue: 0xFF };
+const DIGIT: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
+const GRID: f32 = 100.0;
+const MIDDLE: f32 = GRID / 2.0;
+const CORNER_RADIUS: f32 = GRID * 7.0 / 30.0;
+const PETALS: usize = 6;
+const PETAL_TURN: f32 = 360.0 / PETALS as f32;
+const PETAL_REACH: f32 = 17.5;
+const PETAL_HALF_WIDTH: f32 = 16.0;
+const PETAL_HALF_LENGTH: f32 = 19.0;
+const HOLE_RADIUS: f32 = 5.77;
+const FIRST_HOLE_CORNER: f32 = -90.0;
+const CUT_HEADING: f32 = 30.0;
+const CUT_LENGTH: f32 = 52.0;
+const CUT_WIDTH: f32 = 2.8;
 const COLOR_BITS: u32 = 32;
 const MASK_BITS: u32 = 1;
 const PLANES: u32 = 1;
@@ -43,20 +63,20 @@ impl AppIcon {
     }
 
     pub fn for_dpi(dpi: u32) -> Result<AppIcon> {
-        AppIcon::sized(small_icon_side(dpi), icons::VIEWFINDER)
+        AppIcon::sized(small_icon_side(dpi), flower)
     }
 
     pub fn counting(window: HWND, seconds: usize) -> Result<AppIcon> {
         let digit = seconds.checked_sub(1).and_then(|index| icons::DIGITS.get(index)).ok_or_else(Error::empty)?;
 
-        AppIcon::sized(small_icon_side(unsafe { GetDpiForWindow(window) }), *digit)
+        AppIcon::sized(small_icon_side(unsafe { GetDpiForWindow(window) }), digit_mark(*digit))
     }
 
     pub fn fits(&self, dpi: u32) -> bool {
         self.side == small_icon_side(dpi)
     }
 
-    fn sized(side: i32, mark: Icon) -> Result<AppIcon> {
+    fn sized(side: i32, mark: impl FnOnce(&mut Frame)) -> Result<AppIcon> {
         let pixels = drawn(side, mark)?;
         let color = unsafe { CreateBitmap(side, side, PLANES, COLOR_BITS, Some(pixels.as_ptr().cast())) };
         let transparent_mask = vec![0_u8; pixels.len()];
@@ -92,14 +112,120 @@ pub fn small_icon_side(dpi: u32) -> i32 {
     unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }
 }
 
-fn drawn(side: i32, mark: Icon) -> Result<Vec<u32>> {
+fn drawn(side: i32, mark: impl FnOnce(&mut Frame)) -> Result<Vec<u32>> {
     let mut frame = Frame::blank(Size { width: side, height: side })?;
-    let area = frame.bounds();
-    let mut canvas = ChromeCanvas::new(&mut frame, Point::default());
-    canvas.fill_rounded(area, side as f32 * CORNER_RADIUS_PER_SIDE, Tint::opaque(BACKGROUND));
-    canvas.icon(mark, area, Tint::opaque(MARK));
+    background(&mut frame);
+    mark(&mut frame);
 
     Ok(frame.pixels().iter().map(|pixel| straight_alpha(*pixel)).collect())
+}
+
+fn background(frame: &mut Frame) {
+    let grid = on_grid(frame);
+    let mut square = PathBuilder::new();
+    push_rounded(&mut square, Vector::default(), Vector { x: GRID, y: GRID }, CORNER_RADIUS);
+
+    let (Some(paint), Some(square), Some(mut pixmap)) = (background_paint(), square.finish(), frame.pixmap()) else {
+        return;
+    };
+
+    pixmap.fill_path(&square, &paint, FillRule::Winding, grid, None);
+}
+
+fn flower(frame: &mut Frame) {
+    let grid = on_grid(frame);
+    let petals: Vec<Path> = (0..PETALS).filter_map(petal).collect();
+
+    let Some(mut pixmap) = frame.pixmap() else {
+        return;
+    };
+
+    let light = paint_of(PETAL, FULL_OPACITY);
+    petals.iter().for_each(|petal| pixmap.fill_path(petal, &light, FillRule::Winding, grid, None));
+    light_overlaps(&mut pixmap, &petals, grid);
+    cut_blades(&mut pixmap, grid);
+}
+
+fn digit_mark(digit: Icon) -> impl FnOnce(&mut Frame) {
+    move |frame| {
+        let area = frame.bounds();
+        ChromeCanvas::new(frame, Point::default()).icon(digit, area, Tint::opaque(DIGIT));
+    }
+}
+
+fn light_overlaps(pixmap: &mut PixmapMut, petals: &[Path], grid: Transform) {
+    let white = paint_of(OVERLAP, FULL_OPACITY);
+    let neighbors = petals.iter().cycle().skip(1);
+
+    for (petal, neighbor) in petals.iter().zip(neighbors) {
+        let Some(mut inside_neighbor) = Mask::new(pixmap.width(), pixmap.height()) else {
+            return;
+        };
+
+        inside_neighbor.fill_path(neighbor, FillRule::Winding, true, grid);
+        pixmap.fill_path(petal, &white, FillRule::Winding, grid, Some(&inside_neighbor));
+    }
+}
+
+fn cut_blades(pixmap: &mut PixmapMut, grid: Transform) {
+    let (Some(paint), Some(hole), Some(cuts)) = (background_paint(), hole(), cuts()) else {
+        return;
+    };
+
+    pixmap.fill_path(&hole, &paint, FillRule::Winding, grid, None);
+    pixmap.stroke_path(&cuts, &paint, &Stroke { width: CUT_WIDTH, ..Default::default() }, grid, None);
+}
+
+fn petal(index: usize) -> Option<Path> {
+    let (left, top) = (MIDDLE - PETAL_HALF_WIDTH, MIDDLE - PETAL_REACH - PETAL_HALF_LENGTH);
+    let oval = tiny_skia::Rect::from_xywh(left, top, 2.0 * PETAL_HALF_WIDTH, 2.0 * PETAL_HALF_LENGTH)?;
+    let turn = Transform::from_rotate_at(index as f32 * PETAL_TURN, MIDDLE, MIDDLE);
+
+    PathBuilder::from_oval(oval)?.transform(turn)
+}
+
+fn hole() -> Option<Path> {
+    let mut hexagon = traced((0..PETALS).map(hole_corner))?;
+    hexagon.close();
+
+    hexagon.finish()
+}
+
+fn cuts() -> Option<Path> {
+    let mut path = PathBuilder::new();
+
+    for index in 0..PETALS {
+        let from = hole_corner(index);
+        let (sin, cos) = (index as f32 * PETAL_TURN + CUT_HEADING).to_radians().sin_cos();
+        path.move_to(from.x, from.y);
+        path.line_to(from.x + CUT_LENGTH * cos, from.y + CUT_LENGTH * sin);
+    }
+
+    path.finish()
+}
+
+fn hole_corner(index: usize) -> Vector {
+    let (sin, cos) = (index as f32 * PETAL_TURN + FIRST_HOLE_CORNER).to_radians().sin_cos();
+
+    Vector { x: MIDDLE + HOLE_RADIUS * cos, y: MIDDLE + HOLE_RADIUS * sin }
+}
+
+fn background_paint() -> Option<Paint<'static>> {
+    let stops = vec![
+        GradientStop::new(0.0, in_bgra_order(TOP, FULL_OPACITY)),
+        GradientStop::new(1.0, in_bgra_order(BOTTOM, FULL_OPACITY)),
+    ];
+
+    let (start, end) = (tiny_skia::Point::from_xy(MIDDLE, 0.0), tiny_skia::Point::from_xy(MIDDLE, GRID));
+    let shader = LinearGradient::new(start, end, stops, SpreadMode::Pad, Transform::identity())?;
+
+    Some(Paint { shader, anti_alias: true, ..Paint::default() })
+}
+
+fn on_grid(frame: &Frame) -> Transform {
+    let scale = frame.size().width as f32 / GRID;
+
+    Transform::from_scale(scale, scale)
 }
 
 fn icon_from(color: HBITMAP, mask: HBITMAP) -> Result<HICON> {
@@ -173,7 +299,7 @@ mod tests {
         let header = [BITMAP_HEADER_SIZE, side, COLOR_AND_MASK * side].into_iter().flat_map(i32::to_le_bytes);
         let planes_and_bits = [PLANES as u16, COLOR_BITS as u16].into_iter().flat_map(u16::to_le_bytes);
         let zeros = [0_u32; BITMAP_HEADER_ZEROS].into_iter().flat_map(u32::to_le_bytes);
-        let pixels = drawn(side, icons::VIEWFINDER).unwrap();
+        let pixels = drawn(side, flower).unwrap();
         let bottom_up = pixels.chunks(side as usize).rev().flatten().flat_map(|pixel| pixel.to_le_bytes());
         let mask_row = (side as usize).div_ceil(u32::BITS as usize) * size_of::<u32>();
         let mask = vec![0_u8; mask_row * side as usize];
@@ -186,7 +312,7 @@ mod tests {
         let image = Image {
             width: side,
             height: side,
-            bgra_pixels: drawn(side, icons::VIEWFINDER).unwrap(),
+            bgra_pixels: drawn(side, flower).unwrap(),
         };
         let path = std::env::temp_dir().join(format!("capta-icon-{}.png", std::process::id()));
         write_png(&image, &path, WITH_ALPHA).unwrap();
@@ -221,7 +347,7 @@ mod tests {
     fn a_bitmap_image_holds_its_header_its_pixels_bottom_up_and_an_empty_mask() {
         let side = 20;
         let image = bitmap_image(side);
-        let top_left = drawn(side, icons::VIEWFINDER).unwrap()[0].to_le_bytes();
+        let top_left = drawn(side, flower).unwrap()[0].to_le_bytes();
         let last_row = 40 + (side * (side - 1) * 4) as usize;
 
         assert_eq!(image.len(), 40 + 20 * 20 * 4 + 20 * 4);
@@ -247,15 +373,15 @@ mod tests {
     }
 
     #[test]
-    fn the_icon_is_opaque_in_the_middle_and_clear_in_the_corners() {
-        let side = 16;
-        let pixels = drawn(side, icons::VIEWFINDER).unwrap();
-        let background = 0xFFF9_7316;
-        let dot = pixels[(side * side / 2 + side / 2) as usize];
+    fn the_icon_is_a_flower_with_white_overlaps_a_hole_in_the_middle_and_clear_corners() {
+        let side = 64;
+        let pixels = drawn(side, flower).unwrap();
+        let at = |x: i32, y: i32| pixels[(y * side + x) as usize];
 
-        assert_eq!(pixels[0] >> ALPHA_SHIFT, 0);
-        assert_eq!(pixels[(side + side / 2) as usize], background);
-        assert_eq!(dot >> ALPHA_SHIFT, CHANNEL_MAX);
-        assert_ne!(dot, background);
+        assert_eq!(at(0, 0) >> ALPHA_SHIFT, 0);
+        assert_eq!(at(31, 10), 0xFF60_A5FA);
+        assert_eq!(at(39, 17), 0xFFE0_F0FF);
+        assert_eq!(at(32, 32) >> ALPHA_SHIFT, CHANNEL_MAX);
+        assert_eq!(at(32, 32), at(1, 32));
     }
 }
