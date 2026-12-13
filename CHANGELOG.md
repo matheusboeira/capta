@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **Scrolling capture of a low area no longer stops after the first lines**: in an area under 300 px tall the wheel turns slower, in proportion, so each shot still overlaps the one before.
+
 ## 0.7.1 — 2026-12-12
 
 ### Fixes

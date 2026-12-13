@@ -9,6 +9,8 @@ use crate::domain::{
 
 pub const LONGEST_CAPTURE: i32 = 20_000;
 const WHEEL_STEP_DOWN: i32 = -16;
+const SLOWEST_STEP_DOWN: i32 = -2;
+const FULL_SPEED_HEIGHT: i32 = 300;
 const TICKS_PER_SHOT: u32 = 3;
 const SHOTS_TO_SETTLE: u32 = 10;
 const SHOTS_TO_GIVE_UP: u32 = 20;
@@ -78,7 +80,7 @@ impl ScrollingCapture {
 
     pub fn tick(&mut self) -> Tick {
         if self.phase == Phase::Rolling {
-            self.wheel.turn(self.area.center(), WHEEL_STEP_DOWN);
+            self.wheel.turn(self.area.center(), wheel_step_for(self.area));
         }
 
         self.ticks += 1;
@@ -137,6 +139,10 @@ impl ScrollingCapture {
     }
 }
 
+fn wheel_step_for(area: Rect) -> i32 {
+    (WHEEL_STEP_DOWN * area.height() / FULL_SPEED_HEIGHT).clamp(WHEEL_STEP_DOWN, SLOWEST_STEP_DOWN)
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell, RefCell};
@@ -146,12 +152,14 @@ mod tests {
 
     const WIDTH: i32 = 4;
     const VIEW: i32 = 120;
+    const LOW_VIEW: i32 = 60;
     const PIXELS_PER_WHEEL_UNIT: i32 = 1;
     const ROW_SEED: u32 = 7919;
     const COLOR_BITS: u32 = 0x00FF_FFFF;
 
     struct Page {
         rows: i32,
+        view: i32,
         top: Cell<i32>,
         turns: RefCell<Vec<Point>>,
         is_frozen: bool,
@@ -165,7 +173,7 @@ mod tests {
             Some(Image {
                 width: area.width(),
                 height: area.height(),
-                bgra_pixels: (0..VIEW).flat_map(row).collect(),
+                bgra_pixels: (0..area.height()).flat_map(row).collect(),
             })
         }
     }
@@ -174,7 +182,7 @@ mod tests {
         fn turn(&self, at: Point, delta: i32) {
             self.turns.borrow_mut().push(at);
             let moved = if self.is_frozen { 0 } else { -delta * PIXELS_PER_WHEEL_UNIT };
-            self.top.set((self.top.get() + moved).min(self.rows - VIEW));
+            self.top.set((self.top.get() + moved).min(self.rows - self.view));
         }
     }
 
@@ -191,20 +199,29 @@ mod tests {
     }
 
     fn page(rows: i32, is_frozen: bool) -> Rc<Page> {
+        page_seen_through(rows, VIEW, is_frozen)
+    }
+
+    fn page_seen_through(rows: i32, view: i32, is_frozen: bool) -> Rc<Page> {
         Rc::new(Page {
             rows,
+            view,
             top: Cell::new(0),
             turns: RefCell::new(Vec::new()),
             is_frozen,
         })
     }
 
+    fn area_of(view: i32) -> Rect {
+        Rect { left: 100, top: 200, right: 100 + WIDTH, bottom: 200 + view }
+    }
+
     fn area() -> Rect {
-        Rect { left: 100, top: 200, right: 100 + WIDTH, bottom: 200 + VIEW }
+        area_of(VIEW)
     }
 
     fn capture_of(page: &Rc<Page>, limit_ticks: usize) -> (ScrollingCapture, Vec<Tick>) {
-        let mut capture = ScrollingCapture::new(area(), page.clone(), page.clone());
+        let mut capture = ScrollingCapture::new(area_of(page.view), page.clone(), page.clone());
         assert!(capture.start());
         let ticks = (0..limit_ticks).map(|_| capture.tick()).take_while(|tick| *tick == Tick::Continue).collect();
 
@@ -221,6 +238,14 @@ mod tests {
         assert_eq!(capture.captured(), Size { width: WIDTH, height: 400 });
         assert_eq!(capture.finish().map(|image| image.height), Some(400));
         assert_eq!(capture.phase(), Phase::Ready);
+    }
+
+    #[test]
+    fn a_low_area_rolls_slowly_enough_to_follow_the_page_to_its_end() {
+        let page = page_seen_through(400, LOW_VIEW, false);
+        let (capture, _) = capture_of(&page, 5000);
+
+        assert_eq!(capture.captured(), Size { width: WIDTH, height: 400 });
     }
 
     #[test]
