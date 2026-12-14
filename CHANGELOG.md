@@ -6,6 +6,7 @@
 
 - **An installer**: `capta-setup.exe` installs capta for the current user, without administrator rights, adds it to the Start menu and can start it with Windows. `capta.exe` stays available as a single file.
 - **Toolbar buttons and their menu arrows light up together**: pointing at a tool, a shape, the effects or Copy, or at the arrow beside it, lights both as two pieces 1 px apart. An open menu lights only its arrow.
+- **A lighter icon**: the same flower on a brighter blue square, with paler petals and white where they overlap, so it stands out more in a dark taskbar.
 
 ## 0.8.1 — 2026-12-14
 

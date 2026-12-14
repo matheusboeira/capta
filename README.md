@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/matheusboeira/capta/releases/latest"><img src="https://img.shields.io/github/v/release/matheusboeira/capta?label=release&color=1E3A8A" alt="Latest release"></a>
+  <a href="https://github.com/matheusboeira/capta/releases/latest"><img src="https://img.shields.io/github/v/release/matheusboeira/capta?label=release&color=3B7BF6" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/platform-Windows-0078D4?logo=windows&logoColor=white" alt="Windows">
   <img src="https://img.shields.io/badge/made%20with-Rust-B7410E?logo=rust&logoColor=white" alt="Made with Rust">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/matheusboeira/capta?color=555" alt="License"></a>

@@ -26,10 +26,10 @@ use crate::domain::{
     shapes::{Color, FULL_OPACITY},
 };
 
-const TOP: Color = Color { red: 0x1E, green: 0x3A, blue: 0x8A };
-const BOTTOM: Color = Color { red: 0x0B, green: 0x1A, blue: 0x45 };
-const PETAL: Color = Color { red: 0x60, green: 0xA5, blue: 0xFA };
-const OVERLAP: Color = Color { red: 0xE0, green: 0xF0, blue: 0xFF };
+const TOP: Color = Color { red: 0x3B, green: 0x7B, blue: 0xF6 };
+const BOTTOM: Color = Color { red: 0x1D, green: 0x3F, blue: 0x9A };
+const PETAL: Color = Color { red: 0x9C, green: 0xC0, blue: 0xFF };
+const OVERLAP: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
 const DIGIT: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
 const GRID: f32 = 100.0;
 const MIDDLE: f32 = GRID / 2.0;
@@ -382,8 +382,8 @@ mod tests {
         let at = |x: i32, y: i32| pixels[(y * side + x) as usize];
 
         assert_eq!(at(0, 0) >> ALPHA_SHIFT, 0);
-        assert_eq!(at(31, 10), 0xFF60_A5FA);
-        assert_eq!(at(39, 17), 0xFFE0_F0FF);
+        assert_eq!(at(31, 10), 0xFF9C_C0FF);
+        assert_eq!(at(39, 17), 0xFFFF_FFFF);
         assert_eq!(at(32, 32) >> ALPHA_SHIFT, CHANNEL_MAX);
         assert_eq!(at(32, 32), at(1, 32));
     }
