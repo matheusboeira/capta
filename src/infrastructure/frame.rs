@@ -21,7 +21,8 @@ use crate::domain::{
 };
 
 const OPAQUE: u32 = 0xFF00_0000;
-const HALF_OF_EACH_CHANNEL: u32 = 0x007F_7F7F;
+const QUARTER_OF_EACH_CHANNEL: u32 = 0x003F_3F3F;
+const EIGHTH_OF_EACH_CHANNEL: u32 = 0x001F_1F1F;
 const CHANNEL: u32 = 0xFF;
 const ALPHA_SHIFT: u32 = 24;
 const CHANNEL_SHIFTS: [u32; 4] = [0, 8, 16, ALPHA_SHIFT];
@@ -29,7 +30,9 @@ const BITS_PER_PIXEL: u16 = 32;
 const SCREEN_COPY_WITH_LAYERED_WINDOWS: ROP_CODE = ROP_CODE(SRCCOPY.0 | CAPTUREBLT.0);
 
 pub fn dim(pixel: u32) -> u32 {
-    (pixel >> 1) & HALF_OF_EACH_CHANNEL | OPAQUE
+    let three_eighths = ((pixel >> 2) & QUARTER_OF_EACH_CHANNEL) + ((pixel >> 3) & EIGHTH_OF_EACH_CHANNEL);
+
+    three_eighths | OPAQUE
 }
 
 pub struct Frame {
@@ -367,8 +370,8 @@ pub mod tests {
     }
 
     #[test]
-    fn dimming_halves_every_channel_and_stays_opaque() {
-        assert_eq!(dim(0x00FF_8040), OPAQUE | 0x007F_4020);
+    fn dimming_keeps_three_eighths_of_every_channel_and_stays_opaque() {
+        assert_eq!(dim(0x00FF_8040), OPAQUE | 0x005E_3018);
     }
 
     #[test]
