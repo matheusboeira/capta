@@ -250,6 +250,7 @@ impl SettingsPainter<'_> {
             Look::Key(label) => self.paint_key(frame, area, label),
             Look::Prompt(label) => self.paint_prompt(frame, area, label),
             Look::Badge(label) => self.paint_badge(frame, area, label),
+            Look::Reset => self.paint_reset(frame, area, is_hovered),
             Look::Field => self.paint_field(frame, area),
             Look::Tile => self.paint_tile(frame, area, lighting.is_active),
             Look::Thumbnail(index) => self.paint_thumbnail(frame, area, *index),
@@ -435,6 +436,20 @@ impl SettingsPainter<'_> {
         canvas.fill_rounded(area, radius, Tint::opaque(self.palette.card));
         canvas.fill_rounded(area, radius, self.palette.badge);
         self.strong_centered(frame, area, label, self.palette.badge_text);
+    }
+
+    fn paint_reset(&self, frame: &mut Frame, area: Rect, is_hovered: bool) {
+        if is_hovered {
+            self.fill(frame, area, CONTROL_RADIUS, self.palette.hover);
+        }
+
+        let side = self.scale.px(ACTION_ICON_SIZE);
+        let ink = Tint::opaque([self.palette.muted, self.palette.text][usize::from(is_hovered)]);
+        ChromeCanvas::new(frame, Point::default()).icon(
+            icons::UNDO,
+            centered(area, Size { width: side, height: side }),
+            ink,
+        );
     }
 
     fn paint_tile(&self, frame: &mut Frame, area: Rect, is_active: bool) {

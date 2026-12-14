@@ -165,6 +165,62 @@ impl Default for Settings {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    Language,
+    Notifies,
+    ChecksUpdates,
+    RemembersArea,
+    ShowsLoupe,
+    AsksWhereToSave,
+    CapturesCursor,
+    DetectsElements,
+    KeepsCopies,
+    Folder,
+    FileName,
+    Format,
+    JpegQuality,
+    ShrinksZoomed,
+    ColorFormat,
+    Hotkey(usize),
+}
+
+impl Settings {
+    pub fn is_default(&self, field: Field) -> bool {
+        self.with_default(field) == *self
+    }
+
+    pub fn with_default(&self, field: Field) -> Settings {
+        let default = Settings::default();
+        let mut reset = self.clone();
+
+        match field {
+            Field::Language => reset.language = default.language,
+            Field::Notifies => reset.notifies = default.notifies,
+            Field::ChecksUpdates => reset.checks_updates = default.checks_updates,
+            Field::RemembersArea => reset.remembers_area = default.remembers_area,
+            Field::ShowsLoupe => reset.shows_loupe = default.shows_loupe,
+            Field::AsksWhereToSave => reset.asks_where_to_save = default.asks_where_to_save,
+            Field::CapturesCursor => reset.captures_cursor = default.captures_cursor,
+            Field::DetectsElements => reset.detects_elements = default.detects_elements,
+            Field::KeepsCopies => reset.keeps_copies = default.keeps_copies,
+            Field::Folder => reset.folder = default.folder,
+            Field::FileName => reset.file_name = default.file_name,
+            Field::Format => reset.format = default.format,
+            Field::JpegQuality => reset.jpeg_quality = default.jpeg_quality,
+            Field::ShrinksZoomed => reset.shrinks_zoomed = default.shrinks_zoomed,
+            Field::ColorFormat => reset.color_format = default.color_format,
+            Field::Hotkey(index) => reset.hotkeys = with_default_hotkey(reset.hotkeys, index),
+        }
+
+        reset
+    }
+}
+
+fn with_default_hotkey(hotkeys: [Hotkey; 3], index: usize) -> [Hotkey; 3] {
+    std::array::from_fn(|slot| [hotkeys[slot], DEFAULT_HOTKEYS[slot]][usize::from(slot == index)])
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Moment {
     pub year: u16,
@@ -199,6 +255,38 @@ fn is_forbidden(unit: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn changed() -> Settings {
+        Settings {
+            language: Language::English,
+            notifies: false,
+            folder: Some(PathBuf::from("D:\\Capturas")),
+            file_name: "tela {time}".into(),
+            jpeg_quality: 70,
+            hotkeys: [DEFAULT_HOTKEYS[0], DEFAULT_HOTKEYS[2], DEFAULT_HOTKEYS[2]],
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn a_field_away_from_its_default_is_told_apart_from_one_at_it() {
+        let settings = changed();
+
+        assert!(!settings.is_default(Field::Language) && !settings.is_default(Field::Folder));
+        assert!(!settings.is_default(Field::FileName) && !settings.is_default(Field::Hotkey(1)));
+        assert!(settings.is_default(Field::ShowsLoupe) && settings.is_default(Field::Hotkey(2)));
+        assert!(Settings::default().is_default(Field::Hotkey(0)));
+    }
+
+    #[test]
+    fn resetting_a_field_brings_back_its_default_and_nothing_else() {
+        let reset = changed().with_default(Field::Hotkey(1));
+
+        assert_eq!(reset.hotkeys, DEFAULT_HOTKEYS);
+        assert_eq!(reset.language, Language::English);
+        assert_eq!(changed().with_default(Field::Folder), Settings { folder: None, ..changed() });
+        assert_eq!(changed().with_default(Field::Hotkey(5)), changed());
+    }
 
     const MOMENT: Moment = Moment {
         year: 2026,

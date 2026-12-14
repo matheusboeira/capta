@@ -3,7 +3,7 @@ use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
     recent::KEPT_CAPTURES,
     release::{UpdateStatus, Version},
-    settings::{COLOR_FORMATS, ColorFormat, IMAGE_FORMATS, ImageFormat, JPEG_QUALITIES, Language, Settings},
+    settings::{COLOR_FORMATS, ColorFormat, Field, IMAGE_FORMATS, ImageFormat, JPEG_QUALITIES, Language, Settings},
     shapes::Color,
     texts::{PLACEHOLDER, Texts},
 };
@@ -53,6 +53,9 @@ const BADGE_HEIGHT: i32 = 18;
 const BADGE_PADDING: i32 = 7;
 const BADGE_GAP: i32 = 8;
 const THUMBNAIL_BADGE_INSET: i32 = 6;
+const RESET_SIZE: i32 = 24;
+const RESET_GAP: i32 = 4;
+const STARTS_WITH_WINDOWS_BY_DEFAULT: bool = true;
 const KEY_HEIGHT: i32 = 26;
 const KEY_PADDING: i32 = 8;
 const KEY_GAP: i32 = 4;
@@ -131,6 +134,8 @@ pub enum Control {
     ShrinksZoomed,
     ColorFormat(ColorFormat),
     ChangeHotkey(usize),
+    Reset(Field),
+    ResetStartup,
     Capture(usize),
     CaptureAction(usize, CaptureAction),
 }
@@ -169,6 +174,7 @@ pub enum Look {
     Key(String),
     Prompt(String),
     Badge(String),
+    Reset,
     Field,
     Tile,
     Thumbnail(usize),
@@ -225,7 +231,7 @@ pub fn client_size(scale: Scale) -> Size {
 }
 
 pub fn pieces(state: &PageState, texts: &Texts, scale: Scale, measure: &dyn TextMeasure) -> Vec<Piece> {
-    let mut page = Page { scale, measure, pieces: Vec::new() };
+    let mut page = Page { scale, measure, settings: state.settings, pieces: Vec::new() };
     page.sidebar(state.tab, texts);
     page.heading(texts.tabs[state.tab as usize]);
 
@@ -238,6 +244,20 @@ pub fn pieces(state: &PageState, texts: &Texts, scale: Scale, measure: &dyn Text
     }
 
     page.pieces
+}
+
+fn toggled_field(control: Control) -> Option<Field> {
+    match control {
+        Control::Notifies => Some(Field::Notifies),
+        Control::RemembersArea => Some(Field::RemembersArea),
+        Control::ShowsLoupe => Some(Field::ShowsLoupe),
+        Control::CapturesCursor => Some(Field::CapturesCursor),
+        Control::DetectsElements => Some(Field::DetectsElements),
+        Control::KeepsCopies => Some(Field::KeepsCopies),
+        Control::AsksWhereToSave => Some(Field::AsksWhereToSave),
+        Control::ShrinksZoomed => Some(Field::ShrinksZoomed),
+        _ => None,
+    }
 }
 
 struct UpdateLine {
@@ -361,6 +381,7 @@ struct HotkeyRow<'a> {
 struct Page<'a> {
     scale: Scale,
     measure: &'a dyn TextMeasure,
+    settings: &'a Settings,
     pieces: Vec<Piece>,
 }
 
@@ -499,7 +520,50 @@ impl Page<'_> {
 
     fn toggle(&mut self, row: Rect, &(title, hint, control, is_on): &Toggle) {
         self.row_text(row, title, hint);
+        self.reset_after_title(row, title, toggled_field(control));
         self.switch(row, control, is_on);
+    }
+
+    fn experimental_toggle(&mut self, row: Rect, &(title, hint, control, is_on): &Toggle, badge: &str) {
+        self.row_text(row, title, hint);
+        let badge = self.badge_after_title(row, title, badge);
+        self.reset_after(self.card_line(row, TITLE_TOP, TITLE_HEIGHT), badge.right, toggled_field(control));
+        self.switch(row, control, is_on);
+    }
+
+    fn reset_after_title(&mut self, row: Rect, title: &str, field: Option<Field>) {
+        let line = self.card_line(row, TITLE_TOP, TITLE_HEIGHT);
+        self.reset_after(line, line.left + self.width_of(title, TITLE_TEXT), field);
+    }
+
+    fn reset_after(&mut self, line: Rect, end: i32, field: Option<Field>) {
+        let Some(field) = field.filter(|field| !self.settings.is_default(*field)) else {
+            return;
+        };
+
+        self.reset_button(line, end, Control::Reset(field));
+    }
+
+    fn reset_button(&mut self, line: Rect, end: i32, control: Control) {
+        let side = self.px(RESET_SIZE);
+
+        let corner = Point {
+            x: end + self.px(RESET_GAP),
+            y: line.top + (line.height() - side) / 2,
+        };
+
+        self.add(Rect::sized(corner, Size { width: side, height: side }), Look::Reset, Some(control));
+    }
+
+    fn startup_row(&mut self, row: Rect, is_on: bool, texts: &Texts) {
+        self.row_text(row, texts.startup, texts.startup_hint);
+        let line = self.card_line(row, TITLE_TOP, TITLE_HEIGHT);
+
+        if is_on != STARTS_WITH_WINDOWS_BY_DEFAULT {
+            self.reset_button(line, line.left + self.width_of(texts.startup, TITLE_TEXT), Control::ResetStartup);
+        }
+
+        self.switch(row, Control::Startup, is_on);
     }
 
     fn card_line(&self, card: Rect, top: i32, height: i32) -> Rect {
@@ -530,10 +594,10 @@ impl Page<'_> {
         let app = self.group(self.px(PANEL_TOP), texts.app_group, APP_ROWS);
         let language = self.row_at(app, 0);
         self.row_text(language, texts.language, texts.language_hint);
+        self.reset_after_title(language, texts.language, Some(Field::Language));
         self.languages(language, settings.language);
 
-        let startup = (texts.startup, texts.startup_hint, Control::Startup, state.starts_with_windows);
-        self.toggle(self.row_at(app, 1), &startup);
+        self.startup_row(self.row_at(app, 1), state.starts_with_windows, texts);
         self.update_row(self.row_at(app, 2), state, texts);
         self.toggle(self.row_at(app, 3), &(texts.notifies, texts.notifies_hint, Control::Notifies, settings.notifies));
         let capturing = self.group(self.next_group_top(app), texts.capture_group, CAPTURE_ROWS);
@@ -545,9 +609,9 @@ impl Page<'_> {
             (texts.detects_elements, texts.detects_elements_hint, Control::DetectsElements, settings.detects_elements),
         ];
 
-        self.toggles(capturing, 0, &capture_toggles);
+        self.toggles(capturing, 0, &capture_toggles[..3]);
         let elements = self.row_at(capturing, CAPTURE_ROWS - 1);
-        self.badge_after_title(elements, texts.detects_elements, texts.experimental);
+        self.experimental_toggle(elements, &capture_toggles[3], texts.experimental);
     }
 
     fn update_row(&mut self, row: Rect, state: &PageState, texts: &Texts) {
@@ -557,6 +621,7 @@ impl Page<'_> {
         let texts_right = button.left - self.px(TRAILING_GAP);
         let (title, hint) = (self.card_line(row, TITLE_TOP, TITLE_HEIGHT), self.card_line(row, HINT_TOP, HINT_HEIGHT));
         self.text(Rect { right: texts_right, ..title }, texts.checks_updates, TextStyle::Title);
+        self.reset_after_title(row, texts.checks_updates, Some(Field::ChecksUpdates));
         self.text(Rect { right: texts_right, ..hint }, &line.hint, line.style);
         self.add(button, Look::Button(line.button), line.control);
         self.add(switch, Look::Switch(state.settings.checks_updates), Some(Control::ChecksUpdates));
@@ -574,13 +639,16 @@ impl Page<'_> {
         self.width_of(label, SMALL_TEXT) + 2 * self.px(BUTTON_PADDING)
     }
 
-    fn badge_after_title(&mut self, card: Rect, title: &str, label: &str) {
+    fn badge_after_title(&mut self, card: Rect, title: &str, label: &str) -> Rect {
         let line = self.card_line(card, TITLE_TOP, TITLE_HEIGHT);
         let height = self.px(BADGE_HEIGHT);
         let width = self.width_of(label, SMALL_TEXT) + 2 * self.px(BADGE_PADDING);
         let left = line.left + self.width_of(title, TITLE_TEXT) + self.px(BADGE_GAP);
         let corner = Point { x: left, y: line.top + (line.height() - height) / 2 };
-        self.add(Rect::sized(corner, Size { width, height }), Look::Badge(label.into()), None);
+        let badge = Rect::sized(corner, Size { width, height });
+        self.add(badge, Look::Badge(label.into()), None);
+
+        badge
     }
 
     fn switch(&mut self, card: Rect, control: Control, is_on: bool) {
@@ -665,7 +733,9 @@ impl Page<'_> {
             ..row
         };
 
-        self.hotkey_name(label, hotkey);
+        let name = self.hotkey_name(label, hotkey);
+        let field = (!hotkey.is_recording).then_some(Field::Hotkey(hotkey.index));
+        self.reset_after(name, name.left + self.width_of(hotkey.name, TITLE_TEXT), field);
     }
 
     fn hotkey_keys(&mut self, row: Rect, right: i32, hotkey: &HotkeyRow, texts: &Texts) -> i32 {
@@ -687,10 +757,10 @@ impl Page<'_> {
         corner.x
     }
 
-    fn hotkey_name(&mut self, label: Rect, hotkey: &HotkeyRow) {
+    fn hotkey_name(&mut self, label: Rect, hotkey: &HotkeyRow) -> Rect {
         let Some(warning) = &hotkey.warning else {
             self.text(label, hotkey.name, TextStyle::Title);
-            return;
+            return label;
         };
 
         let top = label.top + self.px(STACKED_TEXT_TOP);
@@ -704,6 +774,8 @@ impl Page<'_> {
         };
 
         self.text(below, warning, TextStyle::Warning);
+
+        name
     }
 
     fn saving(&mut self, state: &PageState, texts: &Texts) {
@@ -721,6 +793,7 @@ impl Page<'_> {
         let button = self.trailing(row, Size { width: button_width, height: self.px(BUTTON_HEIGHT) });
         self.add(button, Look::Button(texts.change_folder.into()), (!is_disabled).then_some(Control::Folder));
         self.card_text(row, TITLE_TOP, TITLE_HEIGHT, texts.folder, TextStyle::Title);
+        self.reset_after_title(row, texts.folder, (!is_disabled).then_some(Field::Folder));
         let path = self.card_line(row, HINT_TOP, HINT_HEIGHT);
         self.text(Rect { right: button.left - self.px(TRAILING_GAP), ..path }, state.folder, TextStyle::Path);
 
@@ -731,7 +804,9 @@ impl Page<'_> {
 
     fn file_name(&mut self, top: i32, state: &PageState, texts: &Texts) {
         let card = self.card(top, self.px(FILE_CARD_HEIGHT));
-        self.card_text(card, FILE_HINT_TOP, HINT_HEIGHT, texts.file_name_hint, TextStyle::Hint);
+        let hint = self.card_line(card, FILE_HINT_TOP, HINT_HEIGHT);
+        self.text(hint, texts.file_name_hint, TextStyle::Hint);
+        self.reset_after(hint, hint.left + self.width_of(texts.file_name_hint, SMALL_TEXT), Some(Field::FileName));
         let field = self.card_line(card, FIELD_TOP, FIELD_HEIGHT);
         self.add(field, Look::Field, Some(Control::FileName));
         let preview = format!("{} {}", texts.preview, state.preview);
@@ -743,6 +818,7 @@ impl Page<'_> {
         let file = self.group(self.px(PANEL_TOP), texts.file_group, FILE_ROWS);
         let format = self.row_at(file, 0);
         self.row_text(format, texts.image_format, texts.image_format_hint);
+        self.reset_after_title(format, texts.image_format, Some(Field::Format));
         let option = |format: ImageFormat| (Control::Format(format), FORMAT_LABELS[format as usize], format == chosen);
         self.segments(format, &IMAGE_FORMATS.map(option));
         self.jpeg_quality(self.row_at(file, 1), state, texts);
@@ -754,6 +830,7 @@ impl Page<'_> {
 
     fn color_format(&mut self, row: Rect, chosen: ColorFormat, texts: &Texts) {
         self.card_text(row, TITLE_TOP, TITLE_HEIGHT, texts.loupe_color, TextStyle::Title);
+        self.reset_after_title(row, texts.loupe_color, Some(Field::ColorFormat));
         self.example_color(row, &chosen.write(EXAMPLE_COLOR));
         let label = |format: ColorFormat| COLOR_FORMAT_LABELS[format as usize];
         let option = |format: ColorFormat| (Control::ColorFormat(format), label(format), format == chosen);
@@ -772,6 +849,7 @@ impl Page<'_> {
         let is_disabled = state.settings.format != ImageFormat::Jpeg;
         let quality = state.settings.jpeg_quality;
         self.row_text(row, texts.jpeg_quality, texts.jpeg_quality_hint);
+        self.reset_after_title(row, texts.jpeg_quality, (!is_disabled).then_some(Field::JpegQuality));
         let value = self.quality_value(row, quality);
         let slider = self.slider_before(row, value);
         self.add(slider, Look::Slider(quality), (!is_disabled).then_some(Control::JpegQuality));
@@ -934,7 +1012,10 @@ impl Page<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{settings::DEFAULT_JPEG_QUALITY, texts::PORTUGUESE};
+    use crate::domain::{
+        settings::{DEFAULT_HOTKEYS, DEFAULT_JPEG_QUALITY},
+        texts::PORTUGUESE,
+    };
 
     struct TenPixelsPerCharacter;
 
@@ -1035,6 +1116,93 @@ mod tests {
         assert!(looks(&page).contains(&&Look::Segment("Português".into(), false)));
         assert_eq!(page.iter().filter(|piece| piece.look == Look::Switch(true)).count(), 3);
         assert_eq!(page.iter().filter(|piece| piece.look == Look::Switch(false)).count(), 4);
+    }
+
+    #[test]
+    fn only_a_changed_field_shows_the_reset_right_after_its_title() {
+        let settings = Settings {
+            notifies: false,
+            detects_elements: true,
+            ..Settings::default()
+        };
+
+        let page = page_of(Tab::General, &settings);
+
+        let resets: Vec<Control> =
+            controls(&page).into_iter().filter(|control| matches!(control, Control::Reset(_))).collect();
+
+        let reset = area_of(&page, Control::Reset(Field::Notifies)).unwrap();
+        let title = last_area_of(&page, Look::Text(PORTUGUESE.notifies.into(), TextStyle::Title));
+        let title_end = title.left + 10 * PORTUGUESE.notifies.chars().count() as i32;
+        let badge = last_area_of(&page, Look::Badge(PORTUGUESE.experimental.into()));
+        let after_badge = area_of(&page, Control::Reset(Field::DetectsElements)).unwrap();
+
+        assert_eq!(resets, [Control::Reset(Field::Notifies), Control::Reset(Field::DetectsElements)]);
+        assert_eq!(reset.left - title_end, scale().px(RESET_GAP));
+        assert_eq!(reset.top + reset.bottom, title.top + title.bottom);
+        assert_eq!(after_badge.left - badge.right, scale().px(RESET_GAP));
+        assert!(controls(&page).windows(2).any(|pair| pair == [Control::Reset(Field::Notifies), Control::Notifies]));
+    }
+
+    #[test]
+    fn starting_with_windows_is_on_by_default_so_only_turning_it_off_shows_its_reset() {
+        let hotkeys = [Vec::new(), Vec::new(), Vec::new()];
+
+        let state = PageState {
+            tab: Tab::General,
+            settings: &Settings::default(),
+            starts_with_windows: false,
+            folder: "C:\\Fotos",
+            preview: "x.png",
+            hotkeys: &hotkeys,
+            recording: None,
+            refusal: None,
+            captures: &[],
+            update: UpdateStatus::Unknown,
+        };
+
+        let page = pieces(&state, &PORTUGUESE, scale(), &TenPixelsPerCharacter);
+        let title = last_area_of(&page, Look::Text(PORTUGUESE.startup.into(), TextStyle::Title));
+        let reset = area_of(&page, Control::ResetStartup).unwrap();
+
+        assert_eq!(reset.left, title.left + 10 * PORTUGUESE.startup.chars().count() as i32 + scale().px(RESET_GAP));
+        assert!(controls(&page).windows(2).any(|pair| pair == [Control::ResetStartup, Control::Startup]));
+        assert_eq!(area_of(&page_of(Tab::General, &Settings::default()), Control::ResetStartup), None);
+    }
+
+    #[test]
+    fn the_file_name_reset_follows_the_hint_above_the_field_and_a_veiled_folder_has_none() {
+        let settings = Settings {
+            folder: Some("D:\\Capturas".into()),
+            file_name: "tela".into(),
+            ..Settings::default()
+        };
+
+        let page = page_of(Tab::Saving, &settings);
+        let hint = last_area_of(&page, Look::Text(PORTUGUESE.file_name_hint.into(), TextStyle::Hint));
+        let reset = area_of(&page, Control::Reset(Field::FileName)).unwrap();
+
+        assert_eq!(
+            reset.left,
+            hint.left + 10 * PORTUGUESE.file_name_hint.chars().count() as i32 + scale().px(RESET_GAP)
+        );
+        assert_eq!(reset.top + reset.bottom, hint.top + hint.bottom);
+        assert_eq!(area_of(&page, Control::Reset(Field::Folder)), None);
+    }
+
+    #[test]
+    fn a_changed_hotkey_shows_its_reset_unless_it_is_being_recorded() {
+        let settings = Settings {
+            hotkeys: [DEFAULT_HOTKEYS[0], DEFAULT_HOTKEYS[0], DEFAULT_HOTKEYS[2]],
+            ..Settings::default()
+        };
+
+        let page = page_with(Tab::Hotkeys, &settings, None, None);
+        let recording = page_with(Tab::Hotkeys, &settings, Some(1), None);
+
+        assert!(area_of(&page, Control::Reset(Field::Hotkey(1))).is_some());
+        assert_eq!(area_of(&page, Control::Reset(Field::Hotkey(0))), None);
+        assert_eq!(area_of(&recording, Control::Reset(Field::Hotkey(1))), None);
     }
 
     #[test]
@@ -1142,7 +1310,8 @@ mod tests {
 
         assert!(looks(&page).contains(&&Look::Text("C:\\Fotos".into(), TextStyle::Path)));
         assert!(looks(&page).contains(&&Look::Text("Fica assim: x.png".into(), TextStyle::Hint)));
-        assert_eq!(controls(&page)[5..], [Control::AsksWhereToSave, Control::Folder, Control::FileName]);
+        let reset = Control::Reset(Field::AsksWhereToSave);
+        assert_eq!(controls(&page)[5..], [reset, Control::AsksWhereToSave, Control::Folder, Control::FileName]);
         assert!(!looks(&page).contains(&&Look::Veil));
     }
 
@@ -1313,8 +1482,14 @@ mod tests {
         assert!(slider.right < value.left && slider.top + slider.bottom == value.top + value.bottom);
 
         assert_eq!(
-            controls(&page)[5..8],
-            [Control::Format(ImageFormat::Png), Control::Format(ImageFormat::Jpeg), Control::JpegQuality]
+            controls(&page)[5..10],
+            [
+                Control::Reset(Field::Format),
+                Control::Format(ImageFormat::Png),
+                Control::Format(ImageFormat::Jpeg),
+                Control::Reset(Field::JpegQuality),
+                Control::JpegQuality
+            ]
         );
     }
 

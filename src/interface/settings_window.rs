@@ -54,7 +54,7 @@ use crate::{
         geometry::{Point, Scale},
         image::Image,
         recent::{moment_label, size_label},
-        settings::{Moment, Settings, file_name, nudged_quality},
+        settings::{DEFAULT_FILE_NAME, DEFAULT_HOTKEYS, Field, Moment, Settings, file_name, nudged_quality},
         texts::{Texts, texts},
     },
     infrastructure::{
@@ -574,6 +574,8 @@ impl SettingsWindow {
                 let _ = unsafe { SetFocus(Some(self.edit)) };
             }
             Control::ChangeHotkey(index) => self.start_recording(window, index),
+            Control::Reset(field) => self.reset(control, || self.restore(window, field)),
+            Control::ResetStartup => self.reset(control, || self.toggle_startup(window)),
             Control::Capture(index) | Control::CaptureAction(index, CaptureAction::Copy) => self.copy_capture(index),
             Control::CaptureAction(index, CaptureAction::Reveal) => self.reveal_capture(index),
         }
@@ -697,6 +699,34 @@ impl SettingsWindow {
 
         self.place_edit();
         Self::invalidate(window);
+    }
+
+    fn reset(&self, reset: Control, restore: impl FnOnce()) {
+        let after = next_focus(&controls(&self.pieces()), Some(reset), 1);
+        restore();
+        let mut view = self.view.borrow_mut();
+
+        if view.focused == Some(reset) {
+            view.focused = after;
+        }
+    }
+
+    fn restore(&self, window: HWND, field: Field) {
+        match field {
+            Field::Hotkey(index) => self.reset_hotkey(window, index),
+            Field::FileName => self.reset_file_name(),
+            Field::KeepsCopies => self.toggle_keeping_copies(window),
+            _ => self.change(window, |settings| *settings = settings.with_default(field)),
+        }
+    }
+
+    fn reset_hotkey(&self, window: HWND, index: usize) {
+        let from = self.view.borrow().settings.hotkeys[index];
+        self.change_hotkey(window, HotkeyChange { index, from, to: DEFAULT_HOTKEYS[index] });
+    }
+
+    fn reset_file_name(&self) {
+        let _ = unsafe { SetWindowTextW(self.edit, &HSTRING::from(DEFAULT_FILE_NAME)) };
     }
 
     fn toggle_keeping_copies(&self, window: HWND) {
