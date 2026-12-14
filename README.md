@@ -5,7 +5,7 @@
 <h1 align="center">capta</h1>
 
 <p align="center">
-  A small, fast screen capture tool for Windows, written in Rust.<br>It waits in the tray: press Ctrl+Shift+S, pick an area, draw on it, then copy or save.
+  A screen capture tool for Windows that waits in the tray.<br>Press Ctrl+Shift+S, pick an area, draw on it, then copy or save.
 </p>
 
 <p align="center">
@@ -19,24 +19,49 @@
   <a href="https://github.com/matheusboeira/capta/releases/latest/download/capta.exe"><b>Download capta.exe</b></a> · <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-## Features
+<p align="center">
+  <img src="assets/screenshot.png" alt="The capture overlay: an area picked over a window, a box and an arrow on a button, a highlighted line, two numbered steps and the toolbar">
+</p>
 
-- Freezes every monitor, then lets you select, move and resize an area, or click a window to take it whole
-- A magnifier beside the pointer while you pick the area, with the pixel position and its color: press C to copy it as HEX, RGB or HSL, as chosen in the settings (the magnifier can be turned off there too)
-- Capture in 3 or 5 seconds from the tray menu, to catch open menus and tooltips: the tray icon counts down, and a click on it cancels
-- The last 5 saved captures, in the tray menu and with thumbnails in the settings window: a click copies the image again, and the settings can also show it in its folder
-- Remembers the last 10 areas copied, saved or pinned: U goes back through them and Shift+U forward, with the position beside the size, or every capture starts on the latest
-- Pen, line, arrow, rectangle, ellipse, marker and text
-- Spotlight: darkens the whole capture except the areas you drag, so the eye goes straight to them
-- Numbered steps (1, 2, 3...) for tutorials and bug reports: each click places the next number, and deleting one renumbers the rest
-- A compact toolbar: line and arrow, rectangle and ellipse, pixelate and spotlight, and copy, save, pin and copy text share a button that shows the last one used, and one button opens the six colors and three sizes (fine-tuned with the mouse wheel)
-- Undo and redo
-- Follows Windows' light or dark mode: the settings window, the menus and the toolbar
-- Copies to the clipboard or saves a PNG or a JPEG (with its quality set in the settings) to `Pictures\Screenshots`, optionally shrunk to the size you see on a zoomed screen
-- Copies the text in the area, read by Windows' own text recognition (it needs a Windows language with text recognition)
-- Pins the capture on the screen, in a window that stays on top: drag it, resize it from the corners (keeping its proportions) or zoom it with the mouse wheel, copy it again with Ctrl+C or its text with Ctrl+Shift+C, save it with Ctrl+S, close it with Esc or a double click
-- Updates itself: once a day it looks for a newer version and offers it in a notification and in the tray menu; a click downloads it, checks its signature, replaces `capta.exe` in its own folder and opens it again (it can be turned off in the settings)
-- Light: nothing screen-sized stays in memory between captures
+## Install
+
+1. Download [`capta.exe`](https://github.com/matheusboeira/capta/releases/latest/download/capta.exe) and put it in a folder of your own, such as `C:\Tools\capta`. It updates itself in place, so a folder it can write to, not Program Files.
+2. Run it. Windows may say it doesn't know the publisher: More info, then Run anyway.
+3. capta sits in the tray. Ctrl+Shift+S or a click on its icon starts a capture, and a right click opens its menu and settings.
+
+To remove it, turn off "Start with Windows" in its settings, quit from the tray menu and delete `capta.exe`. Its settings stay in `HKEY_CURRENT_USER\Software\capta` until you delete that key.
+
+## What it does
+
+**Capture**
+
+- Freezes every monitor, so open menus and tooltips hold still while you pick
+- Drag an area, or click a window to take it whole
+- A magnifier shows the pixel under the pointer, and C copies its color as HEX, RGB or HSL
+- A timer of 3 or 5 seconds, from the tray menu
+- A scrolling capture that turns a long page and stitches it into one picture
+- U brings back any of the last 10 areas
+
+**Draw**
+
+- Pen, line, arrow, rectangle, ellipse, highlighter and text
+- Numbered steps that renumber themselves when one is deleted
+- Spotlight darkens everything except the parts you mark, and pixelate hides what you mark
+- Undo and redo, with Shift for squares, circles and 45° lines
+
+**Keep**
+
+- Copy it, or save a PNG or a JPEG to `Pictures\Screenshots`
+- Copy the text in the area, read by Windows' own text recognition
+- Pin it on top of every window, then move, resize or zoom it
+- The last 5 saved captures, one click away in the tray menu
+
+**The app**
+
+- One `capta.exe` of about 1 MB, with no installer
+- About 1.8 MB of memory while it waits in the tray
+- Light and dark, following Windows, in English and Brazilian Portuguese
+- Updates itself and checks each download's signature first (it can be turned off)
 
 ## Shortcuts
 
@@ -46,7 +71,7 @@
 | Ctrl+Shift+A          | Capture the whole monitor under the pointer              |
 | Ctrl+Shift+W          | Capture the active window                                |
 | Click a window        | Select the whole window (on the desktop, the monitor)    |
-| Enter                 | What the blue button shows (copy until you pick another) |
+| Enter                 | Copy, or the last of save, pin and copy text you used    |
 | Ctrl+C                | Copy                                                     |
 | Ctrl+S                | Save                                                     |
 | Ctrl+Shift+C          | Copy the text in the area                                |
@@ -64,23 +89,19 @@
 | C while picking       | Copy the color under the pointer (HEX, RGB or HSL)       |
 | Mouse wheel           | Thickness                                                |
 | Double click a text   | Edit it                                                  |
-| Ctrl+drag with a tool | Draw over a kept shape                                   |
+| Ctrl+drag with a tool | Draw on top of a shape instead of picking it             |
 | Esc                   | Close a menu, drop the tool, then cancel                 |
 | Right click           | Clear the area, then cancel                              |
 
 The three capture hotkeys can be changed in the settings, PrtSc included. On Windows 11, PrtSc opens the Snipping Tool by default: turn off Settings > Accessibility > Keyboard > "Use the Print screen key to open screen capture" to let capta take it.
 
-## Build
+## Development
 
 ```
 cargo build --release
 ```
 
-Needs Rust 1.85 or later and the Windows SDK (it comes with the Visual Studio Build Tools), whose resource compiler puts the icon into the binary. The binary is `target/release/capta.exe`.
-
-## Publishing a version
-
-Raise `version` in `Cargo.toml`, add its entry to `CHANGELOG.md` and commit, then run `scripts/publish.ps1`: it builds the release, signs `capta.exe` with the key in `%USERPROFILE%\.capta\update-key.bin`, tags the commit `v<version>` and creates its GitHub release with `capta.exe` and `latest.txt`, the manifest the installed copies read through `releases/latest/download/latest.txt`. The release notes are the version's entry in `CHANGELOG.md`, followed by the commits since the previous tag. It needs the GitHub CLI (`gh`) signed in. `scripts/update-keys.ps1` made the signing key once and put its public half in `assets/update-key.pub`: keep a copy of `%USERPROFILE%\.capta\`, since an installed copy takes only updates signed with that key.
+Needs Rust 1.85 or later and the Windows SDK (from the Visual Studio Build Tools). The binary is `target/release/capta.exe`. Publishing a version is in [PUBLISHING.md](PUBLISHING.md).
 
 ## License
 
