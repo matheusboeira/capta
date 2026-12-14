@@ -459,7 +459,9 @@ impl Overlay {
         let settings = self.kit.settings.load();
 
         if settings.detects_elements {
-            session.find_elements_with(self.kit.elements.clone(), to_window.opposite());
+            let finder = self.kit.elements.clone();
+            finder.start(self.screen.pixels(), self.screen.bounds().translated(to_window.opposite()));
+            session.find_elements_with(finder, to_window.opposite());
         }
 
         if settings.remembers_area {

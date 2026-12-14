@@ -1,9 +1,11 @@
 pub mod geometry;
+pub mod groups;
 pub mod history;
 pub mod image;
 pub mod input;
 pub mod layers;
 pub mod recent;
+pub mod regions;
 pub mod release;
 pub mod selection;
 pub mod settings;

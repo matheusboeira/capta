@@ -89,7 +89,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 | N                     | Numbered steps (1, 2, 3...)                              |
 | U / Shift+U           | Older / newer of the last 10 areas copied, saved, pinned |
 | C while picking       | Copy the color under the pointer (HEX, RGB or HSL)       |
-| Mouse wheel           | Thickness                                                |
+| Mouse wheel           | Picked shape's thickness; on a lit element, its parent   |
 | Double click a text   | Edit it                                                  |
 | Ctrl+drag with a tool | Draw on top of a shape instead of picking it             |
 | Esc                   | Close a menu, drop the tool, then cancel                 |

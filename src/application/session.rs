@@ -113,6 +113,8 @@ pub struct CaptureSession {
     recalled: Option<(usize, Rect)>,
     windows: Vec<Rect>,
     elements: Option<ElementSearch>,
+    element_level: usize,
+    innermost: Option<Rect>,
     pointer_window: Option<Rect>,
     hovered_window: Option<Rect>,
     pointer: Option<Point>,
@@ -148,6 +150,8 @@ impl CaptureSession {
             recalled: None,
             windows: Vec::new(),
             elements: None,
+            element_level: 0,
+            innermost: None,
             pointer_window: None,
             hovered_window: None,
             pointer: None,
@@ -181,7 +185,6 @@ impl CaptureSession {
     }
 
     pub fn find_elements_with(&mut self, finder: Rc<dyn ElementFinder>, to_screen: Point) {
-        finder.forget_windows();
         self.elements = Some(ElementSearch::new(finder, to_screen));
     }
 
@@ -191,8 +194,7 @@ impl CaptureSession {
         };
 
         search.receive();
-        let lit = self.pointer_window.zip(self.pointer).map(|(window, at)| self.element_or(window, at));
-        self.show_window(lit);
+        self.light_under_pointer();
     }
 
     pub fn is_looking_for_element(&self) -> bool {
@@ -361,6 +363,11 @@ impl CaptureSession {
     pub fn wheel(&mut self, steps: i32) {
         if self.picking.picked().is_some() {
             self.thicken_picked(steps);
+            return;
+        }
+
+        if self.editing.is_none() {
+            self.climb(steps);
             return;
         }
 
@@ -1043,7 +1050,38 @@ impl CaptureSession {
     }
 
     fn element_or(&self, window: Rect, at: Point) -> Rect {
-        self.elements.as_ref().and_then(|search| search.element_at(at, window)).unwrap_or(window)
+        let levels = self.levels_at(window, at);
+
+        levels[self.element_level.min(levels.len() - 1)]
+    }
+
+    fn levels_at(&self, window: Rect, at: Point) -> Vec<Rect> {
+        let mut levels = self.elements.as_ref().map(|search| search.elements_at(at, window)).unwrap_or_default();
+        levels.push(window);
+
+        levels
+    }
+
+    fn climb(&mut self, steps: i32) {
+        let Some((window, at)) = self.pointer_window.zip(self.pointer) else {
+            return;
+        };
+
+        let outermost = self.levels_at(window, at).len() - 1;
+        self.element_level = self.element_level.saturating_add_signed(steps as isize).min(outermost);
+        self.show_window(Some(self.element_or(window, at)));
+    }
+
+    fn light_under_pointer(&mut self) {
+        let under = self.pointer_window.zip(self.pointer);
+        let innermost = under.map(|(window, at)| self.levels_at(window, at)[0]);
+
+        if innermost != self.innermost {
+            self.innermost = innermost;
+            self.element_level = 0;
+        }
+
+        self.show_window(under.map(|(window, at)| self.element_or(window, at)));
     }
 
     fn look_for_element(&mut self, at: Point, window: Option<Rect>) {
@@ -1060,7 +1098,7 @@ impl CaptureSession {
         let window = selects_window.then(|| self.window_under(at)).flatten();
         self.pointer_window = window;
         self.look_for_element(at, window);
-        self.show_window(window.map(|window| self.element_or(window, at)));
+        self.light_under_pointer();
     }
 
     fn press_selects_window(&self, at: Point, modifiers: Modifiers) -> bool {
@@ -1427,7 +1465,7 @@ fn measured(text_measure: &dyn TextMeasure, text: &Text) -> Size {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
     use super::*;
     use crate::{
@@ -1742,25 +1780,14 @@ mod tests {
     }
 
     #[test]
-    fn the_wheel_changes_the_thickness_within_its_limits_and_the_nearest_size_shows_it() {
+    fn the_wheel_leaves_the_tools_thickness_alone_when_no_shape_is_picked() {
         let mut session = selected();
         click(&mut session, LINE);
         session.wheel(100);
         drag(&mut session, point(500, 200), point(700, 200));
 
-        assert!(is_active(&session, Button::Size(2)));
-
-        session.wheel(-100);
-        drag(&mut session, point(500, 300), point(700, 300));
-
-        assert!(is_active(&session, Button::Size(0)));
-        assert_eq!(
-            shape_bounds(&session),
-            vec![
-                Rect::spanning(point(500, 200), point(700, 200)).inflated(12),
-                Rect::spanning(point(500, 300), point(700, 300)).inflated(2),
-            ]
-        );
+        assert!(is_active(&session, Button::Size(1)));
+        assert_eq!(shape_bounds(&session), vec![Rect::spanning(point(500, 200), point(700, 200)).inflated(4)]);
     }
 
     #[test]
@@ -1843,19 +1870,22 @@ mod tests {
     #[derive(Default)]
     struct OneButton {
         answer: Cell<Option<FoundElement>>,
+        is_due: Cell<bool>,
+        answers_at_once: bool,
     }
 
     impl ElementFinder for OneButton {
-        fn forget_windows(&self) {}
+        fn start(&self, _screen: &[u32], _area: Rect) {}
 
         fn look_for(&self, at: Point, window: Rect) {
             let is_on_button = window == SMALL_WINDOW.translated(SCREEN_OFFSET) && BUTTON_ON_SCREEN.contains(at);
-            let element = is_on_button.then_some(BUTTON_ON_SCREEN);
-            self.answer.set(Some(FoundElement { at, window, element }));
+            let elements = is_on_button.then_some(BUTTON_ON_SCREEN).into_iter().collect();
+            self.answer.set(Some(FoundElement { at, window, elements }));
+            self.is_due.set(self.answers_at_once);
         }
 
         fn found(&self) -> Option<FoundElement> {
-            self.answer.take()
+            self.is_due.replace(true).then(|| self.answer.take()).flatten()
         }
     }
 
@@ -1866,9 +1896,91 @@ mod tests {
         session
     }
 
+    const PANEL_ON_SCREEN: Rect = Rect { left: 610, top: 360, right: 720, bottom: 440 };
+    const PANEL: Rect = Rect { left: 510, top: 310, right: 620, bottom: 390 };
+
+    #[derive(Default)]
+    struct NestedButton {
+        answer: RefCell<Option<FoundElement>>,
+    }
+
+    impl ElementFinder for NestedButton {
+        fn start(&self, _screen: &[u32], _area: Rect) {}
+
+        fn look_for(&self, at: Point, window: Rect) {
+            let elements = [BUTTON_ON_SCREEN, PANEL_ON_SCREEN].into_iter().filter(|element| element.contains(at));
+            *self.answer.borrow_mut() = Some(FoundElement { at, window, elements: elements.collect() });
+        }
+
+        fn found(&self) -> Option<FoundElement> {
+            self.answer.borrow_mut().take()
+        }
+    }
+
+    fn with_a_nested_button() -> CaptureSession {
+        let mut session = with_windows();
+        session.find_elements_with(Rc::new(NestedButton::default()), SCREEN_OFFSET);
+
+        session
+    }
+
+    #[test]
+    fn the_wheel_climbs_from_the_element_to_the_ones_around_it_and_back() {
+        let mut session = with_a_nested_button();
+        session.move_to(point(550, 330), NO_MODIFIERS);
+
+        let mut lit_after = |steps: i32| {
+            session.wheel(steps);
+            session.lit_area()
+        };
+
+        assert_eq!(lit_after(1), Some(PANEL));
+        assert_eq!(lit_after(1), Some(SMALL_WINDOW));
+        assert_eq!(lit_after(5), Some(SMALL_WINDOW));
+        assert_eq!(lit_after(-1), Some(PANEL));
+        assert_eq!(lit_after(-9), Some(BUTTON));
+    }
+
+    #[test]
+    fn the_level_holds_on_the_same_element_and_starts_again_on_another() {
+        let mut session = with_a_nested_button();
+        session.move_to(point(550, 330), NO_MODIFIERS);
+        session.wheel(1);
+        session.move_to(point(560, 335), NO_MODIFIERS);
+
+        assert_eq!(session.lit_area(), Some(PANEL));
+
+        session.move_to(point(680, 380), NO_MODIFIERS);
+        session.move_to(point(550, 330), NO_MODIFIERS);
+
+        assert_eq!(session.lit_area(), Some(BUTTON));
+    }
+
+    #[test]
+    fn a_click_takes_the_level_the_wheel_lit() {
+        let mut session = with_a_nested_button();
+        session.move_to(point(550, 330), NO_MODIFIERS);
+        session.wheel(1);
+        session.press(point(550, 330), NO_MODIFIERS);
+        session.release();
+
+        assert_eq!(session.chosen_area(), Some(PANEL));
+    }
+
     fn move_and_receive(session: &mut CaptureSession, at: Point) {
         session.move_to(at, NO_MODIFIERS);
         session.receive_element();
+    }
+
+    #[test]
+    fn an_element_known_at_once_lights_up_with_the_move_itself() {
+        let mut session = with_windows();
+        let finder = OneButton { answers_at_once: true, ..OneButton::default() };
+        session.find_elements_with(Rc::new(finder), SCREEN_OFFSET);
+        session.move_to(point(550, 330), NO_MODIFIERS);
+
+        assert_eq!(session.lit_area(), Some(BUTTON));
+        assert!(!session.is_looking_for_element());
     }
 
     #[test]
@@ -2589,7 +2701,7 @@ mod tests {
     fn the_style_button_shows_the_color_and_the_nearest_size() {
         let mut session = selected();
         click(&mut session, Button::Color(3));
-        session.wheel(100);
+        click(&mut session, Button::Size(2));
 
         let style = session.chrome().map(|chrome| chrome.style);
 

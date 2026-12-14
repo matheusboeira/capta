@@ -68,15 +68,15 @@ pub trait AreaCamera {
     fn shoot(&self, area: Rect) -> Option<Image>;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FoundElement {
     pub at: Point,
     pub window: Rect,
-    pub element: Option<Rect>,
+    pub elements: Vec<Rect>,
 }
 
 pub trait ElementFinder {
-    fn forget_windows(&self);
+    fn start(&self, screen: &[u32], area: Rect);
     fn look_for(&self, at: Point, window: Rect);
     fn found(&self) -> Option<FoundElement>;
 }

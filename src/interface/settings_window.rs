@@ -921,7 +921,7 @@ mod tests {
     struct NoElements;
 
     impl ElementFinder for NoElements {
-        fn forget_windows(&self) {}
+        fn start(&self, _screen: &[u32], _area: Rect) {}
 
         fn look_for(&self, _at: Point, _window: Rect) {}
 

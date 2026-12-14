@@ -12,7 +12,7 @@ use windows::{Win32::Foundation::HWND, core::Result};
 use application::{delivery::Destinations, pin::PinKind, ports::Destination, update::Updates};
 use domain::release::Version;
 use infrastructure::{
-    accessible_elements::AccessibleElements,
+    blueprint::Blueprint,
     clipboard::{Clipboard, ColorClipboard},
     executable_swap::{self, RunningExecutable},
     fonts::{CHROME_FACE, Fonts, TEXT_FACE},
@@ -116,7 +116,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         recent_captures: kept_copies.clone(),
         kept_copies,
         last_choices: settings.clone(),
-        elements: Rc::new(AccessibleElements::default()),
+        elements: Rc::new(Blueprint::default()),
         settings,
         destinations,
         clipboard_as_is,

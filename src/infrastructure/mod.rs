@@ -1,5 +1,5 @@
-pub mod accessible_elements;
 pub mod app_icon;
+pub mod blueprint;
 pub mod chrome_canvas;
 pub mod clipboard;
 pub mod cursor;

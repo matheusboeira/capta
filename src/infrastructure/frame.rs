@@ -411,4 +411,120 @@ pub mod tests {
             println!("{:?} at {origin:?}: {:?}", frame.size(), started.elapsed());
         }
     }
+
+    const DEPTH_COLORS: [u32; 4] = [0xFFFF_3B30, 0xFFFF_CC00, 0xFF34_C759, 0xFFFF_2DFF];
+    const LINE_COLOR: u32 = 0xFF00_C7FF;
+    const GROUP_COLOR: u32 = 0xFFFF_9500;
+    const DASH: i32 = 4;
+
+    fn outline_region(image: &mut Image, area: Rect, color: u32) {
+        let width = image.width;
+        let mut mark = |x: i32, y: i32| image.bgra_pixels[(y * width + x) as usize] = color;
+
+        for x in area.left..area.right {
+            mark(x, area.top);
+            mark(x, area.bottom - 1);
+        }
+
+        for y in area.top..area.bottom {
+            mark(area.left, y);
+            mark(area.right - 1, y);
+        }
+    }
+
+    fn dash_region(image: &mut Image, area: Rect, color: u32) {
+        let width = image.width;
+        let bounds = Rect { left: 0, top: 0, right: width, bottom: image.height };
+        let mut mark = |x: i32, y: i32| {
+            if (x + y) / DASH % 2 == 0 && bounds.contains(Point { x, y }) {
+                image.bgra_pixels[(y * width + x) as usize] = color;
+            }
+        };
+
+        for x in area.left..area.right {
+            mark(x, area.top);
+            mark(x, area.bottom - 1);
+        }
+
+        for y in area.top..area.bottom {
+            mark(area.left, y);
+            mark(area.right - 1, y);
+        }
+    }
+
+    fn depth_of(area: Rect, all: &[Rect]) -> usize {
+        let holds = |other: &&Rect| **other != area && other.union(area) == **other;
+
+        all.iter().filter(holds).count()
+    }
+
+    #[test]
+    #[ignore]
+    fn shows_every_region_found_on_the_screen() {
+        let _ = unsafe {
+            windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
+                windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+            )
+        };
+
+        let _ = unsafe {
+            windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED)
+        };
+
+        let delay = std::env::var("DELAY").ok().and_then(|seconds| seconds.parse().ok()).unwrap_or(0);
+        std::thread::sleep(std::time::Duration::from_secs(delay));
+        let (frame, _) = Frame::capture_screen().unwrap();
+        let screen = frame.image();
+        let timed = |pixels: &[u32], width: i32| {
+            let times = (0..5).map(|_| {
+                let started = std::time::Instant::now();
+                let found = crate::domain::regions::regions(pixels, width);
+                (started.elapsed(), found)
+            });
+
+            times.min_by_key(|(elapsed, _)| *elapsed).unwrap()
+        };
+
+        let tiled: Vec<u32> = (0..screen.height * 2)
+            .flat_map(|y| {
+                let row = &screen.bgra_pixels[((y % screen.height) * screen.width) as usize..][..screen.width as usize];
+                row.iter().chain(row).copied().collect::<Vec<u32>>()
+            })
+            .collect();
+
+        let (elapsed_twice, _) = timed(&tiled, screen.width * 2);
+        let (elapsed, found) = timed(&screen.bgra_pixels, screen.width);
+        let size = frame.size();
+        let groups = crate::domain::groups::groups(&found.boxes, &found.lines);
+        println!(
+            "{} boxes, {} lines, {} groups on {size:?} in {elapsed:?}, twice as wide and tall in {elapsed_twice:?}",
+            found.boxes.len(),
+            found.lines.len(),
+            groups.len()
+        );
+
+        let mut debug = Image {
+            bgra_pixels: screen.bgra_pixels.iter().map(|pixel| dim(*pixel)).collect(),
+            ..screen
+        };
+        groups.iter().for_each(|group| dash_region(&mut debug, group.inflated(2), GROUP_COLOR));
+        found.lines.iter().for_each(|line| outline_region(&mut debug, *line, LINE_COLOR));
+
+        for area in &found.boxes {
+            outline_region(&mut debug, *area, DEPTH_COLORS[depth_of(*area, &found.boxes) % DEPTH_COLORS.len()]);
+        }
+
+        let folder = std::path::PathBuf::from(std::env::var("RENDER_DIR").unwrap());
+        let write = |image: &Image, name: &str| {
+            crate::infrastructure::screenshots::tests::write_png(
+                image,
+                &folder.join(name),
+                crate::infrastructure::screenshots::SCREENSHOT,
+            )
+            .unwrap()
+        };
+
+        write(&screen, "screen.png");
+        write(&debug, "regions.png");
+    }
 }

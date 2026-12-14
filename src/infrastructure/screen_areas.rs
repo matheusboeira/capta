@@ -8,10 +8,9 @@ use windows::{
                 MonitorFromPoint, MonitorFromRect,
             },
         },
-        System::Threading::GetCurrentProcessId,
         UI::WindowsAndMessaging::{
-            EnumWindows, GWL_EXSTYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW,
-            GetWindowThreadProcessId, IsIconic, IsWindowVisible, WS_EX_TRANSPARENT,
+            EnumWindows, GWL_EXSTYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, IsIconic,
+            IsWindowVisible, WS_EX_TRANSPARENT,
         },
     },
     core::BOOL,
@@ -62,25 +61,11 @@ pub fn visible_windows() -> Vec<Rect> {
     top_level_windows().into_iter().filter_map(pickable_area).collect()
 }
 
-pub fn other_app_window_framed_by(frame: Rect) -> Option<HWND> {
-    let own_process = unsafe { GetCurrentProcessId() };
-    let is_other_app = |window: &HWND| process_of(*window) != own_process;
-
-    top_level_windows().into_iter().filter(is_other_app).find(|window| pickable_area(*window) == Some(frame))
-}
-
 fn top_level_windows() -> Vec<HWND> {
     let mut windows: Vec<HWND> = Vec::new();
     let _ = unsafe { EnumWindows(Some(collect_window), LPARAM((&raw mut windows) as isize)) };
 
     windows
-}
-
-fn process_of(window: HWND) -> u32 {
-    let mut process = 0;
-    unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
-
-    process
 }
 
 pub fn monitors() -> Vec<Rect> {

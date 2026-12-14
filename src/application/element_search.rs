@@ -22,6 +22,7 @@ impl ElementSearch {
 
         self.finder.look_for(at.translated(self.to_screen), window.translated(self.to_screen));
         self.asked = Some(at);
+        self.receive();
     }
 
     pub fn receive(&mut self) {
@@ -32,23 +33,25 @@ impl ElementSearch {
         let to_overlay = self.to_screen.opposite();
         let window = found.window.translated(to_overlay);
         let at = found.at.translated(to_overlay);
-        let element = found.element.and_then(|element| element.translated(to_overlay).intersection(window));
+        let elements = found.elements.iter().filter_map(|element| element.translated(to_overlay).intersection(window));
+        let mut fresh: Vec<(Rect, Rect)> = elements.map(|element| (window, element)).collect();
+        fresh.retain(|known| !self.known.contains(known));
+        self.known.extend(fresh);
         self.asked = self.asked.filter(|asked| *asked != at);
-
-        if let Some(element) = element.filter(|element| !self.known.contains(&(window, *element))) {
-            self.known.push((window, element));
-        }
     }
 
     pub fn is_waiting(&self) -> bool {
         self.asked.is_some()
     }
 
-    pub fn element_at(&self, at: Point, window: Rect) -> Option<Rect> {
+    pub fn elements_at(&self, at: Point, window: Rect) -> Vec<Rect> {
         let in_window = self.known.iter().filter(|(known_window, _)| *known_window == window);
-        let under_pointer = in_window.map(|(_, element)| *element).filter(|element| element.contains(at));
+        let is_inside = |element: &Rect| element.contains(at) && *element != window;
+        let under_pointer = in_window.map(|(_, element)| *element).filter(is_inside);
+        let mut innermost_first: Vec<Rect> = under_pointer.collect();
+        innermost_first.sort_unstable_by_key(|element| element.pixel_count());
 
-        under_pointer.min_by_key(|element| element.pixel_count())
+        innermost_first
     }
 }
 
@@ -66,7 +69,7 @@ mod tests {
     struct Answers(RefCell<Vec<FoundElement>>);
 
     impl ElementFinder for Answers {
-        fn forget_windows(&self) {}
+        fn start(&self, _screen: &[u32], _area: Rect) {}
 
         fn look_for(&self, _at: Point, _window: Rect) {}
 
@@ -76,11 +79,11 @@ mod tests {
     }
 
     fn answer(at: Point, element: Rect) -> FoundElement {
-        FoundElement { at, window: WINDOW, element: Some(element) }
+        FoundElement { at, window: WINDOW, elements: vec![element] }
     }
 
     #[test]
-    fn every_element_found_stays_known_and_the_smallest_under_the_pointer_wins() {
+    fn every_element_found_stays_known_and_the_ones_under_the_pointer_come_innermost_first() {
         let card_spot = Point { x: 250, y: 200 };
         let button_spot = Point { x: 150, y: 145 };
         let answers = Answers(RefCell::new(vec![answer(button_spot, BUTTON), answer(card_spot, CARD)]));
@@ -88,9 +91,9 @@ mod tests {
         search.receive();
         search.receive();
 
-        assert_eq!(search.element_at(Point { x: 130, y: 140 }, WINDOW), Some(BUTTON));
-        assert_eq!(search.element_at(Point { x: 290, y: 110 }, WINDOW), Some(CARD));
-        assert_eq!(search.element_at(Point { x: 500, y: 500 }, WINDOW), None);
-        assert_eq!(search.element_at(Point { x: 130, y: 140 }, CARD), None);
+        assert_eq!(search.elements_at(Point { x: 130, y: 140 }, WINDOW), vec![BUTTON, CARD]);
+        assert_eq!(search.elements_at(Point { x: 290, y: 110 }, WINDOW), vec![CARD]);
+        assert_eq!(search.elements_at(Point { x: 500, y: 500 }, WINDOW), Vec::<Rect>::new());
+        assert_eq!(search.elements_at(Point { x: 130, y: 140 }, CARD), Vec::<Rect>::new());
     }
 }
