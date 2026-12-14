@@ -1,0 +1,36 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Sign the update
+        shell: powershell
+        run: ./scripts/release.ps1
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+
+      - name: Build the installer
+        shell: pwsh
+        run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DAppVersion=$($env:GITHUB_REF_NAME.Substring(1))" installer/capta.iss'
+
+      - name: Create the release
+        shell: pwsh
+        run: gh release create $env:GITHUB_REF_NAME target/release/capta-setup.exe target/release/capta.exe target/release/latest.txt --verify-tag --title "capta $($env:GITHUB_REF_NAME.Substring(1))" --notes-file target/release/notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}

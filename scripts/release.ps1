@@ -6,7 +6,6 @@ $Executable = Join-Path $Root 'target\release\capta.exe'
 $Manifest = Join-Path $Root 'target\release\latest.txt'
 $Notes = Join-Path $Root 'target\release\notes.md'
 $PublicKeyFile = Join-Path $Root 'assets\update-key.pub'
-$PrivateKeyFile = Join-Path $env:USERPROFILE '.capta\update-key.bin'
 
 Add-Type -AssemblyName System.Core
 
@@ -16,8 +15,16 @@ function Get-Version {
     $match.Matches[0].Groups[1].Value
 }
 
+function Get-PrivateKey {
+    if (-not $env:UPDATE_KEY) {
+        throw 'UPDATE_KEY is empty: the release environment has no update key secret'
+    }
+
+    [Convert]::FromBase64String($env:UPDATE_KEY)
+}
+
 function Get-Signature([byte[]] $Bytes) {
-    $key = [System.Security.Cryptography.CngKey]::Import([System.IO.File]::ReadAllBytes($PrivateKeyFile), [System.Security.Cryptography.CngKeyBlobFormat]::EccPrivateBlob)
+    $key = [System.Security.Cryptography.CngKey]::Import((Get-PrivateKey), [System.Security.Cryptography.CngKeyBlobFormat]::EccPrivateBlob)
     $signer = New-Object System.Security.Cryptography.ECDsaCng($key)
     $signer.HashAlgorithm = [System.Security.Cryptography.CngAlgorithm]::Sha256
 
@@ -67,9 +74,9 @@ function Get-CommitsSince([string] $Tag) {
     "<details><summary>Commits since $Tag</summary>`n`n$($commits -join "`n")`n`n</details>"
 }
 
-function Get-ReleaseNotes([string] $Version) {
+function Get-ReleaseNotes([string] $Version, [string] $Tag) {
     $entry = Get-ChangelogEntry $Version
-    $previous = git tag --list 'v*' --sort=-v:refname | Select-Object -First 1
+    $previous = git tag --list 'v*' --sort=-v:refname | Where-Object { $_ -ne $Tag } | Select-Object -First 1
 
     if (-not $previous) {
         return $entry
@@ -78,24 +85,11 @@ function Get-ReleaseNotes([string] $Version) {
     "$entry`n`n$(Get-CommitsSince $previous)"
 }
 
-function Assert-ReadyToTag([string] $Tag) {
-    if (git status --porcelain) {
-        throw 'The working tree has changes: commit them first, so the tag holds the code that was built'
-    }
-
-    if (git tag --list $Tag) {
-        throw "$Tag already exists"
-    }
-}
-
 $version = Get-Version
 $tag = "v$version"
-Assert-ReadyToTag $tag
 
-cargo build --release
-
-if ($LASTEXITCODE -ne 0) {
-    throw 'cargo build --release failed'
+if ($env:GITHUB_REF_NAME -ne $tag) {
+    throw "The tag $env:GITHUB_REF_NAME does not match version $version in Cargo.toml"
 }
 
 $bytes = [System.IO.File]::ReadAllBytes($Executable)
@@ -104,20 +98,11 @@ $signature = Get-Signature $bytes
 $releaseSignature = Get-Signature $released
 
 if (-not ((Test-Signature $bytes $signature) -and (Test-Signature $released $releaseSignature))) {
-    throw 'The signature does not match assets\update-key.pub: the private key in .capta is not the one the app checks with'
+    throw 'The signature does not match assets\update-key.pub: UPDATE_KEY is not the key the app checks with'
 }
 
 $url = "https://github.com/$Repository/releases/download/$tag/capta.exe"
 $lines = "version=$version", "url=$url", "signature=$(ConvertTo-Hex $signature)", "release_signature=$(ConvertTo-Hex $releaseSignature)"
 [System.IO.File]::WriteAllText($Manifest, ($lines -join "`n") + "`n")
-[System.IO.File]::WriteAllText($Notes, (Get-ReleaseNotes $version))
-
-git tag $tag
-git push origin $tag
-gh release create $tag $Executable $Manifest --repo $Repository --verify-tag --title "capta $version" --notes-file $Notes
-
-if ($LASTEXITCODE -ne 0) {
-    throw 'gh release create failed'
-}
-
-Write-Output "Published capta $version`: $url"
+[System.IO.File]::WriteAllText($Notes, (Get-ReleaseNotes $version $tag))
+Write-Output "Signed capta $version"

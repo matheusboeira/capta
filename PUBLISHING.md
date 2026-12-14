@@ -1,30 +1,42 @@
 # Publishing a version
 
-## What you need
-
-- [GitHub CLI](https://cli.github.com), signed in with `gh auth login`.
-- The signing key, `%USERPROFILE%\.capta\update-key.bin`. It was created once by `scripts/update-keys.ps1`, which also wrote its public half to `assets/update-key.pub`.
-
-> [!IMPORTANT]
-> Keep a copy of `%USERPROFILE%\.capta\`. Installed copies only take updates signed with that key: a new key leaves every one of them behind, to be replaced by hand.
+A version is published by the [Release workflow](.github/workflows/release.yml) when its tag is pushed.
 
 ## Steps
 
 1. Raise `version` in `Cargo.toml`.
 2. Turn `## Unreleased` in `CHANGELOG.md` into `## <version> — <date>`.
-3. Commit both, then run:
+3. Commit both, then tag and push:
 
 ```powershell
-powershell -File scripts/publish.ps1
+git tag v0.8.2
+git push origin main v0.8.2
 ```
 
-## What the script does
+4. Approve the run on the repository's Actions page. It waits for you before it gets the update key.
 
-- Builds the release and signs `capta.exe` with the update key.
-- Tags the commit `v<version>` and pushes the tag.
-- Creates the GitHub release with two files:
-  - `capta.exe`
-  - `latest.txt`, the manifest that installed copies read from `releases/latest/download/latest.txt` to find updates.
-- Writes the release notes from the version's entry in `CHANGELOG.md`, followed by the commits since the previous tag.
+## What the workflow does
 
-It stops before tagging if the working tree has changes, if the tag already exists or if the signature does not match `assets/update-key.pub`. It pushes only the tag, so push `main` as well.
+- Builds `capta.exe` on a Windows runner.
+- Runs `scripts/release.ps1`, which checks that the tag matches `Cargo.toml`, signs the executable with the update key and writes `latest.txt`, the manifest that installed copies read from `releases/latest/download/latest.txt` to find updates.
+- Builds `capta-setup.exe` from `installer/capta.iss` with Inno Setup, which the runner already has.
+- Creates the GitHub release with `capta-setup.exe`, `capta.exe` and `latest.txt`. Its notes are the version's entry in `CHANGELOG.md`, followed by the commits since the previous tag.
+
+It stops without publishing if the tag does not match `Cargo.toml` or if the key does not match `assets/update-key.pub`.
+
+## The update key
+
+The key is `%USERPROFILE%\.capta\update-key.bin`, created once by `scripts/update-keys.ps1`, which also wrote its public half to `assets/update-key.pub`. The workflow gets it from the `UPDATE_KEY` secret of the `release` environment.
+
+> [!IMPORTANT]
+> Keep a copy of `%USERPROFILE%\.capta\` off this computer. Installed copies only take updates signed with that key: a new key leaves every one of them behind, to be replaced by hand.
+
+The `release` environment is set up once, in the repository's Settings > Environments:
+
+- **Required reviewers:** yourself, so every run waits for your approval.
+- **Deployment branches and tags:** selected tags only, with the rule `v*`.
+- **Secret `UPDATE_KEY`:** the key in Base64. From PowerShell, with the GitHub CLI:
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("$env:USERPROFILE\.capta\update-key.bin")) | gh secret set UPDATE_KEY --env release --repo matheusboeira/capta
+```

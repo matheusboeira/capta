@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### App
+
+- **An installer**: `capta-setup.exe` installs capta for the current user, without administrator rights, adds it to the Start menu and can start it with Windows. `capta.exe` stays available as a single file.
+
 ## 0.8.1 — 2026-12-14
 
 ### App

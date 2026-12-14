@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/matheusboeira/capta/releases/latest/download/capta.exe"><b>Download capta.exe</b></a> · <a href="CHANGELOG.md">Changelog</a>
+  <a href="https://github.com/matheusboeira/capta/releases/latest/download/capta-setup.exe"><b>Download</b></a> · <a href="https://github.com/matheusboeira/capta/releases/latest/download/capta.exe">Portable</a> · <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 <p align="center">
@@ -25,11 +25,13 @@
 
 ## Install
 
-1. Download [`capta.exe`](https://github.com/matheusboeira/capta/releases/latest/download/capta.exe) and put it in a folder of your own, such as `C:\Tools\capta`. It updates itself in place, so a folder it can write to, not Program Files.
-2. Run it. Windows may say it doesn't know the publisher: More info, then Run anyway.
-3. capta sits in the tray. Ctrl+Shift+S or a click on its icon starts a capture, and a right click opens its menu and settings.
+Download [`capta-setup.exe`](https://github.com/matheusboeira/capta/releases/latest/download/capta-setup.exe) and run it. It installs capta for your user only, with no administrator rights, adds it to the Start menu and can start it with Windows. Windows may say it doesn't know the publisher: More info, then Run anyway.
 
-To remove it, turn off "Start with Windows" in its settings, quit from the tray menu and delete `capta.exe`. Its settings stay in `HKEY_CURRENT_USER\Software\capta` until you delete that key.
+Prefer a single file? [`capta.exe`](https://github.com/matheusboeira/capta/releases/latest/download/capta.exe) is the same app without the installer. Put it in a folder of your own, such as `C:\Tools\capta`, not Program Files, since it updates itself in place.
+
+capta sits in the tray. Ctrl+Shift+S or a click on its icon starts a capture, and a right click opens its menu and settings.
+
+To remove it, uninstall it from Installed apps in Windows' Settings, which asks whether to keep its settings. For the single file, turn off "Start with Windows" in its settings, quit from the tray menu and delete `capta.exe`. Its settings stay in `HKEY_CURRENT_USER\Software\capta` until you delete that key.
 
 ## What it does
 
@@ -58,7 +60,7 @@ To remove it, turn off "Start with Windows" in its settings, quit from the tray 
 
 **The app**
 
-- One `capta.exe` of about 1 MB, with no installer
+- One `capta.exe` of about 1 MB, installed or as a single file
 - About 1.8 MB of memory while it waits in the tray
 - Light and dark, following Windows, in English and Brazilian Portuguese
 - Updates itself and checks each download's signature first (it can be turned off)
