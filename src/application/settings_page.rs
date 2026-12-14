@@ -2,6 +2,7 @@ use super::ports::TextMeasure;
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
     recent::KEPT_CAPTURES,
+    release::Version,
     settings::{COLOR_FORMATS, ColorFormat, IMAGE_FORMATS, ImageFormat, JPEG_QUALITIES, Language, Settings},
     shapes::Color,
     texts::{PLACEHOLDER, Texts},
@@ -12,23 +13,36 @@ const CONTENT_WIDTH: i32 = 500;
 const WIDTH: i32 = SIDEBAR_WIDTH + CONTENT_WIDTH;
 const PADDING: i32 = 20;
 const CONTENT_LEFT: i32 = SIDEBAR_WIDTH + PADDING;
-const SIDE_TABS_TOP: i32 = 14;
+const SIDE_TABS_TOP: i32 = 12;
 const SIDE_TAB_INSET: i32 = 8;
 const SIDE_TAB_HEIGHT: i32 = 36;
 const SIDE_TAB_GAP: i32 = 2;
-const HEADING_TOP: i32 = 14;
-const HEADING_HEIGHT: i32 = 32;
+const SIDE_TEXT_INSET: i32 = 10;
+const VERSION_BOTTOM: i32 = 16;
+const HEADING_TOP: i32 = 16;
+const HEADING_HEIGHT: i32 = 28;
 const HAIRLINE: i32 = 1;
 const PANEL_TOP: i32 = 60;
-const GENERAL_CARDS: i32 = 8;
-const PANEL_HEIGHT: i32 = GENERAL_CARDS * ROW_CARD_HEIGHT + (GENERAL_CARDS - 1) * CARD_GAP;
-const CARD_GAP: i32 = 4;
+const APP_ROWS: i32 = 4;
+const CAPTURE_ROWS: i32 = 4;
+const WHERE_ROWS: i32 = 2;
+const FILE_ROWS: i32 = 3;
+const LOUPE_ROWS: i32 = 1;
+const GENERAL_GROUPS: i32 = 2;
+const PANEL_HEIGHT: i32 = GENERAL_GROUPS * (GROUP_LABEL_HEIGHT + GROUP_LABEL_GAP)
+    + (APP_ROWS + CAPTURE_ROWS) * ROW_HEIGHT
+    + (GENERAL_GROUPS - 1) * GROUP_GAP;
+const GROUP_LABEL_HEIGHT: i32 = 18;
+const GROUP_LABEL_GAP: i32 = 8;
+const GROUP_GAP: i32 = 16;
 const CARD_PADDING: i32 = 16;
-const ROW_CARD_HEIGHT: i32 = 62;
-const TITLE_TOP: i32 = 12;
+const ROW_HEIGHT: i32 = 56;
+const TITLE_TOP: i32 = 9;
 const TITLE_HEIGHT: i32 = 20;
-const HINT_TOP: i32 = 34;
+const HINT_TOP: i32 = 31;
 const HINT_HEIGHT: i32 = 16;
+const SWATCH_SIZE: i32 = 10;
+const SWATCH_GAP: i32 = 6;
 const SWITCH: Size = Size { width: 40, height: 20 };
 const BUTTON_HEIGHT: i32 = 30;
 const BUTTON_PADDING: i32 = 14;
@@ -42,14 +56,14 @@ const KEY_HEIGHT: i32 = 26;
 const KEY_PADDING: i32 = 8;
 const KEY_GAP: i32 = 4;
 const HOTKEY_ROW_HEIGHT: i32 = 52;
-const HOTKEY_LIST_PADDING: i32 = 4;
-const HOTKEY_HINT_GAP: i32 = 6;
+const HOTKEY_HINT_GAP: i32 = 8;
 const STACKED_TEXT_TOP: i32 = (HOTKEY_ROW_HEIGHT - TITLE_HEIGHT - HINT_HEIGHT) / 2;
 const TRAILING_GAP: i32 = 12;
-const FILE_CARD_HEIGHT: i32 = 126;
-const FIELD_TOP: i32 = 58;
+const FILE_CARD_HEIGHT: i32 = 108;
+const FILE_HINT_TOP: i32 = 14;
+const FIELD_TOP: i32 = 38;
 const FIELD_HEIGHT: i32 = 32;
-const PREVIEW_TOP: i32 = 98;
+const PREVIEW_TOP: i32 = 78;
 pub const SMALL_TEXT: i32 = 12;
 pub const TITLE_TEXT: i32 = 14;
 const GRID_COLUMNS: i32 = 3;
@@ -129,6 +143,7 @@ impl Control {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextStyle {
     Heading,
+    Group,
     Title,
     Hint,
     Warning,
@@ -137,6 +152,7 @@ pub enum TextStyle {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Look {
+    Sidebar,
     Card,
     Well,
     Divider,
@@ -154,6 +170,7 @@ pub enum Look {
     Thumbnail(usize),
     CaptureAction(CaptureAction),
     EmptyIcon,
+    Swatch(Color),
     Veil,
 }
 
@@ -286,6 +303,8 @@ pub fn area_of(pieces: &[Piece], control: Control) -> Option<Rect> {
     pieces.iter().find(|piece| piece.control == Some(control)).map(|piece| piece.area)
 }
 
+type Toggle<'a> = (&'a str, &'a str, Control, bool);
+
 struct HotkeyRow<'a> {
     top: i32,
     index: usize,
@@ -323,13 +342,14 @@ impl Page<'_> {
     }
 
     fn sidebar(&mut self, chosen: Tab, texts: &Texts) {
-        let edge = Rect {
-            left: self.px(SIDEBAR_WIDTH - HAIRLINE),
+        let height = client_size(self.scale).height;
+        let panel = Rect {
+            left: 0,
             top: 0,
             right: self.px(SIDEBAR_WIDTH),
-            bottom: client_size(self.scale).height,
+            bottom: height,
         };
-        self.add(edge, Look::Divider, None);
+        self.add(panel, Look::Sidebar, None);
         let size = self.size(SIDEBAR_WIDTH - 2 * SIDE_TAB_INSET, SIDE_TAB_HEIGHT);
 
         for (index, (tab, label)) in TABS.into_iter().zip(texts.tabs).enumerate() {
@@ -338,6 +358,17 @@ impl Page<'_> {
             let look = Look::SideTab(SideTab { tab, label: label.into(), is_chosen: tab == chosen });
             self.add(Rect::sized(corner, size), look, Some(Control::Tab(tab)));
         }
+
+        let version = texts.version_menu.replace(PLACEHOLDER, &Version::of_this_build().to_string());
+
+        let foot = Rect {
+            left: self.px(SIDE_TAB_INSET + SIDE_TEXT_INSET),
+            top: height - self.px(VERSION_BOTTOM + HINT_HEIGHT),
+            right: self.px(SIDEBAR_WIDTH - SIDE_TAB_INSET),
+            bottom: height - self.px(VERSION_BOTTOM),
+        };
+
+        self.text(foot, &version, TextStyle::Hint);
     }
 
     fn heading_row(&self) -> Rect {
@@ -359,18 +390,72 @@ impl Page<'_> {
 
     fn card(&mut self, top: i32, height: i32) -> Rect {
         let corner = Point { x: self.px(CONTENT_LEFT), y: top };
-        let area = Rect::sized(corner, Size { width: self.content_width(), height: self.px(height) });
+        let area = Rect::sized(corner, Size { width: self.content_width(), height });
         self.add(area, Look::Card, None);
 
         area
     }
 
-    fn row_card(&mut self, top: i32, title: &str, hint: &str) -> Rect {
-        let card = self.card(top, ROW_CARD_HEIGHT);
-        self.card_text(card, TITLE_TOP, TITLE_HEIGHT, title, TextStyle::Title);
-        self.card_text(card, HINT_TOP, HINT_HEIGHT, hint, TextStyle::Hint);
+    fn group_label(&mut self, top: i32, label: &str) -> i32 {
+        let area = Rect {
+            left: self.px(CONTENT_LEFT),
+            top,
+            right: self.px(WIDTH - PADDING),
+            bottom: top + self.px(GROUP_LABEL_HEIGHT),
+        };
+
+        self.text(area, label, TextStyle::Group);
+
+        area.bottom + self.px(GROUP_LABEL_GAP)
+    }
+
+    fn group(&mut self, top: i32, label: &str, rows: i32) -> Rect {
+        let card_top = self.group_label(top, label);
+        let card = self.card(card_top, rows * self.px(ROW_HEIGHT));
+
+        for index in 1..rows {
+            let row = self.row_at(card, index);
+            self.divider_above(row);
+        }
 
         card
+    }
+
+    fn row_at(&self, card: Rect, index: i32) -> Rect {
+        let top = card.top + index * self.px(ROW_HEIGHT);
+
+        Rect { top, bottom: top + self.px(ROW_HEIGHT), ..card }
+    }
+
+    fn divider_above(&mut self, row: Rect) {
+        let line = Rect {
+            left: row.left + self.px(CARD_PADDING),
+            top: row.top,
+            right: row.right - self.px(CARD_PADDING),
+            bottom: row.top + self.px(HAIRLINE),
+        };
+
+        self.add(line, Look::Divider, None);
+    }
+
+    fn next_group_top(&self, card: Rect) -> i32 {
+        card.bottom + self.px(GROUP_GAP)
+    }
+
+    fn row_text(&mut self, row: Rect, title: &str, hint: &str) {
+        self.card_text(row, TITLE_TOP, TITLE_HEIGHT, title, TextStyle::Title);
+        self.card_text(row, HINT_TOP, HINT_HEIGHT, hint, TextStyle::Hint);
+    }
+
+    fn toggles(&mut self, card: Rect, first: i32, toggles: &[Toggle]) {
+        for (index, toggle) in (first..).zip(toggles) {
+            self.toggle(self.row_at(card, index), toggle);
+        }
+    }
+
+    fn toggle(&mut self, row: Rect, &(title, hint, control, is_on): &Toggle) {
+        self.row_text(row, title, hint);
+        self.switch(row, control, is_on);
     }
 
     fn card_line(&self, card: Rect, top: i32, height: i32) -> Rect {
@@ -396,27 +481,31 @@ impl Page<'_> {
         Rect::sized(corner, size)
     }
 
-    fn next_card_top(&self, card: Rect) -> i32 {
-        card.bottom + self.px(CARD_GAP)
-    }
-
     fn general(&mut self, state: &PageState, texts: &Texts) {
-        let language = self.row_card(self.px(PANEL_TOP), texts.language, texts.language_hint);
-        self.languages(language, state.settings.language);
-        let startup = self.row_card(self.next_card_top(language), texts.startup, texts.startup_hint);
-        self.switch(startup, Control::Startup, state.starts_with_windows);
-        let updates = self.row_card(self.next_card_top(startup), texts.checks_updates, texts.checks_updates_hint);
-        self.switch(updates, Control::ChecksUpdates, state.settings.checks_updates);
-        let notifies = self.row_card(self.next_card_top(updates), texts.notifies, texts.notifies_hint);
-        self.switch(notifies, Control::Notifies, state.settings.notifies);
-        let remembers = self.row_card(self.next_card_top(notifies), texts.remembers_area, texts.remembers_area_hint);
-        self.switch(remembers, Control::RemembersArea, state.settings.remembers_area);
-        let loupe = self.row_card(self.next_card_top(remembers), texts.shows_loupe, texts.shows_loupe_hint);
-        self.switch(loupe, Control::ShowsLoupe, state.settings.shows_loupe);
-        let cursor = self.row_card(self.next_card_top(loupe), texts.captures_cursor, texts.captures_cursor_hint);
-        self.switch(cursor, Control::CapturesCursor, state.settings.captures_cursor);
-        let elements = self.row_card(self.next_card_top(cursor), texts.detects_elements, texts.detects_elements_hint);
-        self.switch(elements, Control::DetectsElements, state.settings.detects_elements);
+        let settings = state.settings;
+        let app = self.group(self.px(PANEL_TOP), texts.app_group, APP_ROWS);
+        let language = self.row_at(app, 0);
+        self.row_text(language, texts.language, texts.language_hint);
+        self.languages(language, settings.language);
+
+        let app_toggles = [
+            (texts.startup, texts.startup_hint, Control::Startup, state.starts_with_windows),
+            (texts.checks_updates, texts.checks_updates_hint, Control::ChecksUpdates, settings.checks_updates),
+            (texts.notifies, texts.notifies_hint, Control::Notifies, settings.notifies),
+        ];
+
+        self.toggles(app, 1, &app_toggles);
+        let capturing = self.group(self.next_group_top(app), texts.capture_group, CAPTURE_ROWS);
+
+        let capture_toggles = [
+            (texts.remembers_area, texts.remembers_area_hint, Control::RemembersArea, settings.remembers_area),
+            (texts.shows_loupe, texts.shows_loupe_hint, Control::ShowsLoupe, settings.shows_loupe),
+            (texts.captures_cursor, texts.captures_cursor_hint, Control::CapturesCursor, settings.captures_cursor),
+            (texts.detects_elements, texts.detects_elements_hint, Control::DetectsElements, settings.detects_elements),
+        ];
+
+        self.toggles(capturing, 0, &capture_toggles);
+        let elements = self.row_at(capturing, CAPTURE_ROWS - 1);
         self.badge_after_title(elements, texts.detects_elements, texts.experimental);
     }
 
@@ -463,9 +552,9 @@ impl Page<'_> {
     }
 
     fn hotkeys(&mut self, state: &PageState, texts: &Texts) {
-        let height = 2 * HOTKEY_LIST_PADDING + HOTKEY_ROW_HEIGHT * texts.hotkeys.len() as i32;
+        let height = texts.hotkeys.len() as i32 * self.px(HOTKEY_ROW_HEIGHT);
         let card = self.card(self.px(PANEL_TOP), height);
-        let mut top = card.top + self.px(HOTKEY_LIST_PADDING);
+        let mut top = card.top;
 
         for (index, name) in texts.hotkeys.into_iter().enumerate() {
             let refusal = state.refusal.as_ref().filter(|refusal| refusal.index == index);
@@ -496,12 +585,7 @@ impl Page<'_> {
         let row = Rect { top, bottom: top + self.px(HOTKEY_ROW_HEIGHT), ..card };
 
         if hotkey.index > 0 {
-            let line = Rect {
-                left: row.left + self.px(CARD_PADDING),
-                right: row.right - self.px(CARD_PADDING),
-                ..row
-            };
-            self.add(Rect { bottom: top + self.px(HAIRLINE), ..line }, Look::Divider, None);
+            self.divider_above(row);
         }
 
         let button_width = self.width_of(texts.change_hotkey, SMALL_TEXT) + 2 * self.px(BUTTON_PADDING);
@@ -558,33 +642,31 @@ impl Page<'_> {
     }
 
     fn saving(&mut self, state: &PageState, texts: &Texts) {
-        let asks = self.row_card(self.px(PANEL_TOP), texts.asks_where_to_save, texts.asks_where_to_save_hint);
-        self.switch(asks, Control::AsksWhereToSave, state.settings.asks_where_to_save);
-        let folder = self.folder(self.next_card_top(asks), state, texts);
-        self.file_name(self.next_card_top(folder), state, texts);
+        let place = self.group(self.px(PANEL_TOP), texts.where_group, WHERE_ROWS);
+        let (title, hint) = (texts.asks_where_to_save, texts.asks_where_to_save_hint);
+        self.toggle(self.row_at(place, 0), &(title, hint, Control::AsksWhereToSave, state.settings.asks_where_to_save));
+        self.folder(self.row_at(place, 1), state, texts);
+        let name_top = self.group_label(self.next_group_top(place), texts.file_name);
+        self.file_name(name_top, state, texts);
     }
 
-    fn folder(&mut self, top: i32, state: &PageState, texts: &Texts) -> Rect {
+    fn folder(&mut self, row: Rect, state: &PageState, texts: &Texts) {
         let is_disabled = state.settings.asks_where_to_save;
-        let folder = self.card(top, ROW_CARD_HEIGHT);
         let button_width = self.width_of(texts.change_folder, SMALL_TEXT) + 2 * self.px(BUTTON_PADDING);
-        let button = self.trailing(folder, Size { width: button_width, height: self.px(BUTTON_HEIGHT) });
+        let button = self.trailing(row, Size { width: button_width, height: self.px(BUTTON_HEIGHT) });
         self.add(button, Look::Button(texts.change_folder.into()), (!is_disabled).then_some(Control::Folder));
-        self.card_text(folder, TITLE_TOP, TITLE_HEIGHT, texts.folder, TextStyle::Title);
-        let path = self.card_line(folder, HINT_TOP, HINT_HEIGHT);
+        self.card_text(row, TITLE_TOP, TITLE_HEIGHT, texts.folder, TextStyle::Title);
+        let path = self.card_line(row, HINT_TOP, HINT_HEIGHT);
         self.text(Rect { right: button.left - self.px(TRAILING_GAP), ..path }, state.folder, TextStyle::Path);
 
         if is_disabled {
-            self.add(folder, Look::Veil, None);
+            self.add(row, Look::Veil, None);
         }
-
-        folder
     }
 
     fn file_name(&mut self, top: i32, state: &PageState, texts: &Texts) {
-        let card = self.card(top, FILE_CARD_HEIGHT);
-        self.card_text(card, TITLE_TOP, TITLE_HEIGHT, texts.file_name, TextStyle::Title);
-        self.card_text(card, HINT_TOP, HINT_HEIGHT, texts.file_name_hint, TextStyle::Hint);
+        let card = self.card(top, self.px(FILE_CARD_HEIGHT));
+        self.card_text(card, FILE_HINT_TOP, HINT_HEIGHT, texts.file_name_hint, TextStyle::Hint);
         let field = self.card_line(card, FIELD_TOP, FIELD_HEIGHT);
         self.add(field, Look::Field, Some(Control::FileName));
         let preview = format!("{} {}", texts.preview, state.preview);
@@ -592,36 +674,46 @@ impl Page<'_> {
     }
 
     fn formats(&mut self, state: &PageState, texts: &Texts) {
-        let chosen = state.settings.format;
-        let card = self.row_card(self.px(PANEL_TOP), texts.image_format, texts.image_format_hint);
+        let (settings, chosen) = (state.settings, state.settings.format);
+        let file = self.group(self.px(PANEL_TOP), texts.file_group, FILE_ROWS);
+        let format = self.row_at(file, 0);
+        self.row_text(format, texts.image_format, texts.image_format_hint);
         let option = |format: ImageFormat| (Control::Format(format), FORMAT_LABELS[format as usize], format == chosen);
-        self.segments(card, &IMAGE_FORMATS.map(option));
-        let quality = self.jpeg_quality(self.next_card_top(card), state, texts);
-        let zoom = self.row_card(self.next_card_top(quality), texts.shrinks_zoomed, texts.shrinks_zoomed_hint);
-        self.switch(zoom, Control::ShrinksZoomed, state.settings.shrinks_zoomed);
-        self.color_format(self.next_card_top(zoom), state.settings.color_format, texts);
+        self.segments(format, &IMAGE_FORMATS.map(option));
+        self.jpeg_quality(self.row_at(file, 1), state, texts);
+        let (title, hint) = (texts.shrinks_zoomed, texts.shrinks_zoomed_hint);
+        self.toggle(self.row_at(file, 2), &(title, hint, Control::ShrinksZoomed, settings.shrinks_zoomed));
+        let loupe = self.group(self.next_group_top(file), texts.loupe_group, LOUPE_ROWS);
+        self.color_format(self.row_at(loupe, 0), settings.color_format, texts);
     }
 
-    fn color_format(&mut self, top: i32, chosen: ColorFormat, texts: &Texts) {
-        let card = self.row_card(top, texts.loupe_color, &chosen.write(EXAMPLE_COLOR));
+    fn color_format(&mut self, row: Rect, chosen: ColorFormat, texts: &Texts) {
+        self.card_text(row, TITLE_TOP, TITLE_HEIGHT, texts.loupe_color, TextStyle::Title);
+        self.example_color(row, &chosen.write(EXAMPLE_COLOR));
         let label = |format: ColorFormat| COLOR_FORMAT_LABELS[format as usize];
         let option = |format: ColorFormat| (Control::ColorFormat(format), label(format), format == chosen);
-        self.segments(card, &COLOR_FORMATS.map(option));
+        self.segments(row, &COLOR_FORMATS.map(option));
     }
 
-    fn jpeg_quality(&mut self, top: i32, state: &PageState, texts: &Texts) -> Rect {
+    fn example_color(&mut self, row: Rect, example: &str) {
+        let line = self.card_line(row, HINT_TOP, HINT_HEIGHT);
+        let side = self.px(SWATCH_SIZE);
+        let corner = Point { x: line.left, y: line.top + (line.height() - side) / 2 };
+        self.add(Rect::sized(corner, Size { width: side, height: side }), Look::Swatch(EXAMPLE_COLOR), None);
+        self.text(Rect { left: corner.x + side + self.px(SWATCH_GAP), ..line }, example, TextStyle::Hint);
+    }
+
+    fn jpeg_quality(&mut self, row: Rect, state: &PageState, texts: &Texts) {
         let is_disabled = state.settings.format != ImageFormat::Jpeg;
         let quality = state.settings.jpeg_quality;
-        let card = self.row_card(top, texts.jpeg_quality, texts.jpeg_quality_hint);
-        let value = self.quality_value(card, quality);
-        let slider = self.slider_before(card, value);
+        self.row_text(row, texts.jpeg_quality, texts.jpeg_quality_hint);
+        let value = self.quality_value(row, quality);
+        let slider = self.slider_before(row, value);
         self.add(slider, Look::Slider(quality), (!is_disabled).then_some(Control::JpegQuality));
 
         if is_disabled {
-            self.add(card, Look::Veil, None);
+            self.add(row, Look::Veil, None);
         }
-
-        card
     }
 
     fn quality_value(&mut self, card: Rect, quality: u8) -> Rect {
@@ -830,6 +922,40 @@ mod tests {
         assert_eq!(page.iter().filter(|piece| piece.look == Look::Switch(false)).count(), 4);
     }
 
+    #[test]
+    fn the_general_tab_groups_its_rows_into_two_cards_under_their_labels() {
+        let page = page_of(Tab::General, &Settings::default());
+        let cards = areas_of(&page, &Look::Card);
+        let label = |text: &str| last_area_of(&page, Look::Text(text.into(), TextStyle::Group));
+        let labels = [label(PORTUGUESE.app_group), label(PORTUGUESE.capture_group)];
+
+        let inside = |card: &Rect, look: fn(&Look) -> bool| {
+            page.iter().filter(|piece| look(&piece.look) && card.contains(piece.area.origin())).count()
+        };
+
+        let switches: Vec<usize> =
+            cards.iter().map(|card| inside(card, |look| matches!(look, Look::Switch(_)))).collect();
+
+        let dividers: Vec<usize> = cards.iter().map(|card| inside(card, |look| *look == Look::Divider)).collect();
+
+        assert_eq!(cards.len(), 2);
+        assert!(labels.iter().zip(&cards).all(|(label, card)| label.left == card.left && label.bottom < card.top));
+        assert!(labels[1].top > cards[0].bottom);
+        assert_eq!(switches, [3, 4]);
+        assert_eq!(dividers, [3, 3]);
+    }
+
+    #[test]
+    fn the_sidebar_ends_with_the_version_of_this_build() {
+        let page = page_of(Tab::General, &Settings::default());
+        let version = format!("Versão {}", env!("CARGO_PKG_VERSION"));
+        let foot = last_area_of(&page, Look::Text(version, TextStyle::Hint));
+        let last_tab = side_tabs(&page)[TABS.len() - 1].0;
+
+        assert!(foot.right <= scale().px(SIDEBAR_WIDTH) && foot.top > last_tab.bottom);
+        assert_eq!(client_size(scale()).height - foot.bottom, scale().px(VERSION_BOTTOM));
+    }
+
     fn side_tabs(pieces: &[Piece]) -> Vec<(Rect, &SideTab)> {
         pieces.iter().filter_map(side_tab).collect()
     }
@@ -909,8 +1035,10 @@ mod tests {
         let page = page_of(Tab::Saving, &Settings::default());
         let path = page.iter().find(|piece| piece.look == Look::Text("C:\\Fotos".into(), TextStyle::Path)).unwrap();
         let veil = last_area_of(&page, Look::Veil);
+        let asking = area_of(&page, Control::AsksWhereToSave).unwrap();
 
         assert!(looks(&page).contains(&&Look::Switch(true)));
+        assert_eq!(veil.intersection(asking), None);
         assert_eq!(controls(&page)[5..], [Control::AsksWhereToSave, Control::FileName]);
         assert_eq!(veil.intersection(path.area), Some(path.area));
         assert!(page.iter().position(|piece| piece.look == Look::Veil) > page.iter().position(|piece| piece == path));
@@ -1047,11 +1175,14 @@ mod tests {
     }
 
     #[test]
-    fn the_loupe_color_row_shows_an_example_in_the_chosen_format() {
+    fn the_loupe_color_row_shows_a_swatch_and_an_example_in_the_chosen_format() {
         let settings = Settings { color_format: ColorFormat::Rgb, ..Settings::default() };
         let page = page_of(Tab::Formats, &settings);
+        let example = last_area_of(&page, Look::Text("rgb(249, 115, 22)".into(), TextStyle::Hint));
+        let swatch = last_area_of(&page, Look::Swatch(EXAMPLE_COLOR));
 
-        assert!(looks(&page).contains(&&Look::Text("rgb(249, 115, 22)".into(), TextStyle::Hint)));
+        assert!(swatch.right < example.left);
+        assert_eq!(swatch.top + swatch.bottom, example.top + example.bottom);
         assert!(looks(&page).contains(&&Look::Segment("RGB".into(), true)));
         assert!(looks(&page).contains(&&Look::Segment("HEX".into(), false)));
     }

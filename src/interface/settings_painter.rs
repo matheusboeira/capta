@@ -27,28 +27,41 @@ use crate::{
 
 const WHITE: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
 const BLACK: Color = Color { red: 0x00, green: 0x00, blue: 0x00 };
-const CHOSEN: Color = Color { red: 0x25, green: 0x63, blue: 0xEB };
-const ACCENT: Color = Color { red: 0x3B, green: 0x82, blue: 0xF6 };
+const SKY: Color = Color { red: 0x60, green: 0xA5, blue: 0xFA };
+const NAVY: Color = Color { red: 0x1E, green: 0x3A, blue: 0x8A };
+const NIGHT: Color = Color { red: 0x0B, green: 0x1A, blue: 0x45 };
 const EMPTY_ICON: Color = Color { red: 0x8A, green: 0x8A, blue: 0x8A };
 const NO_EDGE: Tint = Tint { color: BLACK, opacity: 0x00 };
-const BADGE_FILL: Tint = Tint { color: ACCENT, opacity: 0x2E };
 
 pub struct Palette {
     pub background: Color,
     pub field: Color,
     pub text: Color,
+    sidebar: Color,
     card: Color,
     card_edge: Tint,
+    well: Color,
     button: Color,
     muted: Color,
+    label: Color,
+    segment: Color,
+    segment_edge: Tint,
+    segment_text: Color,
     warning: Color,
     key_side: Color,
     focus: Color,
+    accent: Color,
+    on_knob: Color,
+    knob_ring: Color,
+    badge: Tint,
+    badge_text: Color,
     switch_off_edge: Color,
     switch_off_knob: Color,
     active_tile: Color,
     floating: Tint,
     edge: Tint,
+    track: Tint,
+    field_line: Tint,
     key_edge: Tint,
     divider: Tint,
     hover: Tint,
@@ -61,13 +74,24 @@ const DARK: Palette = Palette {
     background: Color { red: 0x20, green: 0x20, blue: 0x20 },
     field: Color { red: 0x1C, green: 0x1C, blue: 0x1C },
     text: WHITE,
+    sidebar: Color { red: 0x1B, green: 0x1B, blue: 0x1B },
     card: Color { red: 0x2B, green: 0x2B, blue: 0x2B },
-    card_edge: NO_EDGE,
+    card_edge: Tint { color: WHITE, opacity: 0x0D },
+    well: Color { red: 0x1C, green: 0x1C, blue: 0x1C },
     button: Color { red: 0x37, green: 0x37, blue: 0x37 },
     muted: Color { red: 0xA3, green: 0xA3, blue: 0xA3 },
+    label: Color { red: 0xD4, green: 0xD4, blue: 0xD4 },
+    segment: Color { red: 0x45, green: 0x45, blue: 0x45 },
+    segment_edge: NO_EDGE,
+    segment_text: Color { red: 0xC8, green: 0xC8, blue: 0xC8 },
     warning: Color { red: 0xFF, green: 0x99, blue: 0xA4 },
     key_side: Color { red: 0x1C, green: 0x1C, blue: 0x1C },
-    focus: Color { red: 0x60, green: 0xA5, blue: 0xFA },
+    focus: SKY,
+    accent: SKY,
+    on_knob: NIGHT,
+    knob_ring: Color { red: 0x45, green: 0x45, blue: 0x45 },
+    badge: Tint { color: SKY, opacity: 0x2E },
+    badge_text: Color { red: 0x93, green: 0xC5, blue: 0xFD },
     switch_off_edge: Color { red: 0x9C, green: 0xA3, blue: 0xAF },
     switch_off_knob: Color { red: 0xD4, green: 0xD4, blue: 0xD4 },
     active_tile: Color { red: 0x33, green: 0x33, blue: 0x33 },
@@ -75,35 +99,50 @@ const DARK: Palette = Palette {
         color: Color { red: 0x18, green: 0x18, blue: 0x18 },
         opacity: 0xE6,
     },
-    edge: Tint { color: WHITE, opacity: 0x29 },
+    edge: Tint { color: WHITE, opacity: 0x14 },
+    track: Tint { color: WHITE, opacity: 0x47 },
+    field_line: Tint { color: WHITE, opacity: 0x73 },
     key_edge: Tint { color: WHITE, opacity: 0x2E },
-    divider: Tint { color: WHITE, opacity: 0x1A },
+    divider: Tint { color: WHITE, opacity: 0x14 },
     hover: Tint { color: WHITE, opacity: 0x14 },
-    chosen_tab: Tint { color: WHITE, opacity: 0x14 },
+    chosen_tab: Tint { color: WHITE, opacity: 0x12 },
     hovered_tab: Tint { color: WHITE, opacity: 0x0A },
     tab_text: [Color { red: 0xE0, green: 0xE0, blue: 0xE0 }, WHITE],
 };
 
 const LIGHT: Palette = Palette {
     background: Color { red: 0xF3, green: 0xF3, blue: 0xF3 },
-    field: Color { red: 0xF0, green: 0xF0, blue: 0xF0 },
+    field: WHITE,
     text: Color { red: 0x1A, green: 0x1A, blue: 0x1A },
-    card: Color { red: 0xFB, green: 0xFB, blue: 0xFB },
-    card_edge: Tint { color: BLACK, opacity: 0x0F },
+    sidebar: Color { red: 0xEB, green: 0xEB, blue: 0xEB },
+    card: WHITE,
+    card_edge: Tint { color: BLACK, opacity: 0x12 },
+    well: Color { red: 0xEA, green: 0xEA, blue: 0xEA },
     button: Color { red: 0xFD, green: 0xFD, blue: 0xFD },
     muted: Color { red: 0x5D, green: 0x5D, blue: 0x5D },
+    label: Color { red: 0x3D, green: 0x3D, blue: 0x3D },
+    segment: WHITE,
+    segment_edge: Tint { color: BLACK, opacity: 0x1A },
+    segment_text: Color { red: 0x3D, green: 0x3D, blue: 0x3D },
     warning: Color { red: 0xC4, green: 0x2B, blue: 0x1C },
     key_side: Color { red: 0xCF, green: 0xCF, blue: 0xCF },
     focus: Color { red: 0x1D, green: 0x4E, blue: 0xD8 },
+    accent: NAVY,
+    on_knob: WHITE,
+    knob_ring: WHITE,
+    badge: Tint { color: NAVY, opacity: 0x1A },
+    badge_text: NAVY,
     switch_off_edge: Color { red: 0x8A, green: 0x8A, blue: 0x8A },
     switch_off_knob: Color { red: 0x5D, green: 0x5D, blue: 0x5D },
     active_tile: Color { red: 0xF5, green: 0xF5, blue: 0xF5 },
     floating: Tint { color: WHITE, opacity: 0xE6 },
-    edge: Tint { color: BLACK, opacity: 0x24 },
+    edge: Tint { color: BLACK, opacity: 0x1F },
+    track: Tint { color: BLACK, opacity: 0x40 },
+    field_line: Tint { color: BLACK, opacity: 0x73 },
     key_edge: Tint { color: BLACK, opacity: 0x29 },
     divider: Tint { color: BLACK, opacity: 0x14 },
     hover: Tint { color: BLACK, opacity: 0x0A },
-    chosen_tab: Tint { color: BLACK, opacity: 0x0A },
+    chosen_tab: Tint { color: BLACK, opacity: 0x0D },
     hovered_tab: Tint { color: BLACK, opacity: 0x06 },
     tab_text: [Color { red: 0x3B, green: 0x3B, blue: 0x3B }, Color { red: 0x1A, green: 0x1A, blue: 0x1A }],
 };
@@ -117,7 +156,8 @@ const TAB_PADDING: i32 = 10;
 const TAB_ICON_SIZE: i32 = 18;
 const TAB_ICON_GAP: i32 = 12;
 const PILL: Size = Size { width: 3, height: 16 };
-const CARD_RADIUS: f32 = 6.0;
+const CARD_RADIUS: f32 = 8.0;
+const SWATCH_RADIUS: f32 = 3.0;
 const VEIL_INSET: i32 = 1;
 const VEIL_OPACITY: u8 = 0x99;
 const CONTROL_RADIUS: f32 = 6.0;
@@ -128,11 +168,12 @@ const FOCUS_RADIUS: f32 = 8.0;
 const HAIRLINE: f32 = 1.0;
 const FOCUS_WIDTH: f32 = 2.0;
 const FOCUS_GAP: i32 = 3;
-const FIELD_LINE: i32 = 2;
+const FIELD_LINE: i32 = 1;
 const KNOB_SIZE: i32 = 12;
 const KNOB_INSET: i32 = 4;
-const SLIDER_DOT_INSETS: [i32; 2] = [5, 4];
-const HEADING_TEXT: i32 = 22;
+const SLIDER_DOT_INSETS: [i32; 2] = [4, 3];
+const HEADING_TEXT: i32 = 20;
+const GROUP_TEXT: i32 = 13;
 
 pub struct Highlight {
     pub hovered: Option<Control>,
@@ -196,8 +237,9 @@ impl SettingsPainter<'_> {
         let (area, is_hovered, palette) = (piece.area, lighting.is_hovered, self.palette);
 
         match &piece.look {
+            Look::Sidebar => self.fill(frame, area, 0.0, Tint::opaque(palette.sidebar)),
             Look::Card => self.paint_card(frame, area),
-            Look::Well => self.fill(frame, area, WELL_RADIUS, Tint::opaque(palette.field)),
+            Look::Well => self.fill(frame, area, WELL_RADIUS, Tint::opaque(palette.well)),
             Look::Divider => self.fill(frame, area, 0.0, palette.divider),
             Look::SideTab(side_tab) => self.paint_side_tab(frame, area, side_tab, is_hovered),
             Look::Text(text, style) => self.paint_text(frame, area, text, *style),
@@ -213,6 +255,7 @@ impl SettingsPainter<'_> {
             Look::Thumbnail(index) => self.paint_thumbnail(frame, area, *index),
             Look::CaptureAction(action) => self.paint_capture_action(frame, area, *action, lighting),
             Look::EmptyIcon => self.paint_empty_icon(frame, area),
+            Look::Swatch(color) => self.fill(frame, area, SWATCH_RADIUS, Tint::opaque(*color)),
             Look::Veil => self.paint_veil(frame, area),
         }
     }
@@ -240,6 +283,7 @@ impl SettingsPainter<'_> {
         let palette = self.palette;
         let (font, color, format) = match style {
             TextStyle::Heading => (self.heading_fonts.font(self.scale.px(HEADING_TEXT)), palette.text, DT_END_ELLIPSIS),
+            TextStyle::Group => (self.heading_fonts.font(self.scale.px(GROUP_TEXT)), palette.label, DT_END_ELLIPSIS),
             TextStyle::Title => (self.fonts.font(self.scale.px(TITLE_TEXT)), palette.text, DT_END_ELLIPSIS),
             TextStyle::Hint => (self.fonts.font(self.scale.px(SMALL_TEXT)), palette.muted, DT_END_ELLIPSIS),
             TextStyle::Warning => (self.fonts.font(self.scale.px(SMALL_TEXT)), palette.warning, DT_END_ELLIPSIS),
@@ -288,7 +332,7 @@ impl SettingsPainter<'_> {
             x: area.left,
             y: area.top + (area.height() - pill.height) / 2,
         };
-        self.fill(frame, Rect::sized(corner, pill), CIRCLE, Tint::opaque(ACCENT));
+        self.fill(frame, Rect::sized(corner, pill), CIRCLE, Tint::opaque(self.palette.accent));
     }
 
     fn tab_icon_area(&self, area: Rect) -> Rect {
@@ -306,18 +350,27 @@ impl SettingsPainter<'_> {
         write(frame, Written { text, area, font, color: colorref(color), format: DT_CENTER });
     }
 
-    fn paint_segment(&self, frame: &mut Frame, area: Rect, label: &str, is_chosen: bool, is_hovered: bool) {
-        let tint = match (is_chosen, is_hovered) {
-            (true, _) => Some(Tint::opaque(CHOSEN)),
-            (false, true) => Some(self.palette.hover),
-            (false, false) => None,
-        };
+    fn strong_centered(&self, frame: &Frame, area: Rect, text: &str, color: Color) {
+        let font = self.heading_fonts.font(self.scale.px(SMALL_TEXT));
+        write(frame, Written { text, area, font, color: colorref(color), format: DT_CENTER });
+    }
 
-        if let Some(tint) = tint {
-            self.fill(frame, area, CONTROL_RADIUS, tint);
+    fn paint_segment(&self, frame: &mut Frame, area: Rect, label: &str, is_chosen: bool, is_hovered: bool) {
+        match (is_chosen, is_hovered) {
+            (true, _) => self.paint_chosen_segment(frame, area, label),
+            (false, true) => self.fill(frame, area, CONTROL_RADIUS, self.palette.hover),
+            (false, false) => {}
         }
 
-        self.small_centered(frame, area, label, [self.palette.text, WHITE][usize::from(is_chosen)]);
+        if !is_chosen {
+            self.small_centered(frame, area, label, self.palette.segment_text);
+        }
+    }
+
+    fn paint_chosen_segment(&self, frame: &mut Frame, area: Rect, label: &str) {
+        self.fill(frame, area, CONTROL_RADIUS, Tint::opaque(self.palette.segment));
+        self.outline(frame, area, CONTROL_RADIUS, self.palette.segment_edge);
+        self.strong_centered(frame, area, label, self.palette.text);
     }
 
     fn paint_switch(&self, frame: &mut Frame, area: Rect, is_on: bool) {
@@ -330,23 +383,25 @@ impl SettingsPainter<'_> {
         );
 
         match is_on {
-            true => self.fill(frame, area, CIRCLE, Tint::opaque(CHOSEN)),
+            true => self.fill(frame, area, CIRCLE, Tint::opaque(self.palette.accent)),
             false => self.outline(frame, area, CIRCLE, Tint::opaque(self.palette.switch_off_edge)),
         }
 
-        self.fill(frame, knob, CIRCLE, Tint::opaque([self.palette.switch_off_knob, WHITE][usize::from(is_on)]));
+        let knob_color = [self.palette.switch_off_knob, self.palette.on_knob][usize::from(is_on)];
+        self.fill(frame, knob, CIRCLE, Tint::opaque(knob_color));
     }
 
     fn paint_slider(&self, frame: &mut Frame, area: Rect, quality: u8, is_hovered: bool) {
         let track = slider_track(area, self.scale);
         let knob = slider_knob(area, quality, self.scale);
         let reached = Rect { right: (knob.left + knob.right) / 2, ..track };
-        self.fill(frame, track, CIRCLE, self.palette.edge);
-        self.fill(frame, reached, CIRCLE, Tint::opaque(CHOSEN));
-        self.fill(frame, knob, CIRCLE, Tint::opaque(self.palette.button));
+        let accent = Tint::opaque(self.palette.accent);
+        self.fill(frame, track, CIRCLE, self.palette.track);
+        self.fill(frame, reached, CIRCLE, accent);
+        self.fill(frame, knob, CIRCLE, Tint::opaque(self.palette.knob_ring));
         self.outline(frame, knob, CIRCLE, self.palette.edge);
         let dot = knob.deflated(self.scale.px(SLIDER_DOT_INSETS[usize::from(is_hovered)]));
-        self.fill(frame, dot, CIRCLE, Tint::opaque(CHOSEN));
+        self.fill(frame, dot, CIRCLE, accent);
     }
 
     fn paint_button(&self, frame: &mut Frame, area: Rect, label: &str, is_hovered: bool) {
@@ -370,14 +425,14 @@ impl SettingsPainter<'_> {
 
     fn paint_prompt(&self, frame: &mut Frame, area: Rect, label: &str) {
         self.fill(frame, area, KEY_RADIUS, Tint::opaque(self.palette.field));
-        self.outline(frame, area, KEY_RADIUS, Tint::opaque(ACCENT));
+        self.outline(frame, area, KEY_RADIUS, Tint::opaque(self.palette.accent));
         self.small_centered(frame, area, label, self.palette.text);
     }
 
     fn paint_badge(&self, frame: &mut Frame, area: Rect, label: &str) {
         let radius = area.height() as f32 / 2.0;
-        ChromeCanvas::new(frame, Point::default()).fill_rounded(area, radius, BADGE_FILL);
-        self.small_centered(frame, area, label, self.palette.focus);
+        ChromeCanvas::new(frame, Point::default()).fill_rounded(area, radius, self.palette.badge);
+        self.strong_centered(frame, area, label, self.palette.badge_text);
     }
 
     fn paint_tile(&self, frame: &mut Frame, area: Rect, is_active: bool) {
@@ -387,7 +442,7 @@ impl SettingsPainter<'_> {
     }
 
     fn paint_thumbnail(&self, frame: &mut Frame, area: Rect, index: usize) {
-        self.fill(frame, area, THUMBNAIL_RADIUS, Tint::opaque(self.palette.field));
+        self.fill(frame, area, THUMBNAIL_RADIUS, Tint::opaque(self.palette.well));
 
         let Some(Some(picture)) = self.thumbnails.get(index) else {
             return;
@@ -426,7 +481,7 @@ impl SettingsPainter<'_> {
             top: area.bottom - self.scale.px(FIELD_LINE),
             ..area.inflated(-self.scale.px(1))
         };
-        self.fill(frame, line, 0.0, Tint::opaque(ACCENT));
+        self.fill(frame, line, 0.0, self.palette.field_line);
     }
 }
 
@@ -532,14 +587,24 @@ pub mod tests {
     #[test]
     fn every_palette_keeps_its_text_readable() {
         for palette in &PALETTES {
-            for surface in [palette.background, palette.card, palette.field, palette.button] {
+            for surface in [palette.background, palette.sidebar, palette.card, palette.field, palette.button] {
                 for ink in [palette.text, palette.muted, palette.warning, palette.tab_text[0]] {
                     assert!(contrast(ink, surface) >= READABLE_CONTRAST, "{ink:?} on {surface:?}");
                 }
             }
-        }
 
-        assert!(contrast(WHITE, CHOSEN) >= READABLE_CONTRAST);
+            let pairs = [
+                (palette.label, palette.background),
+                (palette.text, palette.segment),
+                (palette.segment_text, palette.well),
+                (palette.muted, palette.well),
+                (palette.badge_text, palette.card),
+            ];
+
+            for (ink, surface) in pairs {
+                assert!(contrast(ink, surface) >= READABLE_CONTRAST, "{ink:?} on {surface:?}");
+            }
+        }
     }
 
     fn painter_for<'a>(scale: Scale, fonts: &'a Fonts, heading_fonts: &'a Fonts) -> SettingsPainter<'a> {

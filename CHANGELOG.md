@@ -5,6 +5,7 @@
 ### App
 
 - **Menus drawn by capta**: the tray menu and the pinned capture's menu have larger text, taller rows, a rounded gray highlight without the white outline that came with the keyboard, shortcuts in gray and capta's own submenu arrow, in the light and dark themes.
+- **A new look for the settings**: each section groups its rows under a label in rounded cards with dividers, the switches, the chosen section's bar and the quality slider take the blue of the icon, the chosen option of a segmented choice turns neutral gray, the sidebar has its own shade with the version at its foot, and the magnifier's color example shows a swatch of the color.
 
 ## 0.8.0 — 2026-12-13
 
