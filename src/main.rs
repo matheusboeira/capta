@@ -16,6 +16,7 @@ use infrastructure::{
     clipboard::{Clipboard, ColorClipboard},
     executable_swap::{self, RunningExecutable},
     fonts::{CHROME_FACE, Fonts, TEXT_FACE},
+    kept_copies::{KeepingCopy, KeptCopies},
     logical_size::LogicalSize,
     process::{self, SingleInstance},
     release_feed::PublishedReleases,
@@ -74,7 +75,9 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
     let settings = Rc::new(RegistrySettings::new());
     let chrome_fonts = Rc::new(Fonts::new(CHROME_FACE)?);
     let clipboard_as_is = Rc::new(Clipboard::new(window));
-    let clipboard: Rc<dyn Destination> = Rc::new(LogicalSize::new(clipboard_as_is.clone(), settings.clone()));
+    let kept_copies = Rc::new(KeptCopies::new(settings.clone(), settings.clone()));
+    let keeping_copy = Rc::new(KeepingCopy::new(clipboard_as_is.clone(), kept_copies.clone()));
+    let clipboard: Rc<dyn Destination> = Rc::new(LogicalSize::new(keeping_copy, settings.clone()));
     let screenshots = Rc::new(ScreenshotsFolder::new(settings.clone()));
     let file: Rc<dyn Destination> = Rc::new(LogicalSize::new(screenshots, settings.clone()));
     let text = Rc::new(TextCopy::new(window, settings.clone()));
@@ -110,7 +113,8 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
 
     Ok(CaptureKit {
         recent_areas: settings.clone(),
-        recent_captures: settings.clone(),
+        recent_captures: kept_copies.clone(),
+        kept_copies,
         last_choices: settings.clone(),
         elements: Rc::new(AccessibleElements::default()),
         settings,

@@ -1,0 +1,263 @@
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
+
+use super::screenshots;
+use crate::{
+    application::ports::{CaptureMemory, DeliveryFailure, Destination, Receipt, SettingsStore},
+    domain::{geometry::Rect, image::Image},
+};
+
+const COPIES_FOLDER: &str = "copies";
+
+pub struct KeptCopies {
+    folder: PathBuf,
+    memory: Rc<dyn CaptureMemory>,
+    settings: Rc<dyn SettingsStore>,
+}
+
+impl KeptCopies {
+    pub fn new(memory: Rc<dyn CaptureMemory>, settings: Rc<dyn SettingsStore>) -> KeptCopies {
+        KeptCopies {
+            folder: screenshots::app_data_folder().join(COPIES_FOLDER),
+            memory,
+            settings,
+        }
+    }
+
+    pub fn is_copy(&self, file: &Path) -> bool {
+        file.parent() == Some(self.folder.as_path())
+    }
+
+    pub fn tidy(&self) {
+        let Ok(entries) = fs::read_dir(&self.folder) else {
+            return;
+        };
+
+        let listed = self.listed_copies();
+        let files = entries.filter_map(|entry| entry.ok().map(|entry| entry.path()));
+
+        for stale in files.filter(|file| !listed.contains(file)) {
+            let _ = fs::remove_file(stale);
+        }
+    }
+
+    fn listed_copies(&self) -> Vec<PathBuf> {
+        match self.settings.load().keeps_copies {
+            true => self.memory.recall_captures(),
+            false => Vec::new(),
+        }
+    }
+
+    fn keep(&self, image: &Image) {
+        if !self.settings.load().keeps_copies {
+            return;
+        }
+
+        if let Ok(file) = screenshots::write_png_in(image, &self.folder) {
+            self.remember_capture(&file);
+        }
+    }
+}
+
+impl CaptureMemory for KeptCopies {
+    fn recall_captures(&self) -> Vec<PathBuf> {
+        self.memory.recall_captures()
+    }
+
+    fn remember_capture(&self, file: &Path) {
+        self.memory.remember_capture(file);
+        self.tidy();
+    }
+}
+
+pub struct KeepingCopy {
+    inner: Rc<dyn Destination>,
+    copies: Rc<KeptCopies>,
+}
+
+impl KeepingCopy {
+    pub fn new(inner: Rc<dyn Destination>, copies: Rc<KeptCopies>) -> KeepingCopy {
+        KeepingCopy { inner, copies }
+    }
+}
+
+impl Destination for KeepingCopy {
+    fn deliver(&self, image: &Image, place: Rect) -> Result<Receipt, DeliveryFailure> {
+        let delivery = self.inner.deliver(image, place);
+
+        if delivery == Ok(Receipt::Copied) {
+            self.copies.keep(image);
+        }
+
+        delivery
+    }
+
+    fn asks_first(&self) -> bool {
+        self.inner.asks_first()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::{Cell, RefCell};
+
+    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+
+    use super::*;
+    use crate::{
+        application::ports::SettingsNotSaved,
+        domain::{
+            recent::{self, KEPT_CAPTURES},
+            settings::Settings,
+        },
+    };
+
+    struct ListMemory(RefCell<Vec<PathBuf>>);
+
+    impl CaptureMemory for ListMemory {
+        fn recall_captures(&self) -> Vec<PathBuf> {
+            self.0.borrow().clone()
+        }
+
+        fn remember_capture(&self, file: &Path) {
+            let files = recent::with_newest(&self.0.borrow(), file.to_path_buf(), KEPT_CAPTURES);
+            self.0.replace(files);
+        }
+    }
+
+    struct Keeping(Cell<bool>);
+
+    impl SettingsStore for Keeping {
+        fn load(&self) -> Settings {
+            Settings { keeps_copies: self.0.get(), ..Settings::default() }
+        }
+
+        fn save(&self, _settings: &Settings) -> Result<(), SettingsNotSaved> {
+            Ok(())
+        }
+    }
+
+    struct FixedClipboard(Result<Receipt, DeliveryFailure>);
+
+    impl Destination for FixedClipboard {
+        fn deliver(&self, _image: &Image, _place: Rect) -> Result<Receipt, DeliveryFailure> {
+            match &self.0 {
+                Ok(_) => Ok(Receipt::Copied),
+                Err(_) => Err(DeliveryFailure::ClipboardBusy),
+            }
+        }
+    }
+
+    struct Bench {
+        folder: PathBuf,
+        memory: Rc<ListMemory>,
+        settings: Rc<Keeping>,
+        copies: Rc<KeptCopies>,
+    }
+
+    impl Bench {
+        fn new(name: &str) -> Bench {
+            let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            let folder = std::env::temp_dir().join(format!("capta-test-copies-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&folder);
+            let memory = Rc::new(ListMemory(RefCell::new(Vec::new())));
+            let settings = Rc::new(Keeping(Cell::new(true)));
+
+            let copies = Rc::new(KeptCopies {
+                folder: folder.clone(),
+                memory: memory.clone(),
+                settings: settings.clone(),
+            });
+
+            Bench { folder, memory, settings, copies }
+        }
+
+        fn copy(&self, clipboard: Result<Receipt, DeliveryFailure>) {
+            let destination = KeepingCopy::new(Rc::new(FixedClipboard(clipboard)), self.copies.clone());
+            let _ = destination.deliver(&pixel(), Rect::default());
+        }
+
+        fn files(&self) -> usize {
+            fs::read_dir(&self.folder).map_or(0, |entries| entries.count())
+        }
+    }
+
+    impl Drop for Bench {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    fn pixel() -> Image {
+        Image { width: 1, height: 1, bgra_pixels: vec![0xFF00_0000] }
+    }
+
+    #[test]
+    fn a_copy_is_kept_as_a_png_and_listed_as_the_newest_capture() {
+        let bench = Bench::new("kept");
+        bench.copy(Ok(Receipt::Copied));
+        let listed = bench.memory.recall_captures();
+
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].exists() && bench.copies.is_copy(&listed[0]));
+        assert_eq!(listed[0].extension().unwrap(), "png");
+    }
+
+    #[test]
+    fn nothing_is_kept_when_copies_are_off_or_the_copy_failed() {
+        let bench = Bench::new("skipped");
+        bench.copy(Err(DeliveryFailure::ClipboardBusy));
+        bench.settings.0.set(false);
+        bench.copy(Ok(Receipt::Copied));
+
+        assert!(bench.memory.recall_captures().is_empty());
+        assert_eq!(bench.files(), 0);
+    }
+
+    #[test]
+    fn a_copy_pushed_off_the_list_is_deleted_and_a_saved_file_never_is() {
+        let bench = Bench::new("pushed");
+        let saved = std::env::temp_dir().join(format!("capta-test-saved-{}.png", std::process::id()));
+        fs::write(&saved, b"png").unwrap();
+
+        for _ in 0..KEPT_CAPTURES {
+            bench.copy(Ok(Receipt::Copied));
+            bench.copies.remember_capture(&saved);
+        }
+
+        let listed = bench.memory.recall_captures();
+        let mut kept: Vec<PathBuf> = fs::read_dir(&bench.folder).unwrap().map(|entry| entry.unwrap().path()).collect();
+        let mut listed_copies: Vec<PathBuf> =
+            listed.iter().filter(|file| bench.copies.is_copy(file)).cloned().collect();
+        kept.sort();
+        listed_copies.sort();
+
+        assert_eq!(kept, listed_copies);
+        assert_eq!(kept.len(), KEPT_CAPTURES - 1);
+        assert!(saved.exists());
+        fs::remove_file(saved).unwrap();
+    }
+
+    #[test]
+    fn turning_copies_off_deletes_the_kept_ones() {
+        let bench = Bench::new("off");
+        bench.copy(Ok(Receipt::Copied));
+        bench.copy(Ok(Receipt::Copied));
+        bench.settings.0.set(false);
+        bench.copies.tidy();
+
+        assert_eq!(bench.files(), 0);
+    }
+
+    #[test]
+    fn only_a_file_in_the_copies_folder_is_a_copy() {
+        let bench = Bench::new("which");
+
+        assert!(bench.copies.is_copy(&bench.folder.join("Captura.png")));
+        assert!(!bench.copies.is_copy(&PathBuf::from("C:\\Capturas\\Captura.png")));
+        assert!(!bench.copies.is_copy(&bench.folder.join("inner").join("Captura.png")));
+    }
+}

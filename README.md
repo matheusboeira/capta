@@ -56,7 +56,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 - Copy it, or save a PNG or a JPEG to `Pictures\Screenshots`
 - Copy the text in the area, read by Windows' own text recognition
 - Pin it on top of every window, then move, resize or zoom it
-- The last 5 saved captures, one click away in the tray menu
+- The last 5 captures copied or saved, one click away in the tray menu. Copies are kept as PNG files in `%LOCALAPPDATA%\capta\copies` (it can be turned off)
 
 **The app**
 

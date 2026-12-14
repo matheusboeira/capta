@@ -23,7 +23,7 @@ use windows::{
         },
         UI::{
             Input::KeyboardAndMouse::GetActiveWindow,
-            Shell::{FOLDERID_Screenshots, KF_FLAG_CREATE, SHGetKnownFolderPath},
+            Shell::{FOLDERID_LocalAppData, FOLDERID_Screenshots, KF_FLAG_CREATE, SHGetKnownFolderPath},
         },
     },
     core::{Error, GUID, HSTRING, PCWSTR, PWSTR, Result, w},
@@ -35,13 +35,14 @@ use crate::{
     domain::{
         geometry::Rect,
         image::Image,
-        settings::{ImageFormat, Moment, Settings, file_name},
+        settings::{DEFAULT_FILE_NAME, ImageFormat, Moment, Settings, file_name},
     },
 };
 
 const BYTES_PER_PIXEL: u32 = 4;
 const PERCENT: f32 = 100.0;
 const IMAGE_QUALITY: PCWSTR = w!("ImageQuality");
+const APP_FOLDER: &str = "capta";
 pub const SCREENSHOT: PixelLayout = PixelLayout {
     source: GUID_WICPixelFormat32bppBGR,
     stored: GUID_WICPixelFormat24bppBGR,
@@ -134,9 +135,29 @@ impl Destination for ScreenshotsFolder {
     }
 }
 
+pub fn write_png_in(image: &Image, folder: &Path) -> Result<PathBuf> {
+    std::fs::create_dir_all(folder).map_err(|_| Error::empty())?;
+    let path = free_path(folder, &file_name(DEFAULT_FILE_NAME, now()), ImageFormat::Png);
+    let written = write_image(image, &path, SCREENSHOT, &PNG);
+
+    if written.is_err() {
+        let _ = std::fs::remove_file(&path);
+    }
+
+    written.map(|_| path)
+}
+
+pub fn app_data_folder() -> PathBuf {
+    known_folder(&FOLDERID_LocalAppData).unwrap_or_else(|_| std::env::temp_dir()).join(APP_FOLDER)
+}
+
 pub fn default_folder() -> Result<PathBuf> {
+    known_folder(&FOLDERID_Screenshots)
+}
+
+fn known_folder(id: &GUID) -> Result<PathBuf> {
     unsafe {
-        let path = SHGetKnownFolderPath(&FOLDERID_Screenshots, KF_FLAG_CREATE, None)?;
+        let path = SHGetKnownFolderPath(id, KF_FLAG_CREATE, None)?;
         let folder = PathBuf::from(String::from_utf16_lossy(path.as_wide()));
         CoTaskMemFree(Some(path.0 as _));
 

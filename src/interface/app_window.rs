@@ -49,7 +49,10 @@ use crate::{
         texts::Texts,
     },
     infrastructure::{
-        app_icon::AppIcon, explorer, keys, popup_menu, saved_captures, screen_areas, screenshots, theme, tray,
+        app_icon::AppIcon,
+        explorer, keys, popup_menu,
+        saved_captures::{self, SavedCapture},
+        screen_areas, screenshots, theme, tray,
     },
 };
 
@@ -348,11 +351,11 @@ impl App {
     }
 
     fn show_menu(&self, window: HWND) {
-        let (files, labels): (Vec<PathBuf>, Vec<String>) = self.recent_captures().into_iter().unzip();
+        let (files, entries): (Vec<PathBuf>, Vec<tray::RecentEntry>) = self.recent_captures().into_iter().unzip();
 
         let state = tray::TrayMenu {
             shortcut: &self.kit.compact_capture_shortcut(),
-            recent: &labels,
+            recent: &entries,
             update: self.update_status.get(),
         };
 
@@ -372,12 +375,15 @@ impl App {
         }
     }
 
-    fn recent_captures(&self) -> Vec<(PathBuf, String)> {
+    fn recent_captures(&self) -> Vec<(PathBuf, tray::RecentEntry)> {
         let (texts, today) = (self.kit.texts(), screenshots::now());
 
-        let saved = self.kit.saved_captures().into_iter();
+        let entry = |file: &PathBuf, found: &SavedCapture| tray::RecentEntry {
+            label: capture_label(found.size, found.saved_at, today, texts),
+            is_copy: self.kit.kept_copies.is_copy(file),
+        };
 
-        saved.map(|(file, found)| (file, capture_label(found.size, found.saved_at, today, texts))).collect()
+        self.kit.saved_captures().iter().map(|(file, found)| (file.clone(), entry(file, found))).collect()
     }
 
     fn copy_recent(&self, window: HWND, file: Option<&PathBuf>) {

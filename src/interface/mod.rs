@@ -18,6 +18,7 @@ use crate::{
     domain::texts::{Texts, texts},
     infrastructure::{
         fonts::Fonts,
+        kept_copies::KeptCopies,
         keys,
         saved_captures::{self, SavedCapture},
     },
@@ -30,6 +31,7 @@ pub struct CaptureKit {
     pub settings: Rc<dyn SettingsStore>,
     pub recent_areas: Rc<dyn AreaMemory>,
     pub recent_captures: Rc<dyn CaptureMemory>,
+    pub kept_copies: Rc<KeptCopies>,
     pub last_choices: Rc<dyn ChoiceMemory>,
     pub elements: Rc<dyn ElementFinder>,
     pub destinations: Destinations,

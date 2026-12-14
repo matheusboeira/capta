@@ -431,7 +431,9 @@ impl SettingsPainter<'_> {
 
     fn paint_badge(&self, frame: &mut Frame, area: Rect, label: &str) {
         let radius = area.height() as f32 / 2.0;
-        ChromeCanvas::new(frame, Point::default()).fill_rounded(area, radius, self.palette.badge);
+        let mut canvas = ChromeCanvas::new(frame, Point::default());
+        canvas.fill_rounded(area, radius, Tint::opaque(self.palette.card));
+        canvas.fill_rounded(area, radius, self.palette.badge);
         self.strong_centered(frame, area, label, self.palette.badge_text);
     }
 
@@ -622,7 +624,11 @@ pub mod tests {
     #[test]
     fn a_tile_size_and_time_stand_on_one_baseline() {
         let (fonts, heading_fonts) = (Fonts::new(CHROME_FACE).unwrap(), Fonts::new(HEADING_FACE).unwrap());
-        let captures = [RecentCapture { size: "1920 × 1080".into(), saved: "14:32".into() }];
+        let captures = [RecentCapture {
+            size: "1920 × 1080".into(),
+            saved: "14:32".into(),
+            is_copy: false,
+        }];
 
         for dpi in DPIS {
             let scale = Scale::from_dpi(dpi);

@@ -15,7 +15,7 @@ use windows::{
 };
 
 use super::{
-    icons,
+    icons::{self, Icon},
     popup_menu::{self, Entry},
 };
 use crate::{
@@ -41,11 +41,17 @@ const DELAYS: [usize; 2] = [3, 5];
 const FIRST_RECENT_COMMAND: i32 = FIRST_DELAYED_COMMAND + DELAYS.len() as i32;
 const ICON_ID: u32 = 1;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const RECENT_ICONS: [Icon; 2] = [icons::SAVE, icons::COPY];
 
 pub struct TrayMenu<'a> {
     pub shortcut: &'a str,
-    pub recent: &'a [String],
+    pub recent: &'a [RecentEntry],
     pub update: UpdateStatus,
+}
+
+pub struct RecentEntry {
+    pub label: String,
+    pub is_copy: bool,
 }
 
 struct Balloon<'a> {
@@ -228,13 +234,20 @@ fn captures(texts: &Texts, shortcut: &str) -> Vec<Entry> {
     iter::once(now).chain(delayed).collect()
 }
 
-fn recent_captures(texts: &Texts, recent: &[String]) -> Vec<Entry> {
+fn recent_captures(texts: &Texts, recent: &[RecentEntry]) -> Vec<Entry> {
     if recent.is_empty() {
         return Vec::new();
     }
 
     let entries = (FIRST_RECENT_COMMAND..).zip(recent);
-    let entries = entries.map(|(id, label)| Entry::Command { id, label: label.clone(), icon: None }).collect();
+
+    let entries = entries
+        .map(|(id, recent)| Entry::Command {
+            id,
+            label: recent.label.clone(),
+            icon: Some(RECENT_ICONS[usize::from(recent.is_copy)]),
+        })
+        .collect();
 
     vec![Entry::Submenu {
         label: texts.recent_menu.into(),
@@ -293,7 +306,17 @@ mod tests {
     };
 
     use super::*;
-    use crate::domain::texts::PORTUGUESE;
+    use crate::{
+        domain::{
+            geometry::{Point, Size},
+            shapes::Color,
+            texts::PORTUGUESE,
+        },
+        infrastructure::{
+            chrome_canvas::{ChromeCanvas, Tint},
+            frame::Frame,
+        },
+    };
 
     #[test]
     #[ignore]
@@ -345,7 +368,7 @@ mod tests {
 
     #[test]
     fn the_menu_keeps_captures_recent_ones_the_app_and_exit_apart() {
-        let recent = ["1920 × 1080\t14:32".to_string()];
+        let recent = [saved("1920 × 1080\t14:32")];
         let [captures, recent, app, leaving] = menu_with(&recent, UpdateStatus::Unknown);
 
         assert_eq!(labels(&captures), ["Capturar tela\tPrtSc", "Capturar em 3 s", "Capturar em 5 s"]);
@@ -358,7 +381,7 @@ mod tests {
 
     #[test]
     fn the_recent_captures_open_in_their_own_menu_with_their_commands() {
-        let recent = ["1920 × 1080\t14:32".to_string(), "640 × 480\t09/12".to_string()];
+        let recent = [saved("1920 × 1080\t14:32"), saved("640 × 480\t09/12")];
         let [_, recent, _, _] = menu_with(&recent, UpdateStatus::Unknown);
 
         let Entry::Submenu { entries, .. } = &recent[0] else {
@@ -377,7 +400,40 @@ mod tests {
         assert_eq!(commands, [Some(0), Some(1)]);
     }
 
-    fn menu_with(recent: &[String], update: UpdateStatus) -> [Vec<Entry>; 4] {
+    fn saved(label: &str) -> RecentEntry {
+        RecentEntry { label: label.into(), is_copy: false }
+    }
+
+    fn drawn(icon: Option<Icon>) -> Vec<u32> {
+        let mut frame = Frame::blank(Size { width: 16, height: 16 }).unwrap();
+        let area = frame.bounds();
+        let white = Tint::opaque(Color { red: 0xFF, green: 0xFF, blue: 0xFF });
+        icon.into_iter().for_each(|icon| ChromeCanvas::new(&mut frame, Point::default()).icon(icon, area, white));
+
+        frame.pixels().to_vec()
+    }
+
+    #[test]
+    fn a_kept_copy_shows_the_copy_icon_and_a_saved_capture_the_save_icon() {
+        let recent = [RecentEntry { label: "1920 × 1080\t14:32".into(), is_copy: true }, saved("640 × 480\t09/12")];
+        let [_, recent, _, _] = menu_with(&recent, UpdateStatus::Unknown);
+
+        let Entry::Submenu { entries, .. } = &recent[0] else {
+            panic!("the recent captures are not a submenu");
+        };
+
+        let icons: Vec<Vec<u32>> = entries
+            .iter()
+            .map(|entry| match entry {
+                Entry::Command { icon, .. } => drawn(*icon),
+                _ => Vec::new(),
+            })
+            .collect();
+
+        assert_eq!(icons, [drawn(Some(icons::COPY)), drawn(Some(icons::SAVE))]);
+    }
+
+    fn menu_with(recent: &[RecentEntry], update: UpdateStatus) -> [Vec<Entry>; 4] {
         menu(&PORTUGUESE, &TrayMenu { shortcut: "PrtSc", recent, update })
     }
 

@@ -57,6 +57,7 @@ Filename: "{app}\capta.exe"; Description: "{cm:LaunchProgram,capta}"; Flags: now
 [UninstallDelete]
 Type: files; Name: "{app}\capta.exe.new"
 Type: files; Name: "{app}\capta.exe.old"
+Type: filesandordirs; Name: "{localappdata}\capta\copies"
 
 [Code]
 procedure RemoveStartupEntry;

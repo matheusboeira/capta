@@ -558,6 +558,7 @@ impl SettingsWindow {
             Control::DetectsElements => {
                 self.change(window, |settings| settings.detects_elements = !settings.detects_elements)
             }
+            Control::KeepsCopies => self.toggle_keeping_copies(window),
             Control::AsksWhereToSave => {
                 self.change(window, |settings| settings.asks_where_to_save = !settings.asks_where_to_save)
             }
@@ -610,13 +611,14 @@ impl SettingsWindow {
         let bounds = thumbnail_size(self.view.borrow().scale);
         let saved = self.kit.saved_captures();
 
-        let label = |found: &SavedCapture| RecentCapture {
+        let label = |file: &PathBuf, found: &SavedCapture| RecentCapture {
             size: size_label(found.size),
             saved: moment_label(found.saved_at, today, texts),
+            is_copy: self.kit.kept_copies.is_copy(file),
         };
 
         RecentShelf {
-            captures: saved.iter().map(|(_, found)| label(found)).collect(),
+            captures: saved.iter().map(|(file, found)| label(file, found)).collect(),
             thumbnails: saved.iter().map(|(file, _)| saved_captures::thumbnail(file, bounds).ok()).collect(),
             files: saved.into_iter().map(|(file, _)| file).collect(),
         }
@@ -695,6 +697,13 @@ impl SettingsWindow {
 
         self.place_edit();
         Self::invalidate(window);
+    }
+
+    fn toggle_keeping_copies(&self, window: HWND) {
+        self.change(window, |settings| settings.keeps_copies = !settings.keeps_copies);
+        self.kit.kept_copies.tidy();
+        let recent = self.load_shelf();
+        self.view.borrow_mut().recent = recent;
     }
 
     fn change(&self, window: HWND, change: impl FnOnce(&mut Settings)) {
@@ -836,7 +845,7 @@ mod tests {
             image::Image,
             toolbar::LastChoices,
         },
-        infrastructure::fonts::CHROME_FACE,
+        infrastructure::{fonts::CHROME_FACE, kept_copies::KeptCopies},
     };
 
     const MESSAGE_LIMIT: usize = 1000;
@@ -906,6 +915,7 @@ mod tests {
             settings: Rc::new(DefaultSettings),
             recent_areas: Rc::new(NoArea),
             recent_captures: Rc::new(NoArea),
+            kept_copies: Rc::new(KeptCopies::new(Rc::new(NoArea), Rc::new(DefaultSettings))),
             last_choices: Rc::new(NoArea),
             elements: Rc::new(NoElements),
             destinations: Destinations {

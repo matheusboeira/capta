@@ -35,6 +35,7 @@ const SHOWS_LOUPE: PCWSTR = w!("ShowsLoupe");
 const ASKS_WHERE_TO_SAVE: PCWSTR = w!("AsksWhereToSave");
 const CAPTURES_CURSOR: PCWSTR = w!("CapturesCursor");
 const DETECTS_ELEMENTS: PCWSTR = w!("DetectsElements");
+const KEEPS_COPIES: PCWSTR = w!("KeepsCopies");
 const LAST_AREA: [PCWSTR; 4] = [w!("LastAreaLeft"), w!("LastAreaTop"), w!("LastAreaRight"), w!("LastAreaBottom")];
 const RECENT_AREAS: PCWSTR = w!("RecentAreas");
 const RECENT_CAPTURES: PCWSTR = w!("RecentCaptures");
@@ -71,6 +72,7 @@ impl RegistrySettings {
         registry::write_number(self.key, ASKS_WHERE_TO_SAVE, u32::from(settings.asks_where_to_save))?;
         registry::write_number(self.key, CAPTURES_CURSOR, u32::from(settings.captures_cursor))?;
         registry::write_number(self.key, DETECTS_ELEMENTS, u32::from(settings.detects_elements))?;
+        registry::write_number(self.key, KEEPS_COPIES, u32::from(settings.keeps_copies))?;
         registry::write_text(self.key, FILE_NAME, &settings.file_name)?;
         registry::write_number(self.key, IMAGE_FORMAT, settings.format as u32)?;
         registry::write_number(self.key, JPEG_QUALITY, u32::from(settings.jpeg_quality))?;
@@ -159,6 +161,8 @@ impl SettingsStore for RegistrySettings {
                 .map_or(defaults.captures_cursor, |number| number != 0),
             detects_elements: registry::read_number(self.key, DETECTS_ELEMENTS)
                 .map_or(defaults.detects_elements, |number| number != 0),
+            keeps_copies: registry::read_number(self.key, KEEPS_COPIES)
+                .map_or(defaults.keeps_copies, |number| number != 0),
             folder: registry::read_text(self.key, FOLDER).map(PathBuf::from),
             file_name: registry::read_text(self.key, FILE_NAME).unwrap_or(defaults.file_name),
             format: format.copied().unwrap_or(defaults.format),
@@ -267,6 +271,7 @@ mod tests {
             asks_where_to_save: false,
             captures_cursor: true,
             detects_elements: true,
+            keeps_copies: false,
             folder: Some(PathBuf::from("C:\\Capturas")),
             file_name: "tela {time}".into(),
             format: ImageFormat::Jpeg,

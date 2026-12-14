@@ -52,6 +52,7 @@ const SEGMENT_PADDING: i32 = 12;
 const BADGE_HEIGHT: i32 = 18;
 const BADGE_PADDING: i32 = 7;
 const BADGE_GAP: i32 = 8;
+const THUMBNAIL_BADGE_INSET: i32 = 6;
 const KEY_HEIGHT: i32 = 26;
 const KEY_PADDING: i32 = 8;
 const KEY_GAP: i32 = 4;
@@ -121,6 +122,7 @@ pub enum Control {
     ShowsLoupe,
     CapturesCursor,
     DetectsElements,
+    KeepsCopies,
     AsksWhereToSave,
     Folder,
     FileName,
@@ -187,6 +189,7 @@ pub struct SideTab {
 pub struct RecentCapture {
     pub size: String,
     pub saved: String,
+    pub is_copy: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -799,22 +802,28 @@ impl Page<'_> {
     }
 
     fn recent(&mut self, state: &PageState, texts: &Texts) {
+        let keeps_copies = state.settings.keeps_copies;
+        let card = self.card(self.px(PANEL_TOP), self.px(ROW_HEIGHT));
+        self.toggle(card, &(texts.keeps_copies, texts.keeps_copies_hint, Control::KeepsCopies, keeps_copies));
+        let top = self.next_group_top(card);
+
         if state.captures.is_empty() {
-            self.no_captures(texts);
+            self.no_captures(top, texts, keeps_copies);
             return;
         }
 
-        let hint = texts.recent_hint.replace(PLACEHOLDER, &KEPT_CAPTURES.to_string());
+        let hint = [texts.recent_hint, texts.recent_copies_hint][usize::from(keeps_copies)];
+        let hint = hint.replace(PLACEHOLDER, &KEPT_CAPTURES.to_string());
         let row = self.heading_row();
         self.text(Rect { left: row.right - self.width_of(&hint, SMALL_TEXT), ..row }, &hint, TextStyle::Hint);
         let (size, gap) = (self.tile_size(), self.px(TILE_GAP));
-        let first = Point { x: self.px(CONTENT_LEFT), y: self.px(PANEL_TOP) };
+        let first = Point { x: self.px(CONTENT_LEFT), y: top };
 
         for (index, capture) in state.captures.iter().enumerate() {
             let (column, line) = (index as i32 % GRID_COLUMNS, index as i32 / GRID_COLUMNS);
             let x = first.x + column * (size.width + gap);
             let y = first.y + line * (size.height + gap);
-            self.tile(Rect::sized(Point { x, y }, size), index, capture);
+            self.tile(Rect::sized(Point { x, y }, size), index, capture, texts);
         }
     }
 
@@ -828,13 +837,25 @@ impl Page<'_> {
         }
     }
 
-    fn tile(&mut self, area: Rect, index: usize, capture: &RecentCapture) {
+    fn tile(&mut self, area: Rect, index: usize, capture: &RecentCapture, texts: &Texts) {
         self.add(area, Look::Tile, Some(Control::Capture(index)));
         let inset = self.px(TILE_PADDING);
         let thumbnail = Rect::sized(Point { x: area.left + inset, y: area.top + inset }, thumbnail_size(self.scale));
         self.add(thumbnail, Look::Thumbnail(index), None);
+
+        if capture.is_copy {
+            self.copy_badge(thumbnail, texts.copy_badge);
+        }
+
         self.tile_labels(thumbnail, capture);
         self.capture_actions(thumbnail, index);
+    }
+
+    fn copy_badge(&mut self, thumbnail: Rect, label: &str) {
+        let width = self.width_of(label, SMALL_TEXT) + 2 * self.px(BADGE_PADDING);
+        let inset = self.px(THUMBNAIL_BADGE_INSET);
+        let corner = Point { x: thumbnail.left + inset, y: thumbnail.top + inset };
+        self.add(Rect::sized(corner, Size { width, height: self.px(BADGE_HEIGHT) }), Look::Badge(label.into()), None);
     }
 
     fn tile_labels(&mut self, thumbnail: Rect, capture: &RecentCapture) {
@@ -873,19 +894,28 @@ impl Page<'_> {
         }
     }
 
-    fn no_captures(&mut self, texts: &Texts) {
+    fn no_captures(&mut self, below: i32, texts: &Texts, keeps_copies: bool) {
         let side = self.px(EMPTY_ICON_SIZE);
         let block = side + self.px(EMPTY_GAP + TITLE_HEIGHT + EMPTY_HINT_GAP + HINT_HEIGHT);
-        let top = self.px(PANEL_TOP) + (self.px(PANEL_HEIGHT) - block) / 2;
-        let corner = Point { x: self.px(CONTENT_LEFT), y: top };
+        let bottom = self.px(PANEL_TOP) + self.px(PANEL_HEIGHT);
+        let corner = Point {
+            x: self.px(CONTENT_LEFT),
+            y: below + (bottom - below - block) / 2,
+        };
         let panel = Rect::sized(corner, Size { width: self.content_width(), height: block });
         let icon_corner = Point { x: panel.left + (panel.width() - side) / 2, y: panel.top };
         let icon = Rect::sized(icon_corner, Size { width: side, height: side });
         self.add(icon, Look::EmptyIcon, None);
         let title = self.line_below(icon, EMPTY_GAP, TITLE_HEIGHT, panel);
-        self.centered_text(title, texts.no_recent, TextStyle::Title, TITLE_TEXT);
+        let copies = usize::from(keeps_copies);
+        self.centered_text(title, [texts.no_recent, texts.no_recent_copies][copies], TextStyle::Title, TITLE_TEXT);
         let hint = self.line_below(title, EMPTY_HINT_GAP, HINT_HEIGHT, panel);
-        self.centered_text(hint, texts.no_recent_hint, TextStyle::Hint, SMALL_TEXT);
+        self.centered_text(
+            hint,
+            [texts.no_recent_hint, texts.no_recent_copies_hint][copies],
+            TextStyle::Hint,
+            SMALL_TEXT,
+        );
     }
 
     fn line_below(&self, above: Rect, gap: i32, height: i32, panel: Rect) -> Rect {
@@ -957,7 +987,11 @@ mod tests {
     }
 
     fn captures(count: usize) -> Vec<RecentCapture> {
-        let capture = RecentCapture { size: "1920 × 1080".into(), saved: "14:32".into() };
+        let capture = RecentCapture {
+            size: "1920 × 1080".into(),
+            saved: "14:32".into(),
+            is_copy: false,
+        };
 
         vec![capture; count]
     }
@@ -1192,8 +1226,8 @@ mod tests {
         assert!(actions.iter().all(|action| thumbnail.intersection(*action) == Some(*action)));
         assert!(actions[0].right < actions[1].left && actions[1].top - thumbnail.top == scale().px(ACTION_INSET));
         assert_eq!(thumbnail.right - actions[1].right, scale().px(ACTION_INSET));
-        assert!(looks(&page).contains(&&Look::Text("Guarda as 5 últimas salvas".into(), TextStyle::Hint)));
-        assert_eq!(controls(&page)[5..], expected);
+        assert!(looks(&page).contains(&&Look::Text("Guarda as 5 últimas copiadas ou salvas".into(), TextStyle::Hint)));
+        assert_eq!(controls(&page)[5..], [vec![Control::KeepsCopies], expected].concat());
         assert_eq!(Control::CaptureAction(4, CaptureAction::Reveal).capture(), Some(4));
         assert_eq!(Control::Startup.capture(), None);
     }
@@ -1201,15 +1235,44 @@ mod tests {
     #[test]
     fn without_captures_the_recent_section_says_so_in_the_middle() {
         let page = recent_page(Tab::Recent, &Settings::default(), bare_bench(UpdateStatus::Unknown));
-        let title = last_area_of(&page, Look::Text(PORTUGUESE.no_recent.into(), TextStyle::Title));
+        let title = last_area_of(&page, Look::Text(PORTUGUESE.no_recent_copies.into(), TextStyle::Title));
         let icon = areas_of(&page, &Look::EmptyIcon)[0];
         let middle_twice = 2 * scale().px(CONTENT_LEFT) + scale().px(CONTENT_WIDTH) - 2 * scale().px(PADDING);
         let is_centered = |area: Rect| (area.left + area.right - middle_twice).abs() <= 1;
-        let hint = Look::Text(PORTUGUESE.no_recent_hint.into(), TextStyle::Hint);
+        let hint = Look::Text(PORTUGUESE.no_recent_copies_hint.into(), TextStyle::Hint);
+        let card = areas_of(&page, &Look::Card)[0];
 
         assert!(is_centered(title) && is_centered(icon));
-        assert!(icon.bottom < title.top && looks(&page).contains(&&hint));
-        assert_eq!(controls(&page).len(), TABS.len());
+        assert!(card.bottom < icon.top && icon.bottom < title.top && looks(&page).contains(&&hint));
+        assert_eq!(controls(&page)[TABS.len()..], [Control::KeepsCopies]);
+    }
+
+    #[test]
+    fn with_copies_off_the_recent_section_speaks_only_of_saved_captures() {
+        let settings = Settings { keeps_copies: false, ..Settings::default() };
+        let page = recent_page(Tab::Recent, &settings, bare_bench(UpdateStatus::Unknown));
+
+        assert!(looks(&page).contains(&&Look::Switch(false)));
+        assert!(looks(&page).contains(&&Look::Text(PORTUGUESE.no_recent.into(), TextStyle::Title)));
+        assert!(looks(&page).contains(&&Look::Text(PORTUGUESE.no_recent_hint.into(), TextStyle::Hint)));
+    }
+
+    #[test]
+    fn the_copies_switch_sits_above_the_grid_and_a_copy_wears_its_badge_on_the_picture() {
+        let mut shelf = captures(2);
+        shelf[1].is_copy = true;
+        let bench = Bench { captures: &shelf, ..bare_bench(UpdateStatus::Unknown) };
+        let page = recent_page(Tab::Recent, &Settings::default(), bench);
+        let card = areas_of(&page, &Look::Card)[0];
+        let tile = areas_of(&page, &Look::Tile)[0];
+        let badges = areas_of(&page, &Look::Badge(PORTUGUESE.copy_badge.into()));
+        let thumbnail = areas_of(&page, &Look::Thumbnail(1))[0];
+        let inset = scale().px(THUMBNAIL_BADGE_INSET);
+
+        assert_eq!(tile.top - card.bottom, scale().px(GROUP_GAP));
+        assert!(looks(&page).contains(&&Look::Switch(true)));
+        assert_eq!(badges.len(), 1);
+        assert_eq!((badges[0].left - thumbnail.left, badges[0].top - thumbnail.top), (inset, inset));
     }
 
     #[test]
