@@ -265,6 +265,8 @@ mod tests {
     };
 
     const ICON_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/capta.ico");
+    const README_ICON_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/capta.png");
+    const README_ICON_SIDE: i32 = 256;
     const BITMAP_SIDES: [i32; 7] = [16, 20, 24, 32, 40, 48, 64];
     const PNG_SIDES: [i32; 3] = [96, 128, 256];
     const ICON_TYPE: u16 = 1;
@@ -330,6 +332,7 @@ mod tests {
         let images: Vec<(i32, Vec<u8>)> = bitmaps.into_iter().chain(pngs).collect();
 
         std::fs::write(ICON_FILE, icon_file(&images)).unwrap();
+        std::fs::write(README_ICON_FILE, png_image(README_ICON_SIDE)).unwrap();
     }
 
     #[test]

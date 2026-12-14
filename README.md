@@ -1,6 +1,23 @@
-# capta
+<p align="center">
+  <img src="assets/capta.png" width="128" height="128" alt="capta icon">
+</p>
 
-A small, fast screen capture tool for Windows, written in Rust. It waits in the tray: press Ctrl+Shift+S, pick an area, draw on it, then copy or save.
+<h1 align="center">capta</h1>
+
+<p align="center">
+  A small, fast screen capture tool for Windows, written in Rust.<br>It waits in the tray: press Ctrl+Shift+S, pick an area, draw on it, then copy or save.
+</p>
+
+<p align="center">
+  <a href="https://github.com/matheusboeira/capta/releases/latest"><img src="https://img.shields.io/github/v/release/matheusboeira/capta?label=release&color=1E3A8A" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/platform-Windows-0078D4?logo=windows&logoColor=white" alt="Windows">
+  <img src="https://img.shields.io/badge/made%20with-Rust-B7410E?logo=rust&logoColor=white" alt="Made with Rust">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/matheusboeira/capta?color=555" alt="License"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/matheusboeira/capta/releases/latest/download/capta.exe"><b>Download capta.exe</b></a> · <a href="CHANGELOG.md">Changelog</a>
+</p>
 
 ## Features
 
