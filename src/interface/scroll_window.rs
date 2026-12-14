@@ -27,7 +27,6 @@ use super::{
     app_window,
     chrome_painter::{ChromePainter, scroll_ring},
     messages::point_from,
-    pin_window::round_corners,
     window_state::{self, Message},
 };
 use crate::{
@@ -41,7 +40,7 @@ use crate::{
         image::Image,
         texts::texts,
     },
-    infrastructure::{fonts::Fonts, frame::Frame, screen_areas, theme::Theme},
+    infrastructure::{fonts::Fonts, frame::Frame, screen_areas, theme::Theme, window_frame::round_corners},
 };
 
 const PANEL_CLASS: PCWSTR = w!("capta.scroll");

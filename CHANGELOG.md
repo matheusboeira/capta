@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### App
+
+- **Menus drawn by capta**: the tray menu and the pinned capture's menu have larger text, taller rows, a rounded gray highlight without the white outline that came with the keyboard, shortcuts in gray and capta's own submenu arrow, in the light and dark themes.
+
 ## 0.8.0 — 2026-12-13
 
 ### App

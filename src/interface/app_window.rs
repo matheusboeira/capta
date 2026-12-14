@@ -20,8 +20,8 @@ use windows::{
                 ASFW_ANY, AllowSetForegroundWindow, CreateWindowExW, DestroyWindow, DispatchMessageW, FindWindowW,
                 GetMessageW, KillTimer, MB_ICONERROR, MB_ICONWARNING, MSG, MessageBoxW, PostMessageW, PostQuitMessage,
                 RegisterClassExW, RegisterWindowMessageW, SetTimer, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE,
-                WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_LBUTTONUP, WM_RBUTTONUP,
-                WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW,
+                WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DRAWITEM, WM_ENTERIDLE, WM_HOTKEY,
+                WM_LBUTTONUP, WM_MEASUREITEM, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW,
             },
         },
     },
@@ -48,7 +48,9 @@ use crate::{
         settings::{DEFAULT_HOTKEYS, Hotkey},
         texts::Texts,
     },
-    infrastructure::{app_icon::AppIcon, explorer, keys, saved_captures, screen_areas, screenshots, theme, tray},
+    infrastructure::{
+        app_icon::AppIcon, explorer, keys, popup_menu, saved_captures, screen_areas, screenshots, theme, tray,
+    },
 };
 
 pub const PAUSE_HOTKEYS: u32 = WM_APP + 2;
@@ -255,6 +257,9 @@ impl App {
             CAPTURE_REQUEST => self.capture(window, None),
             PAUSE_HOTKEYS => unregister_hotkeys(window),
             RESUME_HOTKEYS => return Some(LRESULT(self.resume_hotkeys(window) as isize)),
+            WM_MEASUREITEM => return popup_menu::measure(lparam),
+            WM_DRAWITEM => return popup_menu::draw(lparam),
+            WM_ENTERIDLE => return popup_menu::frame_open_menus(),
             WM_TIMER if wparam.0 == TRAY_RETRY_TIMER => self.retry_tray_icon(window),
             WM_TIMER if wparam.0 == COUNTDOWN_TIMER => self.count_down(window),
             WM_TIMER if wparam.0 == UPDATE_TIMER => self.check_for_update(window),

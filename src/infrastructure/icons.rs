@@ -29,6 +29,7 @@ pub const SCROLL: Icon = Icon(scroll);
 pub const CLOSE: Icon = Icon(close);
 pub const VIEWFINDER: Icon = Icon(viewfinder);
 pub const CHEVRON: Icon = Icon(chevron);
+pub const SUBMENU: Icon = Icon(submenu);
 pub const CARET: Icon = Icon(caret);
 pub const TIMER: Icon = Icon(timer);
 pub const RECENT: Icon = Icon(recent);
@@ -82,6 +83,10 @@ fn ellipse(path: &mut PathBuilder) {
 
 fn chevron(path: &mut PathBuilder) {
     lines(path, &[at(8.5, 10.25), at(12.0, 13.75), at(15.5, 10.25)]);
+}
+
+fn submenu(path: &mut PathBuilder) {
+    lines(path, &[at(10.25, 8.5), at(13.75, 12.0), at(10.25, 15.5)]);
 }
 
 fn caret(path: &mut PathBuilder) {
@@ -344,10 +349,10 @@ fn handle(center: Vector, radius: f32, degrees: f32, reach: f32) -> Vector {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 33] = [
+    const ALL: [Icon; 34] = [
         PIN, PEN, LINE, ARROW, RECTANGLE, ELLIPSE, MARKER, PIXELATE, SPOTLIGHT, TEXT, BADGE, UNDO, REDO, COPY,
-        COPY_TEXT, SAVE, CLOSE, VIEWFINDER, CHEVRON, CARET, TIMER, RECENT, GEAR, POWER, SLIDERS, KEYBOARD, FOLDER,
-        IMAGE, DIGITS[0], DIGITS[1], DIGITS[2], DIGITS[3], DIGITS[4],
+        COPY_TEXT, SAVE, CLOSE, VIEWFINDER, CHEVRON, SUBMENU, CARET, TIMER, RECENT, GEAR, POWER, SLIDERS, KEYBOARD,
+        FOLDER, IMAGE, DIGITS[0], DIGITS[1], DIGITS[2], DIGITS[3], DIGITS[4],
     ];
 
     #[test]

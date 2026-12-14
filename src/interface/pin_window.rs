@@ -6,13 +6,7 @@ use std::{
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
-        Graphics::{
-            Dwm::{
-                DWM_WINDOW_CORNER_PREFERENCE, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-                DwmSetWindowAttribute,
-            },
-            Gdi::{BeginPaint, BitBlt, EndPaint, InvalidateRect, PAINTSTRUCT, SRCCOPY},
-        },
+        Graphics::Gdi::{BeginPaint, BitBlt, EndPaint, InvalidateRect, PAINTSTRUCT, SRCCOPY},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             HiDpi::GetDpiForWindow,
@@ -20,9 +14,10 @@ use windows::{
             WindowsAndMessaging::{
                 CS_DBLCLKS, CS_DROPSHADOW, CreateWindowExW, GetWindowRect, IDC_SIZEALL, LoadCursorW, RegisterClassExW,
                 SET_WINDOW_POS_FLAGS, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetCursor,
-                SetForegroundWindow, SetWindowPos, ShowWindow, WM_CAPTURECHANGED, WM_KEYDOWN, WM_LBUTTONDBLCLK,
-                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR,
-                WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                SetForegroundWindow, SetWindowPos, ShowWindow, WM_CAPTURECHANGED, WM_DRAWITEM, WM_ENTERIDLE,
+                WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MEASUREITEM, WM_MOUSEMOVE,
+                WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+                WS_POPUP,
             },
         },
     },
@@ -57,6 +52,7 @@ use crate::{
         popup_menu::{self, Entry},
         screen_areas::work_area_around,
         theme::Theme,
+        window_frame::{color_border, round_corners},
     },
 };
 
@@ -153,7 +149,7 @@ fn open(kit: Rc<PinKit>, image: &Image, placement: Placement) -> Result<()> {
 
     window_state::attach(window, pinned);
     round_corners(window);
-    color_frame(window, false);
+    color_border(window, pin_border(false));
 
     unsafe {
         let _ = SetWindowPos(window, None, area.left, area.top, area.width(), area.height(), MOVE_AND_RESIZE);
@@ -221,6 +217,9 @@ impl PinnedCapture {
             WM_LBUTTONDBLCLK => self.double_click(window, point_from(message.lparam)),
             WM_MOUSEWHEEL => self.turn_wheel(window, wheel_delta(message.wparam)),
             WM_RBUTTONUP => self.show_menu(window),
+            WM_MEASUREITEM => popup_menu::measure(message.lparam),
+            WM_DRAWITEM => popup_menu::draw(message.lparam),
+            WM_ENTERIDLE => popup_menu::frame_open_menus(),
             WM_SETCURSOR => self.set_cursor(window),
             WM_KEYDOWN => self.key(window, key_from(message.wparam), held_modifiers()),
             _ => None,
@@ -333,7 +332,7 @@ impl PinnedCapture {
             let _ = InvalidateRect(Some(window), None, false);
         }
 
-        color_frame(window, pointer.is_some());
+        color_border(window, pin_border(pointer.is_some()));
 
         HANDLED
     }
@@ -427,18 +426,6 @@ fn on_screen(window: HWND, at: Point) -> Point {
     let origin = client_origin(window);
 
     Point { x: origin.x + at.x, y: origin.y + at.y }
-}
-
-pub fn round_corners(window: HWND) {
-    let corners = DWMWCP_ROUND;
-    let size = size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32;
-    let _ = unsafe { DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const corners).cast(), size) };
-}
-
-fn color_frame(window: HWND, is_hovered: bool) {
-    let color = pin_border(is_hovered);
-    let size = size_of_val(&color) as u32;
-    let _ = unsafe { DwmSetWindowAttribute(window, DWMWA_BORDER_COLOR, (&raw const color).cast(), size) };
 }
 
 fn repaint(window: HWND) {

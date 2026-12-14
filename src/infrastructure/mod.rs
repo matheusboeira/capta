@@ -28,3 +28,4 @@ pub mod text_reader;
 pub mod theme;
 pub mod tray;
 pub mod wheel;
+pub mod window_frame;

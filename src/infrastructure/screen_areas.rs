@@ -91,7 +91,7 @@ pub fn monitors() -> Vec<Rect> {
     monitors
 }
 
-unsafe extern "system" fn collect_window(window: HWND, list: LPARAM) -> BOOL {
+pub(super) unsafe extern "system" fn collect_window(window: HWND, list: LPARAM) -> BOOL {
     unsafe { (*(list.0 as *mut Vec<HWND>)).push(window) };
 
     BOOL::from(true)
