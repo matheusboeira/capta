@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.3 — 2026-12-14
+
+### App
+
+- **Detect elements reads the screen itself**: it finds boxes, lines of text and the groups between them in the frozen screen instead of asking each app through the accessibility API, so it also lights parts of apps that never described them. It is on for everyone, also where the old version was turned off, and is no longer marked experimental.
+- **The wheel climbs from an element to the ones around it**, up to the window, and back down. It changes thickness only on a picked shape or the text being typed.
+- **A new selection**: a thin blue line with round grips at the corners and the middle of each edge. A window or element under the pointer gets a thin white dashed line, and the screen outside the selection is darker.
+- **Copies join the recents**: copied captures are kept as PNG files and share the list of 5 recent captures with saved ones. A switch in the Recent tab of the settings turns this off.
+- **Check for updates now**, from the tray menu or the settings.
+- **Reset a setting**: a ↺ beside a field that differs from its default brings the default back.
+- **The magnifier starts off** on a new install. Turn it on in the settings.
+
 ## 0.8.2 — 2026-12-14
 
 ### App
