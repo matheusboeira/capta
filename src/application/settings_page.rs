@@ -2,14 +2,14 @@ use super::ports::TextMeasure;
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
     recent::KEPT_CAPTURES,
-    release::Version,
+    release::{UpdateStatus, Version},
     settings::{COLOR_FORMATS, ColorFormat, IMAGE_FORMATS, ImageFormat, JPEG_QUALITIES, Language, Settings},
     shapes::Color,
     texts::{PLACEHOLDER, Texts},
 };
 
 const SIDEBAR_WIDTH: i32 = 168;
-const CONTENT_WIDTH: i32 = 500;
+const CONTENT_WIDTH: i32 = 560;
 const WIDTH: i32 = SIDEBAR_WIDTH + CONTENT_WIDTH;
 const PADDING: i32 = 20;
 const CONTENT_LEFT: i32 = SIDEBAR_WIDTH + PADDING;
@@ -114,6 +114,8 @@ pub enum Control {
     Language(Language),
     Startup,
     ChecksUpdates,
+    CheckUpdates,
+    InstallUpdate,
     Notifies,
     RemembersArea,
     ShowsLoupe,
@@ -204,6 +206,7 @@ pub struct PageState<'a> {
     pub recording: Option<usize>,
     pub refusal: Option<Refusal>,
     pub captures: &'a [RecentCapture],
+    pub update: UpdateStatus,
 }
 
 pub struct Refusal {
@@ -232,6 +235,44 @@ pub fn pieces(state: &PageState, texts: &Texts, scale: Scale, measure: &dyn Text
     }
 
     page.pieces
+}
+
+struct UpdateLine {
+    hint: String,
+    style: TextStyle,
+    button: String,
+    control: Option<Control>,
+}
+
+fn update_line(status: UpdateStatus, texts: &Texts) -> UpdateLine {
+    let check = |hint: String, style: TextStyle, button: &str| UpdateLine {
+        hint,
+        style,
+        button: button.into(),
+        control: Some(Control::CheckUpdates),
+    };
+
+    match status {
+        UpdateStatus::Unknown => check(texts.checks_updates_hint.into(), TextStyle::Hint, texts.check_now),
+        UpdateStatus::Checking => UpdateLine {
+            hint: texts.checking_updates.into(),
+            style: TextStyle::Hint,
+            button: texts.checking.into(),
+            control: None,
+        },
+        UpdateStatus::Current => {
+            let hint = texts.up_to_date.replace(PLACEHOLDER, &Version::of_this_build().to_string());
+
+            check(hint, TextStyle::Hint, texts.check_now)
+        }
+        UpdateStatus::Available(version) => UpdateLine {
+            hint: texts.update_ready.replace(PLACEHOLDER, &version.to_string()),
+            style: TextStyle::Hint,
+            button: texts.update_now.replace(PLACEHOLDER, &version.to_string()),
+            control: Some(Control::InstallUpdate),
+        },
+        UpdateStatus::Unreachable => check(texts.check_failed.into(), TextStyle::Warning, texts.retry_check),
+    }
 }
 
 pub fn thumbnail_size(scale: Scale) -> Size {
@@ -488,13 +529,10 @@ impl Page<'_> {
         self.row_text(language, texts.language, texts.language_hint);
         self.languages(language, settings.language);
 
-        let app_toggles = [
-            (texts.startup, texts.startup_hint, Control::Startup, state.starts_with_windows),
-            (texts.checks_updates, texts.checks_updates_hint, Control::ChecksUpdates, settings.checks_updates),
-            (texts.notifies, texts.notifies_hint, Control::Notifies, settings.notifies),
-        ];
-
-        self.toggles(app, 1, &app_toggles);
+        let startup = (texts.startup, texts.startup_hint, Control::Startup, state.starts_with_windows);
+        self.toggle(self.row_at(app, 1), &startup);
+        self.update_row(self.row_at(app, 2), state, texts);
+        self.toggle(self.row_at(app, 3), &(texts.notifies, texts.notifies_hint, Control::Notifies, settings.notifies));
         let capturing = self.group(self.next_group_top(app), texts.capture_group, CAPTURE_ROWS);
 
         let capture_toggles = [
@@ -507,6 +545,30 @@ impl Page<'_> {
         self.toggles(capturing, 0, &capture_toggles);
         let elements = self.row_at(capturing, CAPTURE_ROWS - 1);
         self.badge_after_title(elements, texts.detects_elements, texts.experimental);
+    }
+
+    fn update_row(&mut self, row: Rect, state: &PageState, texts: &Texts) {
+        let line = update_line(state.update, texts);
+        let switch = self.trailing(row, self.size(SWITCH.width, SWITCH.height));
+        let button = self.button_before(switch, &line.button);
+        let texts_right = button.left - self.px(TRAILING_GAP);
+        let (title, hint) = (self.card_line(row, TITLE_TOP, TITLE_HEIGHT), self.card_line(row, HINT_TOP, HINT_HEIGHT));
+        self.text(Rect { right: texts_right, ..title }, texts.checks_updates, TextStyle::Title);
+        self.text(Rect { right: texts_right, ..hint }, &line.hint, line.style);
+        self.add(button, Look::Button(line.button), line.control);
+        self.add(switch, Look::Switch(state.settings.checks_updates), Some(Control::ChecksUpdates));
+    }
+
+    fn button_before(&self, neighbor: Rect, label: &str) -> Rect {
+        let (width, height) = (self.button_width(label), self.px(BUTTON_HEIGHT));
+        let left = neighbor.left - self.px(TRAILING_GAP) - width;
+        let top = (neighbor.top + neighbor.bottom - height) / 2;
+
+        Rect::sized(Point { x: left, y: top }, Size { width, height })
+    }
+
+    fn button_width(&self, label: &str) -> i32 {
+        self.width_of(label, SMALL_TEXT) + 2 * self.px(BUTTON_PADDING)
     }
 
     fn badge_after_title(&mut self, card: Rect, title: &str, label: &str) {
@@ -588,7 +650,7 @@ impl Page<'_> {
             self.divider_above(row);
         }
 
-        let button_width = self.width_of(texts.change_hotkey, SMALL_TEXT) + 2 * self.px(BUTTON_PADDING);
+        let button_width = self.button_width(texts.change_hotkey);
         let button = self.trailing(row, Size { width: button_width, height: self.px(BUTTON_HEIGHT) });
         let control = Some(Control::ChangeHotkey(hotkey.index));
         self.add(button, Look::Button(texts.change_hotkey.into()), control);
@@ -652,7 +714,7 @@ impl Page<'_> {
 
     fn folder(&mut self, row: Rect, state: &PageState, texts: &Texts) {
         let is_disabled = state.settings.asks_where_to_save;
-        let button_width = self.width_of(texts.change_folder, SMALL_TEXT) + 2 * self.px(BUTTON_PADDING);
+        let button_width = self.button_width(texts.change_folder);
         let button = self.trailing(row, Size { width: button_width, height: self.px(BUTTON_HEIGHT) });
         self.add(button, Look::Button(texts.change_folder.into()), (!is_disabled).then_some(Control::Folder));
         self.card_text(row, TITLE_TOP, TITLE_HEIGHT, texts.folder, TextStyle::Title);
@@ -867,13 +929,31 @@ mod tests {
     }
 
     fn page_with(tab: Tab, settings: &Settings, recording: Option<usize>, refusal: Option<Refusal>) -> Vec<Piece> {
-        recent_page(tab, settings, Bench { recording, refusal, captures: &captures(KEPT_CAPTURES) })
+        let captures = captures(KEPT_CAPTURES);
+
+        let bench = Bench {
+            recording,
+            refusal,
+            captures: &captures,
+            update: UpdateStatus::Unknown,
+        };
+
+        recent_page(tab, settings, bench)
+    }
+
+    fn update_page(update: UpdateStatus) -> Vec<Piece> {
+        recent_page(Tab::General, &Settings::default(), bare_bench(update))
+    }
+
+    fn bare_bench(update: UpdateStatus) -> Bench<'static> {
+        Bench { recording: None, refusal: None, captures: &[], update }
     }
 
     struct Bench<'a> {
         recording: Option<usize>,
         refusal: Option<Refusal>,
         captures: &'a [RecentCapture],
+        update: UpdateStatus,
     }
 
     fn captures(count: usize) -> Vec<RecentCapture> {
@@ -896,6 +976,7 @@ mod tests {
             recording: bench.recording,
             refusal: bench.refusal,
             captures: bench.captures,
+            update: bench.update,
         };
 
         pieces(&state, &PORTUGUESE, scale(), &TenPixelsPerCharacter)
@@ -1010,6 +1091,7 @@ mod tests {
                 Control::Language(Language::Portuguese),
                 Control::Language(Language::English),
                 Control::Startup,
+                Control::CheckUpdates,
                 Control::ChecksUpdates,
                 Control::Notifies,
                 Control::RemembersArea,
@@ -1118,8 +1200,7 @@ mod tests {
 
     #[test]
     fn without_captures_the_recent_section_says_so_in_the_middle() {
-        let empty = Bench { recording: None, refusal: None, captures: &[] };
-        let page = recent_page(Tab::Recent, &Settings::default(), empty);
+        let page = recent_page(Tab::Recent, &Settings::default(), bare_bench(UpdateStatus::Unknown));
         let title = last_area_of(&page, Look::Text(PORTUGUESE.no_recent.into(), TextStyle::Title));
         let icon = areas_of(&page, &Look::EmptyIcon)[0];
         let middle_twice = 2 * scale().px(CONTENT_LEFT) + scale().px(CONTENT_WIDTH) - 2 * scale().px(PADDING);
@@ -1215,5 +1296,83 @@ mod tests {
             assert!(page.iter().all(|piece| piece.area.bottom <= window.height && piece.area.right <= window.width));
             assert!(content.all(|piece| piece.area.bottom <= bottom));
         }
+    }
+
+    fn update_button(pieces: &[Piece]) -> (&Piece, String) {
+        let button = pieces.iter().find(|piece| matches!(piece.look, Look::Button(_))).unwrap();
+        let Look::Button(label) = &button.look else {
+            unreachable!();
+        };
+
+        (button, label.clone())
+    }
+
+    fn update_title(pieces: &[Piece]) -> usize {
+        let title = Look::Text("Procurar atualizações".into(), TextStyle::Title);
+
+        pieces.iter().position(|piece| piece.look == title).unwrap()
+    }
+
+    fn update_hint(pieces: &[Piece]) -> (String, TextStyle) {
+        let Look::Text(hint, style) = &pieces[update_title(pieces) + 1].look else {
+            panic!("no hint under the update title");
+        };
+
+        (hint.clone(), *style)
+    }
+
+    #[test]
+    fn each_update_answer_shows_its_own_hint_and_button() {
+        let current = format!("Você já tem a versão mais recente ({})", env!("CARGO_PKG_VERSION"));
+        let newer = Version::parse("9.1.0").unwrap();
+
+        let cases = [
+            (UpdateStatus::Unknown, "Avisa quando sair uma versão nova do capta", TextStyle::Hint, "Procurar agora"),
+            (UpdateStatus::Checking, "Procurando atualizações…", TextStyle::Hint, "Procurando…"),
+            (UpdateStatus::Current, &current, TextStyle::Hint, "Procurar agora"),
+            (
+                UpdateStatus::Available(newer),
+                "A versão 9.1.0 está disponível",
+                TextStyle::Hint,
+                "Atualizar para a 9.1.0",
+            ),
+            (
+                UpdateStatus::Unreachable,
+                "Não foi possível procurar. Verifique a conexão.",
+                TextStyle::Warning,
+                "Tentar de novo",
+            ),
+        ];
+
+        for (status, hint, style, label) in cases {
+            let pieces = update_page(status);
+
+            assert_eq!(update_hint(&pieces), (hint.to_string(), style), "{status:?}");
+            assert_eq!(update_button(&pieces).1, label, "{status:?}");
+        }
+    }
+
+    #[test]
+    fn the_update_button_checks_installs_or_waits_for_the_running_check() {
+        let control = |status| update_button(&update_page(status)).0.control;
+
+        assert_eq!(control(UpdateStatus::Unknown), Some(Control::CheckUpdates));
+        assert_eq!(control(UpdateStatus::Current), Some(Control::CheckUpdates));
+        assert_eq!(control(UpdateStatus::Unreachable), Some(Control::CheckUpdates));
+        assert_eq!(control(UpdateStatus::Available(Version::parse("9.1.0").unwrap())), Some(Control::InstallUpdate));
+        assert_eq!(control(UpdateStatus::Checking), None);
+    }
+
+    #[test]
+    fn the_update_button_sits_before_the_switch_and_its_texts_stop_short_of_it() {
+        let pieces = update_page(UpdateStatus::Unreachable);
+        let switch = pieces.iter().find(|piece| piece.control == Some(Control::ChecksUpdates)).unwrap().area;
+        let button = update_button(&pieces).0.area;
+        let title = update_title(&pieces);
+        let texts = [&pieces[title], &pieces[title + 1]];
+
+        assert_eq!(button.right + TRAILING_GAP, switch.left);
+        assert_eq!(button.top + button.bottom, switch.top + switch.bottom);
+        assert!(texts.iter().all(|text| text.area.right + TRAILING_GAP == button.left));
     }
 }

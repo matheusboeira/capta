@@ -39,12 +39,12 @@ use crate::{
         delivery::is_announced,
         hotkey_recording::has_failed,
         ports::{DeliveryFailure, Receipt},
-        update::{UpdateFailure, Updates},
+        update::{Lookup, UpdateFailure, Updates},
     },
     domain::{
         geometry::{Point, Rect, Size},
         recent::capture_label,
-        release::Release,
+        release::{Release, UpdateStatus},
         settings::{Hotkey, PRINT_SCREEN_HOTKEYS},
         texts::Texts,
     },
@@ -80,8 +80,15 @@ enum Announcement {
     Update,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asker {
+    Schedule,
+    Tray,
+    Settings,
+}
+
 enum UpdateEvent {
-    Found(Option<Release>),
+    Found(Lookup, Asker),
     Installed(std::result::Result<(), UpdateFailure>),
 }
 
@@ -96,6 +103,7 @@ struct App {
     update_events: Sender<UpdateEvent>,
     update_inbox: Receiver<UpdateEvent>,
     available: RefCell<Option<Release>>,
+    update_status: Cell<UpdateStatus>,
     is_installing: Cell<bool>,
 }
 
@@ -149,6 +157,7 @@ pub fn start(window: HWND, kit: CaptureKit, updates: Updates) {
         update_events,
         update_inbox,
         available: RefCell::new(None),
+        update_status: Cell::new(UpdateStatus::Unknown),
         is_installing: Cell::new(false),
     };
 
@@ -206,6 +215,22 @@ pub fn announce_failure(window: HWND, title: &'static str, texts: &'static Texts
 
     if let Some(app) = window_state::state_of::<App>(window) {
         app.announced.replace(Announcement::Nothing);
+    }
+}
+
+pub fn update_status(window: HWND) -> UpdateStatus {
+    window_state::state_of::<App>(window).map(|app| app.update_status.get()).unwrap_or_default()
+}
+
+pub fn check_updates_now(window: HWND) {
+    if let Some(app) = window_state::state_of::<App>(window) {
+        app.ask_for_update(window, Asker::Settings);
+    }
+}
+
+pub fn install_available_update(window: HWND) {
+    if let Some(app) = window_state::state_of::<App>(window) {
+        app.install_update(window);
     }
 }
 
@@ -328,13 +353,14 @@ impl App {
         let state = tray::TrayMenu {
             shortcut: &self.kit.compact_capture_shortcut(),
             recent: &labels,
-            update: self.available.borrow().as_ref().map(|release| release.version),
+            update: self.update_status.get(),
         };
 
         match tray::show_menu(window, self.kit.texts(), &state) {
             Ok(tray::CAPTURE_COMMAND) => self.capture(window, None),
             Ok(tray::SETTINGS_COMMAND) => self.open_settings(window),
             Ok(tray::UPDATE_COMMAND) => self.install_update(window),
+            Ok(tray::CHECK_UPDATES_COMMAND) => self.ask_for_update(window, Asker::Tray),
             Ok(tray::EXIT_COMMAND) => {
                 let _ = unsafe { DestroyWindow(window) };
             }
@@ -431,7 +457,21 @@ impl App {
             return;
         }
 
-        self.in_background(window, |updates| UpdateEvent::Found(updates.newer()));
+        self.in_background(window, |updates| UpdateEvent::Found(updates.check(), Asker::Schedule));
+    }
+
+    fn ask_for_update(&self, window: HWND, asker: Asker) {
+        if self.update_status.get() == UpdateStatus::Checking {
+            return;
+        }
+
+        self.show_update_status(UpdateStatus::Checking);
+        self.in_background(window, move |updates| UpdateEvent::Found(updates.check(), asker));
+    }
+
+    fn show_update_status(&self, status: UpdateStatus) {
+        self.update_status.set(status);
+        settings_window::refresh();
     }
 
     fn install_update(&self, window: HWND) {
@@ -459,7 +499,13 @@ impl App {
     fn receive_update_events(&self, window: HWND) {
         for event in self.update_inbox.try_iter() {
             match event {
-                UpdateEvent::Found(release) => self.offer(window, release),
+                UpdateEvent::Found(Lookup::Newer(release), _) => self.offer(window, release),
+                UpdateEvent::Found(Lookup::Current, asker) => {
+                    self.settle(window, asker, UpdateStatus::Current, tray::announce_up_to_date)
+                }
+                UpdateEvent::Found(Lookup::Unreachable, asker) => {
+                    self.settle(window, asker, UpdateStatus::Unreachable, tray::announce_check_failure)
+                }
                 UpdateEvent::Installed(Ok(())) => {
                     let _ = unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
                 }
@@ -468,10 +514,21 @@ impl App {
         }
     }
 
-    fn offer(&self, window: HWND, release: Option<Release>) {
-        let Some(release) = release else {
+    fn settle(&self, window: HWND, asker: Asker, status: UpdateStatus, announce: fn(HWND, &'static Texts)) {
+        if asker == Asker::Schedule {
             return;
-        };
+        }
+
+        self.show_update_status(status);
+
+        if asker == Asker::Tray {
+            announce(window, self.kit.texts());
+            self.announced.replace(Announcement::Nothing);
+        }
+    }
+
+    fn offer(&self, window: HWND, release: Release) {
+        self.show_update_status(UpdateStatus::Available(release.version));
 
         if self.available.borrow().as_ref().is_some_and(|known| known.version == release.version) {
             return;

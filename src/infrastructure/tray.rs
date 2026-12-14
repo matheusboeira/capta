@@ -24,7 +24,7 @@ use crate::{
         update::UpdateFailure,
     },
     domain::{
-        release::Version,
+        release::{UpdateStatus, Version},
         texts::{PLACEHOLDER, Texts},
     },
 };
@@ -35,7 +35,8 @@ pub const CAPTURE_COMMAND: i32 = 1;
 pub const SETTINGS_COMMAND: i32 = 2;
 pub const EXIT_COMMAND: i32 = 3;
 pub const UPDATE_COMMAND: i32 = 4;
-const FIRST_DELAYED_COMMAND: i32 = 5;
+pub const CHECK_UPDATES_COMMAND: i32 = 5;
+const FIRST_DELAYED_COMMAND: i32 = 6;
 const DELAYS: [usize; 2] = [3, 5];
 const FIRST_RECENT_COMMAND: i32 = FIRST_DELAYED_COMMAND + DELAYS.len() as i32;
 const ICON_ID: u32 = 1;
@@ -44,7 +45,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct TrayMenu<'a> {
     pub shortcut: &'a str,
     pub recent: &'a [String],
-    pub update: Option<Version>,
+    pub update: UpdateStatus,
 }
 
 struct Balloon<'a> {
@@ -156,6 +157,16 @@ pub fn announce_update(window: HWND, version: Version, texts: &'static Texts) {
     );
 }
 
+pub fn announce_up_to_date(window: HWND, texts: &'static Texts) {
+    let text = texts.up_to_date.replace(PLACEHOLDER, VERSION);
+    show(window, Balloon { title: texts.up_to_date_title, text, flags: NIIF_INFO });
+}
+
+pub fn announce_check_failure(window: HWND, texts: &'static Texts) {
+    let text = texts.update_not_downloaded.into();
+    show(window, Balloon { title: texts.check_failed_title, text, flags: NIIF_ERROR });
+}
+
 pub fn announce_update_failure(window: HWND, failure: UpdateFailure, texts: &'static Texts) {
     let text = match failure {
         UpdateFailure::Download => texts.update_not_downloaded,
@@ -188,15 +199,23 @@ fn menu(texts: &Texts, state: &TrayMenu) -> [Vec<Entry>; 4] {
     ]
 }
 
-fn app_entries(texts: &Texts, update: Option<Version>) -> Vec<Entry> {
+fn app_entries(texts: &Texts, update: UpdateStatus) -> Vec<Entry> {
     let version = Entry::Note(texts.version_menu.replace(PLACEHOLDER, VERSION));
     let settings = Entry::command(SETTINGS_COMMAND, texts.settings_menu, icons::GEAR);
 
-    let update = update.map(|version| {
-        Entry::command(UPDATE_COMMAND, &texts.update_menu.replace(PLACEHOLDER, &version.to_string()), icons::SAVE)
-    });
+    vec![version, update_entry(texts, update), settings]
+}
 
-    iter::once(version).chain(update).chain(iter::once(settings)).collect()
+fn update_entry(texts: &Texts, update: UpdateStatus) -> Entry {
+    match update {
+        UpdateStatus::Available(version) => {
+            Entry::command(UPDATE_COMMAND, &texts.update_menu.replace(PLACEHOLDER, &version.to_string()), icons::SAVE)
+        }
+        UpdateStatus::Checking => Entry::Note(texts.checking_updates.into()),
+        UpdateStatus::Unknown | UpdateStatus::Current | UpdateStatus::Unreachable => {
+            Entry::command(CHECK_UPDATES_COMMAND, texts.checks_updates, icons::REFRESH)
+        }
+    }
 }
 
 fn captures(texts: &Texts, shortcut: &str) -> Vec<Entry> {
@@ -327,12 +346,12 @@ mod tests {
     #[test]
     fn the_menu_keeps_captures_recent_ones_the_app_and_exit_apart() {
         let recent = ["1920 × 1080\t14:32".to_string()];
-        let [captures, recent, app, leaving] =
-            menu(&PORTUGUESE, &TrayMenu { shortcut: "PrtSc", recent: &recent, update: None });
+        let [captures, recent, app, leaving] = menu_with(&recent, UpdateStatus::Unknown);
 
         assert_eq!(labels(&captures), ["Capturar tela\tPrtSc", "Capturar em 3 s", "Capturar em 5 s"]);
         assert_eq!(labels(&recent), ["Capturas recentes"]);
-        assert_eq!(labels(&app), [format!("Versão {}", env!("CARGO_PKG_VERSION")), "Configurações".to_string()]);
+        let version = format!("Versão {}", env!("CARGO_PKG_VERSION"));
+        assert_eq!(labels(&app), [version, "Procurar atualizações".into(), "Configurações".into()]);
         assert_eq!(labels(&leaving), ["Sair"]);
         assert!(matches!(app[0], Entry::Note(_)));
     }
@@ -340,7 +359,7 @@ mod tests {
     #[test]
     fn the_recent_captures_open_in_their_own_menu_with_their_commands() {
         let recent = ["1920 × 1080\t14:32".to_string(), "640 × 480\t09/12".to_string()];
-        let [_, recent, _, _] = menu(&PORTUGUESE, &TrayMenu { shortcut: "PrtSc", recent: &recent, update: None });
+        let [_, recent, _, _] = menu_with(&recent, UpdateStatus::Unknown);
 
         let Entry::Submenu { entries, .. } = &recent[0] else {
             panic!("the recent captures are not a submenu");
@@ -358,30 +377,46 @@ mod tests {
         assert_eq!(commands, [Some(0), Some(1)]);
     }
 
-    #[test]
-    fn a_newer_version_adds_its_update_between_the_version_and_the_settings() {
-        let state = TrayMenu {
-            shortcut: "PrtSc",
-            recent: &[],
-            update: Version::parse("0.8.0"),
-        };
-        let [_, _, app, _] = menu(&PORTUGUESE, &state);
+    fn menu_with(recent: &[String], update: UpdateStatus) -> [Vec<Entry>; 4] {
+        menu(&PORTUGUESE, &TrayMenu { shortcut: "PrtSc", recent, update })
+    }
 
-        assert_eq!(labels(&app)[1], "Atualizar para a versão 0.8.0");
-        assert!(matches!(app[1], Entry::Command { id: UPDATE_COMMAND, .. }));
-        assert_eq!(app.len(), 3);
+    fn update_entry_for(update: UpdateStatus) -> Entry {
+        let [_, _, app, _] = menu_with(&[], update);
+
+        app.into_iter().nth(1).unwrap()
+    }
+
+    #[test]
+    fn a_newer_version_takes_the_place_of_the_check_between_the_version_and_the_settings() {
+        let update = update_entry_for(UpdateStatus::Available(Version::parse("0.8.0").unwrap()));
+
+        assert_eq!(label(&update), "Atualizar para a versão 0.8.0");
+        assert!(matches!(update, Entry::Command { id: UPDATE_COMMAND, .. }));
+    }
+
+    #[test]
+    fn the_check_can_be_asked_again_after_any_answer_but_not_while_it_runs() {
+        for update in [UpdateStatus::Unknown, UpdateStatus::Current, UpdateStatus::Unreachable] {
+            assert!(matches!(update_entry_for(update), Entry::Command { id: CHECK_UPDATES_COMMAND, .. }));
+        }
+
+        let checking = update_entry_for(UpdateStatus::Checking);
+
+        assert_eq!(label(&checking), "Procurando atualizações…");
+        assert!(matches!(checking, Entry::Note(_)));
     }
 
     #[test]
     fn each_command_has_its_own_number() {
-        let fixed = [CAPTURE_COMMAND, SETTINGS_COMMAND, EXIT_COMMAND, UPDATE_COMMAND];
+        let fixed = [CAPTURE_COMMAND, SETTINGS_COMMAND, EXIT_COMMAND, UPDATE_COMMAND, CHECK_UPDATES_COMMAND];
 
         assert!(fixed.iter().all(|command| delay_of(*command).is_none() && recent_of(*command).is_none()));
     }
 
     #[test]
     fn without_recent_captures_their_group_stays_empty() {
-        let [_, recent, _, _] = menu(&PORTUGUESE, &TrayMenu { shortcut: "PrtSc", recent: &[], update: None });
+        let [_, recent, _, _] = menu_with(&[], UpdateStatus::Unknown);
 
         assert!(recent.is_empty());
     }

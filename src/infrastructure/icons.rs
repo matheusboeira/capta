@@ -34,6 +34,7 @@ pub const CARET: Icon = Icon(caret);
 pub const TIMER: Icon = Icon(timer);
 pub const RECENT: Icon = Icon(recent);
 pub const GEAR: Icon = Icon(gear);
+pub const REFRESH: Icon = Icon(refresh);
 pub const POWER: Icon = Icon(power);
 pub const SLIDERS: Icon = Icon(sliders);
 pub const KEYBOARD: Icon = Icon(keyboard);
@@ -222,6 +223,13 @@ fn recent(path: &mut PathBuilder) {
     path.line_to(4.5, 9.0);
     lines(path, &[at(4.5, 4.5), at(4.5, 9.0), at(9.0, 9.0)]);
     lines(path, &[at(12.0, 8.0), at(12.0, 12.0), at(14.5, 14.0)]);
+}
+
+fn refresh(path: &mut PathBuilder) {
+    arc(path, at(12.0, 12.0), 7.5, 200.0, 330.0);
+    lines(path, &[at(18.5, 3.75), at(18.5, 8.25), at(14.0, 8.25)]);
+    arc(path, at(12.0, 12.0), 7.5, 20.0, 150.0);
+    lines(path, &[at(5.5, 20.25), at(5.5, 15.75), at(10.0, 15.75)]);
 }
 
 fn gear(path: &mut PathBuilder) {

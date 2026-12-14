@@ -604,11 +604,12 @@ mod tests {
 
     use super::*;
 
-    const MENU_ICONS: [Icon; 10] = [
+    const MENU_ICONS: [Icon; 11] = [
         icons::VIEWFINDER,
         icons::TIMER,
         icons::RECENT,
         icons::GEAR,
+        icons::REFRESH,
         icons::POWER,
         icons::COPY,
         icons::COPY_TEXT,

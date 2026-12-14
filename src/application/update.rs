@@ -1,6 +1,13 @@
 use super::ports::{ExecutableSwap, ReleaseFeed, SignatureCheck};
 use crate::domain::release::{Release, Version};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Lookup {
+    Current,
+    Newer(Release),
+    Unreachable,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UpdateFailure {
     Download,
@@ -25,10 +32,15 @@ impl Updates {
         Updates { feed, signature, swap, current }
     }
 
-    pub fn newer(&self) -> Option<Release> {
-        let release = Release::parse(&self.feed.manifest()?)?;
+    pub fn check(&self) -> Lookup {
+        let Some(release) = self.feed.manifest().as_deref().and_then(Release::parse) else {
+            return Lookup::Unreachable;
+        };
 
-        (release.version > self.current).then_some(release)
+        match release.version > self.current {
+            true => Lookup::Newer(release),
+            false => Lookup::Current,
+        }
     }
 
     pub fn install(&self, release: &Release) -> Result<(), UpdateFailure> {
@@ -111,26 +123,34 @@ mod tests {
         }
     }
 
-    #[test]
-    fn only_a_newer_version_is_offered() {
-        assert_eq!(updates(published("0.7.1", b"any"), true).0.newer().unwrap().version.to_string(), "0.7.1");
-        assert_eq!(updates(published("0.7.0", b"any"), true).0.newer(), None);
-        assert_eq!(updates(published("0.6.9", b"any"), true).0.newer(), None);
+    fn newer(updates: &Updates) -> Release {
+        let Lookup::Newer(release) = updates.check() else {
+            panic!("no newer release");
+        };
+
+        release
     }
 
     #[test]
-    fn an_unreachable_or_broken_manifest_offers_nothing() {
+    fn only_a_newer_version_is_offered() {
+        assert_eq!(newer(&updates(published("0.7.1", b"any"), true).0).version.to_string(), "0.7.1");
+        assert_eq!(updates(published("0.7.0", b"any"), true).0.check(), Lookup::Current);
+        assert_eq!(updates(published("0.6.9", b"any"), true).0.check(), Lookup::Current);
+    }
+
+    #[test]
+    fn an_unreachable_or_broken_manifest_is_told_apart_from_being_current() {
         let unreachable = FixedFeed { manifest: None, executable: None };
         let broken = FixedFeed { manifest: Some("<html>".into()), executable: None };
 
-        assert_eq!(updates(unreachable, true).0.newer(), None);
-        assert_eq!(updates(broken, true).0.newer(), None);
+        assert_eq!(updates(unreachable, true).0.check(), Lookup::Unreachable);
+        assert_eq!(updates(broken, true).0.check(), Lookup::Unreachable);
     }
 
     #[test]
     fn an_authentic_download_replaces_the_executable() {
         let (updates, swapped) = updates(published("0.8.0", &signed_for("0.8.0")), true);
-        let release = updates.newer().unwrap();
+        let release = newer(&updates);
 
         assert_eq!(updates.install(&release), Ok(()));
         assert_eq!(*swapped.lock().unwrap(), [EXECUTABLE.to_vec()]);
@@ -139,7 +159,7 @@ mod tests {
     #[test]
     fn a_download_with_the_wrong_signature_never_reaches_the_executable() {
         let (updates, swapped) = updates(published("0.8.0", b"forged"), true);
-        let release = updates.newer().unwrap();
+        let release = newer(&updates);
 
         assert_eq!(updates.install(&release), Err(UpdateFailure::Signature));
         assert!(swapped.lock().unwrap().is_empty());
@@ -148,7 +168,7 @@ mod tests {
     #[test]
     fn an_older_signed_build_announced_as_a_newer_version_is_refused() {
         let (updates, swapped) = updates(published("9.9.9", &signed_for("0.8.0")), true);
-        let release = updates.newer().unwrap();
+        let release = newer(&updates);
 
         assert_eq!(updates.install(&release), Err(UpdateFailure::Signature));
         assert!(swapped.lock().unwrap().is_empty());
@@ -163,7 +183,7 @@ mod tests {
         let (offline, _) = updates(feed, true);
         let (locked, _) = updates(published("0.8.0", &signed_for("0.8.0")), false);
 
-        assert_eq!(offline.install(&offline.newer().unwrap()), Err(UpdateFailure::Download));
-        assert_eq!(locked.install(&locked.newer().unwrap()), Err(UpdateFailure::Replacement));
+        assert_eq!(offline.install(&newer(&offline)), Err(UpdateFailure::Download));
+        assert_eq!(locked.install(&newer(&locked)), Err(UpdateFailure::Replacement));
     }
 }

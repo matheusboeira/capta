@@ -161,6 +161,12 @@ pub fn open(app_window: HWND, kit: Rc<CaptureKit>) -> Result<()> {
     Ok(())
 }
 
+pub fn refresh() {
+    if let Ok(window) = unsafe { FindWindowW(CLASS_NAME, PCWSTR::null()) } {
+        SettingsWindow::invalidate(window);
+    }
+}
+
 pub fn forward_key(message: &MSG) -> bool {
     let is_leaving_key = LEAVING_KEYS.contains(&VIRTUAL_KEY(message.wParam.0 as u16));
 
@@ -337,6 +343,7 @@ impl SettingsWindow {
             recording: view.recording.current(),
             refusal,
             captures: &view.recent.captures,
+            update: app_window::update_status(self.app_window),
         };
 
         pieces(&state, view.texts, view.scale, self.kit.chrome_fonts.as_ref())
@@ -538,6 +545,8 @@ impl SettingsWindow {
             Control::ChecksUpdates => {
                 self.change(window, |settings| settings.checks_updates = !settings.checks_updates)
             }
+            Control::CheckUpdates => app_window::check_updates_now(self.app_window),
+            Control::InstallUpdate => app_window::install_available_update(self.app_window),
             Control::Notifies => self.change(window, |settings| settings.notifies = !settings.notifies),
             Control::RemembersArea => {
                 self.change(window, |settings| settings.remembers_area = !settings.remembers_area)

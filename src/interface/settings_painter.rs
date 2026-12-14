@@ -516,6 +516,7 @@ pub mod tests {
     use crate::{
         application::settings_page::{PageState, RecentCapture, Tab, client_size, pieces},
         domain::{
+            release::UpdateStatus,
             settings::{DEFAULT_JPEG_QUALITY, Settings},
             texts::PORTUGUESE,
         },
@@ -556,6 +557,7 @@ pub mod tests {
             recording: None,
             refusal: None,
             captures,
+            update: UpdateStatus::Unknown,
         };
 
         pieces(&state, &PORTUGUESE, scale, fonts)

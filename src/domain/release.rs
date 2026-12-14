@@ -31,6 +31,16 @@ impl fmt::Display for Version {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UpdateStatus {
+    #[default]
+    Unknown,
+    Checking,
+    Current,
+    Available(Version),
+    Unreachable,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
     pub version: Version,
