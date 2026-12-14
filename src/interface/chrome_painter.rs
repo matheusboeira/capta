@@ -50,6 +50,8 @@ const HOVERED_OUTLINE: Tint = Tint { color: ACCENT, opacity: 0x99 };
 const WINDOW_OUTLINE: Tint = Tint { color: WHITE, opacity: 0xCC };
 const PANEL_RADIUS: f32 = 10.0;
 const BUTTON_RADIUS: f32 = 6.0;
+const ICON_FILL_RADIUS: f32 = 5.0;
+const ICON_FILL_INSET: i32 = 2;
 const LABEL_RADIUS: f32 = 6.0;
 const HAIRLINE: f32 = 1.0;
 const RING_WIDTH: f32 = 1.5;
@@ -416,7 +418,7 @@ impl ChromePainter {
 
     fn paint_item(&self, dc: HDC, canvas: &mut ChromeCanvas, item: &ToolbarItem, chrome: &Chrome) {
         if let Some(fill) = self.background_of(item) {
-            canvas.fill_rounded(item.area, self.scale.exact_px(BUTTON_RADIUS), fill);
+            canvas.fill_rounded(self.fill_area(item), self.scale.exact_px(ICON_FILL_RADIUS), fill);
         }
 
         match item.button {
@@ -424,6 +426,13 @@ impl ChromePainter {
             Button::Size(_) => self.paint_size(dc, canvas, item, chrome.size_preview),
             Button::Open(Menu::Style) => self.paint_style(canvas, item, chrome),
             _ => self.paint_button(canvas, item),
+        }
+    }
+
+    fn fill_area(&self, item: &ToolbarItem) -> Rect {
+        match icon(item.button) {
+            Some(_) => item.area.deflated(self.scale.px(ICON_FILL_INSET)),
+            None => item.area,
         }
     }
 
