@@ -48,7 +48,6 @@ const SIZE_LETTERS: [i32; 3] = [9, 12, 15];
 const SIZE_LETTER: &str = "A";
 const EDGE: Tint = Tint { color: WHITE, opacity: 0x1F };
 const HOVERED_OUTLINE: Tint = Tint { color: ACCENT, opacity: 0x99 };
-const WINDOW_OUTLINE: Tint = Tint { color: WHITE, opacity: 0xCC };
 const PANEL_RADIUS: f32 = 10.0;
 const BUTTON_RADIUS: f32 = 6.0;
 const ICON_FILL_RADIUS: f32 = 5.0;
@@ -58,11 +57,18 @@ const LABEL_RADIUS: f32 = 6.0;
 const HAIRLINE: f32 = 1.0;
 const RING_WIDTH: f32 = 1.5;
 const HANDLE_EDGE: f32 = 1.5;
+const GRIP_DOT: i32 = 8;
+const GRIP_PILL_LENGTH: i32 = 16;
+const GRIP_PILL_THICKNESS: i32 = 6;
+const GRIP_EDGE: i32 = 1;
+const GRIP_SHADOW: Tint = Tint { color: BLACK, opacity: 0x66 };
+const SELECTION_SHADOW: Tint = Tint { color: BLACK, opacity: 0x99 };
+const SELECTION_LINE_PIXELS: i32 = 1;
+const SELECTION_SHADOW_PIXELS: i32 = 1;
+const DETECTED_DASH: f32 = 4.0;
 const OUTLINE_RADIUS: f32 = 4.0;
 const PICKED_OUTLINE_WIDTH: f32 = 2.0;
 const HOVERED_OUTLINE_WIDTH: f32 = 1.0;
-const WINDOW_OUTLINE_WIDTH: f32 = 2.0;
-const WINDOW_OUTLINE_DASH: f32 = 4.0;
 const ICON_SIZE: i32 = 18;
 const SWATCH_SIZE: f32 = 14.0;
 const RING_SIZE: f32 = 20.0;
@@ -273,10 +279,13 @@ impl ChromePainter {
 
     fn paint_parts(&self, dc: HDC, canvas: &mut ChromeCanvas, chrome: &Chrome) {
         self.paint_outlines(canvas, chrome);
-        outline(dc, chrome.border, colorref(ACCENT));
 
-        for handle in &chrome.handles {
-            self.paint_handle(canvas, *handle);
+        if let Some(selection) = chrome.outlined {
+            self.paint_selection_line(canvas, selection);
+        }
+
+        if let Some(selection) = chrome.grips {
+            self.paint_grips(canvas, selection);
         }
 
         self.paint_label(dc, canvas, &chrome.label);
@@ -299,8 +308,7 @@ impl ChromePainter {
         let radius = self.scale.exact_px(OUTLINE_RADIUS);
 
         if let Some(area) = chrome.window_outline {
-            let (width, dash) = (self.scale.exact_px(WINDOW_OUTLINE_WIDTH), self.scale.exact_px(WINDOW_OUTLINE_DASH));
-            canvas.outline_dashed(area, WINDOW_OUTLINE, width, dash);
+            self.paint_detected_line(canvas, area);
         }
 
         if let Some(area) = chrome.hovered_outline {
@@ -314,6 +322,31 @@ impl ChromePainter {
         for handle in &chrome.picked_handles {
             self.paint_handle(canvas, *handle);
         }
+    }
+
+    fn paint_selection_line(&self, canvas: &mut ChromeCanvas, area: Rect) {
+        let (line, shadow) = (SELECTION_LINE_PIXELS, SELECTION_SHADOW_PIXELS);
+        canvas.outline_rounded(area.inflated(line + shadow), 0.0, SELECTION_SHADOW, (line + 2 * shadow) as f32);
+        canvas.outline_rounded(area.inflated(line), 0.0, Tint::opaque(ACCENT), line as f32);
+    }
+
+    fn paint_detected_line(&self, canvas: &mut ChromeCanvas, area: Rect) {
+        let (line, shadow) = (SELECTION_LINE_PIXELS, SELECTION_SHADOW_PIXELS);
+        let dash = self.scale.exact_px(DETECTED_DASH);
+        canvas.outline_rounded(area.inflated(line + shadow), 0.0, SELECTION_SHADOW, (line + 2 * shadow) as f32);
+        canvas.outline_dashed(area.inflated(line), Tint::opaque(WHITE), line as f32, dash);
+    }
+
+    fn paint_grips(&self, canvas: &mut ChromeCanvas, selection: Rect) {
+        let line_parity = |size: i32| size + (size - SELECTION_LINE_PIXELS).rem_euclid(2);
+        let [dot, length, thickness] =
+            [GRIP_DOT, GRIP_PILL_LENGTH, GRIP_PILL_THICKNESS].map(|size| self.scale.px(size));
+        let pieces = grip_pieces(selection, SELECTION_LINE_PIXELS, [line_parity(dot), length, line_parity(thickness)]);
+        let edge = self.scale.px(GRIP_EDGE);
+        let ring = self.scale.exact_px(HANDLE_EDGE).round() as i32;
+        pieces.iter().for_each(|piece| canvas.fill_rounded(piece.inflated(edge), CIRCLE, GRIP_SHADOW));
+        pieces.iter().for_each(|piece| canvas.fill_rounded(*piece, CIRCLE, Tint::opaque(ACCENT)));
+        pieces.iter().for_each(|piece| canvas.fill_rounded(piece.inflated(-ring), CIRCLE, Tint::opaque(WHITE)));
     }
 
     fn paint_handle(&self, canvas: &mut ChromeCanvas, handle: Rect) {
@@ -656,6 +689,23 @@ fn with_viewport(dc: HDC, origin: Point, paint: impl FnOnce()) {
     let _ = unsafe { RestoreDC(dc, saved) };
 }
 
+fn grip_pieces(selection: Rect, line: i32, [dot, length, thickness]: [i32; 3]) -> Vec<Rect> {
+    let on_line = |line_start: i32, size: i32| (line_start - (size - line) / 2, line_start - (size - line) / 2 + size);
+    let edges_across = [selection.top - line, selection.bottom];
+    let edges_down = [selection.left - line, selection.right];
+    let middle = selection.center();
+    let along_x = (middle.x - length / 2, middle.x - length / 2 + length);
+    let along_y = (middle.y - length / 2, middle.y - length / 2 + length);
+    let has_room = selection.width().min(selection.height()) >= 2 * (dot + length);
+    let corners =
+        edges_across.into_iter().flat_map(|row| edges_down.map(|column| (on_line(column, dot), on_line(row, dot))));
+    let pills_across = edges_across.map(|row| (along_x, on_line(row, thickness)));
+    let pills_down = edges_down.map(|column| (on_line(column, thickness), along_y));
+    let pills = pills_across.into_iter().chain(pills_down).filter(|_| has_room);
+
+    corners.chain(pills).map(|((left, right), (top, bottom))| Rect { left, top, right, bottom }).collect()
+}
+
 fn outline(dc: HDC, area: Rect, color: COLORREF) {
     unsafe {
         SetDCBrushColor(dc, color);
@@ -710,6 +760,21 @@ mod tests {
     const BLUE_CHANNEL: u32 = 0xFF;
 
     #[test]
+    fn grips_sit_centered_on_the_selection_line_and_a_small_selection_gets_only_corners() {
+        let wide = Rect { left: 100, top: 100, right: 500, bottom: 300 };
+        let small = Rect { left: 100, top: 100, right: 130, bottom: 120 };
+        let pieces = grip_pieces(wide, 1, [13, 24, 7]);
+
+        assert_eq!(pieces.len(), 8);
+        assert!(pieces.contains(&Rect { left: 93, top: 93, right: 106, bottom: 106 }));
+        assert!(pieces.contains(&Rect { left: 494, top: 294, right: 507, bottom: 307 }));
+        assert!(pieces.contains(&Rect { left: 288, top: 96, right: 312, bottom: 103 }));
+        assert!(pieces.contains(&Rect { left: 497, top: 188, right: 504, bottom: 212 }));
+        assert!(grip_pieces(wide, 2, [12, 24, 6]).contains(&Rect { left: 93, top: 93, right: 105, bottom: 105 }));
+        assert_eq!(grip_pieces(small, 1, [13, 24, 7]).len(), 4);
+    }
+
+    #[test]
     fn the_widest_colors_fit_on_the_loupe_line() {
         let fonts = Fonts::new(CHROME_FACE).unwrap();
         let screen = Rect::sized(Point::default(), Size { width: 1920, height: 1080 });
@@ -734,8 +799,8 @@ mod tests {
 
     fn chrome_with(toolbar: Vec<ToolbarItem>, size_preview: SizePreview) -> Chrome {
         Chrome {
-            border: OFF_SCENE,
-            handles: Vec::new(),
+            outlined: Some(OFF_SCENE),
+            grips: None,
             label: Label { text: "10 × 10".into(), area: OFF_SCENE, text_height: 12 },
             toolbar_panel: toolbar.iter().map(|item| item.area).reduce(Rect::union),
             toolbar,

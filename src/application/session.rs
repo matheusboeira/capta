@@ -23,10 +23,9 @@ type PickedEnd = fn(&dyn Shape, usize, Point) -> Point;
 
 const GRIP_REACH: i32 = 6;
 const HANDLE_SIZE: i32 = 8;
-const BORDER_WIDTH: i32 = 1;
 const CLICK_SLOP: i32 = 4;
 const WINDOW_OUTLINE_REACH: i32 = 2;
-const LABEL_GAP: i32 = 6;
+const LABEL_GAP: i32 = 10;
 const LABEL_PADDING_X: i32 = 6;
 const LABEL_PADDING_Y: i32 = 3;
 const LABEL_TEXT_HEIGHT: i32 = 12;
@@ -38,7 +37,7 @@ const TOOLBAR_SWATCH: i32 = 20;
 const TOOLBAR_OPENER: i32 = 13;
 const MENU_TEXT_PADDING: i32 = 10;
 const TOOLBAR_GROUP_GAP: i32 = 8;
-const TOOLBAR_DISTANCE: i32 = 6;
+const TOOLBAR_DISTANCE: i32 = 10;
 const TOOLBAR_PADDING: i32 = 3;
 const DEFAULT_THICKNESS: i32 = 4;
 const SIZE_PRESETS: [i32; 3] = [2, 4, 8];
@@ -478,8 +477,8 @@ impl CaptureSession {
         let area = self.chosen_area()?;
 
         Some(Chrome {
-            border: area.inflated(BORDER_WIDTH),
-            handles: handle_squares(area, self.scale.px(HANDLE_SIZE)),
+            outlined: Some(area),
+            grips: Some(area),
             label: self.label(area),
             toolbar_panel: self.toolbar_panel(area),
             toolbar: self.toolbar_items(area),
@@ -497,8 +496,8 @@ impl CaptureSession {
 
     fn window_chrome(&self, window: Rect) -> Chrome {
         Chrome {
-            border: window.inflated(BORDER_WIDTH),
-            handles: Vec::new(),
+            outlined: None,
+            grips: None,
             label: self.label(window),
             toolbar_panel: None,
             toolbar: Vec::new(),
@@ -510,7 +509,7 @@ impl CaptureSession {
             picked_handles: Vec::new(),
             hovered_outline: None,
             editing_box: None,
-            window_outline: None,
+            window_outline: Some(window),
         }
     }
 
@@ -1826,7 +1825,7 @@ mod tests {
         session.move_to(point(600, 350), NO_MODIFIERS);
 
         assert_eq!(session.lit_area(), Some(SMALL_WINDOW));
-        assert_eq!(session.chrome().map(|chrome| chrome.border), Some(SMALL_WINDOW.inflated(BORDER_WIDTH)));
+        assert_eq!(session.chrome().and_then(|chrome| chrome.window_outline), Some(SMALL_WINDOW));
 
         session.move_to(point(200, 200), NO_MODIFIERS);
 

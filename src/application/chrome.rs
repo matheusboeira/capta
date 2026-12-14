@@ -14,8 +14,8 @@ pub struct ChromeText {
 }
 
 pub struct Chrome {
-    pub border: Rect,
-    pub handles: Vec<Rect>,
+    pub outlined: Option<Rect>,
+    pub grips: Option<Rect>,
     pub label: Label,
     pub toolbar_panel: Option<Rect>,
     pub toolbar: Vec<ToolbarItem>,
