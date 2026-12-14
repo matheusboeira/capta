@@ -3,6 +3,7 @@ use std::{ops::Range, thread};
 use super::{geometry::Rect, groups::groups};
 
 const CHANNEL_TOLERANCE: u32 = 6;
+const COLOR_TOLERANCE: u32 = 12;
 const COLOR_SHIFTS: [u32; 3] = [0, 8, 16];
 const CHANNEL: u32 = 0xFF;
 const SMALLEST_WIDTH: i32 = 12;
@@ -384,9 +385,10 @@ fn without_line_gap(area: Rect) -> Rect {
 }
 
 fn is_similar(first: u32, second: u32) -> bool {
-    COLOR_SHIFTS
-        .iter()
-        .all(|shift| ((first >> shift) & CHANNEL).abs_diff((second >> shift) & CHANNEL) <= CHANNEL_TOLERANCE)
+    let differences = COLOR_SHIFTS.map(|shift| ((first >> shift) & CHANNEL).abs_diff((second >> shift) & CHANNEL));
+
+    differences.iter().all(|difference| *difference <= CHANNEL_TOLERANCE)
+        && differences.iter().sum::<u32>() <= COLOR_TOLERANCE
 }
 
 fn is_a_line(area: &Rect) -> bool {
@@ -478,6 +480,28 @@ mod tests {
         paint(&mut image, Rect { left: 30, top: 28, right: 34, bottom: 36 }, WHITE);
 
         assert!(found(&image).boxes.contains(&button));
+    }
+
+    #[test]
+    fn a_gray_card_a_few_shades_off_its_background_is_a_box() {
+        let mut image = Image { bgra_pixels: vec![0xFF18_1818; 80 * 60], ..blank(80, 60) };
+        let card = Rect { left: 10, top: 12, right: 60, bottom: 44 };
+        paint(&mut image, card, 0xFF1E_1E1E);
+
+        assert!(found(&image).boxes.contains(&card));
+    }
+
+    #[test]
+    fn a_fill_whose_color_slides_in_one_channel_stays_one_box() {
+        let mut image = Image { bgra_pixels: vec![0xFF28_000B; 80 * 60], ..blank(80, 60) };
+        let icon = Rect { left: 10, top: 10, right: 40, bottom: 40 };
+
+        for row in 0..icon.height() {
+            let band = Rect { top: icon.top + row, bottom: icon.top + row + 1, ..icon };
+            paint(&mut image, band, 0xFFFF_E2C8 - 6 * row as u32);
+        }
+
+        assert!(found(&image).boxes.contains(&icon));
     }
 
     #[test]

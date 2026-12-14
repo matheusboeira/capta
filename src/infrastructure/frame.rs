@@ -473,8 +473,11 @@ pub mod tests {
 
         let delay = std::env::var("DELAY").ok().and_then(|seconds| seconds.parse().ok()).unwrap_or(0);
         std::thread::sleep(std::time::Duration::from_secs(delay));
-        let (frame, _) = Frame::capture_screen().unwrap();
-        let screen = frame.image();
+        let screen = match std::env::var("SOURCE") {
+            Ok(file) => crate::infrastructure::saved_captures::read(std::path::Path::new(&file)).unwrap(),
+            Err(_) => Frame::capture_screen().unwrap().0.image(),
+        };
+
         let timed = |pixels: &[u32], width: i32| {
             let times = (0..5).map(|_| {
                 let started = std::time::Instant::now();
@@ -494,7 +497,7 @@ pub mod tests {
 
         let (elapsed_twice, _) = timed(&tiled, screen.width * 2);
         let (elapsed, found) = timed(&screen.bgra_pixels, screen.width);
-        let size = frame.size();
+        let size = (screen.width, screen.height);
         let groups = crate::domain::groups::groups(&found.boxes, &found.lines);
         println!(
             "{} boxes, {} lines, {} groups on {size:?} in {elapsed:?}, twice as wide and tall in {elapsed_twice:?}",
@@ -526,5 +529,122 @@ pub mod tests {
 
         write(&screen, "screen.png");
         write(&debug, "regions.png");
+    }
+
+    const LOST_COLOR: u32 = 0xFFFF_3B30;
+    const GAINED_COLOR: u32 = 0xFF34_C759;
+    const NEAR_EDGE: i32 = 2;
+    const TIMED_RUNS: usize = 3;
+
+    fn regions_as_text(found: &crate::domain::regions::Regions) -> String {
+        let row =
+            |kind: &str, area: &Rect| format!("{kind} {} {} {} {}\n", area.left, area.top, area.right, area.bottom);
+        let boxes = found.boxes.iter().map(|area| row("box", area));
+
+        boxes.chain(found.lines.iter().map(|area| row("line", area))).collect()
+    }
+
+    fn areas_of(text: &str, kind: &str) -> Vec<Rect> {
+        let numbers = |line: &str| -> Vec<i32> { line.split(' ').skip(1).map(|part| part.parse().unwrap()).collect() };
+        let of_kind = text.lines().filter(|line| line.split(' ').next() == Some(kind)).map(numbers);
+
+        of_kind
+            .map(|edges| Rect {
+                left: edges[0],
+                top: edges[1],
+                right: edges[2],
+                bottom: edges[3],
+            })
+            .collect()
+    }
+
+    fn missing_from(areas: &[Rect], others: &[Rect]) -> Vec<Rect> {
+        let is_near = |first: &Rect, second: &Rect| {
+            let edges = [first.left - second.left, first.top - second.top, first.right - second.right];
+            edges.into_iter().chain([first.bottom - second.bottom]).all(|edge| edge.abs() <= NEAR_EDGE)
+        };
+
+        areas.iter().copied().filter(|area| !others.iter().any(|other| is_near(area, other))).collect()
+    }
+
+    fn outline_thick(image: &mut Image, area: Rect, color: u32) {
+        let bounds = Rect { left: 0, top: 0, right: image.width, bottom: image.height };
+
+        for ring in [area, area.inflated(1), area.inflated(2)].into_iter().filter_map(|ring| ring.intersection(bounds))
+        {
+            outline_region(image, ring, color);
+        }
+    }
+
+    fn fastest_regions(screen: &Image) -> (std::time::Duration, crate::domain::regions::Regions) {
+        let runs = (0..TIMED_RUNS).map(|_| {
+            let started = std::time::Instant::now();
+            let found = crate::domain::regions::regions(&screen.bgra_pixels, screen.width);
+            (started.elapsed(), found)
+        });
+
+        runs.min_by_key(|(elapsed, _)| *elapsed).unwrap()
+    }
+
+    #[test]
+    #[ignore]
+    fn compares_the_regions_found_with_a_reference() {
+        let _ = unsafe {
+            windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED)
+        };
+
+        let folder = |name: &str| std::path::PathBuf::from(std::env::var(name).unwrap());
+        let (images, output) = (folder("IMAGES"), folder("OUTPUT"));
+        let reference = std::env::var("REFERENCE").ok().map(std::path::PathBuf::from);
+        std::fs::create_dir_all(&output).unwrap();
+        let mut files: Vec<_> = std::fs::read_dir(&images).unwrap().map(|entry| entry.unwrap().path()).collect();
+        files.sort();
+        let (mut all_lost, mut all_gained) = (0, 0);
+
+        for file in files.iter().filter(|file| file.extension().is_some_and(|extension| extension == "png")) {
+            let name = file.file_stem().unwrap().to_string_lossy().to_string();
+            let screen = crate::infrastructure::saved_captures::read(file).unwrap();
+            let (elapsed, found) = fastest_regions(&screen);
+            std::fs::write(output.join(format!("{name}.txt")), regions_as_text(&found)).unwrap();
+            let before =
+                reference.as_ref().and_then(|folder| std::fs::read_to_string(folder.join(format!("{name}.txt"))).ok());
+
+            let Some(before) = before else {
+                println!("{name}: {} boxes, {} lines in {elapsed:?}", found.boxes.len(), found.lines.len());
+                continue;
+            };
+
+            let (old_boxes, old_lines) = (areas_of(&before, "box"), areas_of(&before, "line"));
+            let (lost, gained) = (missing_from(&old_boxes, &found.boxes), missing_from(&found.boxes, &old_boxes));
+            let lines_lost = missing_from(&old_lines, &found.lines).len();
+            let lines_gained = missing_from(&found.lines, &old_lines).len();
+            (all_lost, all_gained) = (all_lost + lost.len(), all_gained + gained.len());
+
+            println!(
+                "{name}: boxes {} -> {} (lost {}, gained {}), lines {} -> {} (lost {lines_lost}, gained {lines_gained}) in {elapsed:?}",
+                old_boxes.len(),
+                found.boxes.len(),
+                lost.len(),
+                gained.len(),
+                old_lines.len(),
+                found.lines.len()
+            );
+
+            let mut diff = Image {
+                bgra_pixels: screen.bgra_pixels.iter().map(|pixel| dim(*pixel)).collect(),
+                ..screen
+            };
+            lost.iter().for_each(|area| outline_thick(&mut diff, *area, LOST_COLOR));
+            gained.iter().for_each(|area| outline_thick(&mut diff, *area, GAINED_COLOR));
+            let diff_file = output.join(format!("{name}-diferenca.png"));
+            crate::infrastructure::screenshots::tests::write_png(
+                &diff,
+                &diff_file,
+                crate::infrastructure::screenshots::SCREENSHOT,
+            )
+            .unwrap();
+        }
+
+        println!("total: lost {all_lost} boxes, gained {all_gained}");
     }
 }
