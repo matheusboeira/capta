@@ -20,7 +20,10 @@
 </p>
 
 <p align="center">
-  <img src="assets/screenshot.png" alt="The capture overlay: an area picked over a window, a box and an arrow on a button, a highlighted line, two numbered steps and the toolbar">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="assets/screenshot-light.png">
+    <img src="assets/screenshot.png" alt="The capture overlay: an area picked over a window, a box and an arrow on a button, a highlighted line, two numbered steps and the toolbar">
+  </picture>
 </p>
 
 ## Install
