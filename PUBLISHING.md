@@ -38,5 +38,8 @@ The `release` environment is set up once, in the repository's Settings > Environ
 - **Secret `UPDATE_KEY`:** the key in Base64. From PowerShell, with the GitHub CLI:
 
 ```powershell
-[Convert]::ToBase64String([IO.File]::ReadAllBytes("$env:USERPROFILE\.capta\update-key.bin")) | gh secret set UPDATE_KEY --env release --repo matheusboeira/capta
+$key = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$env:USERPROFILE\.capta\update-key.bin"))
+gh secret set UPDATE_KEY --env release --repo matheusboeira/capta --body $key
 ```
+
+Pass the key with `--body`: piped from Windows PowerShell 5.1, it reached GitHub as invalid Base64.
