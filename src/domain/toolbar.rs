@@ -93,6 +93,10 @@ impl Menu {
         self != Menu::Style
     }
 
+    pub fn is_split(self) -> bool {
+        GROUPED.contains(&self)
+    }
+
     pub fn stays_open_after(self, choice: Button) -> bool {
         self == Menu::Style && self.options().any(|option| option == choice)
     }
@@ -269,6 +273,15 @@ fn top_edge(selection: Rect, bounds: Rect, height: i32, distance: i32) -> i32 {
 
 pub fn control_at(layout: &[(Button, Rect)], at: Point) -> Option<(Button, Rect)> {
     layout.iter().find(|(_, area)| area.contains(at)).copied()
+}
+
+pub fn piece_around(layout: &[(Button, Rect)], area: Rect) -> Rect {
+    layout
+        .windows(2)
+        .filter(|pair| matches!(pair[1].0, Button::Open(menu) if menu.is_split()))
+        .map(|pair| pair[0].1.union(pair[1].1))
+        .find(|piece| piece.contains(area.origin()))
+        .unwrap_or(area)
 }
 
 pub fn area_of(layout: &[(Button, Rect)], wanted: Button) -> Option<Rect> {

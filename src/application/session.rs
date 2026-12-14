@@ -35,7 +35,7 @@ const HIT_SLOP: i32 = 4;
 const OUTLINE_GAP: i32 = 4;
 const TOOLBAR_BUTTON: i32 = 30;
 const TOOLBAR_SWATCH: i32 = 20;
-const TOOLBAR_OPENER: i32 = 14;
+const TOOLBAR_OPENER: i32 = 13;
 const MENU_TEXT_PADDING: i32 = 10;
 const TOOLBAR_GROUP_GAP: i32 = 8;
 const TOOLBAR_DISTANCE: i32 = 6;
@@ -797,6 +797,7 @@ impl CaptureSession {
         self.refresh_toolbar();
         self.open_menu = menu;
         self.refresh_toolbar();
+        self.set_hover(self.pointer.and_then(|at| self.control_at(at)));
 
         Reaction::Continue
     }
@@ -981,9 +982,15 @@ impl CaptureSession {
 
     fn set_hover(&mut self, hovered: Option<(Button, Rect)>) {
         self.hide_tip();
-        self.dirty.extend(self.hovered.map(|(_, area)| area));
+        self.dirty.extend(self.hovered.map(|(_, area)| self.piece_around(area)));
         self.hovered = hovered;
-        self.dirty.extend(self.hovered.map(|(_, area)| area));
+        self.dirty.extend(self.hovered.map(|(_, area)| self.piece_around(area)));
+    }
+
+    fn piece_around(&self, area: Rect) -> Rect {
+        let layout = self.chosen_area().map(|selection| self.toolbar_layout(selection)).unwrap_or_default();
+
+        toolbar::piece_around(&layout, area)
     }
 
     fn hide_tip(&mut self) {
@@ -2273,6 +2280,35 @@ mod tests {
 
         assert_eq!(entered, vec![area_of(&session, PEN)]);
         assert_eq!(session.take_dirty(), vec![area_of(&session, PEN), area_of(&session, TEXT)]);
+    }
+
+    #[test]
+    fn hovering_a_split_opener_repaints_the_face_beside_it_too() {
+        let mut session = selected();
+        let opener = Button::Open(Menu::Boxes);
+        let face = Button::Tool(Tool::Stroke(Stroke::Rectangle));
+        session.take_dirty();
+        session.move_to(center_of(&session, opener), NO_MODIFIERS);
+
+        assert_eq!(session.take_dirty(), vec![area_of(&session, face).union(area_of(&session, opener))]);
+    }
+
+    #[test]
+    fn closing_a_menu_from_its_opener_keeps_the_opener_hovered() {
+        let mut session = selected();
+        let opener = Button::Open(Menu::Boxes);
+        let at = center_of(&session, opener);
+        session.move_to(at, NO_MODIFIERS);
+
+        for _ in 0..2 {
+            session.press(at, NO_MODIFIERS);
+            session.release();
+        }
+
+        let toolbar = session.chrome().map(|chrome| chrome.toolbar).unwrap_or_default();
+        let is_hovered = toolbar.iter().any(|item| item.button == opener && item.is_hovered);
+
+        assert!(is_hovered);
     }
 
     #[test]

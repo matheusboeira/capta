@@ -41,6 +41,7 @@ const WHITE: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
 const BLACK: Color = Color { red: 0x00, green: 0x00, blue: 0x00 };
 const PRIMARY_HOVER: Color = Color { red: 0x5B, green: 0x95, blue: 0xF7 };
 const CHOSEN: Tint = Tint { color: ACCENT, opacity: 0x3D };
+const CHOSEN_HOVER: Tint = Tint { color: ACCENT, opacity: 0x5A };
 const SIZE_DOTS: [f32; 3] = [4.0, 7.0, 10.0];
 const STYLE_DOTS: [f32; 3] = [6.0, 9.0, 12.0];
 const SIZE_LETTERS: [i32; 3] = [9, 12, 15];
@@ -52,6 +53,7 @@ const PANEL_RADIUS: f32 = 10.0;
 const BUTTON_RADIUS: f32 = 6.0;
 const ICON_FILL_RADIUS: f32 = 5.0;
 const ICON_FILL_INSET: i32 = 2;
+const SEGMENT_GAP: i32 = 1;
 const LABEL_RADIUS: f32 = 6.0;
 const HAIRLINE: f32 = 1.0;
 const RING_WIDTH: f32 = 1.5;
@@ -361,8 +363,72 @@ impl ChromePainter {
             canvas.fill_rounded(divider, 0.0, self.toolbar.divider);
         }
 
-        for item in &chrome.toolbar {
-            self.paint_item(dc, canvas, item, chrome);
+        self.paint_items(dc, canvas, &chrome.toolbar, chrome);
+    }
+
+    fn paint_items(&self, dc: HDC, canvas: &mut ChromeCanvas, items: &[ToolbarItem], chrome: &Chrome) {
+        match items {
+            [face, opener, rest @ ..] if opens_split_menu(opener) => {
+                self.paint_pair(canvas, [face, opener]);
+                self.paint_items(dc, canvas, rest, chrome);
+            }
+            [item, rest @ ..] => {
+                self.paint_item(dc, canvas, item, chrome);
+                self.paint_items(dc, canvas, rest, chrome);
+            }
+            [] => {}
+        }
+    }
+
+    fn paint_pair(&self, canvas: &mut ChromeCanvas, [face, opener]: [&ToolbarItem; 2]) {
+        let inset = self.scale.px(ICON_FILL_INSET);
+        let face_fill = face.area.deflated(inset);
+        let opener_fill = Rect {
+            left: face_fill.right + self.scale.px(SEGMENT_GAP),
+            right: opener.area.right - inset,
+            ..face_fill
+        };
+        let is_hovered = (face.is_hovered || opener.is_hovered) && !opener.is_active;
+
+        let (tints, chevron) = match is_hovered {
+            true => {
+                let chevron = ToolbarItem {
+                    is_primary: face.is_primary,
+                    is_active: face.is_active,
+                    ..*opener
+                };
+
+                ([Some(self.lit_fill(face)); 2], chevron)
+            }
+            false => ([self.background_of(face), self.background_of(opener)], *opener),
+        };
+
+        self.paint_segments(canvas, [face_fill, opener_fill], tints);
+        self.paint_button(canvas, face);
+        self.paint_button(canvas, &ToolbarItem { area: opener_fill, ..chevron });
+    }
+
+    fn paint_segments(&self, canvas: &mut ChromeCanvas, [face, opener]: [Rect; 2], tints: [Option<Tint>; 2]) {
+        let radius = self.scale.exact_px(ICON_FILL_RADIUS);
+        let are_joined = tints.iter().all(Option::is_some);
+        let square_reach = if are_joined { radius.ceil() as i32 } else { 0 };
+        let inner_edges =
+            [Rect { left: face.right - square_reach, ..face }, Rect { right: opener.left + square_reach, ..opener }];
+
+        for ((area, square), tint) in [face, opener].into_iter().zip(inner_edges).zip(tints) {
+            let Some(tint) = tint else {
+                continue;
+            };
+
+            canvas.fill_rounded_except(area, radius, tint, square);
+        }
+    }
+
+    fn lit_fill(&self, face: &ToolbarItem) -> Tint {
+        match (face.is_primary, face.is_active) {
+            (true, _) => Tint::opaque(PRIMARY_HOVER),
+            (false, true) => CHOSEN_HOVER,
+            (false, false) => self.toolbar.hover,
         }
     }
 
@@ -525,6 +591,10 @@ impl ChromePainter {
             (true, false, false) => self.toolbar.icon,
         }
     }
+}
+
+fn opens_split_menu(item: &ToolbarItem) -> bool {
+    matches!(item.button, Button::Open(menu) if menu.is_split())
 }
 
 fn icon(button: Button) -> Option<Icon> {
@@ -823,6 +893,62 @@ mod tests {
 
         assert_eq!(chevron.left, 14 - chevron.right);
         assert!((chevron.top - (30 - chevron.bottom)).abs() <= 1);
+    }
+
+    const PAIR_FACE: Rect = Rect { left: 0, top: 0, right: 30, bottom: 30 };
+    const PAIR_OPENER: Rect = Rect { left: 30, top: 0, right: 43, bottom: 30 };
+    const FACE_FILL_CORNER: Point = Point { x: 27, y: 2 };
+    const FACE_FILL_TOP: Point = Point { x: 15, y: 2 };
+
+    fn painted_pair(face: ToolbarItem, opener: ToolbarItem) -> Frame {
+        let mut scene = Frame::blank(PAIR_FACE.union(PAIR_OPENER).size()).unwrap();
+        painter().paint(&mut scene, Point::default(), &chrome_with(vec![face, opener], SizePreview::Letters));
+
+        scene
+    }
+
+    fn pair_face() -> ToolbarItem {
+        item(Button::Tool(Tool::Stroke(Stroke::Rectangle)), PAIR_FACE)
+    }
+
+    fn pair_opener() -> ToolbarItem {
+        item(Button::Open(Menu::Boxes), PAIR_OPENER)
+    }
+
+    #[test]
+    fn a_split_chevron_sits_in_the_middle_of_its_segment() {
+        let scene = painted_pair(pair_face(), pair_opener());
+        let segment = Rect { left: 29, right: 41, ..PAIR_OPENER };
+        let chevron = inked_bounds(&scene, segment);
+
+        assert_eq!(chevron.left - segment.left, segment.right - chevron.right);
+    }
+
+    #[test]
+    fn a_hovered_split_button_squares_the_corners_where_its_segments_meet() {
+        let scene = painted_pair(ToolbarItem { is_hovered: true, ..pair_face() }, pair_opener());
+        let color = |at| pixel_at(&scene, at);
+        let seam = Point { x: 28, y: 4 };
+
+        assert_eq!(color(FACE_FILL_CORNER), color(FACE_FILL_TOP));
+        assert_ne!(color(seam), color(FACE_FILL_TOP));
+        assert_eq!(color(Point { x: 29, y: 2 }), color(FACE_FILL_TOP));
+    }
+
+    #[test]
+    fn a_split_segment_lit_alone_keeps_its_round_corners() {
+        let scene = painted_pair(ToolbarItem { is_active: true, ..pair_face() }, pair_opener());
+
+        assert_ne!(pixel_at(&scene, FACE_FILL_CORNER), pixel_at(&scene, FACE_FILL_TOP));
+    }
+
+    #[test]
+    fn an_open_split_menu_lights_its_opener_alone() {
+        let opener = ToolbarItem { is_active: true, is_hovered: true, ..pair_opener() };
+        let scene = painted_pair(pair_face(), opener);
+        let brightness = |x| pixel_at(&scene, Point { x, y: 4 }) & BLUE_CHANNEL;
+
+        assert!(brightness(34) > brightness(15));
     }
 
     #[test]
