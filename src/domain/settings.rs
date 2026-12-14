@@ -149,7 +149,7 @@ impl Default for Settings {
             notifies: true,
             checks_updates: true,
             remembers_area: false,
-            shows_loupe: true,
+            shows_loupe: false,
             asks_where_to_save: true,
             captures_cursor: false,
             detects_elements: true,

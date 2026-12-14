@@ -39,7 +39,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 
 - Freezes every monitor, so open menus and tooltips hold still while you pick
 - Drag an area, or click a window to take it whole
-- A magnifier shows the pixel under the pointer, and C copies its color as HEX, RGB or HSL
+- A magnifier, turned on in the settings, shows the pixel under the pointer, and C copies its color as HEX, RGB or HSL
 - A timer of 3 or 5 seconds, from the tray menu
 - A scrolling capture that turns a long page and stitches it into one picture
 - U brings back any of the last 10 areas

@@ -269,7 +269,7 @@ mod tests {
             notifies: false,
             checks_updates: false,
             remembers_area: true,
-            shows_loupe: false,
+            shows_loupe: true,
             asks_where_to_save: false,
             captures_cursor: true,
             detects_elements: false,
