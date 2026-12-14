@@ -1,6 +1,6 @@
 # capta
 
-A small, fast screen capture tool for Windows, written in Rust. It waits in the tray: press PrtSc, pick an area, draw on it, then copy or save.
+A small, fast screen capture tool for Windows, written in Rust. It waits in the tray: press Ctrl+Shift+S, pick an area, draw on it, then copy or save.
 
 ## Features
 
@@ -25,7 +25,9 @@ A small, fast screen capture tool for Windows, written in Rust. It waits in the 
 
 | Key                   | Action                                                   |
 | --------------------- | -------------------------------------------------------- |
-| PrtSc                 | Capture                                                  |
+| Ctrl+Shift+S          | Capture an area                                          |
+| Ctrl+Shift+A          | Capture the whole monitor under the pointer              |
+| Ctrl+Shift+W          | Capture the active window                                |
 | Click a window        | Select the whole window (on the desktop, the monitor)    |
 | Enter                 | What the blue button shows (copy until you pick another) |
 | Ctrl+C                | Copy                                                     |
@@ -49,7 +51,7 @@ A small, fast screen capture tool for Windows, written in Rust. It waits in the 
 | Esc                   | Close a menu, drop the tool, then cancel                 |
 | Right click           | Clear the area, then cancel                              |
 
-On Windows 11, PrtSc opens the Snipping Tool by default. Turn off Settings > Accessibility > Keyboard > "Use the Print screen key to open screen capture" to let capta take it.
+The three capture hotkeys can be changed in the settings, PrtSc included. On Windows 11, PrtSc opens the Snipping Tool by default: turn off Settings > Accessibility > Keyboard > "Use the Print screen key to open screen capture" to let capta take it.
 
 ## Build
 

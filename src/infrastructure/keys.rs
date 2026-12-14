@@ -87,11 +87,12 @@ mod tests {
     use windows::Win32::UI::Input::KeyboardAndMouse::VK_SCROLL;
 
     use super::*;
-    use crate::domain::settings::DEFAULT_HOTKEYS;
+    use crate::domain::settings::{DEFAULT_HOTKEYS, PRINT_SCREEN_HOTKEYS};
 
     #[test]
-    fn the_default_hotkeys_read_as_print_screen_combinations() {
-        assert_eq!(DEFAULT_HOTKEYS.map(label), ["PrtSc", "Shift + PrtSc", "Alt + PrtSc"]);
+    fn the_default_hotkeys_read_as_letters_and_the_older_ones_as_print_screen() {
+        assert_eq!(DEFAULT_HOTKEYS.map(label), ["Ctrl + Shift + S", "Ctrl + Shift + A", "Ctrl + Shift + W"]);
+        assert_eq!(PRINT_SCREEN_HOTKEYS.map(label), ["PrtSc", "Shift + PrtSc", "Alt + PrtSc"]);
     }
 
     #[test]

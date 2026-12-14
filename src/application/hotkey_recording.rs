@@ -100,7 +100,7 @@ pub fn has_failed(failures: usize, index: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::settings::DEFAULT_HOTKEYS;
+    use crate::domain::settings::{DEFAULT_HOTKEYS, PRINT_SCREEN_HOTKEYS};
 
     const LETTER_K: u16 = 0x4B;
     const SHIFT_KEY: u16 = 0x10;
@@ -123,7 +123,7 @@ mod tests {
         is_alt: false,
         is_shift: true,
     };
-    const SHIFT_PRINT_SCREEN: Hotkey = DEFAULT_HOTKEYS[1];
+    const SHIFT_PRINT_SCREEN: Hotkey = PRINT_SCREEN_HOTKEYS[1];
 
     fn recording_second() -> HotkeyRecording {
         let mut recording = HotkeyRecording::default();
@@ -134,13 +134,18 @@ mod tests {
 
     #[test]
     fn a_hotkey_another_row_already_uses_is_taken_and_its_own_is_not() {
-        let to_whole_screen = HotkeyChange { index: 0, from: DEFAULT_HOTKEYS[0], to: SHIFT_PRINT_SCREEN };
-        let unchanged = HotkeyChange { index: 1, from: SHIFT_PRINT_SCREEN, to: SHIFT_PRINT_SCREEN };
-        let free = HotkeyChange { index: 2, from: DEFAULT_HOTKEYS[2], to: CONTROL_K };
+        let to_whole_screen = HotkeyChange {
+            index: 0,
+            from: PRINT_SCREEN_HOTKEYS[0],
+            to: SHIFT_PRINT_SCREEN,
+        };
 
-        assert!(to_whole_screen.is_taken(&DEFAULT_HOTKEYS));
-        assert!(!unchanged.is_taken(&DEFAULT_HOTKEYS));
-        assert!(!free.is_taken(&DEFAULT_HOTKEYS));
+        let unchanged = HotkeyChange { index: 1, from: SHIFT_PRINT_SCREEN, to: SHIFT_PRINT_SCREEN };
+        let free = HotkeyChange { index: 2, from: PRINT_SCREEN_HOTKEYS[2], to: CONTROL_K };
+
+        assert!(to_whole_screen.is_taken(&PRINT_SCREEN_HOTKEYS));
+        assert!(!unchanged.is_taken(&PRINT_SCREEN_HOTKEYS));
+        assert!(!free.is_taken(&PRINT_SCREEN_HOTKEYS));
     }
 
     #[test]
@@ -151,7 +156,7 @@ mod tests {
 
         assert_eq!(recording.refused(), Some(change));
 
-        recording.start(0, DEFAULT_HOTKEYS[0]);
+        recording.start(0, PRINT_SCREEN_HOTKEYS[0]);
 
         assert_eq!(recording.refused(), None);
     }
@@ -180,7 +185,7 @@ mod tests {
     #[test]
     fn print_screen_counts_when_it_is_let_go_because_windows_sends_no_press_for_it() {
         let mut recording = recording_second();
-        let print_screen = DEFAULT_HOTKEYS[0];
+        let print_screen = PRINT_SCREEN_HOTKEYS[0];
 
         assert_eq!(
             recording.take(Keystroke::Release(print_screen)),
@@ -199,7 +204,7 @@ mod tests {
 
     #[test]
     fn a_refused_change_is_undone_by_its_reverse() {
-        let change = HotkeyChange { index: 1, from: SHIFT_PRINT_SCREEN, to: CONTROL_K };
+        let change = HotkeyChange { index: 1, from: DEFAULT_HOTKEYS[1], to: CONTROL_K };
         let mut settings = Settings::default();
         change.apply(&mut settings);
 

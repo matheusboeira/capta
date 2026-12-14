@@ -11,7 +11,10 @@ use crate::{
     domain::{
         geometry::Rect,
         recent::{self, KEPT_AREAS, KEPT_CAPTURES},
-        settings::{COLOR_FORMATS, DEFAULT_HOTKEYS, Hotkey, IMAGE_FORMATS, Language, Settings, jpeg_quality},
+        settings::{
+            COLOR_FORMATS, DEFAULT_HOTKEYS, Hotkey, IMAGE_FORMATS, Language, PRINT_SCREEN_HOTKEYS, Settings,
+            jpeg_quality,
+        },
         toolbar::LastChoices,
     },
 };
@@ -89,7 +92,24 @@ impl RegistrySettings {
     fn hotkeys(&self) -> [Hotkey; 3] {
         let stored = HOTKEYS.map(|name| registry::read_number(self.key, name).map(unpacked));
 
-        [0, 1, 2].map(|index| stored[index].unwrap_or(DEFAULT_HOTKEYS[index]))
+        if let [Some(area), Some(screen), Some(window)] = stored {
+            return [area, screen, window];
+        }
+
+        let first = self.first_hotkeys();
+        let hotkeys = [0, 1, 2].map(|index| stored[index].unwrap_or(first[index]));
+
+        for (name, hotkey) in HOTKEYS.into_iter().zip(hotkeys) {
+            let _ = registry::write_number(self.key, name, packed(hotkey));
+        }
+
+        hotkeys
+    }
+
+    fn first_hotkeys(&self) -> [Hotkey; 3] {
+        let has_captured = LAST_CHOICES.into_iter().any(|name| registry::read_number(self.key, name).is_some());
+
+        [DEFAULT_HOTKEYS, PRINT_SCREEN_HOTKEYS][usize::from(has_captured)]
     }
 }
 
@@ -269,6 +289,25 @@ mod tests {
         assert_eq!(first, Settings::default());
         assert_eq!(loaded, changed);
         assert_eq!(without_folder, None);
+    }
+
+    #[test]
+    fn a_copy_that_captured_before_saving_hotkeys_keeps_print_screen_and_a_new_one_keeps_the_letters() {
+        let used = w!("Software\\capta-tests\\used-hotkeys");
+        let fresh = w!("Software\\capta-tests\\fresh-hotkeys");
+        let used_store = RegistrySettings { key: used, windows_language: Language::Portuguese };
+        let fresh_store = RegistrySettings { key: fresh, windows_language: Language::Portuguese };
+        used_store.remember_choices(LastChoices::default());
+        let kept = used_store.load().hotkeys;
+        let first = fresh_store.load().hotkeys;
+        fresh_store.remember_choices(LastChoices::default());
+        let after_a_capture = fresh_store.load().hotkeys;
+        clean_up(used);
+        clean_up(fresh);
+
+        assert_eq!(kept, PRINT_SCREEN_HOTKEYS);
+        assert_eq!(first, DEFAULT_HOTKEYS);
+        assert_eq!(after_a_capture, DEFAULT_HOTKEYS);
     }
 
     #[test]

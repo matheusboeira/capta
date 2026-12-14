@@ -45,7 +45,7 @@ use crate::{
         geometry::{Point, Rect, Size},
         recent::capture_label,
         release::Release,
-        settings::{DEFAULT_HOTKEYS, Hotkey},
+        settings::{Hotkey, PRINT_SCREEN_HOTKEYS},
         texts::Texts,
     },
     infrastructure::{
@@ -166,7 +166,7 @@ pub fn start(window: HWND, kit: CaptureKit, updates: Updates) {
     if has_failed(failures, AREA_HOTKEY) {
         let area = settings.hotkeys[AREA_HOTKEY];
 
-        let warning = match area == DEFAULT_HOTKEYS[AREA_HOTKEY] {
+        let warning = match area == PRINT_SCREEN_HOTKEYS[AREA_HOTKEY] {
             true => texts.hotkey_taken.into(),
             false => texts.hotkey_in_use.replace(PLACEHOLDER, &keys::label(area)),
         };

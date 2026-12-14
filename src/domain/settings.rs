@@ -13,6 +13,9 @@ const FUNCTION_KEYS: RangeInclusive<u16> = 0x70..=0x87;
 const KEY_SEPARATOR: &str = " + ";
 const COMPACT_KEY_SEPARATOR: &str = "+";
 pub const PRINT_SCREEN: u16 = 0x2C;
+const LETTER_A: u16 = 0x41;
+const LETTER_S: u16 = 0x53;
+const LETTER_W: u16 = 0x57;
 pub const IMAGE_FORMATS: [ImageFormat; 2] = [ImageFormat::Png, ImageFormat::Jpeg];
 const EXTENSIONS: [&str; 2] = ["png", "jpg"];
 pub const JPEG_QUALITIES: RangeInclusive<u8> = 10..=100;
@@ -21,7 +24,9 @@ const JPEG_QUALITY_STEP: i32 = 5;
 pub const COLOR_FORMATS: [ColorFormat; 3] = [ColorFormat::Hex, ColorFormat::Rgb, ColorFormat::Hsl];
 const COLOR_WRITERS: [fn(Color) -> String; 3] = [Color::hex, Color::rgb, Color::hsl];
 
-pub const DEFAULT_HOTKEYS: [Hotkey; 3] = [
+pub const DEFAULT_HOTKEYS: [Hotkey; 3] = [control_shift(LETTER_S), control_shift(LETTER_A), control_shift(LETTER_W)];
+
+pub const PRINT_SCREEN_HOTKEYS: [Hotkey; 3] = [
     Hotkey {
         key: PRINT_SCREEN,
         is_control: false,
@@ -41,6 +46,10 @@ pub const DEFAULT_HOTKEYS: [Hotkey; 3] = [
         is_shift: false,
     },
 ];
+
+const fn control_shift(key: u16) -> Hotkey {
+    Hotkey { key, is_control: true, is_alt: false, is_shift: true }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hotkey {
@@ -225,7 +234,7 @@ mod tests {
         assert_eq!(hotkey.label("A"), "Ctrl + Shift + A");
         assert_eq!(hotkey.compact_label("A"), "Ctrl+Shift+A");
         assert_eq!(hotkey.keycaps("A"), ["Ctrl", "Shift", "A"]);
-        assert_eq!(DEFAULT_HOTKEYS[0].label("PrtSc"), "PrtSc");
+        assert_eq!(PRINT_SCREEN_HOTKEYS[0].label("PrtSc"), "PrtSc");
     }
 
     #[test]
@@ -236,7 +245,7 @@ mod tests {
         assert!(!Hotkey { is_shift: true, ..plain(0x41) }.is_usable());
         assert!(Hotkey { is_control: true, ..plain(0x41) }.is_usable());
         assert!(plain(0x74).is_usable());
-        assert!(DEFAULT_HOTKEYS.iter().all(|hotkey| hotkey.is_usable()));
+        assert!(DEFAULT_HOTKEYS.iter().chain(&PRINT_SCREEN_HOTKEYS).all(|hotkey| hotkey.is_usable()));
     }
 
     #[test]

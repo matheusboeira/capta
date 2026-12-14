@@ -5,6 +5,7 @@
 ### App
 
 - **Menus drawn by capta**: the tray menu and the pinned capture's menu have larger text, taller rows, a rounded gray highlight without the white outline that came with the keyboard, shortcuts in gray and capta's own submenu arrow, in the light and dark themes.
+- **New default hotkeys**: Ctrl+Shift+S captures an area, Ctrl+Shift+A the whole monitor and Ctrl+Shift+W the active window, since Windows 11 gives PrtSc to the Snipping Tool. Anyone who already captured with capta keeps PrtSc, Shift+PrtSc and Alt+PrtSc, and any hotkey can still be changed in the settings.
 - **A new look for the settings**: each section groups its rows under a label in rounded cards with dividers, the switches, the chosen section's bar and the quality slider take the blue of the icon, the chosen option of a segmented choice turns neutral gray, the sidebar has its own shade with the version at its foot, and the magnifier's color example shows a swatch of the color.
 
 ## 0.8.0 — 2026-12-13
