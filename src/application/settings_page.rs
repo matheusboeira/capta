@@ -51,7 +51,6 @@ const SEGMENT_HEIGHT: i32 = 28;
 const SEGMENT_PADDING: i32 = 12;
 const BADGE_HEIGHT: i32 = 18;
 const BADGE_PADDING: i32 = 7;
-const BADGE_GAP: i32 = 8;
 const THUMBNAIL_BADGE_INSET: i32 = 6;
 const RESET_SIZE: i32 = 24;
 const RESET_GAP: i32 = 4;
@@ -524,13 +523,6 @@ impl Page<'_> {
         self.switch(row, control, is_on);
     }
 
-    fn experimental_toggle(&mut self, row: Rect, &(title, hint, control, is_on): &Toggle, badge: &str) {
-        self.row_text(row, title, hint);
-        let badge = self.badge_after_title(row, title, badge);
-        self.reset_after(self.card_line(row, TITLE_TOP, TITLE_HEIGHT), badge.right, toggled_field(control));
-        self.switch(row, control, is_on);
-    }
-
     fn reset_after_title(&mut self, row: Rect, title: &str, field: Option<Field>) {
         let line = self.card_line(row, TITLE_TOP, TITLE_HEIGHT);
         self.reset_after(line, line.left + self.width_of(title, TITLE_TEXT), field);
@@ -609,9 +601,7 @@ impl Page<'_> {
             (texts.detects_elements, texts.detects_elements_hint, Control::DetectsElements, settings.detects_elements),
         ];
 
-        self.toggles(capturing, 0, &capture_toggles[..3]);
-        let elements = self.row_at(capturing, CAPTURE_ROWS - 1);
-        self.experimental_toggle(elements, &capture_toggles[3], texts.experimental);
+        self.toggles(capturing, 0, &capture_toggles);
     }
 
     fn update_row(&mut self, row: Rect, state: &PageState, texts: &Texts) {
@@ -637,18 +627,6 @@ impl Page<'_> {
 
     fn button_width(&self, label: &str) -> i32 {
         self.width_of(label, SMALL_TEXT) + 2 * self.px(BUTTON_PADDING)
-    }
-
-    fn badge_after_title(&mut self, card: Rect, title: &str, label: &str) -> Rect {
-        let line = self.card_line(card, TITLE_TOP, TITLE_HEIGHT);
-        let height = self.px(BADGE_HEIGHT);
-        let width = self.width_of(label, SMALL_TEXT) + 2 * self.px(BADGE_PADDING);
-        let left = line.left + self.width_of(title, TITLE_TEXT) + self.px(BADGE_GAP);
-        let corner = Point { x: left, y: line.top + (line.height() - height) / 2 };
-        let badge = Rect::sized(corner, Size { width, height });
-        self.add(badge, Look::Badge(label.into()), None);
-
-        badge
     }
 
     fn switch(&mut self, card: Rect, control: Control, is_on: bool) {
@@ -1114,15 +1092,15 @@ mod tests {
 
         assert!(looks(&page).contains(&&Look::Segment("English".into(), true)));
         assert!(looks(&page).contains(&&Look::Segment("Português".into(), false)));
-        assert_eq!(page.iter().filter(|piece| piece.look == Look::Switch(true)).count(), 3);
-        assert_eq!(page.iter().filter(|piece| piece.look == Look::Switch(false)).count(), 4);
+        assert_eq!(page.iter().filter(|piece| piece.look == Look::Switch(true)).count(), 4);
+        assert_eq!(page.iter().filter(|piece| piece.look == Look::Switch(false)).count(), 3);
     }
 
     #[test]
     fn only_a_changed_field_shows_the_reset_right_after_its_title() {
         let settings = Settings {
             notifies: false,
-            detects_elements: true,
+            detects_elements: false,
             ..Settings::default()
         };
 
@@ -1134,13 +1112,14 @@ mod tests {
         let reset = area_of(&page, Control::Reset(Field::Notifies)).unwrap();
         let title = last_area_of(&page, Look::Text(PORTUGUESE.notifies.into(), TextStyle::Title));
         let title_end = title.left + 10 * PORTUGUESE.notifies.chars().count() as i32;
-        let badge = last_area_of(&page, Look::Badge(PORTUGUESE.experimental.into()));
-        let after_badge = area_of(&page, Control::Reset(Field::DetectsElements)).unwrap();
+        let elements_title = last_area_of(&page, Look::Text(PORTUGUESE.detects_elements.into(), TextStyle::Title));
+        let elements_reset = area_of(&page, Control::Reset(Field::DetectsElements)).unwrap();
+        let elements_title_end = elements_title.left + 10 * PORTUGUESE.detects_elements.chars().count() as i32;
 
         assert_eq!(resets, [Control::Reset(Field::Notifies), Control::Reset(Field::DetectsElements)]);
         assert_eq!(reset.left - title_end, scale().px(RESET_GAP));
         assert_eq!(reset.top + reset.bottom, title.top + title.bottom);
-        assert_eq!(after_badge.left - badge.right, scale().px(RESET_GAP));
+        assert_eq!(elements_reset.left - elements_title_end, scale().px(RESET_GAP));
         assert!(controls(&page).windows(2).any(|pair| pair == [Control::Reset(Field::Notifies), Control::Notifies]));
     }
 
@@ -1344,17 +1323,6 @@ mod tests {
         assert!(looks(&page).contains(&&Look::Prompt("Aperte as teclas…".into())));
         assert!(alt.right < print_screen.left && alt.top == print_screen.top);
         assert_eq!(controls(&page)[5..], [0, 1, 2].map(Control::ChangeHotkey));
-    }
-
-    #[test]
-    fn the_experimental_badge_follows_the_detect_elements_title_on_its_middle_line() {
-        let page = page_of(Tab::General, &Settings::default());
-        let title = last_area_of(&page, Look::Text(PORTUGUESE.detects_elements.into(), TextStyle::Title));
-        let badge = last_area_of(&page, Look::Badge(PORTUGUESE.experimental.into()));
-        let title_width = 10 * PORTUGUESE.detects_elements.chars().count() as i32;
-
-        assert_eq!(badge.left, title.left + title_width + BADGE_GAP);
-        assert_eq!(badge.top + badge.bottom, title.top + title.bottom);
     }
 
     #[test]

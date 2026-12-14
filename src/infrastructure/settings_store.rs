@@ -34,7 +34,8 @@ const REMEMBERS_AREA: PCWSTR = w!("RemembersArea");
 const SHOWS_LOUPE: PCWSTR = w!("ShowsLoupe");
 const ASKS_WHERE_TO_SAVE: PCWSTR = w!("AsksWhereToSave");
 const CAPTURES_CURSOR: PCWSTR = w!("CapturesCursor");
-const DETECTS_ELEMENTS: PCWSTR = w!("DetectsElements");
+const DETECTS_ELEMENTS: PCWSTR = w!("DetectsElementsBlueprint");
+const ACCESSIBLE_DETECTS_ELEMENTS: PCWSTR = w!("DetectsElements");
 const KEEPS_COPIES: PCWSTR = w!("KeepsCopies");
 const LAST_AREA: [PCWSTR; 4] = [w!("LastAreaLeft"), w!("LastAreaTop"), w!("LastAreaRight"), w!("LastAreaBottom")];
 const RECENT_AREAS: PCWSTR = w!("RecentAreas");
@@ -72,6 +73,7 @@ impl RegistrySettings {
         registry::write_number(self.key, ASKS_WHERE_TO_SAVE, u32::from(settings.asks_where_to_save))?;
         registry::write_number(self.key, CAPTURES_CURSOR, u32::from(settings.captures_cursor))?;
         registry::write_number(self.key, DETECTS_ELEMENTS, u32::from(settings.detects_elements))?;
+        let _ = registry::delete(self.key, ACCESSIBLE_DETECTS_ELEMENTS);
         registry::write_number(self.key, KEEPS_COPIES, u32::from(settings.keeps_copies))?;
         registry::write_text(self.key, FILE_NAME, &settings.file_name)?;
         registry::write_number(self.key, IMAGE_FORMAT, settings.format as u32)?;
@@ -270,7 +272,7 @@ mod tests {
             shows_loupe: false,
             asks_where_to_save: false,
             captures_cursor: true,
-            detects_elements: true,
+            detects_elements: false,
             keeps_copies: false,
             folder: Some(PathBuf::from("C:\\Capturas")),
             file_name: "tela {time}".into(),
@@ -313,6 +315,20 @@ mod tests {
         assert_eq!(kept, PRINT_SCREEN_HOTKEYS);
         assert_eq!(first, DEFAULT_HOTKEYS);
         assert_eq!(after_a_capture, DEFAULT_HOTKEYS);
+    }
+
+    #[test]
+    fn element_detection_turned_off_before_blueprint_comes_back_on_and_the_old_value_goes() {
+        let key = w!("Software\\capta-tests\\element-detection");
+        let store = RegistrySettings { key, windows_language: Language::Portuguese };
+        registry::write_number(key, ACCESSIBLE_DETECTS_ELEMENTS, 0).unwrap();
+        let loaded = store.load();
+        store.save(&loaded).unwrap();
+        let old_value = registry::read_number(key, ACCESSIBLE_DETECTS_ELEMENTS);
+        clean_up(key);
+
+        assert!(loaded.detects_elements);
+        assert_eq!(old_value, None);
     }
 
     #[test]

@@ -152,7 +152,7 @@ impl Default for Settings {
             shows_loupe: true,
             asks_where_to_save: true,
             captures_cursor: false,
-            detects_elements: false,
+            detects_elements: true,
             keeps_copies: true,
             folder: None,
             file_name: DEFAULT_FILE_NAME.into(),
