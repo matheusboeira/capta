@@ -543,8 +543,10 @@ pub mod tests {
         let row =
             |kind: &str, area: &Rect| format!("{kind} {} {} {} {}\n", area.left, area.top, area.right, area.bottom);
         let boxes = found.boxes.iter().map(|area| row("box", area));
+        let groups = crate::domain::groups::groups(&found.boxes, &found.lines);
+        let lines = found.lines.iter().map(|area| row("line", area));
 
-        boxes.chain(found.lines.iter().map(|area| row("line", area))).collect()
+        boxes.chain(lines).chain(groups.iter().map(|area| row("group", area))).collect()
     }
 
     fn areas_of(text: &str, kind: &str) -> Vec<Rect> {
@@ -621,16 +623,23 @@ pub mod tests {
             let (lost, gained) = (missing_from(&old_boxes, &found.boxes), missing_from(&found.boxes, &old_boxes));
             let lines_lost = missing_from(&old_lines, &found.lines).len();
             let lines_gained = missing_from(&found.lines, &old_lines).len();
+            let (old_groups, groups) =
+                (areas_of(&before, "group"), crate::domain::groups::groups(&found.boxes, &found.lines));
+            let (groups_lost, groups_gained) = (missing_from(&old_groups, &groups), missing_from(&groups, &old_groups));
             (all_lost, all_gained) = (all_lost + lost.len(), all_gained + gained.len());
 
             println!(
-                "{name}: boxes {} -> {} (lost {}, gained {}), lines {} -> {} (lost {lines_lost}, gained {lines_gained}) in {elapsed:?}",
+                "{name}: boxes {} -> {} (lost {}, gained {}), lines {} -> {} (lost {lines_lost}, gained {lines_gained}), groups {} -> {} (lost {}, gained {}) in {elapsed:?}",
                 old_boxes.len(),
                 found.boxes.len(),
                 lost.len(),
                 gained.len(),
                 old_lines.len(),
-                found.lines.len()
+                found.lines.len(),
+                old_groups.len(),
+                groups.len(),
+                groups_lost.len(),
+                groups_gained.len()
             );
 
             let mut diff = Image {
@@ -639,6 +648,8 @@ pub mod tests {
             };
             lost.iter().for_each(|area| outline_thick(&mut diff, *area, LOST_COLOR));
             gained.iter().for_each(|area| outline_thick(&mut diff, *area, GAINED_COLOR));
+            groups_lost.iter().for_each(|area| dash_region(&mut diff, area.inflated(2), LOST_COLOR));
+            groups_gained.iter().for_each(|area| dash_region(&mut diff, area.inflated(2), GAINED_COLOR));
             let diff_file = output.join(format!("{name}-diferenca.png"));
             crate::infrastructure::screenshots::tests::write_png(
                 &diff,

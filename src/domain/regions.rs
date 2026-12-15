@@ -1,4 +1,4 @@
-use std::{ops::Range, thread};
+use std::{collections::HashMap, ops::Range, thread};
 
 use super::{geometry::Rect, groups::groups};
 
@@ -22,6 +22,18 @@ const NO_SLOT: u32 = u32::MAX;
 const PAPER: u8 = 0;
 const SPECK: u8 = 1;
 const INK: u8 = 2;
+const GROUND: u8 = 0;
+const FIGURE: u8 = 1;
+const BACKDROP_SHARE: i64 = 16;
+const GROUND_SHARE: i64 = 16;
+const LONG_RUN: u32 = 32;
+const SOLID_PERCENT: i64 = 95;
+const DOMINANT_PERCENT: i64 = 50;
+const BUSY_PERCENT: i64 = 15;
+const SHORT_RUN: u32 = 3;
+const COARSE_SHIFT: u32 = 3;
+const COARSE_BITS: u32 = 5;
+const COARSE_COLORS: usize = 1 << (3 * COARSE_BITS);
 
 pub struct Regions {
     pub boxes: Vec<Rect>,
@@ -182,18 +194,29 @@ pub fn regions(pixels: &[u32], width: i32) -> Regions {
     let width = width.max(1) as usize;
     let mut colors = label(pixels, width, is_similar);
     let roots = colors.roots();
-    let is_box = boxes_of(&colors, &roots);
-    let boxes = (0..roots.len()).filter(|label| is_box[*label]).map(|label| colors.areas[label]).collect();
+    let is_box = filled_labels(&colors, &roots, |label| is_large_enough(&colors.areas[label]));
+    let boxes: Vec<Rect> = (0..roots.len()).filter(|label| is_box[*label]).map(|label| colors.areas[label]).collect();
+    let pictures = pictures(&colors, &roots, (pixels, width));
+    let photos: Vec<Rect> = pictures.iter().filter(|picture| picture.is_photo).map(|picture| picture.area).collect();
+    let new_pictures = pictures
+        .iter()
+        .map(|picture| picture.area)
+        .filter(|area| !boxes.iter().any(|known| is_same_box(*known, *area)));
+    let boxes: Vec<Rect> =
+        boxes.iter().copied().chain(new_pictures).filter(|area| !is_inside_any(*area, &photos)).collect();
     let ink = ink_of(&colors, &Marking { roots: &roots, is_box: &is_box, width });
     let mut inked = label(&ink, width, |first, second| first == second);
     let roots = inked.roots();
     let is_inked_root = |label: &usize| roots[*label] as usize == *label && inked.values[*label] == INK;
     let lines = (0..roots.len()).filter(is_inked_root).map(|label| without_line_gap(inked.areas[label]));
 
-    Regions {
-        boxes: distinct(boxes),
-        lines: distinct(lines.filter(is_a_line).collect()),
-    }
+    let lines = lines.filter(is_a_line).filter(|line| !is_inside_any(*line, &photos));
+
+    Regions { boxes: distinct(boxes), lines: distinct(lines.collect()) }
+}
+
+fn is_inside_any(area: Rect, photos: &[Rect]) -> bool {
+    photos.iter().any(|photo| *photo != area && photo.union(area) == *photo)
 }
 
 fn label<T: Copy + Send + Sync>(pixels: &[T], width: usize, is_alike: fn(T, T) -> bool) -> Labeling<T> {
@@ -274,15 +297,15 @@ impl RowSpan {
     }
 }
 
-fn boxes_of(colors: &Labeling<u32>, roots: &[u32]) -> Vec<bool> {
+fn filled_labels<T: Copy>(labeling: &Labeling<T>, roots: &[u32], is_candidate: impl Fn(usize) -> bool) -> Vec<bool> {
     let mut slots = vec![NO_SLOT; roots.len()];
-    let is_large_root = |label: &usize| roots[*label] as usize == *label && is_large_enough(&colors.areas[*label]);
-    let candidates: Vec<usize> = (0..roots.len()).filter(is_large_root).collect();
+    let is_candidate_root = |label: &usize| roots[*label] as usize == *label && is_candidate(*label);
+    let candidates: Vec<usize> = (0..roots.len()).filter(is_candidate_root).collect();
     candidates.iter().enumerate().for_each(|(slot, label)| slots[*label] = slot as u32);
     let mut spans = vec![RowSpan::default(); candidates.len()];
 
-    for row in 0..colors.row_starts.len() - 1 {
-        for run in &colors.runs[colors.row_runs(row)] {
+    for row in 0..labeling.row_starts.len() - 1 {
+        for run in &labeling.runs[labeling.row_runs(row)] {
             let slot = slots[roots[run.label as usize] as usize];
 
             if slot != NO_SLOT {
@@ -291,11 +314,179 @@ fn boxes_of(colors: &Labeling<u32>, roots: &[u32]) -> Vec<bool> {
         }
     }
 
-    let mut is_box = vec![false; roots.len()];
-    let filled = candidates.iter().zip(&spans).filter(|(label, span)| is_filled(colors.areas[**label], span));
-    filled.for_each(|(label, _)| is_box[*label] = true);
+    let mut is_filled_root = vec![false; roots.len()];
+    let filled = candidates.iter().zip(&spans).filter(|(label, span)| is_filled(labeling.areas[**label], span));
+    filled.for_each(|(label, _)| is_filled_root[*label] = true);
 
-    is_box
+    is_filled_root
+}
+
+struct Picture {
+    area: Rect,
+    is_photo: bool,
+}
+
+fn pictures(colors: &Labeling<u32>, roots: &[u32], (pixels, width): (&[u32], usize)) -> Vec<Picture> {
+    let sizes = pixel_counts(colors, roots);
+    let screen = (width * (colors.row_starts.len() - 1)) as i64;
+    let is_backdrop: Vec<bool> = sizes.iter().map(|size| size * BACKDROP_SHARE >= screen).collect();
+    let grounds = ground_colors(colors, (roots, &is_backdrop, &sizes), (pixels, width));
+    let backdrop = Backdrop {
+        colors,
+        roots,
+        is_backdrop: &is_backdrop,
+        grounds: &grounds,
+        pixels,
+        width,
+    };
+    let figure = figure_of(&backdrop);
+    let mut figures = label(&figure, width, |first, second| first == second);
+    let roots = figures.roots();
+    let is_picture_sized = |label: usize| figures.values[label] == FIGURE && is_picture_sized(&figures.areas[label]);
+    let is_picture = filled_labels(&figures, &roots, is_picture_sized);
+
+    let scene = Scene { colors, figure: &figure, pixels, width };
+    let areas = (0..roots.len()).filter(|label| is_picture[*label]).map(|label| figures.areas[label]);
+
+    let areas: Vec<Rect> = areas.collect();
+
+    thread::scope(|scope| {
+        let checks: Vec<_> = areas.iter().map(|area| scope.spawn(|| scene.is_photo(*area))).collect();
+        let photos = checks.into_iter().map(|check| check.join().unwrap_or_default());
+
+        areas.iter().zip(photos).map(|(area, is_photo)| Picture { area: *area, is_photo }).collect()
+    })
+}
+
+struct Scene<'a> {
+    colors: &'a Labeling<u32>,
+    figure: &'a [u8],
+    pixels: &'a [u32],
+    width: usize,
+}
+
+impl Scene<'_> {
+    fn is_photo(&self, area: Rect) -> bool {
+        let pixels = area.pixel_count();
+        let rows = area.top as usize..area.bottom as usize;
+        let columns = area.left as usize..area.right as usize;
+        let standing = rows.clone().map(|row| self.figure[row * self.width..][columns.clone()].iter());
+        let solid = standing.flatten().filter(|mark| **mark == FIGURE).count() as i64;
+
+        if solid * 100 < pixels * SOLID_PERCENT {
+            return false;
+        }
+
+        let busy: i64 = rows.clone().map(|row| self.short_run_pixels(row, &columns)).sum();
+
+        busy * 100 >= pixels * BUSY_PERCENT
+            && self.dominant_color_pixels(rows, columns) * 100 < pixels * DOMINANT_PERCENT
+    }
+
+    fn short_run_pixels(&self, row: usize, columns: &Range<usize>) -> i64 {
+        let runs = self.colors.runs[self.colors.row_runs(row)].iter();
+        let short = runs.filter(|run| run.right - run.left <= SHORT_RUN);
+        let clipped = short
+            .map(|run| (run.right as usize).min(columns.end).saturating_sub((run.left as usize).max(columns.start)));
+
+        clipped.sum::<usize>() as i64
+    }
+
+    fn dominant_color_pixels(&self, rows: Range<usize>, columns: Range<usize>) -> i64 {
+        let mut counts = vec![0; COARSE_COLORS];
+        let in_area = rows.flat_map(|row| self.pixels[row * self.width..][columns.clone()].iter());
+        in_area.for_each(|pixel| counts[coarse(*pixel)] += 1);
+
+        counts.into_iter().max().unwrap_or_default()
+    }
+}
+
+fn coarse(pixel: u32) -> usize {
+    let channels = COLOR_SHIFTS.map(|shift| ((pixel >> shift) & CHANNEL) >> COARSE_SHIFT);
+
+    channels.iter().fold(0, |index, channel| (index << COARSE_BITS) | *channel as usize)
+}
+
+fn pixel_counts(colors: &Labeling<u32>, roots: &[u32]) -> Vec<i64> {
+    let mut counts = vec![0; roots.len()];
+    colors.runs.iter().for_each(|run| counts[roots[run.label as usize] as usize] += i64::from(run.right - run.left));
+
+    counts
+}
+
+struct Backdrop<'a> {
+    colors: &'a Labeling<u32>,
+    roots: &'a [u32],
+    is_backdrop: &'a [bool],
+    grounds: &'a HashMap<usize, Vec<u32>>,
+    pixels: &'a [u32],
+    width: usize,
+}
+
+type Sizes<'a> = (&'a [u32], &'a [bool], &'a [i64]);
+
+fn ground_colors(
+    colors: &Labeling<u32>,
+    (roots, is_backdrop, sizes): Sizes,
+    (pixels, width): (&[u32], usize),
+) -> HashMap<usize, Vec<u32>> {
+    let mut flat: HashMap<(usize, u32), i64> = HashMap::new();
+
+    for row in 0..colors.row_starts.len() - 1 {
+        for run in &colors.runs[colors.row_runs(row)] {
+            let root = roots[run.label as usize] as usize;
+            let span = &pixels[row * width..][run.left as usize..run.right as usize];
+
+            if is_backdrop[root] && run.right - run.left >= LONG_RUN && span.iter().all(|pixel| *pixel == span[0]) {
+                *flat.entry((root, span[0])).or_default() += span.len() as i64;
+            }
+        }
+    }
+
+    let mut grounds: HashMap<usize, Vec<u32>> = HashMap::new();
+    let covering = flat.into_iter().filter(|((root, _), total)| total * GROUND_SHARE >= sizes[*root]);
+    covering.for_each(|((root, color), _)| grounds.entry(root).or_default().push(color));
+
+    grounds
+}
+
+fn figure_of(backdrop: &Backdrop) -> Vec<u8> {
+    let mut figure = vec![FIGURE; backdrop.pixels.len()];
+    let height = backdrop.pixels.len() / backdrop.width;
+    let rows_per_band = bands_of(height).first().map_or(height, ExactSizeIterator::len).max(1);
+
+    thread::scope(|scope| {
+        for (band, chunk) in figure.chunks_mut(rows_per_band * backdrop.width).enumerate() {
+            scope.spawn(move || backdrop.mark_ground(band * rows_per_band, chunk));
+        }
+    });
+
+    figure
+}
+
+impl Backdrop<'_> {
+    fn mark_ground(&self, first_row: usize, chunk: &mut [u8]) {
+        for (index, line) in chunk.chunks_mut(self.width).enumerate() {
+            let row = first_row + index;
+            let colors_in_row = &self.pixels[row * self.width..(row + 1) * self.width];
+
+            for run in &self.colors.runs[self.colors.row_runs(row)] {
+                let root = self.roots[run.label as usize] as usize;
+
+                let Some(grounds) = self.is_backdrop[root].then(|| self.grounds.get(&root)).flatten() else {
+                    continue;
+                };
+
+                let span = run.left as usize..run.right as usize;
+                let marks = line[span.clone()].iter_mut().zip(&colors_in_row[span]);
+                marks.filter(|(_, color)| grounds.contains(color)).for_each(|(mark, _)| *mark = GROUND);
+            }
+        }
+    }
+}
+
+fn is_picture_sized(area: &Rect) -> bool {
+    area.width() > TALLEST_LINE_HEIGHT && area.height() > TALLEST_LINE_HEIGHT
 }
 
 fn is_filled(area: Rect, span: &RowSpan) -> bool {
@@ -562,6 +753,42 @@ mod tests {
         paint(&mut image, tall, BLUE);
 
         assert!(found(&image).boxes.contains(&tall));
+    }
+
+    fn paint_noise(image: &mut Image, area: Rect) {
+        let mut seed: u32 = 7;
+
+        for y in area.top..area.bottom {
+            for x in area.left..area.right {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                image.bgra_pixels[(y * image.width + x) as usize] = 0xFF00_0000 | (seed >> 8);
+            }
+        }
+    }
+
+    #[test]
+    fn a_photo_on_a_plain_page_is_one_box_and_hides_the_pieces_inside_it() {
+        let mut image = Image { bgra_pixels: vec![0xFF0F_0F0F; 240 * 180], ..blank(240, 180) };
+        let photo = Rect { left: 20, top: 20, right: 180, bottom: 140 };
+        paint_noise(&mut image, photo);
+        paint(&mut image, Rect { left: 40, top: 40, right: 90, bottom: 80 }, BLUE);
+
+        let boxes = found(&image).boxes;
+
+        assert!(boxes.contains(&photo));
+        assert!(!boxes.iter().any(|area| *area != photo && photo.union(*area) == photo));
+    }
+
+    #[test]
+    fn a_card_with_a_plain_inside_keeps_the_pieces_inside_it() {
+        let mut image = Image { bgra_pixels: vec![0xFFF3_F4F6; 240 * 180], ..blank(240, 180) };
+        let card = Rect { left: 20, top: 20, right: 200, bottom: 150 };
+        let button = Rect { left: 40, top: 40, right: 110, bottom: 70 };
+        paint(&mut image, card, WHITE);
+        outline(&mut image, card, GRAY);
+        paint(&mut image, button, BLUE);
+
+        assert!(found(&image).boxes.contains(&button));
     }
 
     #[test]
