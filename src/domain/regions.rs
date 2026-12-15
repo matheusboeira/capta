@@ -13,6 +13,7 @@ const SMALLEST_LINE_HEIGHT: i32 = 5;
 const TALLEST_LINE_HEIGHT: i32 = 64;
 const WORD_GAP: usize = 8;
 const LINE_GAP: usize = 2;
+const GROWN_ROWS: usize = LINE_GAP + 1;
 const LARGEST_SPECK: i32 = 2;
 const SAME_EDGE: i32 = 2;
 const FILLED_PERCENT: i64 = 80;
@@ -26,7 +27,7 @@ const GROUND: u8 = 0;
 const FIGURE: u8 = 1;
 const BACKDROP_SHARE: i64 = 16;
 const GROUND_SHARE: i64 = 16;
-const LONG_RUN: u32 = 32;
+const LONG_RUN: usize = 32;
 const SOLID_PERCENT: i64 = 95;
 const DOMINANT_PERCENT: i64 = 50;
 const BUSY_PERCENT: i64 = 15;
@@ -113,7 +114,7 @@ impl<T: Copy> Labeling<T> {
         self.row_starts[row]..self.row_starts[row + 1]
     }
 
-    fn add_row(&mut self, pixels: &[T], y: i32, is_alike: fn(T, T) -> bool) {
+    fn add_row(&mut self, pixels: &[T], y: i32, is_alike: impl Fn(T, T) -> bool + Copy) {
         let mut left = 0;
 
         for x in 1..=pixels.len() {
@@ -135,16 +136,15 @@ impl<T: Copy> Labeling<T> {
     fn join_rows(
         &mut self,
         (upper, lower): (Range<usize>, Range<usize>),
-        (above, below): (&[T], &[T]),
-        is_alike: fn(T, T) -> bool,
+        is_touching: impl Fn(&[T], (Run, Run), Range<usize>) -> bool,
     ) {
         let (mut top, mut bottom) = (upper.start, lower.start);
 
         while top < upper.end && bottom < lower.end {
             let (over, under) = (self.runs[top], self.runs[bottom]);
-            let mut overlap = over.left.max(under.left)..over.right.min(under.right);
+            let overlap = over.left.max(under.left) as usize..over.right.min(under.right) as usize;
 
-            if overlap.any(|x| is_alike(above[x as usize], below[x as usize])) {
+            if is_touching(&self.values, (over, under), overlap) {
                 self.join(over.label, under.label);
             }
 
@@ -152,6 +152,20 @@ impl<T: Copy> Labeling<T> {
             top += usize::from(is_over_done);
             bottom += usize::from(!is_over_done);
         }
+    }
+
+    fn join_alike_runs(&mut self, row: usize)
+    where
+        T: PartialEq,
+    {
+        if row == 0 {
+            return;
+        }
+
+        let rows = (self.row_runs(row - 1), self.row_runs(row));
+        let is_alike =
+            |values: &[T], (over, under): (Run, Run)| values[over.label as usize] == values[under.label as usize];
+        self.join_rows(rows, |values, runs, overlap| !overlap.is_empty() && is_alike(values, runs));
     }
 
     fn root(&mut self, label: u32) -> u32 {
@@ -176,13 +190,52 @@ impl<T: Copy> Labeling<T> {
         self.areas[first as usize] = self.areas[first as usize].union(self.areas[second as usize]);
     }
 
-    fn append(&mut self, part: Labeling<T>) {
-        let (label_offset, run_offset) = (self.parents.len() as u32, self.runs.len());
-        self.parents.extend(part.parents.iter().map(|parent| parent + label_offset));
-        self.areas.extend(part.areas);
-        self.values.extend(part.values);
-        self.runs.extend(part.runs.iter().map(|run| Run { label: run.label + label_offset, ..*run }));
-        self.row_starts.extend(part.row_starts[1..].iter().map(|start| start + run_offset));
+    fn joined(parts: Vec<Labeling<T>>) -> Labeling<T>
+    where
+        T: Send + Sync,
+    {
+        let mut whole = Labeling::with_room_for(&parts);
+
+        let offsets = parts.iter().scan(0, |labels, part| {
+            let offset = *labels;
+            *labels += part.parents.len();
+
+            Some(offset)
+        });
+
+        let shifted: Vec<(&Labeling<T>, usize)> = parts.iter().zip(offsets).collect();
+        let Labeling { parents, areas, values, runs, row_starts } = &mut whole;
+
+        thread::scope(|scope| {
+            scope.spawn(|| shifted.iter().for_each(|(part, offset)| part.shift_parents(*offset, parents)));
+            scope.spawn(|| shifted.iter().for_each(|(part, _)| areas.extend_from_slice(&part.areas)));
+            scope.spawn(|| shifted.iter().for_each(|(part, _)| values.extend_from_slice(&part.values)));
+            shifted.iter().for_each(|(part, offset)| part.shift_runs(*offset, runs));
+        });
+
+        shifted
+            .iter()
+            .for_each(|(part, offset)| row_starts.extend(part.row_starts[1..].iter().map(|start| start + offset)));
+
+        whole
+    }
+
+    fn shift_parents(&self, offset: usize, parents: &mut Vec<u32>) {
+        parents.extend(self.parents.iter().map(|parent| parent + offset as u32));
+    }
+
+    fn shift_runs(&self, offset: usize, runs: &mut Vec<Run>) {
+        runs.extend(self.runs.iter().map(|run| Run { label: run.label + offset as u32, ..*run }));
+    }
+
+    fn clipped(&self, row: usize, columns: &Range<usize>, is_counted: impl Fn(&Run) -> bool) -> i64 {
+        let runs = &self.runs[self.row_runs(row)];
+        let first = runs.partition_point(|run| run.right as usize <= columns.start);
+        let overlapping = runs[first..].iter().take_while(|run| (run.left as usize) < columns.end);
+        let counted = overlapping.filter(|run| is_counted(run));
+        let clipped = counted.map(|run| (run.right as usize).min(columns.end) - (run.left as usize).max(columns.start));
+
+        clipped.sum::<usize>() as i64
     }
 
     fn roots(&mut self) -> Vec<u32> {
@@ -192,11 +245,19 @@ impl<T: Copy> Labeling<T> {
 
 pub fn regions(pixels: &[u32], width: i32) -> Regions {
     let width = width.max(1) as usize;
-    let mut colors = label(pixels, width, is_similar);
+    let mut colors = label(pixels, width);
     let roots = colors.roots();
     let is_box = filled_labels(&colors, &roots, |label| is_large_enough(&colors.areas[label]));
+    let marking = Marking { colors: &colors, roots: &roots, is_box: &is_box, width };
+
+    let (pictures, lines) = thread::scope(|scope| {
+        let pictures = scope.spawn(|| pictures(&colors, &roots, (pixels, width)));
+        let lines = marking.lines(pixels.len() / width);
+
+        (pictures.join().unwrap_or_default(), lines)
+    });
+
     let boxes: Vec<Rect> = (0..roots.len()).filter(|label| is_box[*label]).map(|label| colors.areas[label]).collect();
-    let pictures = pictures(&colors, &roots, (pixels, width));
     let photos: Vec<Rect> = pictures.iter().filter(|picture| picture.is_photo).map(|picture| picture.area).collect();
     let new_pictures = pictures
         .iter()
@@ -204,13 +265,7 @@ pub fn regions(pixels: &[u32], width: i32) -> Regions {
         .filter(|area| !boxes.iter().any(|known| is_same_box(*known, *area)));
     let boxes: Vec<Rect> =
         boxes.iter().copied().chain(new_pictures).filter(|area| !is_inside_any(*area, &photos)).collect();
-    let ink = ink_of(&colors, &Marking { roots: &roots, is_box: &is_box, width });
-    let mut inked = label(&ink, width, |first, second| first == second);
-    let roots = inked.roots();
-    let is_inked_root = |label: &usize| roots[*label] as usize == *label && inked.values[*label] == INK;
-    let lines = (0..roots.len()).filter(is_inked_root).map(|label| without_line_gap(inked.areas[label]));
-
-    let lines = lines.filter(is_a_line).filter(|line| !is_inside_any(*line, &photos));
+    let lines = lines.into_iter().filter(|line| !is_inside_any(*line, &photos));
 
     Regions { boxes: distinct(boxes), lines: distinct(lines.collect()) }
 }
@@ -219,42 +274,70 @@ fn is_inside_any(area: Rect, photos: &[Rect]) -> bool {
     photos.iter().any(|photo| *photo != area && photo.union(area) == *photo)
 }
 
-fn label<T: Copy + Send + Sync>(pixels: &[T], width: usize, is_alike: fn(T, T) -> bool) -> Labeling<T> {
+fn label(pixels: &[u32], width: usize) -> Labeling<u32> {
     let bands = bands_of(pixels.len() / width);
+    let band_pixels = |rows: &Range<usize>| &pixels[rows.start * width..rows.end * width];
+    let parts = in_parallel(&bands, |rows| label_band(band_pixels(&rows), width, rows.start, is_similar));
 
-    let parts: Vec<Labeling<T>> = thread::scope(|scope| {
-        let workers: Vec<_> =
-            bands.iter().map(|rows| scope.spawn(|| label_band(pixels, width, rows.clone(), is_alike))).collect();
+    stitched(parts, &bands, |whole, row| join_to_row_above(whole, pixels, (width, row, row), is_similar))
+}
 
-        workers.into_iter().filter_map(|worker| worker.join().ok()).collect()
-    });
+fn label_drawn<P: FnMut(usize, &mut [u8])>(
+    width: usize,
+    height: usize,
+    painter: impl Fn(usize) -> P + Sync,
+) -> Labeling<u8> {
+    let bands = bands_of(height);
+    let parts = in_parallel(&bands, |rows| label_painted(width, rows.clone(), painter(rows.start)));
 
-    let mut whole = Labeling::with_room_for(&parts);
+    stitched(parts, &bands, |whole, row| whole.join_alike_runs(row))
+}
 
-    for (part, rows) in parts.into_iter().zip(&bands) {
-        whole.append(part);
-        join_to_row_above(&mut whole, pixels, (width, rows.start, rows.start), is_alike);
+fn label_painted(width: usize, rows: Range<usize>, mut paint: impl FnMut(usize, &mut [u8])) -> Labeling<u8> {
+    let mut labeling = Labeling::new();
+    let mut line = vec![u8::default(); width];
+
+    for (row, y) in rows.enumerate() {
+        paint(y, &mut line);
+        labeling.add_row(&line, y as i32, is_same);
+        labeling.join_alike_runs(row);
     }
+
+    labeling
+}
+
+fn stitched<T: Copy + Send + Sync>(
+    parts: Vec<Labeling<T>>,
+    bands: &[Range<usize>],
+    join_to_row_above: impl Fn(&mut Labeling<T>, usize),
+) -> Labeling<T> {
+    let mut whole = Labeling::joined(parts);
+    bands.iter().for_each(|rows| join_to_row_above(&mut whole, rows.start));
 
     whole
 }
 
-fn label_band<T: Copy>(pixels: &[T], width: usize, rows: Range<usize>, is_alike: fn(T, T) -> bool) -> Labeling<T> {
-    let mut band = Labeling::new();
+fn label_band<T: Copy>(
+    band: &[T],
+    width: usize,
+    first_row: usize,
+    is_alike: impl Fn(T, T) -> bool + Copy,
+) -> Labeling<T> {
+    let mut labeling = Labeling::new();
 
-    for (row, y) in rows.clone().enumerate() {
-        band.add_row(&pixels[y * width..(y + 1) * width], y as i32, is_alike);
-        join_to_row_above(&mut band, pixels, (width, row, y), is_alike);
+    for (row, pixels) in band.chunks(width).enumerate() {
+        labeling.add_row(pixels, (first_row + row) as i32, is_alike);
+        join_to_row_above(&mut labeling, band, (width, row, row), is_alike);
     }
 
-    band
+    labeling
 }
 
 fn join_to_row_above<T: Copy>(
     labeling: &mut Labeling<T>,
     pixels: &[T],
     (width, row, y): (usize, usize, usize),
-    is_alike: fn(T, T) -> bool,
+    is_alike: impl Fn(T, T) -> bool + Copy,
 ) {
     if row == 0 {
         return;
@@ -263,7 +346,22 @@ fn join_to_row_above<T: Copy>(
     let rows = (labeling.row_runs(row - 1), labeling.row_runs(row));
     let above = &pixels[(y - 1) * width..y * width];
     let below = &pixels[y * width..(y + 1) * width];
-    labeling.join_rows(rows, (above, below), is_alike);
+    labeling.join_rows(rows, |_, _, mut overlap| overlap.any(|x| is_alike(above[x], below[x])));
+}
+
+fn in_parallel<R: Send>(ranges: &[Range<usize>], work: impl Fn(Range<usize>) -> R + Sync) -> Vec<R> {
+    let Some((first, rest)) = ranges.split_first() else {
+        return Vec::new();
+    };
+
+    let work = &work;
+
+    thread::scope(|scope| {
+        let workers: Vec<_> = rest.iter().map(|range| scope.spawn(move || work(range.clone()))).collect();
+        let first = work(first.clone());
+
+        std::iter::once(first).chain(workers.into_iter().filter_map(|worker| worker.join().ok())).collect()
+    })
 }
 
 fn bands_of(height: usize) -> Vec<Range<usize>> {
@@ -327,77 +425,58 @@ struct Picture {
 }
 
 fn pictures(colors: &Labeling<u32>, roots: &[u32], (pixels, width): (&[u32], usize)) -> Vec<Picture> {
-    let sizes = pixel_counts(colors, roots);
-    let screen = (width * (colors.row_starts.len() - 1)) as i64;
-    let is_backdrop: Vec<bool> = sizes.iter().map(|size| size * BACKDROP_SHARE >= screen).collect();
-    let grounds = ground_colors(colors, (roots, &is_backdrop, &sizes), (pixels, width));
-    let backdrop = Backdrop {
-        colors,
-        roots,
-        is_backdrop: &is_backdrop,
-        grounds: &grounds,
-        pixels,
-        width,
-    };
-    let figure = figure_of(&backdrop);
-    let mut figures = label(&figure, width, |first, second| first == second);
+    let grounds = grounds_of(colors, roots, (pixels, width));
+    let backdrop = Backdrop { colors, roots, grounds: &grounds, pixels, width };
+    let height = pixels.len() / width;
+    let mut figures = label_drawn(width, height, |_| |row, line: &mut [u8]| backdrop.paint(row, line));
     let roots = figures.roots();
     let is_picture_sized = |label: usize| figures.values[label] == FIGURE && is_picture_sized(&figures.areas[label]);
     let is_picture = filled_labels(&figures, &roots, is_picture_sized);
+    let areas: Vec<Rect> =
+        (0..roots.len()).filter(|label| is_picture[*label]).map(|label| figures.areas[label]).collect();
+    let photos = Scene { colors, figures: &figures, pixels, width }.photos_among(&areas);
 
-    let scene = Scene { colors, figure: &figure, pixels, width };
-    let areas = (0..roots.len()).filter(|label| is_picture[*label]).map(|label| figures.areas[label]);
-
-    let areas: Vec<Rect> = areas.collect();
-
-    thread::scope(|scope| {
-        let checks: Vec<_> = areas.iter().map(|area| scope.spawn(|| scene.is_photo(*area))).collect();
-        let photos = checks.into_iter().map(|check| check.join().unwrap_or_default());
-
-        areas.iter().zip(photos).map(|(area, is_photo)| Picture { area: *area, is_photo }).collect()
-    })
+    areas.iter().zip(photos).map(|(area, is_photo)| Picture { area: *area, is_photo }).collect()
 }
 
 struct Scene<'a> {
     colors: &'a Labeling<u32>,
-    figure: &'a [u8],
+    figures: &'a Labeling<u8>,
     pixels: &'a [u32],
     width: usize,
 }
 
 impl Scene<'_> {
-    fn is_photo(&self, area: Rect) -> bool {
+    fn photos_among(&self, areas: &[Rect]) -> Vec<bool> {
+        let each: Vec<Range<usize>> = (0..areas.len()).map(|index| index..index + 1).collect();
+
+        in_parallel(&each, |index| self.is_photo(areas[index.start], &mut vec![0; COARSE_COLORS]))
+    }
+
+    fn is_photo(&self, area: Rect, counts: &mut [u32]) -> bool {
         let pixels = area.pixel_count();
         let rows = area.top as usize..area.bottom as usize;
         let columns = area.left as usize..area.right as usize;
-        let standing = rows.clone().map(|row| self.figure[row * self.width..][columns.clone()].iter());
-        let solid = standing.flatten().filter(|mark| **mark == FIGURE).count() as i64;
+        let is_standing = |run: &Run| self.figures.values[run.label as usize] == FIGURE;
+        let solid: i64 = rows.clone().map(|row| self.figures.clipped(row, &columns, is_standing)).sum();
 
         if solid * 100 < pixels * SOLID_PERCENT {
             return false;
         }
 
-        let busy: i64 = rows.clone().map(|row| self.short_run_pixels(row, &columns)).sum();
+        let is_short = |run: &Run| run.right - run.left <= SHORT_RUN;
+        let busy: i64 = rows.clone().map(|row| self.colors.clipped(row, &columns, is_short)).sum();
 
         busy * 100 >= pixels * BUSY_PERCENT
-            && self.dominant_color_pixels(rows, columns) * 100 < pixels * DOMINANT_PERCENT
+            && self.dominant_color_pixels(rows, columns, counts) * 100 < pixels * DOMINANT_PERCENT
     }
 
-    fn short_run_pixels(&self, row: usize, columns: &Range<usize>) -> i64 {
-        let runs = self.colors.runs[self.colors.row_runs(row)].iter();
-        let short = runs.filter(|run| run.right - run.left <= SHORT_RUN);
-        let clipped = short
-            .map(|run| (run.right as usize).min(columns.end).saturating_sub((run.left as usize).max(columns.start)));
-
-        clipped.sum::<usize>() as i64
-    }
-
-    fn dominant_color_pixels(&self, rows: Range<usize>, columns: Range<usize>) -> i64 {
-        let mut counts = vec![0; COARSE_COLORS];
+    fn dominant_color_pixels(&self, rows: Range<usize>, columns: Range<usize>, counts: &mut [u32]) -> i64 {
+        counts.fill(0);
         let in_area = rows.flat_map(|row| self.pixels[row * self.width..][columns.clone()].iter());
         in_area.for_each(|pixel| counts[coarse(*pixel)] += 1);
 
-        counts.into_iter().max().unwrap_or_default()
+        counts.iter().max().map_or(0, |most| i64::from(*most))
     }
 }
 
@@ -407,80 +486,118 @@ fn coarse(pixel: u32) -> usize {
     channels.iter().fold(0, |index, channel| (index << COARSE_BITS) | *channel as usize)
 }
 
-fn pixel_counts(colors: &Labeling<u32>, roots: &[u32]) -> Vec<i64> {
-    let mut counts = vec![0; roots.len()];
-    colors.runs.iter().for_each(|run| counts[roots[run.label as usize] as usize] += i64::from(run.right - run.left));
-
-    counts
-}
-
 struct Backdrop<'a> {
     colors: &'a Labeling<u32>,
     roots: &'a [u32],
-    is_backdrop: &'a [bool],
-    grounds: &'a HashMap<usize, Vec<u32>>,
+    grounds: &'a [Ground],
     pixels: &'a [u32],
     width: usize,
 }
 
-type Sizes<'a> = (&'a [u32], &'a [bool], &'a [i64]);
+struct Ground {
+    root: u32,
+    colors: Vec<u32>,
+}
 
-fn ground_colors(
-    colors: &Labeling<u32>,
-    (roots, is_backdrop, sizes): Sizes,
-    (pixels, width): (&[u32], usize),
-) -> HashMap<usize, Vec<u32>> {
-    let mut flat: HashMap<(usize, u32), i64> = HashMap::new();
+fn grounds_of(colors: &Labeling<u32>, roots: &[u32], (pixels, width): (&[u32], usize)) -> Vec<Ground> {
+    let bands = bands_of(colors.row_starts.len() - 1);
+    let parts = in_parallel(&bands, |rows| Census::of(colors, roots, (pixels, width), rows));
 
-    for row in 0..colors.row_starts.len() - 1 {
-        for run in &colors.runs[colors.row_runs(row)] {
-            let root = roots[run.label as usize] as usize;
-            let span = &pixels[row * width..][run.left as usize..run.right as usize];
+    parts.into_iter().fold(Census::default(), Census::merged).grounds(screen_size(colors, width))
+}
 
-            if is_backdrop[root] && run.right - run.left >= LONG_RUN && span.iter().all(|pixel| *pixel == span[0]) {
-                *flat.entry((root, span[0])).or_default() += span.len() as i64;
+fn screen_size(colors: &Labeling<u32>, width: usize) -> i64 {
+    (width * (colors.row_starts.len() - 1)) as i64
+}
+
+fn is_backdrop_sized(size: i64, screen: i64) -> bool {
+    size * BACKDROP_SHARE >= screen
+}
+
+#[derive(Default)]
+struct Census {
+    roots: Vec<u32>,
+    sizes: Vec<i64>,
+    flat: HashMap<(u32, u32), i64>,
+}
+
+impl Census {
+    fn of(colors: &Labeling<u32>, roots: &[u32], (pixels, width): (&[u32], usize), rows: Range<usize>) -> Census {
+        let screen = screen_size(colors, width);
+        let mut census = Census::default();
+
+        for row in rows {
+            for run in &colors.runs[colors.row_runs(row)] {
+                let root = roots[run.label as usize];
+
+                if is_backdrop_sized(colors.areas[root as usize].pixel_count(), screen) {
+                    census.count(root, &pixels[row * width..][run.left as usize..run.right as usize]);
+                }
             }
+        }
+
+        census
+    }
+
+    fn count(&mut self, root: u32, span: &[u32]) {
+        let slot = self.slot_of(root);
+        self.sizes[slot] += span.len() as i64;
+
+        if span.len() >= LONG_RUN && span.iter().all(|pixel| *pixel == span[0]) {
+            *self.flat.entry((root, span[0])).or_default() += span.len() as i64;
         }
     }
 
-    let mut grounds: HashMap<usize, Vec<u32>> = HashMap::new();
-    let covering = flat.into_iter().filter(|((root, _), total)| total * GROUND_SHARE >= sizes[*root]);
-    covering.for_each(|((root, color), _)| grounds.entry(root).or_default().push(color));
-
-    grounds
-}
-
-fn figure_of(backdrop: &Backdrop) -> Vec<u8> {
-    let mut figure = vec![FIGURE; backdrop.pixels.len()];
-    let height = backdrop.pixels.len() / backdrop.width;
-    let rows_per_band = bands_of(height).first().map_or(height, ExactSizeIterator::len).max(1);
-
-    thread::scope(|scope| {
-        for (band, chunk) in figure.chunks_mut(rows_per_band * backdrop.width).enumerate() {
-            scope.spawn(move || backdrop.mark_ground(band * rows_per_band, chunk));
+    fn slot_of(&mut self, root: u32) -> usize {
+        if let Some(slot) = self.roots.iter().position(|known| *known == root) {
+            return slot;
         }
-    });
 
-    figure
+        self.roots.push(root);
+        self.sizes.push(0);
+
+        self.roots.len() - 1
+    }
+
+    fn merged(mut self, other: Census) -> Census {
+        for (root, size) in other.roots.iter().zip(other.sizes) {
+            let slot = self.slot_of(*root);
+            self.sizes[slot] += size;
+        }
+
+        other.flat.into_iter().for_each(|(key, total)| *self.flat.entry(key).or_default() += total);
+
+        self
+    }
+
+    fn grounds(&self, screen: i64) -> Vec<Ground> {
+        let backdrops = self.roots.iter().zip(&self.sizes).filter(|(_, size)| is_backdrop_sized(**size, screen));
+
+        backdrops.map(|(root, size)| Ground { root: *root, colors: self.covering(*root, *size) }).collect()
+    }
+
+    fn covering(&self, root: u32, size: i64) -> Vec<u32> {
+        let ground = self.flat.iter().filter(|((owner, _), total)| *owner == root && **total * GROUND_SHARE >= size);
+
+        ground.map(|((_, color), _)| *color).collect()
+    }
 }
 
 impl Backdrop<'_> {
-    fn mark_ground(&self, first_row: usize, chunk: &mut [u8]) {
-        for (index, line) in chunk.chunks_mut(self.width).enumerate() {
-            let row = first_row + index;
-            let colors_in_row = &self.pixels[row * self.width..(row + 1) * self.width];
+    fn paint(&self, row: usize, line: &mut [u8]) {
+        let colors_in_row = &self.pixels[row * self.width..(row + 1) * self.width];
+        line.fill(FIGURE);
 
-            for run in &self.colors.runs[self.colors.row_runs(row)] {
-                let root = self.roots[run.label as usize] as usize;
+        for run in &self.colors.runs[self.colors.row_runs(row)] {
+            let root = self.roots[run.label as usize];
 
-                let Some(grounds) = self.is_backdrop[root].then(|| self.grounds.get(&root)).flatten() else {
-                    continue;
-                };
+            let Some(ground) = self.grounds.iter().find(|ground| ground.root == root) else {
+                continue;
+            };
 
-                let span = run.left as usize..run.right as usize;
-                let marks = line[span.clone()].iter_mut().zip(&colors_in_row[span]);
-                marks.filter(|(_, color)| grounds.contains(color)).for_each(|(mark, _)| *mark = GROUND);
-            }
+            let span = run.left as usize..run.right as usize;
+            let marks = line[span.clone()].iter_mut().zip(&colors_in_row[span]);
+            marks.filter(|(_, color)| ground.colors.contains(color)).for_each(|(mark, _)| *mark = GROUND);
         }
     }
 }
@@ -494,54 +611,46 @@ fn is_filled(area: Rect, span: &RowSpan) -> bool {
 }
 
 struct Marking<'a> {
+    colors: &'a Labeling<u32>,
     roots: &'a [u32],
     is_box: &'a [bool],
     width: usize,
 }
 
-fn ink_of(colors: &Labeling<u32>, marking: &Marking) -> Vec<u8> {
-    let width = marking.width;
-    let height = colors.row_starts.len() - 1;
-    let mut marks = vec![PAPER; width * height];
-    let rows_per_band = bands_of(height).first().map_or(height, ExactSizeIterator::len).max(1);
+impl Marking<'_> {
+    fn lines(&self, height: usize) -> Vec<Rect> {
+        let mut inked = label_drawn(self.width, height, |first_row| self.painter(first_row));
+        let roots = inked.roots();
+        let is_inked_root = |label: &usize| roots[*label] as usize == *label && inked.values[*label] == INK;
+        let lines = (0..roots.len()).filter(is_inked_root).map(|label| without_line_gap(inked.areas[label]));
 
-    thread::scope(|scope| {
-        for (band, chunk) in marks.chunks_mut(rows_per_band * width).enumerate() {
-            scope.spawn(move || mark_band(colors, marking, band * rows_per_band, chunk));
+        lines.filter(is_a_line).collect()
+    }
+
+    fn painter(&self, first_row: usize) -> impl FnMut(usize, &mut [u8]) {
+        let mut recent = vec![PAPER; GROWN_ROWS * self.width];
+        (first_row.saturating_sub(LINE_GAP)..first_row).for_each(|row| self.mark(row, &mut recent));
+
+        move |row, line| {
+            self.mark(row, &mut recent);
+            line.fill(PAPER);
+
+            for source in recent.chunks(self.width) {
+                line.iter_mut().zip(source).filter(|(_, mark)| **mark == INK).for_each(|(pixel, _)| *pixel = INK);
+            }
         }
-    });
+    }
 
-    let mut grown = vec![PAPER; marks.len()];
+    fn mark(&self, row: usize, recent: &mut [u8]) {
+        let slot = row % GROWN_ROWS;
+        let line = &mut recent[slot * self.width..(slot + 1) * self.width];
 
-    thread::scope(|scope| {
-        for (band, chunk) in grown.chunks_mut(rows_per_band * width).enumerate() {
-            let marks = &marks;
-            scope.spawn(move || grow_band(marks, width, band * rows_per_band, chunk));
-        }
-    });
-
-    grown
-}
-
-fn mark_band(colors: &Labeling<u32>, marking: &Marking, first_row: usize, chunk: &mut [u8]) {
-    for (row, line) in chunk.chunks_mut(marking.width).enumerate() {
-        for run in &colors.runs[colors.row_runs(first_row + row)] {
-            let root = marking.roots[run.label as usize] as usize;
-            line[run.left as usize..run.right as usize].fill(mark_of(&colors.areas[root], marking.is_box[root]));
+        for run in &self.colors.runs[self.colors.row_runs(row)] {
+            let root = self.roots[run.label as usize] as usize;
+            line[run.left as usize..run.right as usize].fill(mark_of(&self.colors.areas[root], self.is_box[root]));
         }
 
         close_word_gaps(line);
-    }
-}
-
-fn grow_band(marks: &[u8], width: usize, first_row: usize, chunk: &mut [u8]) {
-    for (row, line) in chunk.chunks_mut(width).enumerate() {
-        let y = first_row + row;
-
-        for above in y.saturating_sub(LINE_GAP)..=y {
-            let source = &marks[above * width..(above + 1) * width];
-            line.iter_mut().zip(source).filter(|(_, mark)| **mark == INK).for_each(|(pixel, _)| *pixel = INK);
-        }
     }
 }
 
@@ -575,7 +684,15 @@ fn without_line_gap(area: Rect) -> Rect {
     }
 }
 
+fn is_same(first: u8, second: u8) -> bool {
+    first == second
+}
+
 fn is_similar(first: u32, second: u32) -> bool {
+    first == second || is_near(first, second)
+}
+
+fn is_near(first: u32, second: u32) -> bool {
     let differences = COLOR_SHIFTS.map(|shift| ((first >> shift) & CHANNEL).abs_diff((second >> shift) & CHANNEL));
 
     differences.iter().all(|difference| *difference <= CHANNEL_TOLERANCE)
@@ -753,6 +870,18 @@ mod tests {
         paint(&mut image, tall, BLUE);
 
         assert!(found(&image).boxes.contains(&tall));
+    }
+
+    #[test]
+    fn a_line_crossing_from_one_band_into_the_next_is_one_line() {
+        let mut image = blank(120, 400);
+        let seam = bands_of(400).get(1).map_or(200, |band| band.start as i32);
+
+        for left in [10, 16, 22] {
+            paint(&mut image, Rect { left, top: seam - 8, right: left + 4, bottom: seam }, BLACK);
+        }
+
+        assert_eq!(found(&image).lines, vec![Rect { left: 10, top: seam - 8, right: 26, bottom: seam }]);
     }
 
     fn paint_noise(image: &mut Image, area: Rect) {
