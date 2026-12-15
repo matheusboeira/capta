@@ -52,6 +52,7 @@ use crate::{
         cursor,
         frame::{Frame, dim},
         gdi::{from_win_rect, update_areas, win_rect},
+        process,
         renderer::FrameCanvas,
         screen_areas, theme,
     },
@@ -178,25 +179,31 @@ unsafe extern "system" fn overlay_proc(window: HWND, id: u32, wparam: WPARAM, lp
 }
 
 fn finish(window: HWND, ending: Ending) -> LRESULT {
+    end_capture(window, ending);
+    process::release_free_heap_memory();
+
+    LRESULT(0)
+}
+
+fn end_capture(window: HWND, ending: Ending) {
     let overlay = window_state::state_of::<Overlay>(window);
     overlay.iter().for_each(|overlay| overlay.kit.last_choices.remember_choices(overlay.session.borrow().choices()));
 
     let Some(handover) = overlay.and_then(|overlay| overlay.hand_over(window, ending)) else {
         close(window);
-        return LRESULT(0);
+        return;
     };
 
     if handover.destination.asks_first() {
-        return deliver_before_closing(window, &handover);
+        deliver_before_closing(window, &handover);
+        return;
     }
 
     close(window);
     handover.announce(handover.deliver());
-
-    LRESULT(0)
 }
 
-fn deliver_before_closing(window: HWND, handover: &Handover) -> LRESULT {
+fn deliver_before_closing(window: HWND, handover: &Handover) {
     let delivery = handover.deliver();
     let keeps_the_capture =
         matches!(delivery, Some(Err(DeliveryFailure::Cancelled | DeliveryFailure::NotSavedWhereAsked)));
@@ -206,8 +213,6 @@ fn deliver_before_closing(window: HWND, handover: &Handover) -> LRESULT {
     }
 
     handover.announce(delivery);
-
-    LRESULT(0)
 }
 
 fn close(window: HWND) {
