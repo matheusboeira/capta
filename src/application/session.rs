@@ -7,15 +7,16 @@ use super::{
     picking::{Grab, Picking},
     ports::{ElementFinder, TextMeasure},
     tips::tip_text,
+    viewport::Viewport,
 };
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
     input::{Cursor, Key, Modifiers},
     layers::{Layer, Layers, is_same},
-    selection::{Drag, Handle, handle_at, handle_squares, label_origin, square_around},
+    selection::{Adjustable, Drag, Fixed, Handle, Selecting, handle_at, handle_squares, label_origin, square_around},
     shapes::{Badge, Color, FULL_OPACITY, Font, Ink, PALETTE, Shape, Sizes, Stroke, Text, Thickening, Tool},
     texts::Texts,
-    toolbar::{self, Button, LastChoices, Menu, MenuSpot, Metrics},
+    toolbar::{self, Bar, Button, Docked, Floating, LastChoices, Menu, MenuSpot, Metrics, Placement},
 };
 
 type DraggedArea = fn(Drag, Point, Rect) -> Rect;
@@ -39,6 +40,7 @@ const MENU_TEXT_PADDING: i32 = 10;
 const TOOLBAR_GROUP_GAP: i32 = 8;
 const TOOLBAR_DISTANCE: i32 = 10;
 const TOOLBAR_PADDING: i32 = 3;
+const TOOLBAR_DOCK_INSET: i32 = 8;
 const DEFAULT_THICKNESS: i32 = 4;
 const SIZE_PRESETS: [i32; 3] = [2, 4, 8];
 const MINIMUM_THICKNESS: i32 = 1;
@@ -91,7 +93,7 @@ pub enum Ending {
 
 impl Ending {
     pub fn shows_drawings(self) -> bool {
-        self != Ending::CopyColor
+        !matches!(self, Ending::CopyColor)
     }
 }
 
@@ -103,11 +105,13 @@ pub enum Reaction {
 
 pub struct CaptureSession {
     bounds: Rect,
+    viewport: Viewport,
     scale: Scale,
     text_measure: Rc<dyn TextMeasure>,
     chrome_measure: Rc<dyn TextMeasure>,
     texts: &'static Texts,
     selection: Option<Rect>,
+    selecting: Box<dyn Selecting>,
     recent_areas: Vec<Rect>,
     recalled: Option<(usize, Rect)>,
     windows: Vec<Rect>,
@@ -133,18 +137,23 @@ pub struct CaptureSession {
     open_menu: Option<Menu>,
     choices: LastChoices,
     is_tip_shown: bool,
+    offers_scrolling: bool,
+    placement: Box<dyn Placement>,
     dirty: Vec<Rect>,
+    dirty_on_window: Vec<Rect>,
 }
 
 impl CaptureSession {
     pub fn new(bounds: Rect, scale: Scale, text_measure: Rc<dyn TextMeasure>, chrome: ChromeText) -> CaptureSession {
         CaptureSession {
             bounds,
+            viewport: Viewport::new(bounds.size(), bounds, scale),
             scale,
             text_measure,
             chrome_measure: chrome.measure,
             texts: chrome.texts,
             selection: None,
+            selecting: Box::new(Adjustable),
             recent_areas: Vec::new(),
             recalled: None,
             windows: Vec::new(),
@@ -170,12 +179,20 @@ impl CaptureSession {
             open_menu: None,
             choices: LastChoices::default(),
             is_tip_shown: false,
+            offers_scrolling: true,
+            placement: Box::new(Floating),
             dirty: Vec::new(),
+            dirty_on_window: Vec::new(),
         }
     }
 
     pub fn preselect(&mut self, area: Rect) {
         self.select(self.on_screen(area));
+    }
+
+    pub fn fix_area(&mut self) {
+        self.selecting = Box::new(Fixed);
+        self.choose_tool(self.choices.tool());
     }
 
     pub fn keep_windows(&mut self, windows: impl IntoIterator<Item = Rect>) {
@@ -206,6 +223,32 @@ impl CaptureSession {
 
     pub fn turn_off_loupe(&mut self) {
         self.shows_loupe = false;
+    }
+
+    pub fn turn_off_scrolling(&mut self) {
+        self.offers_scrolling = false;
+    }
+
+    pub fn dock_toolbar(&mut self, docked: Docked) {
+        self.placement = Box::new(docked);
+    }
+
+    pub fn keep_drawings(&mut self, drawings: Vec<Layer>) {
+        self.layers = Layers::starting_with(drawings);
+    }
+
+    pub fn finished_drawings(&mut self) -> Vec<Layer> {
+        self.finish_editing();
+
+        self.layers.shapes().to_vec()
+    }
+
+    pub fn look_through(&mut self, viewport: Viewport) {
+        self.viewport = viewport;
+    }
+
+    pub fn takes_the_wheel(&self) -> bool {
+        self.picking.picked().is_some() || self.editing.is_some()
     }
 
     pub fn keep_recent_areas(&mut self, areas: Vec<Rect>) {
@@ -247,10 +290,12 @@ impl CaptureSession {
             return Reaction::Continue;
         }
 
+        let pixel = self.on_picture(at);
+
         match (self.tool, self.chosen_area()) {
-            (Some(tool), Some(area)) => self.press_with_tool(tool, area, at, modifiers),
-            (None, Some(_)) => self.press_without_tool(at, modifiers),
-            _ => self.begin_drag(at),
+            (Some(tool), Some(area)) => self.press_with_tool(tool, area, pixel, modifiers),
+            (None, Some(_)) => self.press_without_tool(pixel, modifiers),
+            _ => self.begin_drag(pixel),
         }
 
         Reaction::Continue
@@ -258,7 +303,7 @@ impl CaptureSession {
 
     pub fn double_press(&mut self, at: Point, modifiers: Modifiers) -> Reaction {
         let reaction = self.press(at, modifiers);
-        let layer = self.shape_at(at, modifiers).filter(|_| self.button_at(at).is_none());
+        let layer = self.shape_at(self.on_picture(at), modifiers).filter(|_| self.button_at(at).is_none());
 
         if let Some((layer, text)) = layer.and_then(|layer| layer.editable_text().map(|text| (layer, text))) {
             self.reopen(layer, text);
@@ -270,18 +315,19 @@ impl CaptureSession {
     pub fn move_to(&mut self, at: Point, modifiers: Modifiers) {
         self.pointer = Some(at);
         self.hover(at, modifiers);
+        let pixel = self.on_picture(at);
         let dragged_area = DRAGGED_AREAS[usize::from(modifiers.is_shift)];
 
         if let Some(drag) = self.drag {
-            self.select(Some(dragged_area(drag, at, self.bounds)));
+            self.select(Some(dragged_area(drag, pixel, self.bounds)));
             return;
         }
 
-        self.drag_picked(at, dragged_area, PICKED_ENDS[usize::from(modifiers.is_shift)]);
+        self.drag_picked(pixel, dragged_area, PICKED_ENDS[usize::from(modifiers.is_shift)]);
         let stroke_end = STROKE_ENDS[usize::from(modifiers.is_shift)];
 
         let changed = self.stroke.as_mut().map(|stroke| {
-            let end = stroke_end(stroke.as_ref(), at);
+            let end = stroke_end(stroke.as_ref(), pixel);
             stroke.extend(end)
         });
 
@@ -390,23 +436,24 @@ impl CaptureSession {
     pub fn take_dirty(&mut self) -> Vec<Rect> {
         self.refresh_loupe();
         self.refresh_veil();
+        let on_window = std::mem::take(&mut self.dirty_on_window);
+        let on_picture = std::mem::take(&mut self.dirty);
 
-        std::mem::take(&mut self.dirty)
+        on_picture.into_iter().map(|area| self.shown(area)).chain(on_window).collect()
     }
 
     pub fn loupe(&self) -> Option<Loupe> {
         let is_sizing = self.drag.map_or(self.chosen_area().is_none(), Drag::is_sizing);
         let at = self.pointer.filter(|_| self.shows_loupe && is_sizing)?;
 
-        Some(loupe_at(at, self.scale, self.bounds, self.chrome_measure.as_ref()))
+        Some(loupe_at(at, self.scale, self.stage(), self.chrome_measure.as_ref()).showing(self.on_picture(at)))
     }
 
     pub fn exported_area(&self, ending: Ending) -> Option<Rect> {
         match ending {
             Ending::CopyColor => self.loupe().map(|loupe| Rect::sized(loupe.pixel, ONE_PIXEL)),
-            Ending::Cancel | Ending::Copy | Ending::CopyText | Ending::Save | Ending::Pin | Ending::Scroll => {
-                self.selection
-            }
+            Ending::Cancel => Some(self.bounds),
+            Ending::Copy | Ending::CopyText | Ending::Save | Ending::Pin | Ending::Scroll => self.selection,
         }
     }
 
@@ -427,15 +474,17 @@ impl CaptureSession {
             return Cursor::Arrow;
         }
 
-        if let Some(grab) = self.grab_at(at, modifiers) {
+        let pixel = self.on_picture(at);
+
+        if let Some(grab) = self.grab_at(pixel, modifiers) {
             return grab.cursor();
         }
 
-        if self.shape_at(at, modifiers).is_some() {
+        if self.shape_at(pixel, modifiers).is_some() {
             return Cursor::Move;
         }
 
-        let handle = self.chosen_area().and_then(|area| handle_at(area, at, self.scale.px(GRIP_REACH)));
+        let handle = self.chosen_area().and_then(|area| self.handle_under(area, pixel));
 
         match (self.tool, handle) {
             (None, None) => Cursor::Crosshair,
@@ -477,20 +526,20 @@ impl CaptureSession {
         let area = self.chosen_area()?;
 
         Some(Chrome {
-            outlined: Some(area),
-            grips: Some(area),
-            label: self.label(area),
+            outlined: Some(self.shown(area)),
+            grips: self.selecting.handles(area).map(|area| self.shown(area)),
+            label: self.selecting.handles(area).map(|area| self.label(area)),
             toolbar_panel: self.toolbar_panel(area),
             toolbar: self.toolbar_items(area),
             size_preview: self.size_preview(),
             style: self.style_preview(),
             menu: self.menu_chrome(area),
             tip: self.tip(area),
-            picked_outline: self.picked_frame(),
+            picked_outline: self.picked_frame().map(|frame| self.shown(frame)),
             picked_handles: self.picked_handles(),
-            hovered_outline: self.picking.hovered_bounds().map(|bounds| self.outline(bounds)),
-            editing_box: self.editing.as_ref().map(Text::editing_box),
-            window_outline: self.hovered_window,
+            hovered_outline: self.picking.hovered_bounds().map(|bounds| self.shown(self.outline(bounds))),
+            editing_box: self.editing.as_ref().map(|text| self.shown(text.editing_box())),
+            window_outline: self.hovered_window.map(|window| self.shown(window)),
         })
     }
 
@@ -498,7 +547,7 @@ impl CaptureSession {
         Chrome {
             outlined: None,
             grips: None,
-            label: self.label(window),
+            label: Some(self.label(window)),
             toolbar_panel: None,
             toolbar: Vec::new(),
             size_preview: self.size_preview(),
@@ -509,7 +558,7 @@ impl CaptureSession {
             picked_handles: Vec::new(),
             hovered_outline: None,
             editing_box: None,
-            window_outline: Some(window),
+            window_outline: Some(self.shown(window)),
         }
     }
 
@@ -518,7 +567,7 @@ impl CaptureSession {
             return;
         }
 
-        let Some(handle) = handle_at(area, at, self.scale.px(GRIP_REACH)) else {
+        let Some(handle) = self.handle_under(area, at) else {
             return;
         };
 
@@ -565,7 +614,7 @@ impl CaptureSession {
     }
 
     fn drag_picked(&mut self, at: Point, dragged_area: DraggedArea, picked_end: PickedEnd) {
-        let (bounds, gap, text_measure) = (self.bounds, self.scale.px(OUTLINE_GAP), Rc::clone(&self.text_measure));
+        let (bounds, gap, text_measure) = (self.bounds, self.picture_px(OUTLINE_GAP), Rc::clone(&self.text_measure));
 
         let fit = |layer: &Layer, grab: Grab| match grab {
             Grab::Frame(drag) => refit(layer, dragged_area(drag, at, bounds).deflated(gap), text_measure.as_ref()),
@@ -592,13 +641,14 @@ impl CaptureSession {
 
     fn picked_handles(&self) -> Vec<Rect> {
         let size = self.scale.px(HANDLE_SIZE);
-        let ends = self.picked_ends().map(|ends| ends.map(|end| square_around(end, size)).to_vec());
+        let shown_end = |end| square_around(self.viewport.point_on_window(end), size);
+        let ends = self.picked_ends().map(|ends| ends.map(shown_end).to_vec());
 
-        ends.or_else(|| self.picked_frame().map(|frame| handle_squares(frame, size))).unwrap_or_default()
+        ends.or_else(|| self.picked_frame().map(|frame| handle_squares(self.shown(frame), size))).unwrap_or_default()
     }
 
     fn picked_grab(&self, at: Point) -> Option<Grab> {
-        let reach = self.scale.px(GRIP_REACH);
+        let reach = self.picture_px(GRIP_REACH);
 
         if let Some(ends) = self.picked_ends() {
             return ends.iter().position(|end| at.is_near_segment(*end, *end, reach)).map(Grab::End);
@@ -641,27 +691,31 @@ impl CaptureSession {
 
     fn layer_at(&self, at: Point) -> Option<Layer> {
         let area = self.chosen_area()?;
-        let is_inside = handle_at(area, at, self.scale.px(GRIP_REACH)) == Some(Handle::BODY);
+        let is_inside = self.handle_under(area, at) == Some(Handle::BODY);
 
-        is_inside.then(|| self.layers.at(at, self.scale.px(HIT_SLOP))).flatten()
+        is_inside.then(|| self.layers.at(at, self.picture_px(HIT_SLOP))).flatten()
     }
 
     fn extend_outlines(&mut self, bounds: Vec<Rect>) {
-        let handle_reach = self.scale.px(HANDLE_SIZE);
+        let handle_reach = self.picture_px(HANDLE_SIZE);
         let outlines: Vec<Rect> =
             bounds.into_iter().map(|bounds| self.outline(bounds).inflated(handle_reach)).collect();
         self.dirty.extend(outlines);
     }
 
     fn outline(&self, bounds: Rect) -> Rect {
-        bounds.inflated(self.scale.px(OUTLINE_GAP))
+        bounds.inflated(self.picture_px(OUTLINE_GAP))
+    }
+
+    fn handle_under(&self, area: Rect, at: Point) -> Option<Handle> {
+        self.selecting.handle_at(area, at, self.picture_px(GRIP_REACH))
     }
 
     fn begin_drag(&mut self, at: Point) {
-        let drag = Drag::begin(self.chosen_area(), at, self.scale.px(GRIP_REACH));
-        self.drag = Some(drag);
+        let drag = self.selecting.drag_from(self.chosen_area(), at, self.picture_px(GRIP_REACH));
+        self.drag = drag;
 
-        if matches!(drag, Drag::Draw { .. }) {
+        if matches!(drag, Some(Drag::Draw { .. })) {
             self.select(Some(Rect::spanning(at, at)));
         }
     }
@@ -765,6 +819,10 @@ impl CaptureSession {
     }
 
     fn push(&mut self, button: Button) -> Reaction {
+        if !self.is_enabled(button) {
+            return Reaction::Continue;
+        }
+
         let was_open = self.open_menu;
         self.set_menu(was_open.filter(|menu| menu.stays_open_after(button)));
 
@@ -964,7 +1022,7 @@ impl CaptureSession {
         self.set_hover(None);
         self.refresh_surroundings();
         self.open_menu = None;
-        self.selection = selection;
+        self.selection = self.selecting.kept(self.selection, selection);
         self.refresh_surroundings();
         self.refresh_change(before, self.chosen_area());
         self.show_window(window.filter(|_| self.is_pending_click()));
@@ -974,7 +1032,7 @@ impl CaptureSession {
         let is_pointer_free =
             self.drag.is_none() && self.stroke.is_none() && self.editing.is_none() && !self.picking.is_editing();
         let hovered = self.control_at(at).filter(|_| is_pointer_free);
-        let layer = self.shape_at(at, modifiers).filter(|_| is_pointer_free && hovered.is_none());
+        let layer = self.shape_at(self.on_picture(at), modifiers).filter(|_| is_pointer_free && hovered.is_none());
         let changed = self.picking.hover(layer);
         self.extend_outlines(changed);
         self.hover_window(at, modifiers);
@@ -988,9 +1046,9 @@ impl CaptureSession {
 
     fn set_hover(&mut self, hovered: Option<(Button, Rect)>) {
         self.hide_tip();
-        self.dirty.extend(self.hovered.map(|(_, area)| self.piece_around(area)));
+        self.dirty_on_window.extend(self.hovered.map(|(_, area)| self.piece_around(area)));
         self.hovered = hovered;
-        self.dirty.extend(self.hovered.map(|(_, area)| self.piece_around(area)));
+        self.dirty_on_window.extend(self.hovered.map(|(_, area)| self.piece_around(area)));
     }
 
     fn piece_around(&self, area: Rect) -> Rect {
@@ -1006,7 +1064,7 @@ impl CaptureSession {
 
     fn refresh_tip(&mut self) {
         let tip = self.chosen_area().and_then(|area| self.tip(area));
-        self.dirty.extend(tip.map(|tip| tip.area));
+        self.dirty_on_window.extend(tip.map(|tip| tip.area));
     }
 
     fn settle_selection(&mut self, drag: Drag) {
@@ -1027,7 +1085,7 @@ impl CaptureSession {
     }
 
     fn is_a_click(&self) -> bool {
-        let slop = self.scale.px(CLICK_SLOP);
+        let slop = self.picture_px(CLICK_SLOP);
 
         self.selection.is_none_or(|area| area.width() <= slop && area.height() <= slop)
     }
@@ -1062,7 +1120,7 @@ impl CaptureSession {
     }
 
     fn climb(&mut self, steps: i32) {
-        let Some((window, at)) = self.pointer_window.zip(self.pointer) else {
+        let Some((window, at)) = self.pointer_window.zip(self.pointer_on_picture()) else {
             return;
         };
 
@@ -1072,7 +1130,7 @@ impl CaptureSession {
     }
 
     fn light_under_pointer(&mut self) {
-        let under = self.pointer_window.zip(self.pointer);
+        let under = self.pointer_window.zip(self.pointer_on_picture());
         let innermost = under.map(|(window, at)| self.levels_at(window, at)[0]);
 
         if innermost != self.innermost {
@@ -1094,9 +1152,10 @@ impl CaptureSession {
     fn hover_window(&mut self, at: Point, modifiers: Modifiers) {
         let is_free = self.drag.is_none() && self.stroke.is_none() && !self.picking.is_editing();
         let selects_window = self.is_pending_click() || (is_free && self.press_selects_window(at, modifiers));
-        let window = selects_window.then(|| self.window_under(at)).flatten();
+        let pixel = self.on_picture(at);
+        let window = selects_window.then(|| self.window_under(pixel)).flatten();
         self.pointer_window = window;
-        self.look_for_element(at, window);
+        self.look_for_element(pixel, window);
         self.light_under_pointer();
     }
 
@@ -1105,9 +1164,10 @@ impl CaptureSession {
             return true;
         };
 
-        let is_outside = handle_at(area, at, self.scale.px(GRIP_REACH)).is_none() && !self.is_on_toolbar(at);
+        let pixel = self.on_picture(at);
+        let is_outside = self.handle_under(area, pixel).is_none() && !self.is_on_toolbar(at);
 
-        self.tool.is_none() && is_outside && self.shape_at(at, modifiers).is_none()
+        self.tool.is_none() && is_outside && self.shape_at(pixel, modifiers).is_none()
     }
 
     fn is_on_open_menu(&self, at: Point) -> bool {
@@ -1131,18 +1191,21 @@ impl CaptureSession {
             return;
         }
 
-        let windows = [self.hovered_window, window].into_iter().flatten();
-        let changed: Vec<Rect> = windows.flat_map(|area| self.marked(area)).collect();
+        let windows: Vec<Rect> = [self.hovered_window, window].into_iter().flatten().collect();
+        let changed: Vec<Rect> = windows.iter().flat_map(|area| self.marked(*area)).collect();
+        let labels: Vec<Rect> =
+            windows.iter().filter(|_| self.is_a_click()).map(|area| self.label(*area).area).collect();
         self.dirty.extend(changed);
+        self.dirty_on_window.extend(labels);
         self.hovered_window = window;
     }
 
     fn marked(&self, window: Rect) -> Vec<Rect> {
         if self.is_a_click() {
-            return vec![self.outlined(window)];
+            return vec![window.inflated(self.picture_px(HANDLE_SIZE))];
         }
 
-        let reach = self.scale.px(WINDOW_OUTLINE_REACH);
+        let reach = self.picture_px(WINDOW_OUTLINE_REACH);
 
         window.inflated(reach).around_hole(window.inflated(-reach))
     }
@@ -1155,7 +1218,7 @@ impl CaptureSession {
         }
 
         let panels = [&self.shown_loupe, &loupe].map(|shown| shown.as_ref().map(|loupe| loupe.panel));
-        self.dirty.extend(panels.into_iter().flatten());
+        self.dirty_on_window.extend(panels.into_iter().flatten());
         self.shown_loupe = loupe;
     }
 
@@ -1183,11 +1246,11 @@ impl CaptureSession {
         };
 
         let around = [Some(self.label(area).area), self.toolbar_panel(area), self.menu_panel(area)];
-        self.dirty.extend(around.into_iter().flatten());
+        self.dirty_on_window.extend(around.into_iter().flatten());
     }
 
     fn refresh_change(&mut self, before: Option<Rect>, after: Option<Rect>) {
-        let reach = self.scale.px(HANDLE_SIZE);
+        let reach = self.picture_px(HANDLE_SIZE);
 
         let changed = match (before, after) {
             (Some(before), Some(after)) => changed_band(before, after, reach),
@@ -1204,13 +1267,7 @@ impl CaptureSession {
         };
 
         let panels = [self.toolbar_panel(area), self.menu_panel(area)];
-        self.dirty.extend(panels.into_iter().flatten());
-    }
-
-    fn outlined(&self, area: Rect) -> Rect {
-        let handles = area.inflated(self.scale.px(HANDLE_SIZE));
-
-        handles.union(self.label(area).area)
+        self.dirty_on_window.extend(panels.into_iter().flatten());
     }
 
     fn chosen_area(&self) -> Option<Rect> {
@@ -1228,7 +1285,7 @@ impl CaptureSession {
     }
 
     fn toolbar_layout(&self, area: Rect) -> Vec<(Button, Rect)> {
-        toolbar::layout(area, self.bounds, &self.metrics(), self.choices)
+        self.placement.layout(self.in_view(area), self.stage(), &self.metrics(), self.choices)
     }
 
     fn menu_layout(&self, area: Rect) -> Vec<(Button, Rect)> {
@@ -1251,8 +1308,8 @@ impl CaptureSession {
         Some(MenuSpot {
             anchor: face.map_or(opener, |face| face.union(opener)),
             toolbar: toolbar::panel(&layout, self.metrics().padding)?,
-            selection: area,
-            bounds: self.bounds,
+            selection: self.in_view(area),
+            bounds: self.stage(),
         })
     }
 
@@ -1290,7 +1347,7 @@ impl CaptureSession {
         let panel = self.panel_around(area, place)?;
         let text = tip_text(button, self.texts).to_string();
         let size = self.label_size(&text);
-        let origin = toolbar::tip_origin(place, panel, size, self.scale.px(TIP_GAP), self.bounds);
+        let origin = toolbar::tip_origin(place, panel, size, self.scale.px(TIP_GAP), self.stage());
 
         Some(Label {
             text,
@@ -1308,7 +1365,7 @@ impl CaptureSession {
     }
 
     fn toolbar_panel(&self, area: Rect) -> Option<Rect> {
-        toolbar::panel(&self.toolbar_layout(area), self.metrics().padding)
+        self.placement.panel(&self.toolbar_layout(area), &self.metrics())
     }
 
     fn toolbar_items(&self, area: Rect) -> Vec<ToolbarItem> {
@@ -1370,6 +1427,7 @@ impl CaptureSession {
         match button {
             Button::Undo => self.layers.can_undo(),
             Button::Redo => self.layers.can_redo(),
+            Button::Scroll => self.offers_scrolling,
             _ => true,
         }
     }
@@ -1377,13 +1435,37 @@ impl CaptureSession {
     fn label(&self, area: Rect) -> Label {
         let text = format!("{} × {}{}", area.width(), area.height(), self.recalled_mark(area));
         let size = self.label_size(&text);
-        let origin = label_origin(area, size, self.scale.px(LABEL_GAP), self.bounds);
+        let origin = label_origin(self.in_view(area), size, self.scale.px(LABEL_GAP), self.stage());
 
         Label {
             text,
             area: Rect::sized(origin, size),
             text_height: self.scale.px(LABEL_TEXT_HEIGHT),
         }
+    }
+
+    fn in_view(&self, area: Rect) -> Rect {
+        self.shown(area).intersection(self.stage()).unwrap_or(self.stage())
+    }
+
+    fn stage(&self) -> Rect {
+        self.viewport.stage()
+    }
+
+    fn shown(&self, area: Rect) -> Rect {
+        self.viewport.area_on_window(area)
+    }
+
+    fn on_picture(&self, at: Point) -> Point {
+        self.viewport.on_picture(at)
+    }
+
+    fn pointer_on_picture(&self) -> Option<Point> {
+        self.pointer.map(|at| self.on_picture(at))
+    }
+
+    fn picture_px(&self, logical: i32) -> i32 {
+        self.viewport.length_on_picture(self.scale.px(logical))
     }
 
     fn label_size(&self, text: &str) -> Size {
@@ -1396,14 +1478,7 @@ impl CaptureSession {
     }
 
     fn metrics(&self) -> Metrics {
-        Metrics {
-            button: self.scale.px(TOOLBAR_BUTTON),
-            opener: self.scale.px(TOOLBAR_OPENER),
-            swatch: self.scale.px(TOOLBAR_SWATCH),
-            group_gap: self.scale.px(TOOLBAR_GROUP_GAP),
-            distance: self.scale.px(TOOLBAR_DISTANCE),
-            padding: self.scale.px(TOOLBAR_PADDING),
-        }
+        metrics_at(self.scale)
     }
 
     fn ink(&self) -> Ink {
@@ -1441,6 +1516,32 @@ impl CaptureSession {
     }
 }
 
+pub fn docked_toolbar(bar: Bar, below: Rect, scale: Scale) -> Rect {
+    let height = toolbar::docked_height(bar, below.width(), &metrics_at(scale));
+
+    Rect::sized(below.origin(), Size { width: below.width(), height })
+}
+
+pub fn narrowest_docked_toolbar(bar: Bar, scale: Scale) -> i32 {
+    toolbar::narrowest_dock(bar, &metrics_at(scale))
+}
+
+pub fn room_for_menus(scale: Scale) -> i32 {
+    toolbar::tallest_menu(&metrics_at(scale))
+}
+
+fn metrics_at(scale: Scale) -> Metrics {
+    Metrics {
+        button: scale.px(TOOLBAR_BUTTON),
+        opener: scale.px(TOOLBAR_OPENER),
+        swatch: scale.px(TOOLBAR_SWATCH),
+        group_gap: scale.px(TOOLBAR_GROUP_GAP),
+        distance: scale.px(TOOLBAR_DISTANCE),
+        padding: scale.px(TOOLBAR_PADDING),
+        dock_inset: scale.px(TOOLBAR_DOCK_INSET),
+    }
+}
+
 fn changed_band(before: Rect, after: Rect, reach: i32) -> Vec<Rect> {
     let outer = before.union(after).inflated(reach);
     let kept = before.intersection(after).map(|kept| kept.inflated(-reach)).filter(|kept| !kept.is_empty());
@@ -1468,8 +1569,12 @@ mod tests {
 
     use super::*;
     use crate::{
-        application::ports::FoundElement,
-        domain::{shapes::tests::colors_of, texts::PORTUGUESE},
+        application::{ports::FoundElement, viewport::Viewport},
+        domain::{
+            shapes::tests::colors_of,
+            texts::PORTUGUESE,
+            toolbar::{Edge, FLAT_BAR, GROUPED_BAR},
+        },
     };
 
     const SCREEN: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
@@ -1502,9 +1607,13 @@ mod tests {
     }
 
     fn fresh() -> CaptureSession {
+        fresh_on(SCREEN)
+    }
+
+    fn fresh_on(bounds: Rect) -> CaptureSession {
         let measure = Rc::new(HalfHeightPerCharacter);
 
-        CaptureSession::new(SCREEN, Scale::from_dpi(96), measure.clone(), ChromeText { measure, texts: &PORTUGUESE })
+        CaptureSession::new(bounds, Scale::from_dpi(96), measure.clone(), ChromeText { measure, texts: &PORTUGUESE })
     }
 
     fn selected() -> CaptureSession {
@@ -1567,7 +1676,7 @@ mod tests {
     }
 
     fn label_text(session: &CaptureSession) -> String {
-        session.chrome().map(|chrome| chrome.label.text).unwrap_or_default()
+        session.chrome().and_then(|chrome| chrome.label).map(|label| label.text).unwrap_or_default()
     }
 
     #[test]
@@ -1614,7 +1723,7 @@ mod tests {
 
         assert_eq!(session.shapes().count(), 1);
         assert_eq!(session.key(Key::Z, CONTROL), Reaction::Continue);
-        assert_eq!(session.shapes().count(), 0);
+        assert!(session.layers.shapes().is_empty());
         assert_eq!(session.key(Key::Y, CONTROL), Reaction::Continue);
         assert_eq!(session.shapes().count(), 1);
     }
@@ -1668,7 +1777,7 @@ mod tests {
         drag(&mut session, point(1500, 800), point(1600, 900));
         drag(&mut session, point(AREA.right, 300), point(1200, 300));
 
-        assert_eq!(session.shapes().count(), 0);
+        assert!(session.layers.shapes().is_empty());
         assert_eq!(session.selection(), Some(Rect { right: 1200, ..AREA }));
     }
 
@@ -1731,7 +1840,9 @@ mod tests {
     fn the_copied_color_is_the_screens_as_the_loupe_shows_it_without_drawings() {
         assert!(!Ending::CopyColor.shows_drawings());
         assert!(
-            [Ending::Copy, Ending::Save, Ending::Pin, Ending::CopyText].iter().all(|ending| ending.shows_drawings())
+            [Ending::Copy, Ending::Save, Ending::Pin, Ending::CopyText, Ending::Cancel]
+                .iter()
+                .all(|ending| ending.shows_drawings())
         );
     }
 
@@ -1753,7 +1864,7 @@ mod tests {
 
         session.key(Key::Z, CONTROL);
 
-        assert_eq!(session.shapes().count(), 0);
+        assert!(session.layers.shapes().is_empty());
     }
 
     #[test]
@@ -2372,6 +2483,219 @@ mod tests {
     }
 
     #[test]
+    fn the_scroll_button_does_nothing_once_scrolling_is_turned_off() {
+        let mut session = selected();
+        session.turn_off_scrolling();
+        let toolbar = session.chrome().map(|chrome| chrome.toolbar).unwrap_or_default();
+        let scroll = toolbar.iter().find(|item| item.button == Button::Scroll);
+
+        assert_eq!(scroll.map(|item| item.is_enabled), Some(false));
+        assert_eq!(click(&mut session, Button::Scroll), Reaction::Continue);
+    }
+
+    #[test]
+    fn canceling_hands_over_the_whole_picture_with_its_drawings() {
+        let session = selected();
+
+        assert_eq!(session.exported_area(Ending::Cancel), Some(SCREEN));
+        assert!(Ending::Cancel.shows_drawings());
+    }
+
+    #[test]
+    fn drawings_kept_from_an_earlier_edit_come_back_and_undo_stops_at_them() {
+        let mut first = selected();
+        click(&mut first, LINE);
+        drag(&mut first, point(450, 150), point(650, 150));
+        let kept = first.finished_drawings();
+        let mut again = selected();
+        again.keep_drawings(kept.clone());
+
+        assert_eq!(shape_bounds(&again), shape_bounds(&first));
+        assert!(!again.is_enabled(Button::Undo));
+
+        again.key(Key::Z, CONTROL);
+
+        assert_eq!(again.finished_drawings().len(), 1);
+    }
+
+    #[test]
+    fn the_finished_drawings_include_the_text_still_being_typed() {
+        let mut session = selected();
+        click(&mut session, TEXT);
+        session.press(point(500, 200), NO_MODIFIERS);
+        session.release();
+        type_text(&mut session, "hi");
+
+        assert!(session.layers.shapes().is_empty());
+        assert_eq!(session.finished_drawings().len(), 1);
+    }
+
+    #[test]
+    fn the_toolbar_and_label_stay_in_the_part_of_a_tall_selection_in_view() {
+        let page = Rect { left: 0, top: 0, right: 960, bottom: 2600 };
+        let window = Rect { left: 0, top: 0, right: 1440, bottom: 900 };
+        let mut session = fresh_on(page);
+        session.look_through(Viewport::new(page.size(), window, Scale::from_dpi(96)).scrolled(-8));
+        session.preselect(page);
+        let chrome = session.chrome().unwrap();
+        let is_in_view = |area: Rect| area.intersection(window) == Some(area);
+
+        assert!(chrome.toolbar_panel.is_some_and(is_in_view));
+        assert!(chrome.label.as_ref().is_some_and(|label| is_in_view(label.area)));
+        assert_eq!(chrome.label.map(|label| label.text).as_deref(), Some("960 × 2600"));
+    }
+
+    const SHORT_PICTURE: Rect = Rect { left: 0, top: 0, right: 960, bottom: 600 };
+    const EDITOR_WINDOW: Rect = Rect { left: 0, top: 0, right: 1440, bottom: 900 };
+
+    fn editing(viewport: Viewport) -> CaptureSession {
+        let mut session = fresh_on(SHORT_PICTURE);
+        session.look_through(viewport);
+        session.preselect(SHORT_PICTURE);
+
+        session
+    }
+
+    fn actual_size() -> Viewport {
+        Viewport::new(SHORT_PICTURE.size(), EDITOR_WINDOW, Scale::from_dpi(96)).zoomable()
+    }
+
+    #[test]
+    fn a_docked_toolbar_sits_on_its_strip_above_the_picture_and_its_buttons_work() {
+        let strip = docked_toolbar(FLAT_BAR, EDITOR_WINDOW, Scale::from_dpi(96));
+        let below = Rect { top: strip.bottom, ..EDITOR_WINDOW };
+        let mut session = editing(Viewport::new(SHORT_PICTURE.size(), below, Scale::from_dpi(96)).zoomable());
+        session.dock_toolbar(Docked { strip, bar: FLAT_BAR, edge: Edge::Top });
+        let buttons = toolbar_buttons(&session);
+
+        assert!(session.chrome().unwrap().toolbar.iter().all(|item| strip.contains(item.area.origin())));
+        assert!(buttons.contains(&Button::Color(3)) && !buttons.contains(&Button::Open(Menu::Style)));
+        assert_eq!(click(&mut session, Button::Tool(Tool::Stroke(Stroke::Ellipse))), Reaction::Continue);
+        assert_eq!(session.tool, Some(Tool::Stroke(Stroke::Ellipse)));
+        assert_eq!(click(&mut session, Button::Save), Reaction::Finish(Ending::Save));
+    }
+
+    #[test]
+    fn a_menu_of_the_bar_docked_under_a_pin_opens_above_the_bar_inside_the_picture() {
+        let scale = Scale::from_dpi(96);
+        let stage = Rect::sized(point(1, 33), Size { width: 511, height: room_for_menus(scale) });
+        let strip = docked_toolbar(GROUPED_BAR, Rect { left: 0, top: stage.bottom, right: 513, bottom: 900 }, scale);
+        let mut session = editing(Viewport::new(SHORT_PICTURE.size(), stage, scale).zoomable().in_place());
+        session.dock_toolbar(Docked { strip, bar: GROUPED_BAR, edge: Edge::Bottom });
+        click(&mut session, Button::Open(Menu::Endings));
+        let menu = open_menu(&session).unwrap();
+
+        assert!(menu.top >= stage.top && menu.bottom <= strip.top, "{menu:?} {stage:?} {strip:?}");
+        assert_eq!(click(&mut session, Button::Save), Reaction::Finish(Ending::Save));
+    }
+
+    #[test]
+    fn a_fixed_area_shows_only_its_outline_and_starts_with_the_last_tool() {
+        let arrow = Tool::Stroke(Stroke::Arrow);
+        let mut session = editing(actual_size());
+        session.keep_choices(LastChoices::default().showing(Button::Tool(arrow)));
+        session.fix_area();
+        let chrome = session.chrome().unwrap();
+
+        assert_eq!((chrome.outlined.is_some(), chrome.grips, chrome.label.is_some()), (true, None, false));
+        assert_eq!(session.tool, Some(arrow));
+    }
+
+    #[test]
+    fn a_fixed_area_stays_put_under_drags_arrows_and_right_clicks_while_tools_still_draw_from_its_edge() {
+        let mut session = editing(actual_size());
+        session.fix_area();
+        let shown = session.chrome().and_then(|chrome| chrome.outlined).unwrap();
+        drag(&mut session, shown.origin(), point(shown.left + 80, shown.top + 40));
+        let drawn = session.shapes().count();
+        session.key(Key::Escape, NO_MODIFIERS);
+        drag(&mut session, point(shown.left + 200, shown.top + 200), point(shown.left + 300, shown.top + 260));
+        drag(&mut session, shown.origin(), point(shown.left - 100, shown.top - 100));
+        session.key(Key::Right, NO_MODIFIERS);
+        session.step_back();
+
+        assert_eq!(drawn, 1);
+        assert_eq!(session.selection(), Some(SHORT_PICTURE));
+        assert!(session.drag.is_none());
+    }
+
+    #[test]
+    fn a_zoomed_picture_keeps_its_toolbar_at_screen_size_and_draws_on_the_pixel_under_the_pointer() {
+        let toolbar = editing(actual_size()).chrome().and_then(|chrome| chrome.toolbar_panel).unwrap();
+        let twice = actual_size().zoomed(1, point(240, 150));
+        let mut session = editing(twice);
+        let chrome = session.chrome().unwrap();
+
+        assert_eq!(chrome.toolbar_panel.map(Rect::size), Some(toolbar.size()));
+        assert_eq!(chrome.outlined, Some(Rect { left: 40, top: 40, right: 1960, bottom: 1240 }));
+
+        click(&mut session, Button::Tool(Tool::Stroke(Stroke::Line)));
+        session.take_dirty();
+        drag(&mut session, point(241, 141), point(441, 341));
+        let ends = session.shapes().find_map(|shape| shape.ends());
+        let shown = twice.area_on_window(shape_bounds(&session)[0]);
+        let painted = session.take_dirty().into_iter().reduce(Rect::union).unwrap();
+
+        assert_eq!(ends, Some([point(100, 50), point(200, 150)]));
+        assert_eq!(painted.intersection(shown), Some(shown));
+    }
+
+    #[test]
+    fn a_corner_grip_reaches_about_as_far_on_the_screen_at_four_times_the_size() {
+        let session = editing(actual_size().zoomed(3, point(240, 150)));
+
+        assert_ne!(session.cursor_at(point(35, 35), NO_MODIFIERS), Cursor::Crosshair);
+        assert_eq!(session.cursor_at(point(20, 20), NO_MODIFIERS), Cursor::Crosshair);
+    }
+
+    #[test]
+    fn a_picture_taller_than_the_window_keeps_its_toolbar_inside_the_bottom_of_the_view() {
+        for dpi in [96, 120, 144, 168] {
+            toolbar_stays_inside_the_bottom_of_the_view(Scale::from_dpi(dpi));
+        }
+    }
+
+    fn toolbar_stays_inside_the_bottom_of_the_view(scale: Scale) {
+        let page = Rect { left: 0, top: 0, right: 960, bottom: 2600 };
+        let under_a_title_bar = Rect { left: 0, top: scale.px(32), right: 1440, bottom: 900 };
+        let top = Viewport::new(page.size(), under_a_title_bar, scale);
+        let measure = Rc::new(HalfHeightPerCharacter);
+        let mut session = CaptureSession::new(page, scale, measure.clone(), ChromeText { measure, texts: &PORTUGUESE });
+        session.preselect(page);
+
+        for viewport in [top, top.scrolled(-1), top.scrolled(-100)] {
+            session.look_through(viewport);
+            let panel = session.chrome().and_then(|chrome| chrome.toolbar_panel).unwrap();
+            let shown = viewport.area_on_window(page);
+
+            assert_eq!(panel.intersection(shown), Some(panel), "{scale:?}");
+            assert_eq!(
+                panel.bottom,
+                under_a_title_bar.bottom.min(shown.bottom) - scale.px(TOOLBAR_DISTANCE),
+                "{scale:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_wheel_belongs_to_the_session_only_on_a_picked_shape_or_the_text_being_typed() {
+        let mut session = with_line();
+
+        assert!(!session.takes_the_wheel());
+
+        drag(&mut session, point(600, 200), point(600, 200));
+
+        assert!(session.takes_the_wheel());
+
+        session.key(Key::Escape, NO_MODIFIERS);
+        session.key(Key::T, NO_MODIFIERS);
+        session.press(point(500, 400), NO_MODIFIERS);
+        session.release();
+
+        assert!(session.takes_the_wheel());
+    }
+
+    #[test]
     fn ctrl_shift_c_copies_the_text_and_enter_repeats_it_next_time() {
         let mut session = selected();
 
@@ -2547,7 +2871,7 @@ mod tests {
         drag(&mut session, point(600, 200), point(600, 200));
         session.key(Key::Delete, NO_MODIFIERS);
 
-        assert_eq!(session.shapes().count(), 0);
+        assert!(session.layers.shapes().is_empty());
         assert_eq!(session.key(Key::Escape, NO_MODIFIERS), Reaction::Continue);
         assert_eq!(session.key(Key::Escape, NO_MODIFIERS), Reaction::Finish(Ending::Cancel));
     }
@@ -2670,7 +2994,7 @@ mod tests {
         drag(&mut session, point(600, 300), point(700, 300));
 
         assert_eq!(open_menu(&session), None);
-        assert_eq!(session.shapes().count(), 0);
+        assert!(session.layers.shapes().is_empty());
         assert!(is_active(&session, PEN));
     }
 
@@ -2726,7 +3050,7 @@ mod tests {
         drag(&mut session, point(600, 300), point(700, 300));
 
         assert_eq!(open_menu(&session), None);
-        assert_eq!(session.shapes().count(), 0);
+        assert!(session.layers.shapes().is_empty());
     }
 
     #[test]

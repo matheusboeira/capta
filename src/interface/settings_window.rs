@@ -576,7 +576,8 @@ impl SettingsWindow {
             Control::ChangeHotkey(index) => self.start_recording(window, index),
             Control::Reset(field) => self.reset(control, || self.restore(window, field)),
             Control::ResetStartup => self.reset(control, || self.toggle_startup(window)),
-            Control::Capture(index) | Control::CaptureAction(index, CaptureAction::Copy) => self.copy_capture(index),
+            Control::Capture(index) => self.preview_capture(window, index),
+            Control::CaptureAction(index, CaptureAction::Copy) => self.copy_capture(index),
             Control::CaptureAction(index, CaptureAction::Reveal) => self.reveal_capture(index),
         }
     }
@@ -591,6 +592,14 @@ impl SettingsWindow {
         };
 
         app_window::copy_again(self.app_window, &self.kit, &file);
+    }
+
+    fn preview_capture(&self, window: HWND, index: usize) {
+        let (Some(file), Some(area)) = (self.recent_file(index), screen_areas::work_area_of(window)) else {
+            return;
+        };
+
+        app_window::preview(self.app_window, &self.kit, &file, area);
     }
 
     fn reveal_capture(&self, index: usize) {
@@ -957,6 +966,7 @@ mod tests {
                 scrolling: Rc::new(Nowhere),
             },
             clipboard_as_is: Rc::new(Nowhere),
+            previews: Rc::new(Nowhere),
             text_fonts: Rc::clone(&fonts),
             chrome_fonts: fonts,
         }

@@ -14,6 +14,10 @@ pub struct Layers {
 }
 
 impl Layers {
+    pub fn starting_with(shapes: Vec<Layer>) -> Layers {
+        Layers { history: History::starting_at(shapes) }
+    }
+
     pub fn shapes(&self) -> &[Layer] {
         self.history.current()
     }
@@ -130,6 +134,19 @@ mod tests {
         assert!(is_same(layers.at(point(50, 0), 2).as_ref(), Some(&above)));
         assert!(is_same(layers.at(point(10, 0), 2).as_ref(), Some(&below)));
         assert!(layers.at(point(10, 30), 2).is_none());
+    }
+
+    #[test]
+    fn shapes_kept_from_before_stay_when_everything_since_is_undone() {
+        let kept = line(point(0, 0), point(100, 0));
+        let mut layers = Layers::starting_with(vec![Rc::clone(&kept)]);
+        layers.add(line(point(50, -50), point(50, 50)));
+        layers.undo();
+        layers.undo();
+
+        assert_eq!(layers.shapes().len(), 1);
+        assert!(is_same(layers.shapes().first(), Some(&kept)));
+        assert!(!layers.can_undo());
     }
 
     #[test]

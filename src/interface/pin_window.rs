@@ -31,17 +31,21 @@ use super::{
         client_origin, cursor_position, cursor_resource, held_modifiers, key_from, point_from, wheel_delta,
         whole_notches,
     },
+    overlay::{EditedPin, OverPin, PinReturn, WholeMonitor},
     window_state::{self, Message},
 };
 use crate::{
     application::{
-        pin::{BarPress, HeldCorner, PIN_MENU, Pin, PinAction, PinKind, PinLook},
+        pin::{
+            BarPress, Closing, Drawings, FRESH_VIEW, HeldCorner, PIN_MENU, Pin, PinAction, PinKind, PinLook, PinView,
+        },
         ports::{DeliveryFailure, Destination, Receipt, SettingsStore},
     },
     domain::{
         geometry::{Point, Rect, Scale},
         image::Image,
         input::{Key, Modifiers},
+        layers::Layer,
         texts::texts,
     },
     infrastructure::{
@@ -74,28 +78,152 @@ pub struct PinKit {
     pub fonts: Rc<Fonts>,
 }
 
+type Arrange = fn(Pin, Rect) -> (Pin, Rect);
+
 pub struct ScreenPins {
     kit: Rc<PinKit>,
     kind: PinKind,
+    arrange: Arrange,
 }
 
 impl ScreenPins {
     pub fn new(kit: Rc<PinKit>, kind: PinKind) -> ScreenPins {
-        ScreenPins { kit, kind }
+        ScreenPins { kit, kind, arrange: over_place }
+    }
+
+    pub fn previews(kit: Rc<PinKit>) -> ScreenPins {
+        ScreenPins { kit, kind: PinKind::Capture, arrange: centered_in }
     }
 }
 
 impl Destination for ScreenPins {
     fn deliver(&self, image: &Image, place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
-        let opened = open(Rc::clone(&self.kit), image, Placement { place, kind: self.kind });
+        let placement = Placement {
+            place,
+            kind: self.kind,
+            arrange: self.arrange,
+            view: FRESH_VIEW,
+        };
 
-        opened.map(|_| Receipt::Pinned).map_err(|_| DeliveryFailure::NotPinned)
+        pinned(open(Rc::clone(&self.kit), image, placement, None))
     }
 }
 
+pub struct PinEditor {
+    kit: Rc<PinKit>,
+    kind: PinKind,
+}
+
+impl PinEditor {
+    pub fn new(kit: Rc<PinKit>, kind: PinKind) -> PinEditor {
+        PinEditor { kit, kind }
+    }
+}
+
+impl Destination for PinEditor {
+    fn deliver(&self, image: &Image, place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
+        let placement = Placement {
+            place,
+            kind: self.kind,
+            arrange: over_place,
+            view: FRESH_VIEW,
+        };
+        let words = texts(self.kit.settings.load().language);
+        let look = PinLook {
+            kind: self.kind,
+            title: words.pin_titles[self.kind.index()],
+            digit_group: words.digit_group,
+        };
+
+        let edited = EditedPin {
+            closing: Closing::Away,
+            ..editing(&self.kit, placement, look, Vec::new())
+        };
+
+        if app_window::edit(self.kit.app_window, image, edited).is_ok() {
+            return Ok(Receipt::Pinned);
+        }
+
+        pinned(open(Rc::clone(&self.kit), image, placement, None))
+    }
+}
+
+fn editing(kit: &Rc<PinKit>, placement: Placement, look: PinLook, layers: Vec<Layer>) -> EditedPin {
+    let title = texts(kit.settings.load().language).editing_titles[placement.kind.index()];
+
+    EditedPin {
+        kit: Rc::clone(kit),
+        back: returning_to(Rc::clone(kit), placement),
+        place: placement.place,
+        look: PinLook { title, ..look },
+        layers,
+        closing: Closing::BackToThePin,
+        frame: Box::new(WholeMonitor),
+    }
+}
+
+struct ReturningPin {
+    kit: Rc<PinKit>,
+    placement: Placement,
+    drawings: Cell<Option<Drawings>>,
+}
+
+impl Destination for ReturningPin {
+    fn deliver(&self, image: &Image, place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
+        let drawings = self.drawings.take().filter(|drawings| !drawings.layers.is_empty());
+
+        pinned(open(Rc::clone(&self.kit), image, Placement { place, ..self.placement }, drawings))
+    }
+}
+
+fn returning_to(kit: Rc<PinKit>, placement: Placement) -> PinReturn {
+    Box::new(move |drawings| {
+        let back = ReturningPin {
+            kit: Rc::clone(&kit),
+            placement,
+            drawings: Cell::new(Some(drawings)),
+        };
+
+        Rc::new(back)
+    })
+}
+
+fn pinned(opened: Result<()>) -> std::result::Result<Receipt, DeliveryFailure> {
+    opened.map(|_| Receipt::Pinned).map_err(|_| DeliveryFailure::NotPinned)
+}
+
+#[derive(Clone, Copy)]
 struct Placement {
     place: Rect,
     kind: PinKind,
+    arrange: Arrange,
+    view: PinView,
+}
+
+fn over_place(pin: Pin, place: Rect) -> (Pin, Rect) {
+    let fitted = pin.fitted(place.size());
+    let work = work_area_around(place);
+
+    let pin = match work {
+        Some(work) => fitted.within(work.size()),
+        None => fitted,
+    };
+
+    let around = pin.window_around(place);
+    let area = work.map_or(around, |work| around.moved_inside(work));
+
+    (pin, area)
+}
+
+fn exactly(pin: Pin, window: Rect) -> (Pin, Rect) {
+    (pin, window)
+}
+
+fn centered_in(pin: Pin, area: Rect) -> (Pin, Rect) {
+    let pin = pin.previewed(area.size());
+    let window = pin.window_centered_in(area);
+
+    (pin, window)
 }
 
 pub fn register_class() -> Result<()> {
@@ -115,8 +243,8 @@ pub fn register_class() -> Result<()> {
     }
 }
 
-fn open(kit: Rc<PinKit>, image: &Image, placement: Placement) -> Result<()> {
-    let Placement { place, kind } = placement;
+fn open(kit: Rc<PinKit>, image: &Image, placement: Placement, drawings: Option<Drawings>) -> Result<()> {
+    let Placement { place, kind, arrange, view } = placement;
     let picture = Frame::from_image(image)?;
     let window = create_window(place)?;
     let scale = Scale::from_dpi(unsafe { GetDpiForWindow(window) } as i32);
@@ -126,21 +254,14 @@ fn open(kit: Rc<PinKit>, image: &Image, placement: Placement) -> Result<()> {
         title: words.pin_titles[kind.index()],
         digit_group: words.digit_group,
     };
-    let fitted = Pin::new(picture.size(), look, scale, kit.fonts.clone()).fitted(place.size());
-    let work = work_area_around(place);
-
-    let pin = match work {
-        Some(work) => fitted.within(work.size()),
-        None => fitted,
-    };
-
-    let around = pin.window_around(place);
-    let area = work.map_or(around, |work| around.moved_inside(work));
+    let (pin, area) = arrange(Pin::new(picture.size(), look, scale, kit.fonts.clone()).showing(view), place);
     let painter = ChromePainter::new(Rc::clone(&kit.fonts), scale, Theme::Dark);
 
     let pinned = PinnedCapture {
         kit,
         picture,
+        drawings,
+        placement,
         painter,
         pin: RefCell::new(pin),
         grip: Cell::new(None),
@@ -191,6 +312,8 @@ enum Grip {
 struct PinnedCapture {
     kit: Rc<PinKit>,
     picture: Frame,
+    drawings: Option<Drawings>,
+    placement: Placement,
     painter: ChromePainter,
     pin: RefCell<Pin>,
     grip: Cell<Option<Grip>>,
@@ -241,10 +364,56 @@ impl PinnedCapture {
             return close(window);
         }
 
+        if self.pin.borrow().is_on_edit_button(at) {
+            return self.edit(window);
+        }
+
         unsafe { SetCapture(window) };
         self.grip.set(self.grip_at(window, at));
 
         HANDLED
+    }
+
+    fn edit(&self, window: HWND) -> Option<LRESULT> {
+        let layers = self.drawings.as_ref().map(|drawings| drawings.layers.clone()).unwrap_or_default();
+        let on_screen = window_area(window);
+        let pin = self.pin.borrow();
+
+        let frame = OverPin {
+            window: on_screen,
+            view: pin.view(),
+            zoom: pin.whole_zoom(),
+            top: pin.top_row(),
+        };
+
+        let staying = Placement {
+            place: on_screen,
+            arrange: exactly,
+            view: pin.kept_view(),
+            ..self.placement
+        };
+
+        let edited = EditedPin {
+            frame: Box::new(frame),
+            look: pin.look(),
+            ..editing(&self.kit, staying, pin.look(), layers)
+        };
+
+        drop(pin);
+        let opened = self.with_original(|original| app_window::edit(self.kit.app_window, original, edited));
+
+        if opened.is_err() {
+            return HANDLED;
+        }
+
+        close(window)
+    }
+
+    fn with_original<T>(&self, use_it: impl FnOnce(&Image) -> T) -> T {
+        match &self.drawings {
+            Some(drawings) => use_it(&drawings.original),
+            None => use_it(&self.picture.image()),
+        }
     }
 
     fn double_click(&self, window: HWND, at: Point) -> Option<LRESULT> {

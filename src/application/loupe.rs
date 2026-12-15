@@ -9,7 +9,7 @@ const TEXT_HEIGHT: i32 = 12;
 const LINES: i32 = 2;
 
 pub fn loupe_at(at: Point, scale: Scale, bounds: Rect, measure: &dyn TextMeasure) -> Loupe {
-    let position = format!("{}, {}", at.x, at.y);
+    let position = position_of(at);
     let text_height = scale.px(TEXT_HEIGHT);
     let line_height = measure.measure(&position, text_height).height;
     let (zoom, padding) = (scale.px(ZOOM), scale.px(PADDING));
@@ -23,13 +23,32 @@ pub fn loupe_at(at: Point, scale: Scale, bounds: Rect, measure: &dyn TextMeasure
     Loupe {
         panel,
         view,
-        source: Rect::sized(at, square(SPAN)).translated(diagonal(-reach)),
+        source: source_around(at),
         pixel: at,
         picked_cell: Rect::sized(view.origin(), square(zoom)).translated(diagonal(reach * zoom)),
         lines: lines_below(view, padding, line_height),
         position,
         text_height,
     }
+}
+
+impl Loupe {
+    pub fn showing(self, pixel: Point) -> Loupe {
+        Loupe {
+            source: source_around(pixel),
+            pixel,
+            position: position_of(pixel),
+            ..self
+        }
+    }
+}
+
+fn position_of(pixel: Point) -> String {
+    format!("{}, {}", pixel.x, pixel.y)
+}
+
+fn source_around(pixel: Point) -> Rect {
+    Rect::sized(pixel, square(SPAN)).translated(diagonal(-(SPAN / 2)))
 }
 
 fn square(side: i32) -> Size {

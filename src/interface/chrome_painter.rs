@@ -77,8 +77,15 @@ const DIVIDER_WIDTH: i32 = 1;
 const PICKED_CELL_RING: i32 = 1;
 const PIN_EDGE: Color = Color { red: 0x4A, green: 0x4A, blue: 0x4A };
 const PIN_BORDERS: [Color; 2] = [PIN_EDGE, ACCENT];
+const PICTURE_EDGE: Color = Color { red: 0x35, green: 0x35, blue: 0x35 };
+const PICTURE_EDGE_WIDTH: i32 = 1;
 const CLOSE_HOVER: Color = Color { red: 0xC4, green: 0x2B, blue: 0x1C };
 const CLOSE_BACKGROUNDS: [Color; 2] = [PANEL, CLOSE_HOVER];
+const CAPTION_HOVER: Color = Color { red: 0x33, green: 0x33, blue: 0x33 };
+const EDIT_BACKGROUNDS: [[Tint; 2]; 2] = [[Tint::opaque(PANEL), Tint::opaque(CAPTION_HOVER)], [CHOSEN, CHOSEN_HOVER]];
+const LIT_PENCIL: Color = Color { red: 0x93, green: 0xC5, blue: 0xFD };
+const PENCIL_COLORS: [Color; 2] = [WHITE, LIT_PENCIL];
+const EDIT_ICON_SIZE: i32 = 16;
 const TITLE_ICON: Color = Color { red: 0x60, green: 0xA5, blue: 0xFA };
 const PIN_KIND_ICONS: [Icon; 2] = [icons::PIN, icons::SCROLL];
 const SCROLL_BAR: Tint = Tint { color: PANEL, opacity: 0xB0 };
@@ -232,11 +239,21 @@ impl ChromePainter {
         });
     }
 
+    pub fn paint_scroll_bar(&self, scene: &mut Frame, origin: Point, bar: Rect) {
+        let mut canvas = ChromeCanvas::new(scene, origin);
+        fill_with_light_edge(&mut canvas, bar, bar.width().min(bar.height()) as f32 / 2.0, SCROLL_BAR);
+    }
+
     pub fn paint_pin(&self, scene: &mut Frame, chrome: &PinChrome) {
         let dc = scene.dc();
         let mut canvas = ChromeCanvas::new(scene, Point::default());
 
         with_viewport(dc, Point::default(), || {
+            for band in chrome.border.around_hole(chrome.picture) {
+                canvas.fill_rounded(band, 0.0, Tint::opaque(PANEL));
+            }
+
+            outline(dc, chrome.picture.inflated(PICTURE_EDGE_WIDTH), colorref(PICTURE_EDGE));
             outline(dc, chrome.border, pin_border(chrome.is_hovered));
 
             if let Some(bar) = chrome.scroll_bar {
@@ -247,19 +264,40 @@ impl ChromePainter {
         });
     }
 
+    pub fn paint_editing_bar(&self, scene: &mut Frame, origin: Point, bar: &TitleBar) {
+        let dc = scene.dc();
+        let mut canvas = ChromeCanvas::new(scene, origin);
+
+        with_viewport(dc, origin, || self.paint_title_bar(dc, &mut canvas, bar));
+    }
+
     fn paint_title_bar(&self, dc: HDC, canvas: &mut ChromeCanvas, bar: &TitleBar) {
         canvas.fill_rounded(bar.area, 0.0, Tint::opaque(PANEL));
         canvas.icon(PIN_KIND_ICONS[bar.kind.index()], bar.icon, Tint::opaque(TITLE_ICON));
-        let close_background = CLOSE_BACKGROUNDS[usize::from(bar.is_close_hovered)];
-        canvas.fill_rounded(bar.close_button, 0.0, Tint::opaque(close_background));
-        let cross = centered_square(bar.close_button, self.scale.px(CLOSE_ICON_SIZE));
-        canvas.icon_lined(icons::CLOSE, cross, Tint::opaque(WHITE), self.scale.exact_px(HAIRLINE));
+        self.paint_caption_buttons(canvas, bar);
         let labels = [(&bar.title, WHITE), (&bar.info, HINT)];
         let shown = labels.into_iter().filter_map(|(label, color)| label.as_ref().map(|label| (label, color)));
 
         for (label, color) in shown {
             write_left(dc, &label.text, label.area, self.fonts.font(label.text_height), colorref(color));
         }
+    }
+
+    fn paint_caption_buttons(&self, canvas: &mut ChromeCanvas, bar: &TitleBar) {
+        let line_width = self.scale.exact_px(HAIRLINE);
+
+        if let Some(edit_button) = bar.edit_button {
+            let edit_background = EDIT_BACKGROUNDS[usize::from(bar.is_editing)][usize::from(bar.is_edit_hovered)];
+            canvas.fill_rounded(edit_button, 0.0, edit_background);
+            let pencil = centered_square(edit_button, self.scale.px(EDIT_ICON_SIZE));
+            let pencil_color = PENCIL_COLORS[usize::from(bar.is_editing)];
+            canvas.icon_lined(icons::PEN, pencil, Tint::opaque(pencil_color), line_width);
+        }
+
+        let close_background = CLOSE_BACKGROUNDS[usize::from(bar.is_close_hovered)];
+        canvas.fill_rounded(bar.close_button, 0.0, Tint::opaque(close_background));
+        let cross = centered_square(bar.close_button, self.scale.px(CLOSE_ICON_SIZE));
+        canvas.icon_lined(icons::CLOSE, cross, Tint::opaque(WHITE), line_width);
     }
 
     pub fn paint_scroll_panel(&self, scene: &mut Frame, panel: &ScrollPanel) {
@@ -288,7 +326,10 @@ impl ChromePainter {
             self.paint_grips(canvas, selection);
         }
 
-        self.paint_label(dc, canvas, &chrome.label);
+        if let Some(label) = &chrome.label {
+            self.paint_label(dc, canvas, label);
+        }
+
         self.paint_toolbar(canvas, chrome);
 
         if let Some(menu) = &chrome.menu {
@@ -499,7 +540,9 @@ impl ChromePainter {
     fn dividers(&self, items: &[ToolbarItem]) -> Vec<Rect> {
         let pairs = items.windows(2).map(|pair| (pair[0].area, pair[1].area));
 
-        pairs.filter(|(left, right)| left.right < right.left).map(|(left, right)| self.divider(left, right)).collect()
+        let is_group_gap = |(left, right): &(Rect, Rect)| (1..left.height()).contains(&(right.left - left.right));
+
+        pairs.filter(is_group_gap).map(|(left, right)| self.divider(left, right)).collect()
     }
 
     fn divider(&self, left: Rect, right: Rect) -> Rect {
@@ -660,6 +703,8 @@ pub fn scroll_ring(phase: Phase) -> COLORREF {
     colorref(SCROLL_RINGS[phase as usize])
 }
 
+pub const PANEL_PIXEL: u32 = 0xFF1F_1F1F;
+
 pub fn pin_border(is_hovered: bool) -> COLORREF {
     colorref(PIN_BORDERS[usize::from(is_hovered)])
 }
@@ -801,7 +846,7 @@ mod tests {
         Chrome {
             outlined: Some(OFF_SCENE),
             grips: None,
-            label: Label { text: "10 × 10".into(), area: OFF_SCENE, text_height: 12 },
+            label: Some(Label { text: "10 × 10".into(), area: OFF_SCENE, text_height: 12 }),
             toolbar_panel: toolbar.iter().map(|item| item.area).reduce(Rect::union),
             toolbar,
             size_preview,
@@ -849,6 +894,10 @@ mod tests {
     }
 
     fn title_bar(kind: PinKind, is_close_hovered: bool) -> TitleBar {
+        TitleBar { is_close_hovered, ..title_bar_hovering(kind, false) }
+    }
+
+    fn title_bar_hovering(kind: PinKind, is_edit_hovered: bool) -> TitleBar {
         let label = |text: &str, left, right| Label {
             text: text.into(),
             area: Rect { left, top: 1, right, bottom: 33 },
@@ -860,19 +909,40 @@ mod tests {
             kind,
             icon: Rect { left: 13, top: 9, right: 29, bottom: 25 },
             title: Some(label("Captura", 39, 90)),
-            info: Some(label("10 × 10", 100, 140)),
+            info: Some(label("10 × 10", 95, 105)),
+            edit_button: Some(Rect { left: 107, top: 1, right: 153, bottom: 33 }),
             close_button: Rect { left: 153, top: 1, right: 199, bottom: 33 },
-            is_close_hovered,
+            is_edit_hovered,
+            is_close_hovered: false,
+            is_editing: false,
         }
     }
 
     fn painted_pin(title_bar: TitleBar, scroll_bar: Option<Rect>) -> Frame {
+        framed_pin(title_bar, scroll_bar, Rect { left: 1, top: 33, right: 199, bottom: 119 })
+    }
+
+    fn framed_pin(title_bar: TitleBar, scroll_bar: Option<Rect>, picture: Rect) -> Frame {
         let border = Rect { left: 0, top: 0, right: 200, bottom: 120 };
         let mut scene = Frame::blank(border.size()).unwrap();
-        let chrome = PinChrome { border, is_hovered: true, title_bar, scroll_bar };
+        let chrome = PinChrome { border, picture, is_hovered: true, title_bar, scroll_bar };
         painter().paint_pin(&mut scene, &chrome);
 
         scene
+    }
+
+    #[test]
+    fn the_frame_around_a_pinned_picture_is_the_gray_of_the_title_bar_with_a_faint_line_along_the_picture() {
+        let picture = Rect { left: 13, top: 45, right: 187, bottom: 107 };
+        let scene = framed_pin(title_bar(PinKind::Capture, false), None, picture);
+        let color = |x, y| Color::from_bgra(pixel_at(&scene, Point { x, y }));
+        let frame = [(5, 60), (194, 60), (100, 40), (100, 113), (11, 106), (188, 45)];
+        let edge = [(12, 60), (187, 60), (100, 44), (100, 107), (12, 44), (187, 107)];
+
+        assert!(frame.into_iter().all(|(x, y)| color(x, y) == PANEL), "{:?}", frame.map(|(x, y)| color(x, y)));
+        assert!(edge.into_iter().all(|(x, y)| color(x, y) == PICTURE_EDGE), "{:?}", edge.map(|(x, y)| color(x, y)));
+        assert!([(13, 45), (186, 106), (100, 70)].into_iter().all(|(x, y)| color(x, y) == BLACK));
+        assert_eq!(Color::from_bgra(PANEL_PIXEL), PANEL);
     }
 
     #[test]
@@ -895,6 +965,62 @@ mod tests {
         let scene = painted_pin(title_bar(PinKind::Scrolling, true), None);
 
         assert_eq!(Color::from_bgra(pixel_at(&scene, Point { x: 155, y: 5 })), CLOSE_HOVER);
+    }
+
+    #[test]
+    fn a_white_pencil_sits_in_the_middle_of_the_edit_button_and_its_background_lights_up_under_the_pointer() {
+        let button = Rect { left: 107, top: 1, right: 153, bottom: 33 };
+        let still = painted_pin(title_bar(PinKind::Capture, false), None);
+        let hovered = painted_pin(title_bar_hovering(PinKind::Capture, true), None);
+        let pencil = inked_bounds(&still, button);
+        let center = |area: Rect| Point { x: area.left + area.right, y: area.top + area.bottom };
+
+        assert!((center(pencil).x - center(button).x).abs() <= 1, "{pencil:?}");
+        assert!((center(pencil).y - center(button).y).abs() <= 1, "{pencil:?}");
+        assert_eq!(Color::from_bgra(pixel_at(&still, Point { x: 109, y: 5 })), PANEL);
+        assert_eq!(Color::from_bgra(pixel_at(&hovered, Point { x: 109, y: 5 })), CAPTION_HOVER);
+    }
+
+    #[test]
+    fn the_pencil_of_a_pin_being_drawn_on_is_light_blue_on_the_blue_of_a_chosen_tool() {
+        let button = Rect { left: 107, top: 1, right: 153, bottom: 33 };
+        let lit = painted_pin(TitleBar { is_editing: true, ..title_bar(PinKind::Capture, false) }, None);
+        let hovered = painted_pin(
+            TitleBar {
+                is_editing: true,
+                ..title_bar_hovering(PinKind::Capture, true)
+            },
+            None,
+        );
+        let color = |scene: &Frame, x, y| Color::from_bgra(pixel_at(scene, Point { x, y }));
+        let spots = (button.left..button.right).flat_map(|x| (button.top..button.bottom).map(move |y| (x, y)));
+        let bluest = spots.map(|(x, y)| color(&lit, x, y)).max_by_key(|pixel| pixel.blue).unwrap();
+        let (background, lighter) = (color(&lit, 109, 5), color(&hovered, 109, 5));
+
+        assert!(background.blue > background.green && background.green > background.red, "{background:?}");
+        assert!(lighter.blue > background.blue, "{lighter:?} {background:?}");
+        assert!(bluest.red <= LIT_PENCIL.red && bluest.blue > 0xE0, "{bluest:?}");
+    }
+
+    #[test]
+    fn an_editing_bar_paints_a_red_close_button_where_its_scene_sits_and_no_pencil() {
+        let bar = TitleBar {
+            area: Rect { left: 0, top: 0, right: 1920, bottom: 32 },
+            edit_button: None,
+            close_button: Rect { left: 1874, top: 0, right: 1920, bottom: 32 },
+            title: None,
+            info: None,
+            ..title_bar(PinKind::Scrolling, true)
+        };
+
+        let mut scene = Frame::blank(Size { width: 200, height: 40 }).unwrap();
+        painter().paint_editing_bar(&mut scene, Point { x: 1720, y: 0 }, &bar);
+        let color = |x, y| Color::from_bgra(pixel_at(&scene, Point { x, y }));
+        let row_is_dark = |left, right| (left..right).all(|x| color(x, 16) == PANEL);
+
+        assert_eq!(color(156, 3), CLOSE_HOVER);
+        assert!(row_is_dark(108, 154));
+        assert_eq!(color(100, 36), Color { red: 0, green: 0, blue: 0 });
     }
 
     #[test]

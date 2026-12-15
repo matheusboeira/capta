@@ -16,8 +16,9 @@ use windows::{
             Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
             WindowsAndMessaging::{
                 CS_DBLCLKS, CreateWindowExW, DestroyWindow, FindWindowW, GW_OWNER, GetWindow, IDC_CROSS, KillTimer,
-                LoadCursorW, PostMessageW, RegisterClassExW, SW_SHOW, SetCursor, SetForegroundWindow, SetTimer,
-                ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK,
+                LoadCursorW, PostMessageW, RegisterClassExW, SET_WINDOW_POS_FLAGS, SW_SHOW, SWP_NOACTIVATE, SWP_NOSIZE,
+                SWP_NOZORDER, SetCursor, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, WA_INACTIVE,
+                WM_ACTIVATE, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK,
                 WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR,
                 WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
@@ -28,25 +29,30 @@ use windows::{
 
 use super::{
     CaptureKit, app_window,
-    chrome_painter::ChromePainter,
+    chrome_painter::{ChromePainter, PANEL_PIXEL, pin_border},
     messages::{
         client_origin, cursor_position, cursor_resource, held_modifiers, is_modifier_key, key_from, low_word,
         point_from, pointer_modifiers, wheel_delta, whole_notches,
     },
+    pin_window::PinKit,
     window_state::{self, Message},
 };
 use crate::{
     application::{
         chrome::{Chrome, ChromeText, Loupe},
+        pin::{Closing, Drawings, EditingBar, PinLook},
         ports::{DeliveryFailure, Destination, Receipt},
-        session::{CaptureSession, Ending, Reaction},
+        session::{CaptureSession, Ending, Reaction, docked_toolbar, narrowest_docked_toolbar, room_for_menus},
+        viewport::Viewport,
     },
     domain::{
         geometry::{Point, Rect, Scale, Size},
         image::Image,
-        input::Modifiers,
+        input::{Cursor, Modifiers},
+        layers::Layer,
         shapes::Shape,
         texts::Texts,
+        toolbar::{Docked, Edge, FLAT_BAR, GROUPED_BAR},
     },
     infrastructure::{
         cursor,
@@ -55,15 +61,23 @@ use crate::{
         process,
         renderer::FrameCanvas,
         screen_areas, theme,
+        window_frame::{color_border, round_corners},
     },
 };
 
+type ScrollAxis = (fn(Viewport) -> bool, fn(Viewport, i32) -> Viewport);
+
 const CLASS_NAME: PCWSTR = w!("capta.overlay");
 const CURSOR_WAS_SET: LRESULT = LRESULT(1);
+const MOVE_AND_RESIZE: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(SWP_NOZORDER.0 | SWP_NOACTIVATE.0);
+const MOVE_ONLY: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(SWP_NOSIZE.0 | SWP_NOZORDER.0 | SWP_NOACTIVATE.0);
+const BLACK: u32 = 0xFF00_0000;
 const TIP_TIMER: usize = 1;
 const TIP_DELAY_MS: u32 = 500;
 const ELEMENT_TIMER: usize = 2;
 const ELEMENT_POLL_MS: u32 = 10;
+const SCROLL_AXES: [ScrollAxis; 2] =
+    [(Viewport::can_scroll, Viewport::scrolled), (Viewport::can_scroll_across, Viewport::scrolled_across)];
 
 fn start_polling_element(window: HWND) {
     unsafe { SetTimer(Some(window), ELEMENT_TIMER, ELEMENT_POLL_MS, None) };
@@ -91,7 +105,7 @@ pub fn register_class() -> Result<()> {
 }
 
 pub fn open(app_window: HWND, kit: Rc<CaptureKit>, preset: Option<Rect>) -> Result<()> {
-    if unsafe { FindWindowW(CLASS_NAME, PCWSTR::null()) }.is_ok() {
+    if is_open() {
         return Ok(());
     }
 
@@ -102,9 +116,172 @@ pub fn open(app_window: HWND, kit: Rc<CaptureKit>, preset: Option<Rect>) -> Resu
     }
 
     let window = create_window(origin, screen.size())?;
-    let overlay = Overlay::new(app_window, kit, screen, Scale::from_dpi(unsafe { GetDpiForWindow(window) } as i32));
+    let viewport = Viewport::new(screen.size(), screen.bounds(), scale_of(window));
+    let stage = Stage {
+        viewport,
+        exit: Box::new(ScreenExit),
+        header: Box::new(NoHeader),
+        backdrop: BLACK,
+    };
+    let overlay = Overlay::new(app_window, kit, screen, stage);
     overlay.start_on(preset, Point { x: -origin.x, y: -origin.y });
-    overlay.change(window, |session| session.move_to(cursor_position(window), held_modifiers()));
+    present(window, overlay);
+
+    Ok(())
+}
+
+pub fn edit(app_window: HWND, kit: Rc<CaptureKit>, picture: &Image, mut pin: EditedPin) -> Result<()> {
+    if is_open() {
+        return Err(Error::empty());
+    }
+
+    let spot = pin.frame.spot().ok_or_else(Error::empty)?;
+    let screen = Frame::from_image(picture)?;
+    let window = create_window(spot.origin(), spot.size())?;
+    let scale = scale_of(window);
+    let bar = EditingBar::new(screen.size(), pin.look, scale, kit.chrome_fonts.clone());
+    let layout = pin.frame.layout(spot, screen.size(), scale, bar.area().height());
+    pin.frame.dress(window);
+    let area = layout.area;
+    let _ = unsafe { SetWindowPos(window, None, area.left, area.top, area.width(), area.height(), MOVE_AND_RESIZE) };
+    let mut bar = bar.across(area.width());
+    bar.zoom_to(layout.viewport.percent());
+    let header = Box::new(pin.frame.header(bar));
+    let layers = std::mem::take(&mut pin.layers);
+
+    let stage = Stage {
+        viewport: layout.viewport,
+        exit: Box::new(pin),
+        header,
+        backdrop: layout.backdrop,
+    };
+
+    let overlay = Overlay::new(app_window, kit, screen, stage);
+    overlay.start_on_picture(layers, layout.docked, layout.selecting);
+    present(window, overlay);
+
+    Ok(())
+}
+
+pub trait EditorFrame {
+    fn spot(&self) -> Option<Rect>;
+    fn layout(&self, spot: Rect, picture: Size, scale: Scale, title_bar: i32) -> EditorLayout;
+    fn dress(&self, window: HWND);
+    fn header(&self, bar: EditingBar) -> PinHeader;
+    fn returning(&self, place: Rect, stage: Rect) -> Rect;
+}
+
+pub struct EditorLayout {
+    area: Rect,
+    viewport: Viewport,
+    docked: Docked,
+    backdrop: u32,
+    selecting: Selection,
+}
+
+type Selection = fn(&mut CaptureSession);
+
+pub struct WholeMonitor;
+
+pub struct OverPin {
+    pub window: Rect,
+    pub view: Rect,
+    pub zoom: i32,
+    pub top: i32,
+}
+
+impl EditorFrame for WholeMonitor {
+    fn spot(&self) -> Option<Rect> {
+        screen_areas::monitor_under_cursor()
+    }
+
+    fn layout(&self, spot: Rect, picture: Size, scale: Scale, title_bar: i32) -> EditorLayout {
+        let under_the_title = Rect { top: title_bar, ..Rect::sized(Point::default(), spot.size()) };
+        let strip = docked_toolbar(FLAT_BAR, under_the_title, scale);
+        let stage = Rect { top: strip.bottom, ..under_the_title };
+
+        EditorLayout {
+            area: spot,
+            viewport: Viewport::new(picture, stage, scale).zoomable(),
+            docked: Docked { strip, bar: FLAT_BAR, edge: Edge::Top },
+            backdrop: BLACK,
+            selecting: keep_adjustable,
+        }
+    }
+
+    fn dress(&self, _window: HWND) {}
+
+    fn header(&self, bar: EditingBar) -> PinHeader {
+        PinHeader { bar: RefCell::new(bar), grab: Cell::new(None), moving: stay }
+    }
+
+    fn returning(&self, place: Rect, _stage: Rect) -> Rect {
+        place
+    }
+}
+
+impl EditorFrame for OverPin {
+    fn spot(&self) -> Option<Rect> {
+        Some(self.window)
+    }
+
+    fn layout(&self, spot: Rect, picture: Size, scale: Scale, _title_bar: i32) -> EditorLayout {
+        let below_the_picture = spot.height() - self.view.bottom;
+        let height = self.view.height().max(room_for_menus(scale));
+        let stage = Rect::sized(self.view.origin(), Size { width: self.view.width(), height });
+        let width = spot.width().max(narrowest_docked_toolbar(GROUPED_BAR, scale));
+        let corner = Point { x: 0, y: stage.bottom + below_the_picture };
+        let strip = docked_toolbar(GROUPED_BAR, Rect::sized(corner, Size { width, height: 0 }), scale);
+
+        EditorLayout {
+            area: Rect::sized(spot.origin(), Size { width, height: strip.bottom }),
+            viewport: Viewport::new(picture, stage, scale).zoomable().in_place().at(self.zoom, self.top),
+            docked: Docked { strip, bar: GROUPED_BAR, edge: Edge::Bottom },
+            backdrop: PANEL_PIXEL,
+            selecting: CaptureSession::fix_area,
+        }
+    }
+
+    fn dress(&self, window: HWND) {
+        round_corners(window);
+        color_border(window, pin_border(false));
+    }
+
+    fn header(&self, bar: EditingBar) -> PinHeader {
+        PinHeader {
+            bar: RefCell::new(bar.with_pencil()),
+            grab: Cell::new(None),
+            moving: follow_the_pointer,
+        }
+    }
+
+    fn returning(&self, _place: Rect, stage: Rect) -> Rect {
+        let origin = Point { x: stage.left - self.view.left, y: stage.top - self.view.top };
+
+        Rect::sized(origin, self.window.size())
+    }
+}
+
+fn keep_adjustable(_session: &mut CaptureSession) {}
+
+fn stay(_window: HWND, _at: Point, _grab: Point) {}
+
+fn follow_the_pointer(window: HWND, at: Point, grab: Point) {
+    let origin = client_origin(window);
+    let _ = unsafe { SetWindowPos(window, None, origin.x + at.x - grab.x, origin.y + at.y - grab.y, 0, 0, MOVE_ONLY) };
+}
+
+fn is_open() -> bool {
+    unsafe { FindWindowW(CLASS_NAME, PCWSTR::null()) }.is_ok()
+}
+
+fn scale_of(window: HWND) -> Scale {
+    Scale::from_dpi(unsafe { GetDpiForWindow(window) } as i32)
+}
+
+fn present(window: HWND, overlay: Overlay) {
+    let at = cursor_position(window);
+    overlay.change(window, |session| session.move_to(at, held_modifiers()));
     window_state::attach(window, overlay);
 
     unsafe {
@@ -112,8 +289,6 @@ pub fn open(app_window: HWND, kit: Rc<CaptureKit>, preset: Option<Rect>) -> Resu
         let _ = UpdateWindow(window);
         let _ = SetForegroundWindow(window);
     }
-
-    Ok(())
 }
 
 fn create_window(origin: Point, size: Size) -> Result<HWND> {
@@ -150,8 +325,67 @@ struct Overlay {
     screen: Frame,
     painter: ChromePainter,
     session: RefCell<CaptureSession>,
+    viewport: Cell<Viewport>,
+    exit: Box<dyn Exit>,
+    header: Box<dyn Header>,
+    backdrop: u32,
     wheel_rest: Cell<i32>,
     is_polling_element: Cell<bool>,
+}
+
+struct Stage {
+    viewport: Viewport,
+    exit: Box<dyn Exit>,
+    header: Box<dyn Header>,
+    backdrop: u32,
+}
+
+type Route = (Rc<dyn Destination>, Rect);
+
+type Moving = fn(HWND, Point, Point);
+
+#[derive(Clone, Copy)]
+struct OnScreen {
+    area: Rect,
+    stage: Rect,
+}
+
+pub type PinReturn = Box<dyn Fn(Drawings) -> Rc<dyn Destination>>;
+
+trait Exit {
+    fn settled(&self, ending: Ending) -> Option<Ending>;
+    fn route(&self, kit: &CaptureKit, ending: Ending, at: OnScreen, drawings: &dyn Fn() -> Drawings) -> Option<Route>;
+    fn remember(&self, kit: &CaptureKit, area: Rect);
+}
+
+struct ScreenExit;
+
+pub struct EditedPin {
+    pub kit: Rc<PinKit>,
+    pub back: PinReturn,
+    pub place: Rect,
+    pub look: PinLook,
+    pub layers: Vec<Layer>,
+    pub closing: Closing,
+    pub frame: Box<dyn EditorFrame>,
+}
+
+trait Header {
+    fn hover(&self, at: Point) -> Option<Rect>;
+    fn press(&self, at: Point) -> Option<Outcome>;
+    fn drag(&self, window: HWND, at: Point) -> bool;
+    fn let_go(&self);
+    fn cursor_at(&self, at: Point) -> Option<Cursor>;
+    fn show_zoom(&self, percent: i32);
+    fn paint(&self, painter: &ChromePainter, scene: &mut Frame, area: Rect);
+}
+
+struct NoHeader;
+
+pub struct PinHeader {
+    bar: RefCell<EditingBar>,
+    grab: Cell<Option<Point>>,
+    moving: Moving,
 }
 
 struct Handover {
@@ -225,6 +459,113 @@ impl Drop for Overlay {
     }
 }
 
+impl Exit for ScreenExit {
+    fn settled(&self, ending: Ending) -> Option<Ending> {
+        Some(ending)
+    }
+
+    fn route(&self, kit: &CaptureKit, ending: Ending, at: OnScreen, _drawings: &dyn Fn() -> Drawings) -> Option<Route> {
+        kit.destinations.for_ending(ending).map(|destination| (destination, at.area))
+    }
+
+    fn remember(&self, kit: &CaptureKit, area: Rect) {
+        kit.recent_areas.remember(area);
+    }
+}
+
+impl Exit for EditedPin {
+    fn settled(&self, ending: Ending) -> Option<Ending> {
+        self.closing.settled(ending)
+    }
+
+    fn route(&self, kit: &CaptureKit, ending: Ending, at: OnScreen, drawings: &dyn Fn() -> Drawings) -> Option<Route> {
+        match ending {
+            Ending::Cancel | Ending::Pin => Some(((self.back)(drawings()), self.frame.returning(self.place, at.stage))),
+            Ending::Copy => Some((Rc::clone(&self.kit.clipboard), at.area)),
+            Ending::CopyText => Some((Rc::clone(&self.kit.text), at.area)),
+            Ending::Save => Some((Rc::clone(&self.kit.file), at.area)),
+            Ending::Scroll | Ending::CopyColor => ScreenExit.route(kit, ending, at, drawings),
+        }
+    }
+
+    fn remember(&self, _kit: &CaptureKit, _area: Rect) {}
+}
+
+impl Header for NoHeader {
+    fn hover(&self, _at: Point) -> Option<Rect> {
+        None
+    }
+
+    fn press(&self, _at: Point) -> Option<Outcome> {
+        None
+    }
+
+    fn drag(&self, _window: HWND, _at: Point) -> bool {
+        false
+    }
+
+    fn let_go(&self) {}
+
+    fn cursor_at(&self, _at: Point) -> Option<Cursor> {
+        None
+    }
+
+    fn show_zoom(&self, _percent: i32) {}
+
+    fn paint(&self, _painter: &ChromePainter, _scene: &mut Frame, _area: Rect) {}
+}
+
+impl Header for PinHeader {
+    fn hover(&self, at: Point) -> Option<Rect> {
+        let mut bar = self.bar.borrow_mut();
+
+        bar.hover(at).then(|| bar.area())
+    }
+
+    fn press(&self, at: Point) -> Option<Outcome> {
+        let bar = self.bar.borrow();
+
+        if bar.is_on_close_button(at) || bar.is_on_edit_button(at) {
+            return Some(Outcome::Finish(Ending::Cancel));
+        }
+
+        let is_on_bar = bar.area().contains(at);
+        self.grab.set(is_on_bar.then_some(at));
+
+        is_on_bar.then_some(Outcome::Handled)
+    }
+
+    fn drag(&self, window: HWND, at: Point) -> bool {
+        let Some(grab) = self.grab.get() else {
+            return false;
+        };
+
+        (self.moving)(window, at, grab);
+
+        true
+    }
+
+    fn let_go(&self) {
+        self.grab.set(None);
+    }
+
+    fn cursor_at(&self, at: Point) -> Option<Cursor> {
+        self.bar.borrow().area().contains(at).then_some(Cursor::Arrow)
+    }
+
+    fn show_zoom(&self, percent: i32) {
+        self.bar.borrow_mut().zoom_to(percent);
+    }
+
+    fn paint(&self, painter: &ChromePainter, scene: &mut Frame, area: Rect) {
+        let bar = self.bar.borrow();
+
+        if bar.area().intersection(area).is_some() {
+            painter.paint_editing_bar(scene, area.origin(), &bar.title_bar());
+        }
+    }
+}
+
 impl Handover {
     fn deliver(&self) -> Option<std::result::Result<Receipt, DeliveryFailure>> {
         self.image.as_ref().ok().map(|image| self.destination.deliver(image, self.place))
@@ -241,12 +582,13 @@ impl Handover {
 }
 
 impl Overlay {
-    fn new(app_window: HWND, kit: Rc<CaptureKit>, screen: Frame, scale: Scale) -> Overlay {
-        let color_format = kit.settings.load().color_format;
+    fn new(app_window: HWND, kit: Rc<CaptureKit>, screen: Frame, stage: Stage) -> Overlay {
+        let (color_format, scale) = (kit.settings.load().color_format, stage.viewport.scale());
         let painter = ChromePainter::new(Rc::clone(&kit.chrome_fonts), scale, theme::system_theme());
         let painter = painter.writing_colors_as(color_format);
         let chrome = ChromeText { measure: kit.chrome_fonts.clone(), texts: kit.texts() };
-        let session = CaptureSession::new(screen.bounds(), scale, kit.text_fonts.clone(), chrome);
+        let mut session = CaptureSession::new(screen.bounds(), scale, kit.text_fonts.clone(), chrome);
+        session.look_through(stage.viewport);
 
         Overlay {
             app_window,
@@ -254,6 +596,10 @@ impl Overlay {
             screen,
             painter,
             session: RefCell::new(session),
+            viewport: Cell::new(stage.viewport),
+            exit: stage.exit,
+            header: stage.header,
+            backdrop: stage.backdrop,
             wheel_rest: Cell::new(0),
             is_polling_element: Cell::new(false),
         }
@@ -262,16 +608,17 @@ impl Overlay {
     fn handle(&self, window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Outcome {
         match message {
             WM_PAINT => self.paint(window),
-            WM_LBUTTONDOWN => self.press(window, point_from(lparam), pointer_modifiers(wparam)),
-            WM_LBUTTONDBLCLK => self.double_press(window, point_from(lparam), pointer_modifiers(wparam)),
-            WM_MOUSEMOVE => self.move_pointer(window, point_from(lparam), pointer_modifiers(wparam)),
+            WM_LBUTTONDOWN => self.press(window, lparam, pointer_modifiers(wparam)),
+            WM_LBUTTONDBLCLK => self.double_press(window, lparam, pointer_modifiers(wparam)),
+            WM_MOUSEMOVE => self.move_pointer(window, lparam, pointer_modifiers(wparam)),
             WM_TIMER if wparam.0 == ELEMENT_TIMER => self.change(window, CaptureSession::receive_element),
             WM_TIMER => self.show_tip(window),
             WM_LBUTTONUP => self.release(window),
+            WM_CAPTURECHANGED => self.lose_capture(),
             WM_KEYDOWN | WM_KEYUP if is_modifier_key(wparam) => self.follow_modifiers(window),
             WM_KEYDOWN => self.react(window, |session| session.key(key_from(wparam), held_modifiers())),
             WM_CHAR => self.change(window, |session| session.type_unit(wparam.0 as u16)),
-            WM_MOUSEWHEEL => self.turn_wheel(window, wheel_delta(wparam)),
+            WM_MOUSEWHEEL => self.turn_wheel(window, wparam, lparam),
             WM_SETCURSOR => self.set_cursor(window),
             WM_ACTIVATE => close_when_inactive(window, wparam, lparam),
             WM_RBUTTONUP => self.react(window, CaptureSession::step_back),
@@ -280,16 +627,19 @@ impl Overlay {
         }
     }
 
-    fn press(&self, window: HWND, at: Point, modifiers: Modifiers) -> Outcome {
-        unsafe { SetCapture(window) };
-
-        self.react(window, |session| session.press(at, modifiers))
+    fn press(&self, window: HWND, lparam: LPARAM, modifiers: Modifiers) -> Outcome {
+        self.past_the_header(window, lparam, |at| self.react(window, |session| session.press(at, modifiers)))
     }
 
-    fn double_press(&self, window: HWND, at: Point, modifiers: Modifiers) -> Outcome {
-        unsafe { SetCapture(window) };
+    fn double_press(&self, window: HWND, lparam: LPARAM, modifiers: Modifiers) -> Outcome {
+        self.past_the_header(window, lparam, |at| self.react(window, |session| session.double_press(at, modifiers)))
+    }
 
-        self.react(window, |session| session.double_press(at, modifiers))
+    fn past_the_header(&self, window: HWND, lparam: LPARAM, press: impl FnOnce(Point) -> Outcome) -> Outcome {
+        unsafe { SetCapture(window) };
+        let at = point_from(lparam);
+
+        self.header.press(at).unwrap_or_else(|| press(at))
     }
 
     fn follow_modifiers(&self, window: HWND) -> Outcome {
@@ -300,8 +650,18 @@ impl Overlay {
         outcome
     }
 
-    fn move_pointer(&self, window: HWND, at: Point, modifiers: Modifiers) -> Outcome {
+    fn move_pointer(&self, window: HWND, lparam: LPARAM, modifiers: Modifiers) -> Outcome {
         unsafe { SetTimer(Some(window), TIP_TIMER, TIP_DELAY_MS, None) };
+
+        let at = point_from(lparam);
+
+        if self.header.drag(window, at) {
+            return Outcome::Handled;
+        }
+
+        if let Some(area) = self.header.hover(at) {
+            let _ = unsafe { InvalidateRect(Some(window), Some(&win_rect(area)), false) };
+        }
 
         self.change(window, |session| session.move_to(at, modifiers))
     }
@@ -312,22 +672,55 @@ impl Overlay {
         self.change(window, CaptureSession::show_tip)
     }
 
+    fn lose_capture(&self) -> Outcome {
+        self.header.let_go();
+
+        Outcome::Default
+    }
+
     fn release(&self, window: HWND) -> Outcome {
+        self.header.let_go();
         let outcome = self.change(window, CaptureSession::release);
         let _ = unsafe { ReleaseCapture() };
 
         outcome
     }
 
-    fn turn_wheel(&self, window: HWND, delta: i32) -> Outcome {
-        let (steps, rest) = whole_notches(self.wheel_rest.get() + delta);
+    fn turn_wheel(&self, window: HWND, wparam: WPARAM, lparam: LPARAM) -> Outcome {
+        let (steps, rest) = whole_notches(self.wheel_rest.get() + wheel_delta(wparam));
         self.wheel_rest.set(rest);
 
         if steps == 0 {
             return Outcome::Handled;
         }
 
-        self.change(window, |session| session.wheel(steps))
+        let (viewport, modifiers) = (self.viewport.get(), pointer_modifiers(wparam));
+
+        if modifiers.is_control && viewport.can_zoom() {
+            let at = point_from(lparam).translated(client_origin(window).opposite());
+
+            return self.scroll_to(window, viewport.zoomed(steps, at));
+        }
+
+        let (can_scroll, scrolled) = SCROLL_AXES[usize::from(modifiers.is_shift)];
+
+        if !can_scroll(viewport) || self.session.borrow().takes_the_wheel() {
+            return self.change(window, |session| session.wheel(steps));
+        }
+
+        self.scroll_to(window, scrolled(viewport, steps))
+    }
+
+    fn scroll_to(&self, window: HWND, viewport: Viewport) -> Outcome {
+        if self.viewport.replace(viewport) == viewport {
+            return Outcome::Handled;
+        }
+
+        self.session.borrow_mut().look_through(viewport);
+        self.header.show_zoom(viewport.percent());
+        let _ = unsafe { InvalidateRect(Some(window), None, false) };
+
+        self.follow_modifiers(window)
     }
 
     fn change(&self, window: HWND, change: impl FnOnce(&mut CaptureSession)) -> Outcome {
@@ -368,7 +761,9 @@ impl Overlay {
     }
 
     fn set_cursor(&self, window: HWND) -> Outcome {
-        let cursor = self.session.borrow().cursor_at(cursor_position(window), held_modifiers());
+        let on_window = cursor_position(window);
+        let session_cursor = || self.session.borrow().cursor_at(on_window, held_modifiers());
+        let cursor = self.header.cursor_at(on_window).unwrap_or_else(session_cursor);
 
         if let Ok(loaded) = unsafe { LoadCursorW(None, cursor_resource(cursor)) } {
             unsafe { SetCursor(Some(loaded)) };
@@ -395,7 +790,8 @@ impl Overlay {
         let (chrome, loupe) = (session.chrome(), session.loupe());
 
         for area in areas {
-            if let Ok(scene) = self.compose(*area, &session, chrome.as_ref(), loupe.as_ref()) {
+            if let Ok(mut scene) = self.compose(*area, &session, chrome.as_ref(), loupe.as_ref()) {
+                self.header.paint(&self.painter, &mut scene, *area);
                 show(dc, &scene, *area);
             }
         }
@@ -408,16 +804,9 @@ impl Overlay {
         chrome: Option<&Chrome>,
         loupe: Option<&Loupe>,
     ) -> Result<Frame> {
-        let mut scene = Frame::blank(dirty.size())?;
-        let nothing = Rect::sized(dirty.origin(), Size::default());
-        let hole = session.lit_area().and_then(|area| area.intersection(dirty)).unwrap_or(nothing);
-        scene.copy_area(&self.screen, hole, dirty.origin(), std::convert::identity);
-        self.veil(&mut scene, dirty.origin(), hole, session);
-        self.draw_shapes(&mut scene, dirty.origin(), hole, session.shapes());
-
-        for band in dirty.around_hole(hole) {
-            scene.copy_area(&self.screen, band, dirty.origin(), dim);
-        }
+        let mut scene = self.picture_under(dirty, session)?;
+        self.frame_the_picture(&mut scene, dirty);
+        self.paint_scroll_bars(&mut scene, dirty);
 
         if let Some(chrome) = chrome {
             self.painter.paint(&mut scene, dirty.origin(), chrome);
@@ -430,6 +819,56 @@ impl Overlay {
         }
 
         Ok(scene)
+    }
+
+    fn picture_under(&self, dirty: Rect, session: &CaptureSession) -> Result<Frame> {
+        let viewport = self.viewport.get();
+        let area = viewport.area_on_picture(dirty);
+        let picture = self.picture_part(area, session)?;
+
+        if viewport.zoom() == 1 {
+            return Ok(picture);
+        }
+
+        let mut scene = Frame::blank(dirty.size())?;
+        scene.magnify(&picture, picture.bounds(), viewport.area_on_window(area), dirty.origin());
+
+        Ok(scene)
+    }
+
+    fn frame_the_picture(&self, scene: &mut Frame, dirty: Rect) {
+        let viewport = self.viewport.get();
+        let shown = viewport.area_on_window(self.screen.bounds()).intersection(viewport.stage());
+        let nothing = Rect::sized(dirty.origin(), Size::default());
+        let hole = shown.and_then(|shown| shown.intersection(dirty)).unwrap_or(nothing);
+
+        for band in dirty.around_hole(hole) {
+            scene.fill(band, dirty.origin(), self.backdrop);
+        }
+    }
+
+    fn picture_part(&self, area: Rect, session: &CaptureSession) -> Result<Frame> {
+        let mut part = Frame::blank(area.size())?;
+        let nothing = Rect::sized(area.origin(), Size::default());
+        let hole = session.lit_area().and_then(|lit| lit.intersection(area)).unwrap_or(nothing);
+        part.copy_area(&self.screen, hole, area.origin(), std::convert::identity);
+        self.veil(&mut part, area.origin(), hole, session);
+        self.draw_shapes(&mut part, area.origin(), hole, session.shapes());
+        let bands = area.around_hole(hole).into_iter().filter_map(|band| band.intersection(self.screen.bounds()));
+
+        for band in bands {
+            part.copy_area(&self.screen, band, area.origin(), dim);
+        }
+
+        Ok(part)
+    }
+
+    fn paint_scroll_bars(&self, scene: &mut Frame, dirty: Rect) {
+        let bars = self.viewport.get().scroll_bars().into_iter().filter(|bar| bar.intersection(dirty).is_some());
+
+        for bar in bars {
+            self.painter.paint_scroll_bar(scene, dirty.origin(), bar);
+        }
     }
 
     fn veil(&self, frame: &mut Frame, origin: Point, area: Rect, session: &CaptureSession) {
@@ -482,9 +921,27 @@ impl Overlay {
         }
     }
 
-    fn hand_over(&self, window: HWND, ending: Ending) -> Option<Handover> {
-        let destination = self.kit.destinations.for_ending(ending)?;
-        let place = self.session.borrow().exported_area(ending)?.translated(client_origin(window));
+    fn start_on_picture(&self, layers: Vec<Layer>, docked: Docked, selecting: Selection) {
+        let mut session = self.session.borrow_mut();
+        session.dock_toolbar(docked);
+        session.keep_choices(self.kit.last_choices.recall_choices());
+        session.keep_drawings(layers);
+        session.turn_off_scrolling();
+
+        if !self.kit.settings.load().shows_loupe {
+            session.turn_off_loupe();
+        }
+
+        session.preselect(self.screen.bounds());
+        selecting(&mut session);
+    }
+
+    fn hand_over(&self, window: HWND, chosen: Ending) -> Option<Handover> {
+        let ending = self.exit.settled(chosen)?;
+        let exported = self.session.borrow().exported_area(ending)?;
+        let stage = self.viewport.get().stage().translated(client_origin(window));
+        let at = OnScreen { area: self.on_screen(window, exported), stage };
+        let (destination, place) = self.exit.route(&self.kit, ending, at, &|| self.drawings())?;
         self.remember_area(window);
 
         Some(Handover {
@@ -496,12 +953,22 @@ impl Overlay {
         })
     }
 
+    fn drawings(&self) -> Drawings {
+        let layers = self.session.borrow_mut().finished_drawings();
+
+        Drawings { original: self.screen.image(), layers }
+    }
+
     fn remember_area(&self, window: HWND) {
         let Some(area) = self.session.borrow().selection() else {
             return;
         };
 
-        self.kit.recent_areas.remember(area.translated(client_origin(window)));
+        self.exit.remember(&self.kit, self.on_screen(window, area));
+    }
+
+    fn on_screen(&self, window: HWND, area: Rect) -> Rect {
+        self.viewport.get().area_on_window(area).translated(client_origin(window))
     }
 
     fn export(&self, ending: Ending) -> Result<Image> {
@@ -537,4 +1004,40 @@ fn wait_for_the_next_frame() {
 
 fn show(dc: HDC, scene: &Frame, area: Rect) {
     let _ = unsafe { BitBlt(dc, area.left, area.top, area.width(), area.height(), Some(scene.dc()), 0, 0, SRCCOPY) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PIN_WINDOW: Rect = Rect { left: 500, top: 300, right: 1035, bottom: 658 };
+    const PIN_VIEW: Rect = Rect { left: 13, top: 45, right: 522, bottom: 345 };
+    const PICTURE: Size = Size { width: 509, height: 300 };
+
+    fn over_the_pin() -> (OverPin, EditorLayout) {
+        let frame = OverPin { window: PIN_WINDOW, view: PIN_VIEW, zoom: 1, top: 0 };
+        let layout = frame.layout(PIN_WINDOW, PICTURE, Scale::from_dpi(96), 32);
+
+        (frame, layout)
+    }
+
+    #[test]
+    fn drawing_on_a_pin_opens_right_over_it_and_adds_only_the_toolbar_below_it() {
+        let (_, layout) = over_the_pin();
+        let picture = layout.viewport.area_on_window(Rect::sized(Point::default(), PICTURE));
+
+        assert_eq!(picture.translated(layout.area.origin()).origin(), Point { x: 513, y: 345 });
+        assert_eq!((layout.area.origin(), layout.area.width()), (PIN_WINDOW.origin(), PIN_WINDOW.width()));
+        assert_eq!(layout.docked.strip.top, PIN_WINDOW.height());
+        assert_eq!(layout.backdrop, PANEL_PIXEL);
+    }
+
+    #[test]
+    fn a_pin_drawn_on_comes_back_where_its_editor_was_dragged() {
+        let (frame, layout) = over_the_pin();
+        let dragged = Point { x: layout.area.left + 40, y: layout.area.top - 25 };
+        let stage = layout.viewport.stage().translated(dragged);
+
+        assert_eq!(frame.returning(PIN_WINDOW, stage), PIN_WINDOW.translated(Point { x: 40, y: -25 }));
+    }
 }

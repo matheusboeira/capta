@@ -36,6 +36,7 @@ pub struct CaptureKit {
     pub elements: Rc<dyn ElementFinder>,
     pub destinations: Destinations,
     pub clipboard_as_is: Rc<dyn Destination>,
+    pub previews: Rc<dyn Destination>,
     pub text_fonts: Rc<Fonts>,
     pub chrome_fonts: Rc<Fonts>,
 }

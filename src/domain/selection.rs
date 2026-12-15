@@ -67,6 +67,53 @@ pub fn square_around(center: Point, size: i32) -> Rect {
     Rect::sized(Point { x: center.x - size / 2, y: center.y - size / 2 }, Size { width: size, height: size })
 }
 
+pub trait Selecting {
+    fn handle_at(&self, selection: Rect, at: Point, reach: i32) -> Option<Handle>;
+    fn drag_from(&self, selection: Option<Rect>, at: Point, reach: i32) -> Option<Drag>;
+    fn kept(&self, current: Option<Rect>, wanted: Option<Rect>) -> Option<Rect>;
+    fn handles(&self, selection: Rect) -> Option<Rect>;
+}
+
+pub struct Adjustable;
+
+pub struct Fixed;
+
+impl Selecting for Adjustable {
+    fn handle_at(&self, selection: Rect, at: Point, reach: i32) -> Option<Handle> {
+        handle_at(selection, at, reach)
+    }
+
+    fn drag_from(&self, selection: Option<Rect>, at: Point, reach: i32) -> Option<Drag> {
+        Some(Drag::begin(selection, at, reach))
+    }
+
+    fn kept(&self, _current: Option<Rect>, wanted: Option<Rect>) -> Option<Rect> {
+        wanted
+    }
+
+    fn handles(&self, selection: Rect) -> Option<Rect> {
+        Some(selection)
+    }
+}
+
+impl Selecting for Fixed {
+    fn handle_at(&self, selection: Rect, at: Point, reach: i32) -> Option<Handle> {
+        handle_at(selection, at, reach).map(|_| Handle::BODY)
+    }
+
+    fn drag_from(&self, _selection: Option<Rect>, _at: Point, _reach: i32) -> Option<Drag> {
+        None
+    }
+
+    fn kept(&self, current: Option<Rect>, _wanted: Option<Rect>) -> Option<Rect> {
+        current
+    }
+
+    fn handles(&self, _selection: Rect) -> Option<Rect> {
+        None
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Drag {
     Draw { anchor: Point },
@@ -196,6 +243,28 @@ mod tests {
 
     fn point(x: i32, y: i32) -> Point {
         Point { x, y }
+    }
+
+    #[test]
+    fn a_fixed_selection_has_no_handles_never_drags_and_keeps_its_area() {
+        let edge = point(AREA.right, AREA.top);
+
+        assert_eq!(Fixed.handle_at(AREA, edge, REACH), Some(Handle::BODY));
+        assert_eq!(Fixed.handle_at(AREA, point(500, 500), REACH), None);
+        assert_eq!(Fixed.drag_from(Some(AREA), edge, REACH), None);
+        assert_eq!(Fixed.kept(Some(AREA), None), Some(AREA));
+        assert_eq!(Fixed.handles(AREA), None);
+    }
+
+    #[test]
+    fn an_adjustable_selection_resizes_from_its_edges_and_takes_any_new_area() {
+        let edge = point(AREA.right, AREA.top);
+        let corner = Handle { horizontal: Some(Side::End), vertical: Some(Side::Start) };
+
+        assert_eq!(Adjustable.handle_at(AREA, edge, REACH), Some(corner));
+        assert_eq!(Adjustable.drag_from(Some(AREA), edge, REACH), Some(Drag::Resize { handle: corner, start: AREA }));
+        assert_eq!(Adjustable.kept(Some(AREA), None), None);
+        assert_eq!(Adjustable.handles(AREA), Some(AREA));
     }
 
     #[test]

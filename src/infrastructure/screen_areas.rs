@@ -5,7 +5,7 @@ use windows::{
             Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
             Gdi::{
                 EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-                MonitorFromPoint, MonitorFromRect,
+                MonitorFromPoint, MonitorFromRect, MonitorFromWindow,
             },
         },
         UI::WindowsAndMessaging::{
@@ -34,6 +34,10 @@ pub fn work_area_around(area: Rect) -> Option<Rect> {
     let monitor = unsafe { MonitorFromRect(&win_rect(area), MONITOR_DEFAULTTONEAREST) };
 
     monitor_info(monitor).map(|info| from_win_rect(info.rcWork))
+}
+
+pub fn work_area_of(window: HWND) -> Option<Rect> {
+    monitor_info(unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) }).map(|info| from_win_rect(info.rcWork))
 }
 
 fn monitor_info_under_cursor() -> Option<MONITORINFO> {

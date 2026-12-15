@@ -13,6 +13,10 @@ impl<T: Default> Default for History<T> {
 }
 
 impl<T> History<T> {
+    pub fn starting_at(current: T) -> History<T> {
+        History { current, past: Vec::new(), future: Vec::new() }
+    }
+
     pub fn current(&self) -> &T {
         &self.current
     }

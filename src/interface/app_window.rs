@@ -31,7 +31,8 @@ use windows::{
 use super::{
     AREA_HOTKEY, CaptureKit, PLACEHOLDER,
     messages::{is_theme_change, low_word},
-    overlay, settings_window,
+    overlay::{self, EditedPin},
+    settings_window,
     window_state::{self, Message},
 };
 use crate::{
@@ -43,6 +44,7 @@ use crate::{
     },
     domain::{
         geometry::{Point, Rect, Size},
+        image::Image,
         recent::capture_label,
         release::{Release, UpdateStatus},
         settings::{Hotkey, PRINT_SCREEN_HOTKEYS},
@@ -75,6 +77,8 @@ const UPDATE_TIMER: usize = 3;
 const FIRST_UPDATE_CHECK_MS: u32 = 60 * 1000;
 const UPDATE_CHECK_INTERVAL_MS: u32 = 24 * 60 * 60 * 1000;
 const CHECKS_UPDATES_IN_THIS_BUILD: bool = !cfg!(debug_assertions);
+
+type Delivery = std::result::Result<Receipt, DeliveryFailure>;
 
 #[derive(Clone)]
 enum Announcement {
@@ -238,6 +242,24 @@ pub fn install_available_update(window: HWND) {
 }
 
 pub fn copy_again(window: HWND, kit: &CaptureKit, file: &Path) {
+    reopen(window, kit, file, |image| {
+        let place = Rect::sized(Point::default(), Size { width: image.width, height: image.height });
+
+        kit.clipboard_as_is.deliver(image, place)
+    });
+}
+
+pub fn edit(window: HWND, picture: &Image, pin: EditedPin) -> Result<()> {
+    let app = window_state::state_of::<App>(window).ok_or_else(Error::empty)?;
+
+    overlay::edit(window, Rc::clone(&app.kit), picture, pin)
+}
+
+pub fn preview(window: HWND, kit: &CaptureKit, file: &Path, area: Rect) {
+    reopen(window, kit, file, |image| kit.previews.deliver(image, area));
+}
+
+fn reopen(window: HWND, kit: &CaptureKit, file: &Path, deliver: impl FnOnce(&Image) -> Delivery) {
     let texts = kit.texts();
 
     let Ok(image) = saved_captures::read(file) else {
@@ -245,8 +267,7 @@ pub fn copy_again(window: HWND, kit: &CaptureKit, file: &Path) {
         return;
     };
 
-    let place = Rect::sized(Point::default(), Size { width: image.width, height: image.height });
-    announce(window, &kit.clipboard_as_is.deliver(&image, place), texts);
+    announce(window, &deliver(&image), texts);
 }
 
 pub fn pump_messages() {

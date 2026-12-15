@@ -30,7 +30,7 @@ use infrastructure::{
 };
 use interface::{
     CaptureKit, app_window, overlay,
-    pin_window::{self, PinKit, ScreenPins},
+    pin_window::{self, PinEditor, PinKit, ScreenPins},
     scroll_window::{self, ScrollKit, ScrollingCaptures},
     settings_window,
 };
@@ -79,7 +79,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
     let keeping_copy = Rc::new(KeepingCopy::new(clipboard_as_is.clone(), kept_copies.clone()));
     let clipboard: Rc<dyn Destination> = Rc::new(LogicalSize::new(keeping_copy, settings.clone()));
     let screenshots = Rc::new(ScreenshotsFolder::new(settings.clone()));
-    let file: Rc<dyn Destination> = Rc::new(LogicalSize::new(screenshots, settings.clone()));
+    let file: Rc<dyn Destination> = Rc::new(LogicalSize::new(screenshots.clone(), settings.clone()));
     let text = Rc::new(TextCopy::new(window, settings.clone()));
 
     let pin_kit = Rc::new(PinKit {
@@ -93,12 +93,21 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
 
     let pins = Rc::new(ScreenPins::new(pin_kit.clone(), PinKind::Capture));
 
+    let saved_as_is = Rc::new(PinKit {
+        app_window: window,
+        settings: settings.clone(),
+        clipboard: clipboard_as_is.clone(),
+        text: text.clone(),
+        file: screenshots,
+        fonts: chrome_fonts.clone(),
+    });
+
     let scrolling = ScrollingCaptures::new(ScrollKit {
         app_window: window,
         settings: settings.clone(),
         camera: Rc::new(ScreenCamera),
         wheel: Rc::new(PostedWheel),
-        pins: Rc::new(ScreenPins::new(pin_kit, PinKind::Scrolling)),
+        pins: Rc::new(PinEditor::new(pin_kit, PinKind::Scrolling)),
         fonts: chrome_fonts.clone(),
     });
 
@@ -120,6 +129,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         settings,
         destinations,
         clipboard_as_is,
+        previews: Rc::new(ScreenPins::previews(saved_as_is)),
         text_fonts: Rc::new(Fonts::new(TEXT_FACE)?),
         chrome_fonts,
     })

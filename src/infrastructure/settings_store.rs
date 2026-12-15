@@ -44,6 +44,7 @@ const FILE_SEPARATOR: &str = "|";
 const AREA_SEPARATOR: &str = ";";
 const SIDE_SEPARATOR: &str = ",";
 const LAST_CHOICES: [PCWSTR; 4] = [w!("LastLineTool"), w!("LastBoxTool"), w!("LastEffect"), w!("LastEnding")];
+const LAST_TOOL: PCWSTR = w!("LastTool");
 const LANGUAGES: [Language; 2] = [Language::Portuguese, Language::English];
 const PRIMARY_LANGUAGE_BITS: u16 = 0x3FF;
 const PORTUGUESE: u16 = 0x16;
@@ -239,14 +240,17 @@ fn parsed_area(text: &str) -> Option<Rect> {
 impl ChoiceMemory for RegistrySettings {
     fn recall_choices(&self) -> LastChoices {
         let positions = LAST_CHOICES.map(|name| registry::read_number(self.key, name).unwrap_or_default() as usize);
+        let tool = registry::read_number(self.key, LAST_TOOL).unwrap_or_default() as usize;
 
-        LastChoices::from_positions(positions)
+        LastChoices::from_positions(positions).with_tool_at(tool)
     }
 
     fn remember_choices(&self, choices: LastChoices) {
         for (name, position) in LAST_CHOICES.into_iter().zip(choices.positions()) {
             let _ = registry::write_number(self.key, name, position as u32);
         }
+
+        let _ = registry::write_number(self.key, LAST_TOOL, choices.tool_position() as u32);
     }
 }
 
@@ -362,7 +366,7 @@ mod tests {
         let key = w!("Software\\capta-tests\\last-choices");
         let store = RegistrySettings { key, windows_language: Language::Portuguese };
         let nothing = store.recall_choices();
-        let chosen = LastChoices::from_positions([1, 0, 1, 2]);
+        let chosen = LastChoices::from_positions([1, 0, 1, 2]).with_tool_at(8);
         store.remember_choices(chosen);
         let recalled = store.recall_choices();
         clean_up(key);
