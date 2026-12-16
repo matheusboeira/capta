@@ -51,15 +51,7 @@ pub fn register_class() -> Result<()> {
 pub fn open(app_window: HWND, kit: Rc<CaptureKit>) -> Result<()> {
     let fonts = Rc::clone(&kit.chrome_fonts);
 
-    let welcome = Welcome {
-        app_window,
-        settings: RefCell::new(kit.settings.load()),
-        kit,
-        starts_with_windows: Cell::new(startup::is_on()),
-        is_print_screen_taken: Cell::new(false),
-    };
-
-    dialog::open(CLASS_NAME, TITLE, welcome, fonts)
+    dialog::open(CLASS_NAME, TITLE, Welcome::new(app_window, kit), fonts)
 }
 
 impl Content for Welcome {
@@ -106,8 +98,20 @@ impl Content for Welcome {
 }
 
 impl Welcome {
+    fn new(app_window: HWND, kit: Rc<CaptureKit>) -> Welcome {
+        Welcome {
+            app_window,
+            settings: RefCell::new(kit.settings.load()),
+            kit,
+            starts_with_windows: Cell::new(startup::is_on()),
+            is_print_screen_taken: Cell::new(false),
+        }
+    }
+
     fn change(&self, window: HWND, change: impl FnOnce(&mut Settings)) {
-        change(&mut self.settings.borrow_mut());
+        let mut settings = self.kit.settings.load();
+        change(&mut settings);
+        self.settings.replace(settings);
 
         if self.kit.settings.save(&self.settings.borrow()).is_err() {
             let texts = self.kit.texts();
@@ -143,5 +147,30 @@ impl Welcome {
 
         self.starts_with_windows.set(startup::is_on());
         dialog::invalidate(window);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        domain::settings::Language,
+        interface::settings_window::tests::{SharedSettings, kit},
+    };
+
+    #[test]
+    fn choosing_the_language_keeps_what_another_window_changed() {
+        register_class().unwrap();
+        let store = Rc::new(SharedSettings(RefCell::new(Settings::default())));
+        let kit = Rc::new(CaptureKit { settings: store.clone(), ..kit() });
+        let fonts = Rc::clone(&kit.chrome_fonts);
+        let window = dialog::create(CLASS_NAME, TITLE, Welcome::new(HWND::default(), kit), fonts).unwrap();
+        let welcome = dialog::content_of::<Welcome>(window).unwrap();
+        store.0.borrow_mut().notifies = false;
+        welcome.activate(window, Control::Language(Language::English));
+        let saved = store.0.borrow().clone();
+        unsafe { DestroyWindow(window).unwrap() };
+
+        assert_eq!((saved.language, saved.notifies), (Language::English, false));
     }
 }

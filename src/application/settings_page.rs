@@ -12,7 +12,7 @@ use crate::domain::{
     recent::moment_label,
     release::{OlderCopy, UpdateStatus, Version},
     settings::{
-        COLOR_FORMATS, ColorFormat, Field, IMAGE_FORMATS, ImageFormat, JPEG_QUALITIES, Moment, Settings, TOKENS,
+        COLOR_FORMATS, ColorFormat, Field, IMAGE_FORMATS, ImageFormat, JPEG_QUALITIES, Moment, Settings, Switch, TOKENS,
     },
     shapes::{Color, Stroke, Tool},
     texts::{PATH, PLACEHOLDER, Texts, VERSION},
@@ -146,22 +146,6 @@ pub fn pieces(state: &PageState, texts: &Texts, scale: Scale, measure: &dyn Text
     page.pieces
 }
 
-fn toggled_field(control: Control) -> Option<Field> {
-    match control {
-        Control::ShowsCopy => Some(Field::ShowsCopy),
-        Control::Notifies => Some(Field::Notifies),
-        Control::ChecksUpdates => Some(Field::ChecksUpdates),
-        Control::RemembersArea => Some(Field::RemembersArea),
-        Control::ShowsLoupe => Some(Field::ShowsLoupe),
-        Control::CapturesCursor => Some(Field::CapturesCursor),
-        Control::DetectsElements => Some(Field::DetectsElements),
-        Control::KeepsCopies => Some(Field::KeepsCopies),
-        Control::AsksWhereToSave => Some(Field::AsksWhereToSave),
-        Control::ShrinksZoomed => Some(Field::ShrinksZoomed),
-        _ => None,
-    }
-}
-
 struct UpdateLine {
     hint: String,
     style: TextStyle,
@@ -272,7 +256,7 @@ impl KeyHint {
     }
 }
 
-type Toggle<'a> = (&'a str, &'a str, Control, bool);
+type Toggle<'a> = (&'a str, &'a str, Switch, bool);
 
 struct HotkeyRow<'a> {
     top: i32,
@@ -322,10 +306,10 @@ impl Page<'_> {
         }
     }
 
-    fn toggle(&mut self, row: Rect, &(title, hint, control, is_on): &Toggle) {
+    fn toggle(&mut self, row: Rect, &(title, hint, switch, is_on): &Toggle) {
         self.row_text(row, title, hint);
-        self.reset_after_title(row, title, toggled_field(control));
-        self.switch(row, control, is_on);
+        self.reset_after_title(row, title, Some(Field::Switch(switch)));
+        self.switch(row, Control::Switch(switch), is_on);
     }
 
     fn reset_after_title(&mut self, row: Rect, title: &str, field: Option<Field>) {
@@ -375,9 +359,9 @@ impl Page<'_> {
         let after = self.group(self.next_group_top(app), texts.after_group, AFTER_ROWS);
 
         let toggles = [
-            (texts.shows_copy, texts.shows_copy_hint, Control::ShowsCopy, settings.shows_copy),
-            (texts.keeps_copies, texts.keeps_copies_hint, Control::KeepsCopies, settings.keeps_copies),
-            (texts.notifies, texts.notifies_hint, Control::Notifies, settings.notifies),
+            (texts.shows_copy, texts.shows_copy_hint, Switch::ShowsCopy, settings.shows_copy),
+            (texts.keeps_copies, texts.keeps_copies_hint, Switch::KeepsCopies, settings.keeps_copies),
+            (texts.notifies, texts.notifies_hint, Switch::Notifies, settings.notifies),
         ];
 
         self.toggles(after, 0, &toggles);
@@ -388,10 +372,10 @@ impl Page<'_> {
         let loupe_hint = [texts.shows_loupe_hint, ""][usize::from(settings.shows_loupe)];
 
         let toggles = [
-            (texts.remembers_area, texts.remembers_area_hint, Control::RemembersArea, settings.remembers_area),
-            (texts.shows_loupe, loupe_hint, Control::ShowsLoupe, settings.shows_loupe),
-            (texts.captures_cursor, texts.captures_cursor_hint, Control::CapturesCursor, settings.captures_cursor),
-            (texts.detects_elements, texts.detects_elements_hint, Control::DetectsElements, settings.detects_elements),
+            (texts.remembers_area, texts.remembers_area_hint, Switch::RemembersArea, settings.remembers_area),
+            (texts.shows_loupe, loupe_hint, Switch::ShowsLoupe, settings.shows_loupe),
+            (texts.captures_cursor, texts.captures_cursor_hint, Switch::CapturesCursor, settings.captures_cursor),
+            (texts.detects_elements, texts.detects_elements_hint, Switch::DetectsElements, settings.detects_elements),
         ];
 
         self.toggles(card, 0, &toggles);
@@ -420,7 +404,7 @@ impl Page<'_> {
         let updates = self.rows(self.px(PANEL_TOP), UPDATE_ROWS);
         self.version_row(self.row_at(updates, 0), state, texts);
         let checks = state.settings.checks_updates;
-        let toggle = (texts.checks_updates, texts.checks_updates_hint, Control::ChecksUpdates, checks);
+        let toggle = (texts.checks_updates, texts.checks_updates_hint, Switch::ChecksUpdates, checks);
         self.toggle(self.row_at(updates, 1), &toggle);
         let news = self.news(self.next_group_top(updates), texts);
         self.copies(self.next_group_top(news), state.about, texts);
@@ -630,7 +614,7 @@ impl Page<'_> {
     fn saving(&mut self, state: &PageState, texts: &Texts) {
         let place = self.group(self.px(PANEL_TOP), texts.where_group, WHERE_ROWS);
         let (title, hint) = (texts.asks_where_to_save, texts.asks_where_to_save_hint);
-        self.toggle(self.row_at(place, 0), &(title, hint, Control::AsksWhereToSave, state.settings.asks_where_to_save));
+        self.toggle(self.row_at(place, 0), &(title, hint, Switch::AsksWhereToSave, state.settings.asks_where_to_save));
         self.folder(self.row_at(place, 1), state, texts);
         self.file(self.next_group_top(place), state, texts);
     }
@@ -649,7 +633,7 @@ impl Page<'_> {
         self.image_format(format, state.settings.format, texts);
         self.jpeg_quality(quality, state, texts);
         let (title, hint) = (texts.shrinks_zoomed, texts.shrinks_zoomed_hint);
-        self.toggle(shrinking, &(title, hint, Control::ShrinksZoomed, state.settings.shrinks_zoomed));
+        self.toggle(shrinking, &(title, hint, Switch::ShrinksZoomed, state.settings.shrinks_zoomed));
     }
 
     fn image_format(&mut self, row: Rect, chosen: ImageFormat, texts: &Texts) {
@@ -836,10 +820,10 @@ mod tests {
         assert_eq!(
             switches(&page),
             [
-                (Control::RemembersArea, true),
-                (Control::ShowsLoupe, false),
-                (Control::CapturesCursor, false),
-                (Control::DetectsElements, true)
+                (Control::Switch(Switch::RemembersArea), true),
+                (Control::Switch(Switch::ShowsLoupe), false),
+                (Control::Switch(Switch::CapturesCursor), false),
+                (Control::Switch(Switch::DetectsElements), true)
             ]
         );
 
@@ -882,9 +866,9 @@ mod tests {
             switches(&page),
             [
                 (Control::Startup, true),
-                (Control::ShowsCopy, true),
-                (Control::KeepsCopies, true),
-                (Control::Notifies, false)
+                (Control::Switch(Switch::ShowsCopy), true),
+                (Control::Switch(Switch::KeepsCopies), true),
+                (Control::Switch(Switch::Notifies), false)
             ]
         );
     }
@@ -896,12 +880,12 @@ mod tests {
         let resets: Vec<Control> =
             controls(&page).into_iter().filter(|control| matches!(control, Control::Reset(_))).collect();
 
-        let reset = area_of(&page, Control::Reset(Field::DetectsElements)).unwrap();
+        let reset = area_of(&page, Control::Reset(Field::Switch(Switch::DetectsElements))).unwrap();
         let title = last_area_of(&page, Look::Text(PORTUGUESE.detects_elements.into(), TextStyle::Title));
         let title_end = title.left + 10 * PORTUGUESE.detects_elements.chars().count() as i32;
-        let pair = [Control::Reset(Field::DetectsElements), Control::DetectsElements];
+        let pair = [Control::Reset(Field::Switch(Switch::DetectsElements)), Control::Switch(Switch::DetectsElements)];
 
-        assert_eq!(resets, [Control::Reset(Field::DetectsElements)]);
+        assert_eq!(resets, [Control::Reset(Field::Switch(Switch::DetectsElements))]);
         assert_eq!(reset.left - title_end, scale().px(RESET_GAP));
         assert_eq!(reset.top + reset.bottom, title.top + title.bottom);
         assert!(controls(&page).windows(2).any(|neighbors| neighbors == pair));
@@ -1042,9 +1026,9 @@ mod tests {
                 Control::Language(Language::Portuguese),
                 Control::Language(Language::English),
                 Control::Startup,
-                Control::ShowsCopy,
-                Control::KeepsCopies,
-                Control::Notifies,
+                Control::Switch(Switch::ShowsCopy),
+                Control::Switch(Switch::KeepsCopies),
+                Control::Switch(Switch::Notifies),
             ]
         );
     }
@@ -1055,8 +1039,8 @@ mod tests {
 
         assert!(looks(&page).contains(&&Look::Text("C:\\Fotos".into(), TextStyle::Path)));
         assert!(looks(&page).contains(&&Look::Text("Fica assim: x.png".into(), TextStyle::Hint)));
-        let reset = Control::Reset(Field::AsksWhereToSave);
-        let place = [reset, Control::AsksWhereToSave, Control::Folder, Control::FileName];
+        let reset = Control::Reset(Field::Switch(Switch::AsksWhereToSave));
+        let place = [reset, Control::Switch(Switch::AsksWhereToSave), Control::Folder, Control::FileName];
         assert_eq!(controls(&page)[TABS.len()..][..place.len()], place);
         assert_eq!(areas_of(&page, &Look::Veil).len(), 1);
     }
@@ -1079,11 +1063,11 @@ mod tests {
         let page = page_of(Tab::Saving, &Settings::default());
         let path = page.iter().find(|piece| piece.look == Look::Text("C:\\Fotos".into(), TextStyle::Path)).unwrap();
         let veil = areas_of(&page, &Look::Veil)[0];
-        let asking = area_of(&page, Control::AsksWhereToSave).unwrap();
+        let asking = area_of(&page, Control::Switch(Switch::AsksWhereToSave)).unwrap();
 
         assert!(looks(&page).contains(&&Look::Switch(true)));
         assert_eq!(veil.intersection(asking), None);
-        assert_eq!(controls(&page)[TABS.len()..][..2], [Control::AsksWhereToSave, Control::FileName]);
+        assert_eq!(controls(&page)[TABS.len()..][..2], [Control::Switch(Switch::AsksWhereToSave), Control::FileName]);
         assert_eq!(veil.intersection(path.area), Some(path.area));
         assert!(page.iter().position(|piece| piece.look == Look::Veil) > page.iter().position(|piece| piece == path));
     }
@@ -1151,13 +1135,13 @@ mod tests {
         assert_eq!(
             controls(&page)[TABS.len()..],
             [
-                Control::AsksWhereToSave,
+                Control::Switch(Switch::AsksWhereToSave),
                 Control::FileName,
                 Control::AddToken(Token::Date),
                 Control::AddToken(Token::Time),
                 Control::Format(ImageFormat::Png),
                 Control::Format(ImageFormat::Jpeg),
-                Control::ShrinksZoomed,
+                Control::Switch(Switch::ShrinksZoomed),
             ]
         );
     }
@@ -1185,7 +1169,7 @@ mod tests {
                 Control::Format(ImageFormat::Jpeg),
                 Control::Reset(Field::JpegQuality),
                 Control::JpegQuality,
-                Control::ShrinksZoomed
+                Control::Switch(Switch::ShrinksZoomed)
             ]
         );
     }
@@ -1199,7 +1183,7 @@ mod tests {
         };
         let page = page_of(Tab::Capturing, &settings);
         let example = last_area_of(&page, Look::Text("C copia a cor: rgb(249, 115, 22)".into(), TextStyle::Hint));
-        let switch = area_of(&page, Control::ShowsLoupe).unwrap();
+        let switch = area_of(&page, Control::Switch(Switch::ShowsLoupe)).unwrap();
         let last_segment = area_of(&page, Control::ColorFormat(ColorFormat::Hsl)).unwrap();
         let without_loupe = page_of(Tab::Capturing, &Settings::default());
         let swatch = last_area_of(&page, Look::Swatch(EXAMPLE_COLOR));

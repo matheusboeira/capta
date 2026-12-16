@@ -57,9 +57,9 @@ pub fn next_focus(order: &[Control], current: Option<Control>, step: isize) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::application::page::Tab;
+    use crate::{application::page::Tab, domain::settings::Switch};
 
-    const ORDER: [Control; 3] = [Control::Tab(Tab::General), Control::Startup, Control::Notifies];
+    const ORDER: [Control; 3] = [Control::Tab(Tab::General), Control::Startup, Control::Switch(Switch::Notifies)];
 
     #[test]
     fn leaving_never_asks_for_another_leave_notice() {
@@ -98,8 +98,8 @@ mod tests {
         pointer.moved_over(Some(Control::Startup));
 
         assert!(!pointer.moved_over(Some(Control::Startup)).repaints);
-        assert!(pointer.moved_over(Some(Control::Notifies)).repaints);
-        assert_eq!(pointer.hovered(), Some(Control::Notifies));
+        assert!(pointer.moved_over(Some(Control::Switch(Switch::Notifies))).repaints);
+        assert_eq!(pointer.hovered(), Some(Control::Switch(Switch::Notifies)));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use super::ports::TextMeasure;
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
-    settings::{ColorFormat, Field, ImageFormat, Language, Settings, Token},
+    settings::{ColorFormat, Field, ImageFormat, Language, Settings, Switch, Token},
     shapes::Color,
 };
 
@@ -69,24 +69,15 @@ pub enum Control {
     Tab(Tab),
     Language(Language),
     Startup,
-    ChecksUpdates,
+    Switch(Switch),
     CheckUpdates,
     InstallUpdate,
-    ShowsCopy,
-    Notifies,
-    RemembersArea,
-    ShowsLoupe,
-    CapturesCursor,
-    DetectsElements,
     AllCaptures,
-    KeepsCopies,
-    AsksWhereToSave,
     Folder,
     FileName,
     AddToken(Token),
     Format(ImageFormat),
     JpegQuality,
-    ShrinksZoomed,
     ColorFormat(ColorFormat),
     ChangeHotkey(usize),
     Reset(Field),
@@ -118,6 +109,10 @@ impl Control {
             Control::Capture(index) | Control::CaptureAction(index, _) => Some(index),
             _ => None,
         }
+    }
+
+    pub fn is_reset(self) -> bool {
+        matches!(self, Control::Reset(_) | Control::ResetStartup)
     }
 }
 

@@ -1,83 +1,72 @@
-use std::{cell::RefCell, env::current_exe, path::Path, rc::Rc};
+use std::{
+    cell::{OnceCell, RefCell},
+    env::current_exe,
+    path::Path,
+    rc::Rc,
+};
 
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+        Foundation::{HWND, LRESULT, WPARAM},
         Graphics::Gdi::HDC,
         UI::{
-            Input::KeyboardAndMouse::{
-                ReleaseCapture, SetCapture, SetFocus, VIRTUAL_KEY, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT,
-                VK_SPACE, VK_TAB, VK_UP,
-            },
+            Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus, VIRTUAL_KEY, VK_ESCAPE},
             WindowsAndMessaging::{
-                DestroyWindow, FindWindowW, MB_ICONERROR, MSG, MessageBoxW, SendMessageW, SetWindowTextW, WA_INACTIVE,
-                WM_ACTIVATE, WM_CAPTURECHANGED, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
-                WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETTINGCHANGE,
-                WM_SYSKEYDOWN, WM_SYSKEYUP,
+                FindWindowW, MB_ICONERROR, MSG, MessageBoxW, SendMessageW, SetWindowTextW, WA_INACTIVE, WM_ACTIVATE,
+                WM_CAPTURECHANGED, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_KEYDOWN, WM_KEYUP,
+                WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETTINGCHANGE, WM_SYSKEYDOWN,
+                WM_SYSKEYUP,
             },
         },
     },
-    core::{Error, HSTRING, PCWSTR, Result, w},
+    core::{HSTRING, PCWSTR, Result, w},
 };
 
 use super::{
     CaptureKit,
     app_window::{self, PAUSE_HOTKEYS, RESUME_HOTKEYS},
-    dialog,
-    messages::{WM_MOUSELEAVE, ask_for_leave_notice, is_theme_change, low_word, point_from},
-    settings_painter::{Highlight, SettingsPainter, palette_for},
+    dialog::{self, Content},
+    messages::{is_theme_change, low_word, point_from},
     text_field::{self, TEXT_CHANGED, TextField},
-    window_state::{self, Message},
+    window_state::Message,
 };
 use crate::{
     application::{
         hotkey_recording::{HotkeyChange, HotkeyRecording, Keystroke, Recorded},
-        page::{Control, Piece, Tab, area_of, control_at, controls},
-        press::Press,
-        settings_input::{Pointer, PointerChange, next_focus},
+        page::{Control, Piece, Tab, area_of},
+        ports::TextMeasure,
         settings_page::{About, PageState, Refusal, client_size, pieces, quality_at},
         update::UpdateFailure,
     },
     domain::{
-        geometry::{Point, Rect, Scale},
-        settings::{DEFAULT_FILE_NAME, DEFAULT_HOTKEYS, Field, Moment, Settings, file_name, nudged_quality},
+        geometry::{Point, Rect, Scale, Size},
+        settings::{DEFAULT_FILE_NAME, DEFAULT_HOTKEYS, Field, Moment, Settings, Switch, file_name, nudged_quality},
         texts::{Texts, texts},
     },
     infrastructure::{
-        explorer, folder_picker,
-        fonts::{Fonts, HEADING_FACE},
-        keys, other_copies,
+        explorer, folder_picker, keys, other_copies,
         screenshots::{default_folder, now},
-        startup,
-        theme::{self, Theme},
-        tray,
+        startup, theme, tray,
     },
 };
 
 const CLASS_NAME: PCWSTR = w!("capta.settings");
 const FILE_NAME_LIMIT: usize = 120;
 const EDIT_INSET: i32 = 10;
-const STEP_DOWN: i32 = -1;
-const STEP_UP: i32 = 1;
+const HANDLED: Option<LRESULT> = Some(LRESULT(0));
 
 struct SettingsWindow {
     app_window: HWND,
-    field: TextField,
     kit: Rc<CaptureKit>,
-    heading_fonts: Fonts,
-    press: Press<Control>,
+    field: OnceCell<TextField>,
     view: RefCell<View>,
 }
 
 struct View {
     texts: &'static Texts,
-    scale: Scale,
-    theme: Theme,
     tab: Tab,
     settings: Settings,
     starts_with_windows: bool,
-    pointer: Pointer,
-    focused: Option<Control>,
     is_sliding: bool,
     recording: HotkeyRecording,
     example_moment: Moment,
@@ -86,7 +75,7 @@ struct View {
 }
 
 pub fn register_class() -> Result<()> {
-    dialog::register_procedure(CLASS_NAME, settings_proc)
+    dialog::register_class::<SettingsWindow>(CLASS_NAME)
 }
 
 pub fn open(app_window: HWND, kit: Rc<CaptureKit>) -> Result<()> {
@@ -94,18 +83,9 @@ pub fn open(app_window: HWND, kit: Rc<CaptureKit>) -> Result<()> {
         return Ok(());
     }
 
-    let texts = kit.texts();
-    let window = dialog::create_window(CLASS_NAME, texts.settings_title)?;
-    let attached = attach(window, app_window, kit, texts);
+    let (title, fonts) = (kit.texts().settings_title, Rc::clone(&kit.chrome_fonts));
 
-    if attached.is_err() {
-        let _ = unsafe { DestroyWindow(window) };
-        return attached;
-    }
-
-    dialog::show(window);
-
-    Ok(())
+    dialog::open(CLASS_NAME, title, SettingsWindow::new(app_window, kit), fonts)
 }
 
 pub fn refresh() {
@@ -118,82 +98,21 @@ pub fn forward_key(message: &MSG) -> bool {
     text_field::forward_key(message, CLASS_NAME)
 }
 
-fn attach(window: HWND, app_window: HWND, kit: Rc<CaptureKit>, texts: &'static Texts) -> Result<()> {
-    let field = TextField::create(window, FILE_NAME_LIMIT)?;
-    let settings = kit.settings.load();
-    field.write(&settings.file_name);
-
-    let view = View {
-        texts,
-        scale: dialog::scale_of(window),
-        theme: theme::system_theme(),
-        tab: Tab::General,
-        settings,
-        starts_with_windows: startup::is_on(),
-        pointer: Pointer::default(),
-        focused: None,
-        is_sliding: false,
-        recording: HotkeyRecording::default(),
-        example_moment: now(),
-        default_folder: default_folder().map(|path| path.display().to_string()).unwrap_or_default(),
-        about: About::default(),
-    };
-
-    let state = SettingsWindow {
-        app_window,
-        field,
-        kit,
-        heading_fonts: Fonts::new(HEADING_FACE)?,
-        press: Press::default(),
-        view: RefCell::new(view),
-    };
-
-    window_state::attach(window, state);
-
-    let Some(state) = window_state::state_of::<SettingsWindow>(window) else {
-        return Err(Error::empty());
-    };
-
-    state.fit(window);
-    dialog::paint_title_bar(window, state.view.borrow().theme);
-
-    Ok(())
-}
-
-unsafe extern "system" fn settings_proc(window: HWND, id: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    let message = Message { window, id, wparam, lparam };
-
-    window_state::dispatch(message, |state: &SettingsWindow| state.handle(window, id, wparam, lparam))
-}
-
-impl SettingsWindow {
-    fn handle(&self, window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
-        match message {
-            WM_PAINT => self.paint(window),
-            WM_ERASEBKGND => return Some(LRESULT(1)),
-            WM_MOUSEMOVE => self.pointer_moved(window, point_from(lparam)),
-            WM_MOUSELEAVE => self.leave(window),
-            WM_LBUTTONDOWN => self.press(window, point_from(lparam)),
-            WM_LBUTTONUP => self.release(window, point_from(lparam)),
-            WM_CAPTURECHANGED => {
-                self.stop_sliding(window);
-            }
-            WM_KEYDOWN | WM_SYSKEYDOWN if self.is_recording() => self.record(window, pressed(key_of(wparam))),
-            WM_KEYUP | WM_SYSKEYUP if self.is_recording() => self.record(window, released(key_of(wparam))),
-            WM_KEYDOWN => self.key(window, key_of(wparam)),
-            WM_ACTIVATE if low_word(wparam.0) == WA_INACTIVE => self.stop_recording(window),
-            WM_DESTROY => self.stop_recording(window),
-            WM_CTLCOLOREDIT => return Some(text_field::color_for(HDC(wparam.0 as _), self.view.borrow().theme)),
-            WM_COMMAND if wparam.0 >> 16 == TEXT_CHANGED => self.file_name_changed(window),
-            WM_DPICHANGED => self.rescale(window, low_word(wparam.0), lparam),
-            WM_SETTINGCHANGE if is_theme_change(lparam) => self.follow_theme(window),
-            _ => return None,
-        }
-
-        Some(LRESULT(0))
+impl Content for SettingsWindow {
+    fn size(&self, scale: Scale) -> Size {
+        client_size(scale)
     }
 
-    fn pieces(&self) -> Vec<Piece> {
+    fn opened(&self, window: HWND) {
+        if let Ok(field) = TextField::create(window, FILE_NAME_LIMIT) {
+            field.write(&self.view.borrow().settings.file_name);
+            let _ = self.field.set(field);
+        }
+
+        self.place_the_field(dialog::scale_of(window));
+    }
+
+    fn pieces(&self, scale: Scale, measure: &dyn TextMeasure) -> Vec<Piece> {
         let view = self.view.borrow();
         let folder = view.settings.folder.as_ref().map(|path| path.display().to_string());
         let folder = folder.unwrap_or_else(|| view.default_folder.clone());
@@ -221,211 +140,48 @@ impl SettingsWindow {
             about: &about,
         };
 
-        pieces(&state, view.texts, view.scale, self.kit.chrome_fonts.as_ref())
+        pieces(&state, view.texts, scale, measure)
     }
 
-    fn paint(&self, window: HWND) {
-        let pieces = self.pieces();
-        let view = self.view.borrow();
-
-        let painter = SettingsPainter {
-            fonts: &self.kit.chrome_fonts,
-            heading_fonts: &self.heading_fonts,
-            scale: view.scale,
-            thumbnails: &[],
-            palette: palette_for(view.theme),
-        };
-
-        let highlight = Highlight { hovered: view.pointer.hovered(), focused: view.focused };
-        dialog::paint(window, &painter, &pieces, &highlight, client_size(view.scale));
+    fn typing(&self) -> Option<Control> {
+        self.is_typing().then_some(Control::FileName)
     }
 
-    fn fit(&self, window: HWND) {
-        dialog::fit(window, client_size(self.view.borrow().scale));
-        self.place_the_field();
-    }
-
-    fn place_the_field(&self) {
-        let slot = area_of(&self.pieces(), Control::FileName);
-        let scale = self.view.borrow().scale;
-        self.field.show(slot.is_some());
-
-        if let Some(slot) = slot {
-            let inset = scale.px(EDIT_INSET);
-            let text = Rect { left: slot.left + inset, right: slot.right - inset, ..slot };
-            self.field.place(text, &self.kit.chrome_fonts, scale);
+    fn focused(&self, window: HWND, control: Control) {
+        match control {
+            Control::FileName => self.with_field(TextField::take_focus),
+            _ => leave_the_field(window),
         }
     }
 
-    fn pointer_moved(&self, window: HWND, at: Point) {
-        if self.view.borrow().is_sliding {
-            self.slide(window, at.x);
-            return;
+    fn nudge(&self, window: HWND, control: Control, steps: i32) {
+        if control == Control::JpegQuality {
+            self.change(window, |settings| settings.jpeg_quality = nudged_quality(settings.jpeg_quality, steps));
         }
-
-        self.hover(window, at);
-    }
-
-    fn press(&self, window: HWND, at: Point) {
-        self.view.borrow_mut().focused = None;
-        let pressed = control_at(&self.pieces(), at);
-        self.press.start(pressed);
-
-        if pressed != Some(Control::JpegQuality) {
-            return;
-        }
-
-        self.view.borrow_mut().is_sliding = true;
-        unsafe { SetCapture(window) };
-        self.slide(window, at.x);
-    }
-
-    fn slide(&self, window: HWND, x: i32) {
-        let Some(slider) = area_of(&self.pieces(), Control::JpegQuality) else {
-            return;
-        };
-
-        let quality = quality_at(slider, x, self.view.borrow().scale);
-        self.view.borrow_mut().settings.jpeg_quality = quality;
-        dialog::invalidate(window);
-    }
-
-    fn release(&self, window: HWND, at: Point) {
-        if self.stop_sliding(window) {
-            return;
-        }
-
-        self.click(window, at);
-    }
-
-    fn stop_sliding(&self, window: HWND) -> bool {
-        let was_sliding = std::mem::take(&mut self.view.borrow_mut().is_sliding);
-
-        if was_sliding {
-            let _ = unsafe { ReleaseCapture() };
-            let quality = self.view.borrow().settings.jpeg_quality;
-            self.change(window, |settings| settings.jpeg_quality = quality);
-        }
-
-        was_sliding
-    }
-
-    fn nudge(&self, window: HWND, steps: i32) {
-        if self.view.borrow().focused != Some(Control::JpegQuality) {
-            return;
-        }
-
-        self.change(window, |settings| settings.jpeg_quality = nudged_quality(settings.jpeg_quality, steps));
-    }
-
-    fn hover(&self, window: HWND, at: Point) {
-        let over = control_at(&self.pieces(), at);
-        let change = self.view.borrow_mut().pointer.moved_over(over);
-        self.follow_pointer(window, change);
-    }
-
-    fn leave(&self, window: HWND) {
-        self.press.cancel();
-        let change = self.view.borrow_mut().pointer.left();
-        self.follow_pointer(window, change);
-    }
-
-    fn follow_pointer(&self, window: HWND, change: PointerChange) {
-        if change.asks_for_leave_notice && ask_for_leave_notice(window).is_err() {
-            self.view.borrow_mut().pointer.missed_leave_notice();
-        }
-
-        if change.repaints {
-            dialog::invalidate(window);
-        }
-    }
-
-    fn click(&self, window: HWND, at: Point) {
-        self.stop_recording(window);
-
-        let Some(control) = self.press.finish(control_at(&self.pieces(), at)) else {
-            return;
-        };
-
-        self.activate(window, control);
-    }
-
-    fn key(&self, window: HWND, key: VIRTUAL_KEY) {
-        match key {
-            VK_ESCAPE => {
-                let _ = unsafe { DestroyWindow(window) };
-            }
-            VK_TAB => self.move_focus(window, dialog::focus_step()),
-            VK_RETURN | VK_SPACE => self.activate_focused(window),
-            VK_LEFT | VK_DOWN => self.nudge(window, STEP_DOWN),
-            VK_RIGHT | VK_UP => self.nudge(window, STEP_UP),
-            _ => {}
-        }
-    }
-
-    fn activate_focused(&self, window: HWND) {
-        let Some(control) = self.view.borrow().focused else {
-            return;
-        };
-
-        self.activate(window, control);
-    }
-
-    fn move_focus(&self, window: HWND, step: isize) {
-        let order = controls(&self.pieces());
-        let is_typing = self.field.has_focus();
-        let current = [self.view.borrow().focused, Some(Control::FileName)][usize::from(is_typing)];
-        let Some(control) = next_focus(&order, current, step) else {
-            return;
-        };
-
-        self.view.borrow_mut().focused = Some(control);
-        let target = [window, self.field.edit][usize::from(control == Control::FileName)];
-        let _ = unsafe { SetFocus(Some(target)) };
-        dialog::invalidate(window);
     }
 
     fn activate(&self, window: HWND, control: Control) {
         match control {
             Control::Tab(tab) => self.choose_tab(window, tab),
             Control::Language(language) => self.change(window, |settings| settings.language = language),
-            Control::ChecksUpdates => {
-                self.change(window, |settings| settings.checks_updates = !settings.checks_updates)
-            }
+            Control::Switch(Switch::KeepsCopies) => self.toggle_keeping_copies(window),
+            Control::Switch(switch) => self.change(window, |settings| toggle(settings.switched(switch))),
             Control::CheckUpdates => app_window::check_updates_now(self.app_window),
             Control::InstallUpdate => app_window::install_available_update(self.app_window),
-            Control::ShowsCopy => self.change(window, |settings| settings.shows_copy = !settings.shows_copy),
-            Control::Notifies => self.change(window, |settings| settings.notifies = !settings.notifies),
-            Control::RemembersArea => {
-                self.change(window, |settings| settings.remembers_area = !settings.remembers_area)
-            }
-            Control::ShowsLoupe => self.change(window, |settings| settings.shows_loupe = !settings.shows_loupe),
-            Control::CapturesCursor => {
-                self.change(window, |settings| settings.captures_cursor = !settings.captures_cursor)
-            }
-            Control::DetectsElements => {
-                self.change(window, |settings| settings.detects_elements = !settings.detects_elements)
-            }
             Control::AllCaptures => app_window::open_captures(self.app_window),
-            Control::KeepsCopies => self.toggle_keeping_copies(window),
-            Control::AsksWhereToSave => {
-                self.change(window, |settings| settings.asks_where_to_save = !settings.asks_where_to_save)
-            }
             Control::Startup => self.toggle_startup(window),
             Control::Folder => self.pick_folder(window),
             Control::Format(format) => self.change(window, |settings| settings.format = format),
             Control::JpegQuality => {}
-            Control::ShrinksZoomed => {
-                self.change(window, |settings| settings.shrinks_zoomed = !settings.shrinks_zoomed)
-            }
             Control::ColorFormat(format) => self.change(window, |settings| settings.color_format = format),
-            Control::FileName => self.field.take_focus(),
-            Control::AddToken(token) => self.field.insert(token.text()),
+            Control::FileName => self.with_field(TextField::take_focus),
+            Control::AddToken(token) => self.with_field(|field| field.insert(token.text())),
             Control::ChangeHotkey(index) => self.start_recording(window, index),
-            Control::Reset(field) => self.reset(control, || self.restore(window, field)),
-            Control::ResetStartup => self.reset(control, || self.toggle_startup(window)),
+            Control::Reset(field) => self.restore(window, field),
+            Control::ResetStartup => self.toggle_startup(window),
             Control::ShowThisCopy => {
-                let _ = explorer::select_in_folder(Path::new(&self.view.borrow().about.this_copy));
+                let this_copy = self.view.borrow().about.this_copy.clone();
+                let _ = explorer::select_in_folder(Path::new(&this_copy));
             }
             Control::UpdateOlderCopy => self.update_older_copy(window),
             Control::PrintScreen
@@ -437,6 +193,110 @@ impl SettingsWindow {
             | Control::Capture(_)
             | Control::CaptureAction(..) => {}
         }
+    }
+
+    fn handle(&self, message: Message) -> Option<LRESULT> {
+        let Message { window, id, wparam, lparam } = message;
+
+        match id {
+            WM_KEYDOWN | WM_SYSKEYDOWN if self.is_recording() => return self.record(window, pressed(key_of(wparam))),
+            WM_KEYUP | WM_SYSKEYUP if self.is_recording() => return self.record(window, released(key_of(wparam))),
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => self.start_sliding(window, point_from(lparam)),
+            WM_MOUSEMOVE if self.view.borrow().is_sliding => return self.slide(window, point_from(lparam).x),
+            WM_LBUTTONUP => {
+                self.stop_sliding(window);
+                self.stop_recording(window);
+            }
+            WM_CAPTURECHANGED => self.stop_sliding(window),
+            WM_ACTIVATE if low_word(wparam.0) == WA_INACTIVE => self.stop_recording(window),
+            WM_DESTROY => self.stop_recording(window),
+            WM_COMMAND if wparam.0 >> 16 == TEXT_CHANGED => self.file_name_changed(window),
+            WM_CTLCOLOREDIT => return Some(text_field::color_for(HDC(wparam.0 as _), theme::system_theme())),
+            WM_DPICHANGED => self.place_the_field(Scale::from_dpi(low_word(wparam.0) as i32)),
+            WM_SETTINGCHANGE if is_theme_change(lparam) => self.with_field(TextField::repaint),
+            _ => {}
+        }
+
+        None
+    }
+}
+
+impl SettingsWindow {
+    fn new(app_window: HWND, kit: Rc<CaptureKit>) -> SettingsWindow {
+        let view = View {
+            texts: kit.texts(),
+            tab: Tab::General,
+            settings: kit.settings.load(),
+            starts_with_windows: startup::is_on(),
+            is_sliding: false,
+            recording: HotkeyRecording::default(),
+            example_moment: now(),
+            default_folder: default_folder().map(|path| path.display().to_string()).unwrap_or_default(),
+            about: About::default(),
+        };
+
+        SettingsWindow {
+            app_window,
+            kit,
+            field: OnceCell::new(),
+            view: RefCell::new(view),
+        }
+    }
+
+    fn with_field(&self, act: impl FnOnce(TextField)) {
+        if let Some(field) = self.field.get() {
+            act(*field);
+        }
+    }
+
+    fn is_typing(&self) -> bool {
+        self.field.get().is_some_and(|field| field.has_focus())
+    }
+
+    fn slot_of(&self, control: Control, scale: Scale) -> Option<Rect> {
+        area_of(&self.pieces(scale, self.kit.chrome_fonts.as_ref()), control)
+    }
+
+    fn place_the_field(&self, scale: Scale) {
+        let slot = self.slot_of(Control::FileName, scale);
+        self.with_field(|field| field.show(slot.is_some()));
+
+        if let Some(slot) = slot {
+            let inset = scale.px(EDIT_INSET);
+            let text = Rect { left: slot.left + inset, right: slot.right - inset, ..slot };
+            self.with_field(|field| field.place(text, &self.kit.chrome_fonts, scale));
+        }
+    }
+
+    fn start_sliding(&self, window: HWND, at: Point) {
+        let slider = self.slot_of(Control::JpegQuality, dialog::scale_of(window));
+
+        if !slider.is_some_and(|slider| slider.contains(at)) {
+            return;
+        }
+
+        self.view.borrow_mut().is_sliding = true;
+        unsafe { SetCapture(window) };
+        self.slide(window, at.x);
+    }
+
+    fn slide(&self, window: HWND, x: i32) -> Option<LRESULT> {
+        let scale = dialog::scale_of(window);
+        let slider = self.slot_of(Control::JpegQuality, scale)?;
+        self.view.borrow_mut().settings.jpeg_quality = quality_at(slider, x, scale);
+        dialog::invalidate(window);
+
+        HANDLED
+    }
+
+    fn stop_sliding(&self, window: HWND) {
+        if !std::mem::take(&mut self.view.borrow_mut().is_sliding) {
+            return;
+        }
+
+        let _ = unsafe { ReleaseCapture() };
+        let quality = self.view.borrow().settings.jpeg_quality;
+        self.change(window, |settings| settings.jpeg_quality = quality);
     }
 
     fn about_for(&self, tab: Tab) -> About {
@@ -458,7 +318,8 @@ impl SettingsWindow {
         };
 
         if other_copies::update(Path::new(&older.path)).is_err() {
-            tray::announce_update_failure(self.app_window, UpdateFailure::Replacement, self.view.borrow().texts);
+            let texts = self.view.borrow().texts;
+            tray::announce_update_failure(self.app_window, UpdateFailure::Replacement, texts);
         }
 
         let about = self.about_for(Tab::About);
@@ -474,11 +335,8 @@ impl SettingsWindow {
         let current = self.view.borrow().settings.hotkeys[index];
         self.view.borrow_mut().recording.start(index, current);
 
-        unsafe {
-            SendMessageW(self.app_window, PAUSE_HOTKEYS, None, None);
-            let _ = SetFocus(Some(window));
-        }
-
+        unsafe { SendMessageW(self.app_window, PAUSE_HOTKEYS, None, None) };
+        leave_the_field(window);
         dialog::invalidate(window);
     }
 
@@ -497,7 +355,7 @@ impl SettingsWindow {
         unsafe { SendMessageW(self.app_window, RESUME_HOTKEYS, None, None) }.0 as usize
     }
 
-    fn record(&self, window: HWND, keystroke: Keystroke) {
+    fn record(&self, window: HWND, keystroke: Keystroke) -> Option<LRESULT> {
         let recorded = self.view.borrow_mut().recording.take(keystroke);
 
         match recorded {
@@ -505,6 +363,8 @@ impl SettingsWindow {
             Recorded::Cancelled => self.recording_stopped(window),
             Recorded::Chosen(change) => self.change_hotkey(window, change),
         }
+
+        HANDLED
     }
 
     fn change_hotkey(&self, window: HWND, change: HotkeyChange) {
@@ -533,46 +393,38 @@ impl SettingsWindow {
         self.view.borrow_mut().tab = tab;
         self.view.borrow_mut().about = about;
 
-        if self.field.has_focus() {
-            let _ = unsafe { SetFocus(Some(window)) };
+        if self.is_typing() {
+            leave_the_field(window);
         }
 
-        self.place_the_field();
+        self.place_the_field(dialog::scale_of(window));
         dialog::invalidate(window);
-    }
-
-    fn reset(&self, reset: Control, restore: impl FnOnce()) {
-        let after = next_focus(&controls(&self.pieces()), Some(reset), 1);
-        restore();
-        let mut view = self.view.borrow_mut();
-
-        if view.focused == Some(reset) {
-            view.focused = after;
-        }
     }
 
     fn restore(&self, window: HWND, field: Field) {
         match field {
             Field::Hotkey(index) => self.reset_hotkey(window, index),
-            Field::FileName => self.field.write(DEFAULT_FILE_NAME),
-            Field::KeepsCopies => self.toggle_keeping_copies(window),
+            Field::FileName => self.with_field(|field| field.write(DEFAULT_FILE_NAME)),
+            Field::Switch(Switch::KeepsCopies) => self.toggle_keeping_copies(window),
             _ => self.change(window, |settings| *settings = settings.with_default(field)),
         }
     }
 
     fn reset_hotkey(&self, window: HWND, index: usize) {
         let from = self.view.borrow().settings.hotkeys[index];
+        self.view.borrow_mut().recording = HotkeyRecording::default();
         self.change_hotkey(window, HotkeyChange { index, from, to: DEFAULT_HOTKEYS[index] });
     }
 
     fn toggle_keeping_copies(&self, window: HWND) {
-        self.change(window, |settings| settings.keeps_copies = !settings.keeps_copies);
+        self.change(window, |settings| toggle(&mut settings.keeps_copies));
         self.kit.kept_copies.tidy();
     }
 
     fn change(&self, window: HWND, change: impl FnOnce(&mut Settings)) {
         let (saved, texts) = {
             let mut view = self.view.borrow_mut();
+            view.settings = self.kit.settings.load();
             change(&mut view.settings);
             view.texts = texts(view.settings.language);
             (self.kit.settings.save(&view.settings), view.texts)
@@ -611,7 +463,9 @@ impl SettingsWindow {
     }
 
     fn file_name_changed(&self, window: HWND) {
-        let typed = self.field.text();
+        let Some(typed) = self.field.get().map(|field| field.text()) else {
+            return;
+        };
 
         if typed == self.view.borrow().settings.file_name {
             return;
@@ -619,21 +473,14 @@ impl SettingsWindow {
 
         self.change(window, |settings| settings.file_name = typed);
     }
+}
 
-    fn follow_theme(&self, window: HWND) {
-        let theme = theme::system_theme();
-        self.view.borrow_mut().theme = theme;
-        dialog::paint_title_bar(window, theme);
-        dialog::invalidate(window);
-        self.field.repaint();
-    }
+fn leave_the_field(window: HWND) {
+    let _ = unsafe { SetFocus(Some(window)) };
+}
 
-    fn rescale(&self, window: HWND, dpi: u32, lparam: LPARAM) {
-        self.view.borrow_mut().scale = Scale::from_dpi(dpi as i32);
-        dialog::take_suggested_place(window, lparam);
-        self.place_the_field();
-        dialog::invalidate(window);
-    }
+fn toggle(is_on: &mut bool) {
+    *is_on = !*is_on;
 }
 
 fn pressed(key: VIRTUAL_KEY) -> Keystroke {
@@ -659,19 +506,33 @@ pub mod tests {
         sync::mpsc::{self, Receiver},
     };
 
-    use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, PM_REMOVE, PeekMessageW, PostMessageW};
+    use windows::Win32::{
+        Foundation::LPARAM,
+        UI::{
+            Input::KeyboardAndMouse::{VK_LEFT, VK_RETURN, VK_RIGHT, VK_TAB},
+            WindowsAndMessaging::{DestroyWindow, DispatchMessageW, PM_REMOVE, PeekMessageW, PostMessageW},
+        },
+    };
 
     use super::*;
     use crate::{
         application::{
             delivery::Destinations,
+            page::controls,
             ports::{
                 AreaMemory, CaptureMemory, ChoiceMemory, DeliveryFailure, Destination, ElementFinder, FoundElement,
                 Lines, Receipt, SettingsNotSaved, SettingsStore, WordReader,
             },
         },
-        domain::{image::Image, toolbar::LastChoices},
-        infrastructure::{fonts::CHROME_FACE, kept_copies::KeptCopies},
+        domain::{
+            image::Image,
+            settings::{ImageFormat, PRINT_SCREEN_HOTKEYS},
+            toolbar::LastChoices,
+        },
+        infrastructure::{
+            fonts::{CHROME_FACE, Fonts},
+            kept_copies::KeptCopies,
+        },
     };
 
     const MESSAGE_LIMIT: usize = 1000;
@@ -788,57 +649,174 @@ pub mod tests {
         dispatched
     }
 
+    pub struct SharedSettings(pub RefCell<Settings>);
+
+    impl SettingsStore for SharedSettings {
+        fn load(&self) -> Settings {
+            self.0.borrow().clone()
+        }
+
+        fn save(&self, settings: &Settings) -> std::result::Result<(), SettingsNotSaved> {
+            self.0.replace(settings.clone());
+
+            Ok(())
+        }
+    }
+
+    struct Bench {
+        window: HWND,
+        content: &'static SettingsWindow,
+        store: Rc<SharedSettings>,
+    }
+
+    impl Bench {
+        fn new(settings: Settings, tab: Tab) -> Bench {
+            let _ = register_class();
+            let store = Rc::new(SharedSettings(RefCell::new(settings)));
+            let kit = Rc::new(CaptureKit { settings: store.clone(), ..kit() });
+            let fonts = Rc::clone(&kit.chrome_fonts);
+            let content = SettingsWindow::new(HWND::default(), kit);
+            let window = dialog::create(CLASS_NAME, "capta", content, fonts).unwrap();
+            let content = dialog::content_of::<SettingsWindow>(window).unwrap();
+            content.choose_tab(window, tab);
+
+            Bench { window, content, store }
+        }
+
+        fn pieces(&self) -> Vec<Piece> {
+            self.content.pieces(dialog::scale_of(self.window), self.content.kit.chrome_fonts.as_ref())
+        }
+
+        fn center_of(&self, control: Control) -> LPARAM {
+            let center = area_of(&self.pieces(), control).unwrap().center();
+
+            LPARAM((center.y << 16 | center.x) as isize)
+        }
+
+        fn key(&self, key: VIRTUAL_KEY) {
+            unsafe { SendMessageW(self.window, WM_KEYDOWN, Some(WPARAM(key.0 as usize)), None) };
+        }
+
+        fn tab_from(&self, from: Option<Control>, to: Control) {
+            let order = controls(&self.pieces());
+            let place = |control: Control| order.iter().position(|candidate| *candidate == control).unwrap();
+            let start = from.map_or(order.len() - 1, place);
+
+            for _ in 0..(place(to) + order.len() - start) % order.len() {
+                self.key(VK_TAB);
+            }
+        }
+    }
+
+    impl Drop for Bench {
+        fn drop(&mut self) {
+            let _ = unsafe { DestroyWindow(self.window) };
+        }
+    }
+
     #[test]
     fn the_file_name_shows_from_its_first_letter_once_the_field_is_placed() {
-        let _ = register_class();
-        let kit = kit();
-        let texts = kit.texts();
-        let window = dialog::create_window(CLASS_NAME, texts.settings_title).unwrap();
-        attach(window, HWND::default(), Rc::new(kit), texts).unwrap();
-        let state = window_state::state_of::<SettingsWindow>(window).unwrap();
-        state.choose_tab(window, Tab::Saving);
-        let first_letter = unsafe { SendMessageW(state.field.edit, POSITION_OF_LETTER, Some(WPARAM(0)), None) };
-        unsafe { DestroyWindow(window).unwrap() };
+        let bench = Bench::new(Settings::default(), Tab::Saving);
+        let edit = bench.content.field.get().unwrap().edit;
+        let first_letter = unsafe { SendMessageW(edit, POSITION_OF_LETTER, Some(WPARAM(0)), None) };
 
         assert!(point_from(LPARAM(first_letter.0)).x >= 0);
     }
 
     #[test]
     fn only_a_press_that_starts_in_the_window_chooses_a_tab() {
-        let _ = register_class();
-        let kit = kit();
-        let texts = kit.texts();
-        let window = dialog::create_window(CLASS_NAME, texts.settings_title).unwrap();
-        attach(window, HWND::default(), Rc::new(kit), texts).unwrap();
-        let state = window_state::state_of::<SettingsWindow>(window).unwrap();
-        let saving = area_of(&state.pieces(), Control::Tab(Tab::Saving)).unwrap().center();
-        let at = LPARAM((saving.y << 16 | saving.x) as isize);
-        let send = |id: u32| unsafe { SendMessageW(window, id, None, Some(at)) };
+        let bench = Bench::new(Settings::default(), Tab::General);
+        let at = bench.center_of(Control::Tab(Tab::Saving));
+        let send = |id: u32| unsafe { SendMessageW(bench.window, id, None, Some(at)) };
 
         send(WM_LBUTTONUP);
-        let after_the_release = state.view.borrow().tab;
+        let after_the_release = bench.content.view.borrow().tab;
         send(WM_LBUTTONDOWN);
         send(WM_LBUTTONUP);
-        let after_the_click = state.view.borrow().tab;
-        unsafe { DestroyWindow(window).unwrap() };
 
-        assert_eq!([after_the_release, after_the_click], [Tab::General, Tab::Saving]);
+        assert_eq!([after_the_release, bench.content.view.borrow().tab], [Tab::General, Tab::Saving]);
+    }
+
+    #[test]
+    fn a_switch_keeps_what_another_window_changed() {
+        let bench = Bench::new(Settings::default(), Tab::General);
+        bench.store.0.borrow_mut().hotkeys = PRINT_SCREEN_HOTKEYS;
+        bench.content.activate(bench.window, Control::Switch(Switch::Notifies));
+
+        assert_eq!(bench.store.load().hotkeys, PRINT_SCREEN_HOTKEYS);
+        assert!(!bench.store.load().notifies);
+    }
+
+    #[test]
+    fn enter_in_the_file_name_presses_nothing_else() {
+        let bench = Bench::new(Settings::default(), Tab::Saving);
+        bench.tab_from(None, Control::Switch(Switch::AsksWhereToSave));
+        bench.content.with_field(TextField::take_focus);
+        bench.key(VK_RETURN);
+        let typing = bench.store.load();
+        leave_the_field(bench.window);
+        bench.key(VK_RETURN);
+
+        assert_eq!(typing, Settings::default());
+        assert!(!bench.store.load().asks_where_to_save);
+    }
+
+    #[test]
+    fn the_arrows_change_the_quality_and_its_reset_hands_the_focus_over() {
+        let settings = Settings {
+            format: ImageFormat::Jpeg,
+            jpeg_quality: 70,
+            ..Settings::default()
+        };
+        let bench = Bench::new(settings, Tab::Saving);
+        let reset = Control::Reset(Field::JpegQuality);
+        bench.tab_from(None, Control::JpegQuality);
+        bench.key(VK_LEFT);
+        let nudged = bench.store.load().jpeg_quality;
+        bench.tab_from(Some(Control::JpegQuality), reset);
+        bench.key(VK_RETURN);
+        let restored = bench.store.load().jpeg_quality;
+        bench.key(VK_RIGHT);
+
+        assert_eq!([nudged, restored, bench.store.load().jpeg_quality], [65, 90, 95]);
+    }
+
+    #[test]
+    fn dragging_the_quality_saves_it_once_the_button_is_released() {
+        let settings = Settings { format: ImageFormat::Jpeg, ..Settings::default() };
+        let bench = Bench::new(settings, Tab::Saving);
+        let at = bench.center_of(Control::JpegQuality);
+        let send = |id: u32, at: LPARAM| unsafe { SendMessageW(bench.window, id, None, Some(at)) };
+
+        send(WM_LBUTTONDOWN, at);
+        send(WM_MOUSEMOVE, LPARAM(at.0 & !0xFFFF));
+        let while_dragging = bench.store.load().jpeg_quality;
+        send(WM_LBUTTONUP, LPARAM(at.0 & !0xFFFF));
+
+        assert_eq!([while_dragging, bench.store.load().jpeg_quality], [90, 10]);
+    }
+
+    #[test]
+    fn a_reset_hotkey_takes_the_refusal_away() {
+        let bench = Bench::new(Settings { hotkeys: PRINT_SCREEN_HOTKEYS, ..Settings::default() }, Tab::Hotkeys);
+        let [from, to] = [PRINT_SCREEN_HOTKEYS[0], PRINT_SCREEN_HOTKEYS[1]];
+        bench.content.change_hotkey(bench.window, HotkeyChange { index: 0, from, to });
+        let refused = bench.content.view.borrow().recording.refused().is_some();
+        bench.content.activate(bench.window, Control::Reset(Field::Hotkey(0)));
+
+        assert!(refused);
+        assert_eq!(bench.content.view.borrow().recording.refused(), None);
+        assert_eq!(bench.store.load().hotkeys[0], DEFAULT_HOTKEYS[0]);
     }
 
     #[test]
     #[ignore]
     fn the_pointer_leaving_the_window_does_not_flood_its_messages() {
-        register_class().unwrap();
-        let kit = kit();
-        let texts = kit.texts();
-        let window = dialog::create_window(CLASS_NAME, texts.settings_title).unwrap();
-        attach(window, HWND::default(), Rc::new(kit), texts).unwrap();
+        let bench = Bench::new(Settings::default(), Tab::General);
         dispatch_pending();
 
-        unsafe { PostMessageW(Some(window), WM_MOUSEMOVE, WPARAM(0), LPARAM(0)).unwrap() };
-        let dispatched = dispatch_pending();
-        unsafe { DestroyWindow(window).unwrap() };
+        unsafe { PostMessageW(Some(bench.window), WM_MOUSEMOVE, WPARAM(0), LPARAM(0)).unwrap() };
 
-        assert!(dispatched < MESSAGE_LIMIT);
+        assert!(dispatch_pending() < MESSAGE_LIMIT);
     }
 }

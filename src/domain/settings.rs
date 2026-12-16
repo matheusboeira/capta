@@ -181,8 +181,7 @@ impl Default for Settings {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Field {
-    Language,
+pub enum Switch {
     ShowsCopy,
     Notifies,
     ChecksUpdates,
@@ -192,11 +191,17 @@ pub enum Field {
     CapturesCursor,
     DetectsElements,
     KeepsCopies,
+    ShrinksZoomed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    Language,
+    Switch(Switch),
     Folder,
     FileName,
     Format,
     JpegQuality,
-    ShrinksZoomed,
     ColorFormat,
     Hotkey(usize),
 }
@@ -207,30 +212,36 @@ impl Settings {
     }
 
     pub fn with_default(&self, field: Field) -> Settings {
-        let default = Settings::default();
+        let mut default = Settings::default();
         let mut reset = self.clone();
 
         match field {
             Field::Language => reset.language = default.language,
-            Field::ShowsCopy => reset.shows_copy = default.shows_copy,
-            Field::Notifies => reset.notifies = default.notifies,
-            Field::ChecksUpdates => reset.checks_updates = default.checks_updates,
-            Field::RemembersArea => reset.remembers_area = default.remembers_area,
-            Field::ShowsLoupe => reset.shows_loupe = default.shows_loupe,
-            Field::AsksWhereToSave => reset.asks_where_to_save = default.asks_where_to_save,
-            Field::CapturesCursor => reset.captures_cursor = default.captures_cursor,
-            Field::DetectsElements => reset.detects_elements = default.detects_elements,
-            Field::KeepsCopies => reset.keeps_copies = default.keeps_copies,
+            Field::Switch(switch) => *reset.switched(switch) = *default.switched(switch),
             Field::Folder => reset.folder = default.folder,
             Field::FileName => reset.file_name = default.file_name,
             Field::Format => reset.format = default.format,
             Field::JpegQuality => reset.jpeg_quality = default.jpeg_quality,
-            Field::ShrinksZoomed => reset.shrinks_zoomed = default.shrinks_zoomed,
             Field::ColorFormat => reset.color_format = default.color_format,
             Field::Hotkey(index) => reset.hotkeys = with_default_hotkey(reset.hotkeys, index),
         }
 
         reset
+    }
+
+    pub fn switched(&mut self, switch: Switch) -> &mut bool {
+        match switch {
+            Switch::ShowsCopy => &mut self.shows_copy,
+            Switch::Notifies => &mut self.notifies,
+            Switch::ChecksUpdates => &mut self.checks_updates,
+            Switch::RemembersArea => &mut self.remembers_area,
+            Switch::ShowsLoupe => &mut self.shows_loupe,
+            Switch::AsksWhereToSave => &mut self.asks_where_to_save,
+            Switch::CapturesCursor => &mut self.captures_cursor,
+            Switch::DetectsElements => &mut self.detects_elements,
+            Switch::KeepsCopies => &mut self.keeps_copies,
+            Switch::ShrinksZoomed => &mut self.shrinks_zoomed,
+        }
     }
 }
 
@@ -347,7 +358,7 @@ mod tests {
 
         assert!(!settings.is_default(Field::Language) && !settings.is_default(Field::Folder));
         assert!(!settings.is_default(Field::FileName) && !settings.is_default(Field::Hotkey(1)));
-        assert!(settings.is_default(Field::ShowsLoupe) && settings.is_default(Field::Hotkey(2)));
+        assert!(settings.is_default(Field::Switch(Switch::ShowsLoupe)) && settings.is_default(Field::Hotkey(2)));
         assert!(Settings::default().is_default(Field::Hotkey(0)));
     }
 

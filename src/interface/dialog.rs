@@ -10,13 +10,16 @@ use windows::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow},
-            Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB},
+            Input::KeyboardAndMouse::{
+                GetKeyState, VIRTUAL_KEY, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB,
+                VK_UP,
+            },
             WindowsAndMessaging::{
                 CS_DBLCLKS, CreateWindowExW, DestroyWindow, FindWindowW, GWL_STYLE, GetWindowLongPtrW, IDC_ARROW,
-                LoadCursorW, RegisterClassExW, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow,
-                SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN,
-                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETTINGCHANGE, WNDCLASSEXW, WS_CAPTION,
-                WS_CLIPCHILDREN, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+                IsIconic, LoadCursorW, RegisterClassExW, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER,
+                SetForegroundWindow, SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_DPICHANGED,
+                WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETTINGCHANGE,
+                WNDCLASSEXW, WS_CAPTION, WS_CLIPCHILDREN, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
             },
         },
     },
@@ -26,7 +29,7 @@ use windows::{
 use super::{
     messages::{WM_MOUSELEAVE, ask_for_leave_notice, is_held_down, is_theme_change, low_word, point_from},
     settings_painter::{Highlight, SettingsPainter, palette_for},
-    window_state::{self, Message, Procedure},
+    window_state::{self, Message},
 };
 use crate::{
     application::{
@@ -51,6 +54,8 @@ use crate::{
 pub const DIALOG_STYLE: WINDOW_STYLE =
     WINDOW_STYLE(WS_OVERLAPPED.0 | WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_CLIPCHILDREN.0);
 const FOCUS_STEPS: [isize; 2] = [1, -1];
+const STEP_DOWN: i32 = -1;
+const STEP_UP: i32 = 1;
 
 pub type Thumbnails = Rc<RefCell<Vec<Option<Image>>>>;
 
@@ -65,6 +70,8 @@ pub trait Content {
     fn opened(&self, _window: HWND) {}
 
     fn focused(&self, _window: HWND, _control: Control) {}
+
+    fn nudge(&self, _window: HWND, _control: Control, _steps: i32) {}
 
     fn typing(&self) -> Option<Control> {
         None
@@ -91,14 +98,10 @@ struct View {
 }
 
 pub fn register_class<C: Content + 'static>(name: PCWSTR) -> Result<()> {
-    register_procedure(name, dialog_proc::<C>)
-}
-
-pub fn register_procedure(name: PCWSTR, procedure: Procedure) -> Result<()> {
     let class = WNDCLASSEXW {
         cbSize: size_of::<WNDCLASSEXW>() as u32,
         style: CS_DBLCLKS,
-        lpfnWndProc: Some(procedure),
+        lpfnWndProc: Some(dialog_proc::<C>),
         hInstance: unsafe { GetModuleHandleW(None)?.into() },
         hCursor: unsafe { LoadCursorW(None, IDC_ARROW)? },
         hIcon: executable_icon().unwrap_or_default(),
@@ -117,7 +120,7 @@ pub fn open<C: Content + 'static>(name: PCWSTR, title: &str, content: C, fonts: 
 }
 
 pub fn create<C: Content + 'static>(name: PCWSTR, title: &str, content: C, fonts: Rc<Fonts>) -> Result<HWND> {
-    let window = create_window_with(C::STYLE, name, title)?;
+    let window = create_window(C::STYLE, name, title)?;
 
     let view = View {
         scale: scale_of(window),
@@ -159,19 +162,16 @@ pub fn bring_forward(name: PCWSTR) -> bool {
         return false;
     };
 
-    unsafe {
-        let _ = ShowWindow(existing, SW_RESTORE);
-        let _ = SetForegroundWindow(existing);
+    if unsafe { IsIconic(existing) }.as_bool() {
+        let _ = unsafe { ShowWindow(existing, SW_RESTORE) };
     }
+
+    let _ = unsafe { SetForegroundWindow(existing) };
 
     true
 }
 
-pub fn create_window(name: PCWSTR, title: &str) -> Result<HWND> {
-    create_window_with(DIALOG_STYLE, name, title)
-}
-
-fn create_window_with(style: WINDOW_STYLE, name: PCWSTR, title: &str) -> Result<HWND> {
+fn create_window(style: WINDOW_STYLE, name: PCWSTR, title: &str) -> Result<HWND> {
     let center = screen_areas::work_area_under_cursor().unwrap_or_default().center();
 
     unsafe {
@@ -216,7 +216,7 @@ pub fn outer_size(window: HWND, client: Size) -> Size {
     }
 }
 
-pub fn fit(window: HWND, client: Size) {
+fn fit(window: HWND, client: Size) {
     let Size { width, height } = outer_size(window, client);
     let work = screen_areas::work_area_under_cursor().unwrap_or_default();
 
@@ -229,7 +229,7 @@ pub fn fit(window: HWND, client: Size) {
     let _ = unsafe { SetWindowPos(window, None, corner.x, corner.y, width, height, flags) };
 }
 
-pub fn take_suggested_place(window: HWND, lparam: LPARAM) {
+fn take_suggested_place(window: HWND, lparam: LPARAM) {
     let Some(suggested) = (unsafe { (lparam.0 as *const RECT).as_ref() }) else {
         return;
     };
@@ -239,20 +239,20 @@ pub fn take_suggested_place(window: HWND, lparam: LPARAM) {
     let _ = unsafe { SetWindowPos(window, None, suggested.left, suggested.top, width, height, flags) };
 }
 
-pub fn paint_title_bar(window: HWND, theme: Theme) {
+fn paint_title_bar(window: HWND, theme: Theme) {
     let is_dark = BOOL::from(theme == Theme::Dark);
     let size = size_of::<BOOL>() as u32;
     let _ = unsafe { DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const is_dark).cast(), size) };
 }
 
-pub fn show(window: HWND) {
+fn show(window: HWND) {
     unsafe {
         let _ = ShowWindow(window, SW_SHOW);
         let _ = SetForegroundWindow(window);
     }
 }
 
-pub fn paint(window: HWND, painter: &SettingsPainter, pieces: &[Piece], highlight: &Highlight, size: Size) {
+fn paint(window: HWND, painter: &SettingsPainter, pieces: &[Piece], highlight: &Highlight, size: Size) {
     let mut paint = PAINTSTRUCT::default();
     let dc = unsafe { BeginPaint(window, &mut paint) };
 
@@ -268,7 +268,7 @@ pub fn invalidate(window: HWND) {
     let _ = unsafe { InvalidateRect(Some(window), None, false) };
 }
 
-pub fn focus_step() -> isize {
+fn focus_step() -> isize {
     let is_shift_held = unsafe { GetKeyState(VK_SHIFT.0.into()) } < 0;
 
     FOCUS_STEPS[usize::from(is_shift_held)]
@@ -371,6 +371,8 @@ impl<C: Content> Dialog<C> {
             }
             VK_TAB => self.move_focus(window),
             VK_RETURN | VK_SPACE if !is_held_down(lparam) => self.activate_focused(window),
+            VK_LEFT | VK_DOWN => self.nudge(window, STEP_DOWN),
+            VK_RIGHT | VK_UP => self.nudge(window, STEP_UP),
             _ => {}
         }
     }
@@ -388,8 +390,20 @@ impl<C: Content> Dialog<C> {
     }
 
     fn activate_focused(&self, window: HWND) {
+        let Some(control) = self.focused() else {
+            return;
+        };
+
+        if control.is_reset() {
+            self.view.borrow_mut().focused = next_focus(&controls(&self.pieces()), Some(control), 1);
+        }
+
+        self.content.activate(window, control);
+    }
+
+    fn nudge(&self, window: HWND, steps: i32) {
         if let Some(control) = self.focused() {
-            self.content.activate(window, control);
+            self.content.nudge(window, control, steps);
         }
     }
 

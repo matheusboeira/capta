@@ -15,6 +15,9 @@
 - **"Delete all" asks before it deletes**: a double click, or Enter held down, answered the question before anyone could read it. It also asks again when the captures in view change in between.
 - **A copy brought back from the Recycle Bin stays**. The next copy used to delete it for good.
 - **A copy the clipboard refused is not lost**: with "Keep copies" on, it goes to the recent captures and can be copied again from there.
+- **Enter in the file name field presses nothing else**. It used to press the last switch reached with Tab.
+- **Settings changed in two windows at once no longer undo each other**: the first window and the settings each wrote back everything they had read when they opened.
+- **The "already in use" warning of a hotkey goes away with ↺**, and opening the Captures window again leaves it maximized.
 - **AltGr no longer counts as Ctrl**: AltGr + C while typing copied the capture and closed it.
 - **Holding an arrow key with Pixelate in hand** reads the text of the area once it stops, not once per step.
 

@@ -12,7 +12,7 @@ use crate::{
         geometry::Rect,
         recent::{self, KEPT_AREAS, KEPT_CAPTURES},
         settings::{
-            COLOR_FORMATS, DEFAULT_HOTKEYS, Hotkey, IMAGE_FORMATS, Language, PRINT_SCREEN_HOTKEYS, Settings,
+            COLOR_FORMATS, DEFAULT_HOTKEYS, Hotkey, IMAGE_FORMATS, Language, PRINT_SCREEN_HOTKEYS, Settings, Switch,
             jpeg_quality,
         },
         styles::{StyleNumbers, ToolStyles},
@@ -22,23 +22,25 @@ use crate::{
 
 const SETTINGS_KEY: PCWSTR = w!("Software\\capta");
 const LANGUAGE: PCWSTR = w!("Language");
-const NOTIFIES: PCWSTR = w!("Notifies");
-const SHOWS_COPY: PCWSTR = w!("ShowsCopy");
-const CHECKS_UPDATES: PCWSTR = w!("ChecksUpdates");
 const FOLDER: PCWSTR = w!("Folder");
 const FILE_NAME: PCWSTR = w!("FileName");
 const IMAGE_FORMAT: PCWSTR = w!("ImageFormat");
 const JPEG_QUALITY: PCWSTR = w!("JpegQuality");
 const COLOR_FORMAT: PCWSTR = w!("ColorFormat");
-const SHRINKS_ZOOMED: PCWSTR = w!("ShrinksZoomed");
 const HOTKEYS: [PCWSTR; 3] = [w!("AreaHotkey"), w!("ScreenHotkey"), w!("WindowHotkey")];
-const REMEMBERS_AREA: PCWSTR = w!("RemembersArea");
-const SHOWS_LOUPE: PCWSTR = w!("ShowsLoupe");
-const ASKS_WHERE_TO_SAVE: PCWSTR = w!("AsksWhereToSave");
-const CAPTURES_CURSOR: PCWSTR = w!("CapturesCursor");
-const DETECTS_ELEMENTS: PCWSTR = w!("DetectsElementsBlueprint");
+const SWITCHES: [(Switch, PCWSTR); 10] = [
+    (Switch::ShowsCopy, w!("ShowsCopy")),
+    (Switch::Notifies, w!("Notifies")),
+    (Switch::ChecksUpdates, w!("ChecksUpdates")),
+    (Switch::RemembersArea, w!("RemembersArea")),
+    (Switch::ShowsLoupe, w!("ShowsLoupe")),
+    (Switch::AsksWhereToSave, w!("AsksWhereToSave")),
+    (Switch::CapturesCursor, w!("CapturesCursor")),
+    (Switch::DetectsElements, w!("DetectsElementsBlueprint")),
+    (Switch::KeepsCopies, w!("KeepsCopies")),
+    (Switch::ShrinksZoomed, w!("ShrinksZoomed")),
+];
 const ACCESSIBLE_DETECTS_ELEMENTS: PCWSTR = w!("DetectsElements");
-const KEEPS_COPIES: PCWSTR = w!("KeepsCopies");
 const LAST_AREA: [PCWSTR; 4] = [w!("LastAreaLeft"), w!("LastAreaTop"), w!("LastAreaRight"), w!("LastAreaBottom")];
 const RECENT_AREAS: PCWSTR = w!("RecentAreas");
 const RECENT_CAPTURES: PCWSTR = w!("RecentCaptures");
@@ -72,21 +74,12 @@ impl RegistrySettings {
 
     fn write(&self, settings: &Settings) -> windows::core::Result<()> {
         registry::write_number(self.key, LANGUAGE, settings.language as u32)?;
-        registry::write_number(self.key, SHOWS_COPY, u32::from(settings.shows_copy))?;
-        registry::write_number(self.key, NOTIFIES, u32::from(settings.notifies))?;
-        registry::write_number(self.key, CHECKS_UPDATES, u32::from(settings.checks_updates))?;
-        registry::write_number(self.key, REMEMBERS_AREA, u32::from(settings.remembers_area))?;
-        registry::write_number(self.key, SHOWS_LOUPE, u32::from(settings.shows_loupe))?;
-        registry::write_number(self.key, ASKS_WHERE_TO_SAVE, u32::from(settings.asks_where_to_save))?;
-        registry::write_number(self.key, CAPTURES_CURSOR, u32::from(settings.captures_cursor))?;
-        registry::write_number(self.key, DETECTS_ELEMENTS, u32::from(settings.detects_elements))?;
+        self.write_switches(&mut settings.clone())?;
         let _ = registry::delete(self.key, ACCESSIBLE_DETECTS_ELEMENTS);
-        registry::write_number(self.key, KEEPS_COPIES, u32::from(settings.keeps_copies))?;
         registry::write_text(self.key, FILE_NAME, &settings.file_name)?;
         registry::write_number(self.key, IMAGE_FORMAT, settings.format as u32)?;
         registry::write_number(self.key, JPEG_QUALITY, u32::from(settings.jpeg_quality))?;
         registry::write_number(self.key, COLOR_FORMAT, settings.color_format as u32)?;
-        registry::write_number(self.key, SHRINKS_ZOOMED, u32::from(settings.shrinks_zoomed))?;
 
         for (name, hotkey) in HOTKEYS.into_iter().zip(settings.hotkeys) {
             registry::write_number(self.key, name, packed(hotkey))?;
@@ -100,6 +93,22 @@ impl RegistrySettings {
 }
 
 impl RegistrySettings {
+    fn write_switches(&self, settings: &mut Settings) -> windows::core::Result<()> {
+        for (switch, name) in SWITCHES {
+            registry::write_number(self.key, name, u32::from(*settings.switched(switch)))?;
+        }
+
+        Ok(())
+    }
+
+    fn read_switches(&self, settings: &mut Settings) {
+        for (switch, name) in SWITCHES {
+            if let Some(number) = registry::read_number(self.key, name) {
+                *settings.switched(switch) = number != 0;
+            }
+        }
+    }
+
     fn hotkeys(&self) -> [Hotkey; 3] {
         let stored = HOTKEYS.map(|name| registry::read_number(self.key, name).map(unpacked));
 
@@ -161,34 +170,21 @@ impl SettingsStore for RegistrySettings {
         let color_format =
             registry::read_number(self.key, COLOR_FORMAT).and_then(|index| COLOR_FORMATS.get(index as usize));
 
-        Settings {
+        let mut settings = Settings {
             language: language.copied().unwrap_or(self.windows_language),
-            shows_copy: registry::read_number(self.key, SHOWS_COPY).map_or(defaults.shows_copy, |number| number != 0),
-            notifies: registry::read_number(self.key, NOTIFIES).map_or(defaults.notifies, |number| number != 0),
-            checks_updates: registry::read_number(self.key, CHECKS_UPDATES)
-                .map_or(defaults.checks_updates, |number| number != 0),
-            remembers_area: registry::read_number(self.key, REMEMBERS_AREA)
-                .map_or(defaults.remembers_area, |number| number != 0),
-            shows_loupe: registry::read_number(self.key, SHOWS_LOUPE)
-                .map_or(defaults.shows_loupe, |number| number != 0),
-            asks_where_to_save: registry::read_number(self.key, ASKS_WHERE_TO_SAVE)
-                .map_or(defaults.asks_where_to_save, |number| number != 0),
-            captures_cursor: registry::read_number(self.key, CAPTURES_CURSOR)
-                .map_or(defaults.captures_cursor, |number| number != 0),
-            detects_elements: registry::read_number(self.key, DETECTS_ELEMENTS)
-                .map_or(defaults.detects_elements, |number| number != 0),
-            keeps_copies: registry::read_number(self.key, KEEPS_COPIES)
-                .map_or(defaults.keeps_copies, |number| number != 0),
             folder: registry::read_text(self.key, FOLDER).map(PathBuf::from),
             file_name: registry::read_text(self.key, FILE_NAME).unwrap_or(defaults.file_name),
             format: format.copied().unwrap_or(defaults.format),
             jpeg_quality: registry::read_number(self.key, JPEG_QUALITY)
                 .map_or(defaults.jpeg_quality, |number| jpeg_quality(i32::try_from(number).unwrap_or(i32::MAX))),
-            shrinks_zoomed: registry::read_number(self.key, SHRINKS_ZOOMED)
-                .map_or(defaults.shrinks_zoomed, |number| number != 0),
             color_format: color_format.copied().unwrap_or(defaults.color_format),
             hotkeys: self.hotkeys(),
-        }
+            ..defaults
+        };
+
+        self.read_switches(&mut settings);
+
+        settings
     }
 
     fn save(&self, settings: &Settings) -> Result<(), SettingsNotSaved> {
