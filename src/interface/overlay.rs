@@ -393,7 +393,10 @@ fn pin_in_place(window: HWND) {
     };
 
     let _ = unsafe { ReleaseCapture() };
-    let _ = unsafe { KillTimer(Some(window), TIP_TIMER) };
+
+    for timer in [TIP_TIMER, WORDS_TIMER] {
+        let _ = unsafe { KillTimer(Some(window), timer) };
+    }
 
     if let Some(overlay) = window_state::detach::<Overlay>(window) {
         overlay.pin_in(window, drawn);

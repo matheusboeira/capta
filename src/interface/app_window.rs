@@ -586,7 +586,8 @@ impl App {
                     self.settle(window, asker, UpdateStatus::Current, tray::announce_up_to_date)
                 }
                 UpdateEvent::Found(Lookup::Unreachable, asker) => {
-                    self.settle(window, asker, UpdateStatus::Unreachable, tray::announce_check_failure)
+                    let status = UpdateStatus::after_a_failed_check(self.available.borrow().as_ref());
+                    self.settle(window, asker, status, tray::announce_check_failure)
                 }
                 UpdateEvent::Installed(Ok(())) => {
                     let _ = unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) };

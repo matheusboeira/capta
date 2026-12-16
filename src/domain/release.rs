@@ -41,6 +41,12 @@ pub enum UpdateStatus {
     Unreachable,
 }
 
+impl UpdateStatus {
+    pub fn after_a_failed_check(known: Option<&Release>) -> UpdateStatus {
+        known.map_or(UpdateStatus::Unreachable, |release| UpdateStatus::Available(release.version))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OlderCopy {
     pub path: String,
@@ -132,6 +138,17 @@ mod tests {
     #[test]
     fn a_manifest_signed_only_the_old_way_is_refused() {
         assert_eq!(Release::parse("version=0.7.0\nurl=https://example.com/capta.exe\nsignature=00ff7a\n"), None);
+    }
+
+    #[test]
+    fn a_failed_check_keeps_the_version_already_found() {
+        let known = Release::parse(MANIFEST);
+
+        assert_eq!(UpdateStatus::after_a_failed_check(None), UpdateStatus::Unreachable);
+        assert_eq!(
+            UpdateStatus::after_a_failed_check(known.as_ref()),
+            UpdateStatus::Available(Version::parse("0.7.0").unwrap())
+        );
     }
 
     #[test]

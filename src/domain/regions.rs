@@ -365,11 +365,14 @@ fn in_parallel<R: Send>(ranges: &[Range<usize>], work: impl Fn(Range<usize>) -> 
 }
 
 fn bands_of(height: usize) -> Vec<Range<usize>> {
-    let cores = thread::available_parallelism().map_or(1, usize::from);
-    let count = (height / FEWEST_BAND_ROWS).clamp(1, MOST_BANDS.min(cores));
-    let rows = height.div_ceil(count);
+    shares_of(height, height / FEWEST_BAND_ROWS)
+}
 
-    (0..height).step_by(rows.max(1)).map(|top| top..(top + rows).min(height)).collect()
+fn shares_of(length: usize, most: usize) -> Vec<Range<usize>> {
+    let cores = thread::available_parallelism().map_or(1, usize::from);
+    let size = length.div_ceil(most.clamp(1, MOST_BANDS.min(cores))).max(1);
+
+    (0..length).step_by(size).map(|start| start..(start + size).min(length)).collect()
 }
 
 #[derive(Clone, Copy, Default)]
@@ -448,9 +451,13 @@ struct Scene<'a> {
 
 impl Scene<'_> {
     fn photos_among(&self, areas: &[Rect]) -> Vec<bool> {
-        let each: Vec<Range<usize>> = (0..areas.len()).map(|index| index..index + 1).collect();
+        let photos_in = |share: Range<usize>| -> Vec<bool> {
+            let mut counts = vec![0; COARSE_COLORS];
 
-        in_parallel(&each, |index| self.is_photo(areas[index.start], &mut vec![0; COARSE_COLORS]))
+            areas[share].iter().map(|area| self.is_photo(*area, &mut counts)).collect()
+        };
+
+        in_parallel(&shares_of(areas.len(), areas.len()), photos_in).concat()
     }
 
     fn is_photo(&self, area: Rect, counts: &mut [u32]) -> bool {
@@ -768,6 +775,15 @@ mod tests {
         paint(image, Rect { top: area.bottom - 1, ..area }, color);
         paint(image, Rect { right: area.left + 1, ..area }, color);
         paint(image, Rect { left: area.right - 1, ..area }, color);
+    }
+
+    #[test]
+    fn many_pictures_are_shared_among_a_few_threads_without_losing_any() {
+        let shares = shares_of(641, 641);
+
+        assert!(shares.len() <= MOST_BANDS);
+        assert_eq!(shares.into_iter().flatten().collect::<Vec<usize>>(), (0..641).collect::<Vec<usize>>());
+        assert_eq!(shares_of(0, 0), []);
     }
 
     #[test]

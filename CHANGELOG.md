@@ -19,6 +19,8 @@
 - **Enter in the file name field presses nothing else**. It used to press the last switch reached with Tab.
 - **Settings changed in two windows at once no longer undo each other**: the first window and the settings each wrote back everything they had read when they opened.
 - **The "already in use" warning of a hotkey goes away with ↺**, and opening the Captures window again leaves it maximized.
+- **A failed check no longer hides an update already found**.
+- **Less work in the background**: turning the pencil off while the text was being read left a pin waking up 33 times a second, and a screen with hundreds of thumbnails started a thread for each.
 - **AltGr no longer counts as Ctrl**: AltGr + C while typing copied the capture and closed it.
 - **Holding an arrow key with Pixelate in hand** reads the text of the area once it stops, not once per step.
 
