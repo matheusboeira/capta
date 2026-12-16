@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.9.0 — 2026-12-16
+
+### App
+
+- **One toolbar with no menus**: every tool is a button, and the one in hand shows its colors, sizes and variants in a row below. Arrow and line share a button, and so do rectangle and ellipse, pixelate and spotlight.
+- **Each tool keeps its own color and thickness**, also in the next capture. The highlighter starts yellow and the others red.
+- **Enter always copies**. It used to repeat the last of copy, save, pin and copy text.
+- **Scrolling captures open in a window of their own**, ready to draw on, with a map of the whole page on the right. The window can be moved, minimized and maximized, and several can be open at once.
+- **Pins have a title bar** with the name, the size and the zoom, and a button in the taskbar. Copy, copy the text and save are in the right-click menu.
+- **Draw on a pin**: its pencil opens the toolbar under the picture without moving it. Maximizing the pin turns the pencil on.
+- **Zoom up to 400%** with Ctrl and the wheel, in pins and scrolling captures. At 100, 200, 300 and 400% every pixel stays sharp.
+- **A warning before dropping drawings**: Esc, the X or a right click asks once before closing a capture or a pin with drawings. An area capture that loses the focus still closes without asking.
+- **A recent capture opens as a pin** when clicked in the settings.
+- **Settings**: the Hotkeys tab lists the drawing and capture keys. The Formats tab is gone: the file format is in Saving, next to buttons that put the date and the time in the file name, and the copied color's format is under the magnifier's switch.
+- **Detect elements lights whole pictures**, such as a video's thumbnail, instead of pieces of them.
+
+### Fixes
+
+- **Memory goes back to Windows after each capture**: with Detect elements on, it grew with every capture, from 1.7 to 10.5 MB after 26 of them.
+
 ## 0.8.3 — 2026-12-14
 
 ### App

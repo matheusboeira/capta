@@ -42,6 +42,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 
 - Freezes every monitor, so open menus and tooltips hold still while you pick
 - Drag an area, or click a window to take it whole
+- Boxes, pictures and lines of text light up under the pointer too: click to take one, or turn the wheel to climb to what is around it (it can be turned off)
 - A magnifier, turned on in the settings, shows the pixel under the pointer, and C copies its color as HEX, RGB or HSL
 - A timer of 3 or 5 seconds, from the tray menu
 - A scrolling capture that turns a long page, stitches it into one picture and opens it in a window of its own, ready to draw on, with a map of the whole page to move around
@@ -65,7 +66,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 
 **The app**
 
-- One `capta.exe` of about 1 MB, installed or as a single file
+- One `capta.exe` of about 1.3 MB, installed or as a single file
 - About 1.8 MB of memory while it waits in the tray
 - Light and dark, following Windows, in English and Brazilian Portuguese
 - Updates itself and checks each download's signature first (it can be turned off). The tray menu and the settings can also check right away
@@ -77,7 +78,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 | Ctrl+Shift+S          | Capture an area                                          |
 | Ctrl+Shift+A          | Capture the whole monitor under the pointer              |
 | Ctrl+Shift+W          | Capture the active window                                |
-| Click a window        | Select the whole window (on the desktop, the monitor)    |
+| Click                 | Select the lit window or element (desktop: the monitor)  |
 | Enter                 | Copy                                                     |
 | Ctrl+C                | Copy                                                     |
 | Ctrl+S                | Save                                                     |
