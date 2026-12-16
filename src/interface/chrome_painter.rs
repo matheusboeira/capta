@@ -574,7 +574,7 @@ impl ChromePainter {
     fn fill_area(&self, item: &ToolbarItem) -> Rect {
         let inset = match item.button {
             Button::Variant(_)
-            | Button::Backing(_)
+            | Button::Backing
             | Button::Color(_)
             | Button::Size(_)
             | Button::HideData
@@ -681,7 +681,8 @@ fn distance(one: Color, other: Color) -> u32 {
 fn icon(button: Button) -> Option<Icon> {
     match button {
         Button::Tool(tool) | Button::Variant(tool) => Some(tool_icon(tool)),
-        Button::Backing(_) | Button::Color(_) | Button::Size(_) | Button::HideData => None,
+        Button::Color(_) | Button::Size(_) | Button::HideData => None,
+        Button::Backing => Some(icons::TEXT_ON_PLATE),
         Button::Delete => Some(icons::TRASH),
         Button::Undo => Some(icons::UNDO),
         Button::Redo => Some(icons::REDO),

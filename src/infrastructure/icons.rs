@@ -18,6 +18,7 @@ pub const MARKER: Icon = Icon(marker);
 pub const PIXELATE: Icon = Icon(pixelate);
 pub const SPOTLIGHT: Icon = Icon(spotlight);
 pub const TEXT: Icon = Icon(text);
+pub const TEXT_ON_PLATE: Icon = Icon(text_on_plate);
 pub const BADGE: Icon = Icon(badge);
 pub const UNDO: Icon = Icon(undo);
 pub const REDO: Icon = Icon(redo);
@@ -122,6 +123,12 @@ fn text(path: &mut PathBuilder) {
     lines(path, &[at(6.0, 7.0), at(6.0, 5.0), at(18.0, 5.0), at(18.0, 7.0)]);
     lines(path, &[at(12.0, 5.0), at(12.0, 19.0)]);
     lines(path, &[at(9.5, 19.0), at(14.5, 19.0)]);
+}
+
+fn text_on_plate(path: &mut PathBuilder) {
+    push_rounded(path, at(3.5, 3.5), at(20.5, 20.5), 3.0);
+    lines(path, &[at(8.0, 8.5), at(16.0, 8.5)]);
+    lines(path, &[at(12.0, 8.5), at(12.0, 16.0)]);
 }
 
 fn badge(path: &mut PathBuilder) {
@@ -402,10 +409,46 @@ fn handle(center: Vector, radius: f32, degrees: f32, reach: f32) -> Vector {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 38] = [
-        CHECK, INFO, MONITOR, WINDOW, PIN, PEN, LINE, ARROW, RECTANGLE, ELLIPSE, MARKER, PIXELATE, SPOTLIGHT, TEXT,
-        BADGE, UNDO, REDO, COPY, COPY_TEXT, SAVE, CLOSE, VIEWFINDER, TRASH, MINUS, PLUS, SUBMENU, TIMER, RECENT, GEAR,
-        POWER, SLIDERS, KEYBOARD, FOLDER, DIGITS[0], DIGITS[1], DIGITS[2], DIGITS[3], DIGITS[4],
+    const ALL: [Icon; 39] = [
+        TEXT_ON_PLATE,
+        CHECK,
+        INFO,
+        MONITOR,
+        WINDOW,
+        PIN,
+        PEN,
+        LINE,
+        ARROW,
+        RECTANGLE,
+        ELLIPSE,
+        MARKER,
+        PIXELATE,
+        SPOTLIGHT,
+        TEXT,
+        BADGE,
+        UNDO,
+        REDO,
+        COPY,
+        COPY_TEXT,
+        SAVE,
+        CLOSE,
+        VIEWFINDER,
+        TRASH,
+        MINUS,
+        PLUS,
+        SUBMENU,
+        TIMER,
+        RECENT,
+        GEAR,
+        POWER,
+        SLIDERS,
+        KEYBOARD,
+        FOLDER,
+        DIGITS[0],
+        DIGITS[1],
+        DIGITS[2],
+        DIGITS[3],
+        DIGITS[4],
     ];
 
     #[test]

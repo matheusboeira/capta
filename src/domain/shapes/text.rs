@@ -17,6 +17,13 @@ pub enum Backing {
 }
 
 impl Backing {
+    pub fn other(self) -> Backing {
+        match self {
+            Backing::Bare => Backing::Plate,
+            Backing::Plate => Backing::Bare,
+        }
+    }
+
     fn margin(self, height: i32) -> Size {
         match self {
             Backing::Bare => Size::default(),

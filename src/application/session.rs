@@ -928,7 +928,7 @@ impl CaptureSession {
         match button {
             Button::Tool(tool) => self.choose_tool(tool),
             Button::Variant(tool) => self.choose_variant(tool),
-            Button::Backing(backing) => self.choose_backing(backing),
+            Button::Backing => self.choose_backing(self.shown_backing().other()),
             Button::Color(index) => self.choose_color(index),
             Button::Size(index) => self.choose_size(index),
             Button::HideData => self.hide_all(),
@@ -1573,7 +1573,7 @@ impl CaptureSession {
         match button {
             Button::Tool(tool) | Button::Variant(tool) => self.tool == Some(tool),
             Button::Color(index) => PALETTE.get(index) == Some(&self.shown_color()),
-            Button::Backing(backing) => self.shown_backing() == backing,
+            Button::Backing => self.shown_backing() == Backing::Plate,
             Button::Size(index) => self.shown_size() == Some(index),
             _ => false,
         }
@@ -2088,9 +2088,6 @@ mod tests {
         );
     }
 
-    const PLATE: Button = Button::Backing(Backing::Plate);
-    const BARE: Button = Button::Backing(Backing::Bare);
-
     fn backings(session: &CaptureSession) -> Vec<Backing> {
         session.layers.shapes().iter().filter_map(|layer| layer.editable_text()).map(|text| text.backing()).collect()
     }
@@ -2099,14 +2096,14 @@ mod tests {
     fn a_background_chosen_for_the_text_tool_goes_under_the_next_texts() {
         let mut session = selected();
         click(&mut session, TEXT);
-        assert!(is_active(&session, BARE));
+        assert!(!is_active(&session, Button::Backing));
 
-        click(&mut session, PLATE);
+        click(&mut session, Button::Backing);
         session.press(point(500, 200), NO_MODIFIERS);
         type_text(&mut session, "oi");
         session.finish_editing();
 
-        assert!(is_active(&session, PLATE));
+        assert!(is_active(&session, Button::Backing));
         assert_eq!(backings(&session), [Backing::Plate]);
         assert_eq!(session.choices().style_of(Tool::Text).backing, Backing::Plate);
     }
@@ -2120,12 +2117,18 @@ mod tests {
         session.finish_editing();
         session.press(point(505, 205), NO_MODIFIERS);
         session.release();
-        click(&mut session, PLATE);
+        click(&mut session, Button::Backing);
 
-        assert!(is_active(&session, PLATE));
+        assert!(is_active(&session, Button::Backing));
         assert_eq!(backings(&session), [Backing::Plate]);
 
         session.key(Key::Z, CONTROL);
+        assert_eq!(backings(&session), [Backing::Bare]);
+
+        session.key(Key::Y, CONTROL);
+        session.press(point(505, 205), NO_MODIFIERS);
+        session.release();
+        click(&mut session, Button::Backing);
         assert_eq!(backings(&session), [Backing::Bare]);
     }
 

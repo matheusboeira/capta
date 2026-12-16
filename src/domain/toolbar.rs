@@ -2,15 +2,15 @@ use std::slice;
 
 use super::{
     geometry::{Point, Rect, Size},
-    shapes::{Backing, PALETTE, Stroke, Tool},
-    styles::{BACKINGS, Style, StyleChange, TOOL_ORDER, ToolStyles},
+    shapes::{PALETTE, Stroke, Tool},
+    styles::{Style, StyleChange, TOOL_ORDER, ToolStyles},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
     Tool(Tool),
     Variant(Tool),
-    Backing(Backing),
+    Backing,
     Color(usize),
     Size(usize),
     HideData,
@@ -62,7 +62,6 @@ pub struct Metrics {
     pub color: i32,
     pub size: i32,
     pub effects: [i32; EFFECTS.len()],
-    pub backings: [i32; BACKINGS.len()],
     pub group_gap: i32,
     pub option_gap: i32,
     pub title_gap: i32,
@@ -88,8 +87,7 @@ impl Metrics {
             Button::Variant(tool) => self.variant_width(tool),
             Button::Color(_) => self.color,
             Button::Size(_) => self.size,
-            Button::Backing(backing) => self.backings[backing as usize],
-            Button::Delete => self.option,
+            Button::Backing | Button::Delete => self.option,
             _ => self.button,
         }
     }
@@ -395,12 +393,12 @@ pub fn option_slots(subject: Subject) -> Slots {
     let family = FAMILIES_WITH_VARIANTS.iter().find(|family| family.contains(&tool));
     let variants: Vec<Button> =
         family.into_iter().flat_map(|family| family.iter().map(|variant| Button::Variant(*variant))).collect();
-    let backings: Vec<Button> = BACKINGS.into_iter().filter(|_| tool == Tool::Text).map(Button::Backing).collect();
+    let backing: Vec<Button> = [Button::Backing].into_iter().filter(|_| tool == Tool::Text).collect();
     let sizes = SIZES.into_iter().filter(|_| tool != SPOTLIGHT).collect();
 
     match (EFFECTS.contains(&tool), is_picked) {
-        (false, false) => [COLORS.to_vec(), sizes, [variants, backings].concat()],
-        (false, true) => [COLORS.to_vec(), sizes, [backings, vec![Button::Delete]].concat()],
+        (false, false) => [COLORS.to_vec(), sizes, [variants, backing].concat()],
+        (false, true) => [COLORS.to_vec(), sizes, [backing, vec![Button::Delete]].concat()],
         (true, false) => [variants, sizes, Vec::new()],
         (true, true) => [Vec::new(), sizes, vec![Button::Delete]],
     }
@@ -545,7 +543,6 @@ mod tests {
         color: 26,
         size: 25,
         effects: [60, 70],
-        backings: [80, 85],
         group_gap: 9,
         option_gap: 15,
         title_gap: 8,
@@ -679,11 +676,10 @@ mod tests {
 
     #[test]
     fn a_text_offers_its_background_in_hand_and_picked() {
-        let backings = BACKINGS.map(Button::Backing);
         let slots = |is_picked| option_slots(Subject { tool: Tool::Text, is_picked });
 
-        assert_eq!(slots(false)[2], backings);
-        assert_eq!(slots(true)[2], [backings.as_slice(), &[Button::Delete]].concat());
+        assert_eq!(slots(false)[2], [Button::Backing]);
+        assert_eq!(slots(true)[2], [Button::Backing, Button::Delete]);
     }
 
     #[test]
