@@ -5,15 +5,16 @@ A version is published by the [Release workflow](.github/workflows/release.yml) 
 ## Steps
 
 1. Raise `version` in `Cargo.toml`.
-2. Turn `## Unreleased` in `CHANGELOG.md` into `## <version> — <date>`.
-3. Commit both, then tag and push:
+2. Change the three lines of `news` in `src/domain/texts.rs`, in both languages: the About tab shows them as what is new in this version.
+3. Turn `## Unreleased` in `CHANGELOG.md` into `## <version> — <date>`.
+4. Commit, then tag and push:
 
 ```powershell
 git tag v0.8.2
 git push origin main v0.8.2
 ```
 
-4. Approve the run on the repository's Actions page. It waits for you before it gets the update key.
+5. Approve the run on the repository's Actions page. It waits for you before it gets the update key.
 
 ## What the workflow does
 

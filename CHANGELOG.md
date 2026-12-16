@@ -7,14 +7,21 @@
 - **One toolbar with no menus**: every tool is a button, and the one in hand shows its colors, sizes and variants in a row below. Arrow and line share a button, and so do rectangle and ellipse, pixelate and spotlight.
 - **Each tool keeps its own color and thickness**, also in the next capture. The highlighter starts yellow and the others red.
 - **A new color, purple**, between blue and white.
+- **Text over a plate**: the text tool can put a plate of the chosen color behind the words, which turn black or white.
+- **Hide personal data**: with Pixelate in hand, what looks like an e-mail, a phone, a card or a CPF number gets an outline. A click hides one and a button hides them all. It can miss some, so look before you send.
+- **Measure distances**: Alt over a lit element shows its size and the pixels to its neighbors, and a click keeps them as a drawing.
+- **A thumbnail after copying**: it stays in the corner for 5 seconds, to drag to a chat or a folder, draw on again, pin or save. It takes the place of the "copied" notification, and a switch in the settings turns it off.
+- **A window for the captures**: the last 50 copied or saved, by day, with a search in their text and buttons to copy, draw, pin, show in the folder and delete. It opens from Recent captures in the tray menu and replaces the Recent tab of the settings.
+- **A first window**: on a new computer capta shows its hotkey and offers PrtSc, starting with Windows and the language.
+- **The tray menu captures the whole screen and the active window** too, with their hotkeys beside them.
 - **Enter always copies**. It used to repeat the last of copy, save, pin and copy text.
 - **Scrolling captures open in a window of their own**, ready to draw on, with a map of the whole page on the right. The window can be moved, minimized and maximized, and several can be open at once.
 - **Pins have a title bar** with the name, the size and the zoom, and a button in the taskbar. Copy, copy the text and save are in the right-click menu.
 - **Draw on a pin**: its pencil opens the toolbar under the picture without moving it. Maximizing the pin turns the pencil on.
 - **Zoom up to 400%** with Ctrl and the wheel, in pins and scrolling captures. At 100, 200, 300 and 400% every pixel stays sharp.
 - **A warning before dropping drawings**: Esc, the X or a right click asks once before closing a capture or a pin with drawings. An area capture that loses the focus still closes without asking.
-- **A recent capture opens as a pin** when clicked in the settings.
-- **Settings**: the Hotkeys tab lists the drawing and capture keys. The Formats tab is gone: the file format is in Saving, next to buttons that put the date and the time in the file name, and the copied color's format is under the magnifier's switch.
+- **A recent capture opens as a pin** when clicked.
+- **Settings**: two new tabs, Capture and About, which has the version, what is new and where this copy of capta is. The Hotkeys tab lists the drawing and capture keys. The Formats tab is gone: the file format is in Saving, next to buttons that put the date and the time in the file name, and the copied color's format is under the magnifier's switch.
 - **Detect elements lights whole pictures**, such as a video's thumbnail, instead of pieces of them.
 
 ### Fixes

@@ -297,8 +297,8 @@ pub const PORTUGUESE: Texts = Texts {
     checked_today: "Em dia. Última procura hoje às {}",
     checked_before: "Em dia. Última procura em {}",
     news: [
-        "Uma cor nova, o roxo",
-        "Cada ferramenta lembra sua cor e espessura",
+        "Uma janela com as últimas 50 capturas e busca no texto",
+        "Pixelar contorna CPF, e-mail, telefone e cartão",
         "As capturas fixadas podem ser desenhadas e maximizadas",
     ],
     news_group: "Novidades da {}",
@@ -482,8 +482,8 @@ pub const ENGLISH: Texts = Texts {
     checked_today: "Up to date. Last checked today at {}",
     checked_before: "Up to date. Last checked on {}",
     news: [
-        "A new color, purple",
-        "Each tool remembers its color and thickness",
+        "A window with the last 50 captures and a search in their text",
+        "Pixelate outlines e-mails, phone and card numbers",
         "Pinned captures can be drawn on and maximized",
     ],
     news_group: "New in {}",

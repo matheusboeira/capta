@@ -32,6 +32,8 @@ Download [`capta-setup.exe`](https://github.com/matheusboeira/capta/releases/lat
 
 Prefer a single file? [`capta.exe`](https://github.com/matheusboeira/capta/releases/latest/download/capta.exe) is the same app without the installer. Put it in a folder of your own, such as `C:\Tools\capta`, not Program Files, since it updates itself in place.
 
+The first time it opens, a small window shows the hotkey and asks whether to use PrtSc, to start with Windows and in which language.
+
 capta sits in the tray. Ctrl+Shift+S or a click on its icon starts a capture, and a right click opens its menu and settings.
 
 To remove it, uninstall it from Installed apps in Windows' Settings, which asks whether to keep its settings. For the single file, turn off "Start with Windows" in its settings, quit from the tray menu and delete `capta.exe`. Its settings stay in `HKEY_CURRENT_USER\Software\capta` until you delete that key.
@@ -43,6 +45,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 - Freezes every monitor, so open menus and tooltips hold still while you pick
 - Drag an area, or click a window to take it whole
 - Boxes, pictures and lines of text light up under the pointer too: click to take one, or turn the wheel to climb to what is around it (it can be turned off)
+- Hold Alt over one of them to see its size and how many pixels it is from its neighbors. A click keeps the measures as a drawing
 - A magnifier, turned on in the settings, shows the pixel under the pointer, and C copies its color as HEX, RGB or HSL
 - A timer of 3 or 5 seconds, from the tray menu
 - A scrolling capture that turns a long page, stitches it into one picture and opens it in a window of its own, ready to draw on, with a map of the whole page to move around
@@ -50,24 +53,26 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 
 **Draw**
 
-- Pen, line, arrow, rectangle, ellipse, highlighter and text
+- Pen, line, arrow, rectangle, ellipse, highlighter and text, plain or over a plate of its color
 - One bar with no menus: pick a tool and its seven colors and three sizes show in a row under it
 - Each tool keeps its own color and thickness, also in the next capture: a red arrow and a yellow highlighter stay that way
 - Numbered steps that renumber themselves when one is deleted
 - Spotlight darkens everything except the parts you mark, and pixelate hides what you mark
+- Pick pixelate and what looks like an e-mail, a phone, a card or a CPF number gets an outline: click one to hide it, or hide them all with one button. It can miss some, so look before you send
 - Undo and redo, with Shift for squares, circles and 45° lines
 
 **Keep**
 
 - Copy it, or save a PNG or a JPEG to `Pictures\Screenshots`
+- After copying, a thumbnail stays in the corner for 5 seconds: drag it to a chat or a folder, draw on it again, pin it or save it (it can be turned off)
 - Copy the text in the area, read by Windows' own text recognition
 - Pin it on top of every window in a window of its own, the size of the picture: move, zoom or minimize it, copy or save it with a right click, click its pencil to draw on it where it is, or maximize it to draw with more room
-- The last 5 captures copied or saved, one click away in the tray menu. Copies are kept as PNG files in `%LOCALAPPDATA%\capta\copies` (it can be turned off)
+- The last 50 captures copied or saved, by day, in a window that also searches the text inside them. The newest 5 are in the tray menu. Copies are kept as PNG files in `%LOCALAPPDATA%\capta\copies` (it can be turned off)
 
 **The app**
 
-- One `capta.exe` of about 1.3 MB, installed or as a single file
-- About 1.8 MB of memory while it waits in the tray
+- One `capta.exe` of about 1.5 MB, installed or as a single file
+- About 2 MB of memory while it waits in the tray
 - Light and dark, following Windows, in English and Brazilian Portuguese
 - Updates itself and checks each download's signature first (it can be turned off). The tray menu and the settings can also check right away
 - Keeps its copies in step: an older `capta.exe` left in another folder switches to the updated one when you open it
@@ -80,6 +85,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 | Ctrl+Shift+A          | Capture the whole monitor under the pointer              |
 | Ctrl+Shift+W          | Capture the active window                                |
 | Click                 | Select the lit window or element (desktop: the monitor)  |
+| Alt while picking     | Measure the lit element and the gaps around it           |
 | Enter                 | Copy                                                     |
 | Ctrl+C                | Copy                                                     |
 | Ctrl+S                | Save                                                     |
