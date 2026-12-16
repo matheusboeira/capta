@@ -29,7 +29,7 @@ use windows::{
 };
 
 use super::{
-    AREA_HOTKEY, CaptureKit, PLACEHOLDER,
+    AREA_HOTKEY, CaptureKit, PLACEHOLDER, copied_card,
     messages::{is_theme_change, low_word},
     overlay, settings_window, welcome_window,
     window_state::{self, Message},
@@ -356,6 +356,7 @@ impl App {
 
     fn capture(&self, window: HWND, preset: Option<Rect>) {
         self.stop_countdown(window);
+        copied_card::leave();
 
         if overlay::open(window, Rc::clone(&self.kit), preset).is_err() {
             let texts = self.kit.texts();

@@ -19,6 +19,7 @@ use infrastructure::{
     blueprint::Blueprint,
     clipboard::{Clipboard, ColorClipboard},
     executable_swap::{self, RunningExecutable},
+    file_drag::{self, FileDrag},
     fonts::{CHROME_FACE, Fonts, TEXT_FACE},
     kept_copies::{KeepingCopy, KeptCopies},
     last_update::LastUpdate,
@@ -36,7 +37,7 @@ use infrastructure::{
     wheel::PostedWheel,
 };
 use interface::{
-    CaptureKit, app_window, editor_window, overlay,
+    CaptureKit, app_window, copied_card, editor_window, overlay,
     page_editor::PageEditor,
     pin_window::{PinKit, ScreenPins},
     scroll_window::{self, ScrollKit, ScrollingCaptures},
@@ -62,11 +63,13 @@ fn run() -> Result<()> {
     };
 
     other_copies::remember_this_copy();
+    file_drag::forget_dragged_files();
     process::use_physical_pixels_and_com()?;
     theme::use_for_menus(theme::system_theme());
     overlay::register_class()?;
     editor_window::register_class()?;
     scroll_window::register_classes()?;
+    copied_card::register_class()?;
     settings_window::register_class()?;
     welcome_window::register_class()?;
     let window = app_window::create()?;
@@ -101,6 +104,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
     let clipboard: Rc<dyn Destination> = Rc::new(LogicalSize::new(keeping_copy, settings.clone()));
     let screenshots = Rc::new(ScreenshotsFolder::new(settings.clone()));
     let file: Rc<dyn Destination> = Rc::new(LogicalSize::new(screenshots.clone(), settings.clone()));
+    let file_drag = Rc::new(LogicalSize::new(Rc::new(FileDrag), settings.clone()));
     let text = Rc::new(TextCopy::new(window, settings.clone()));
 
     let pin_kit = Rc::new(PinKit {
@@ -113,6 +117,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
     });
 
     let pins = Rc::new(ScreenPins::new(pin_kit.clone()));
+    let drawings = Rc::new(ScreenPins::open_to_draw(pin_kit.clone()));
 
     let saved_as_is = Rc::new(PinKit {
         app_window: window,
@@ -152,6 +157,8 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         destinations,
         clipboard_as_is,
         previews: Rc::new(ScreenPins::previews(saved_as_is)),
+        drawings,
+        file_drag,
         text_fonts: Rc::new(Fonts::new(TEXT_FACE)?),
         chrome_fonts,
     })

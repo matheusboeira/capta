@@ -23,6 +23,7 @@ use crate::{
 const SETTINGS_KEY: PCWSTR = w!("Software\\capta");
 const LANGUAGE: PCWSTR = w!("Language");
 const NOTIFIES: PCWSTR = w!("Notifies");
+const SHOWS_COPY: PCWSTR = w!("ShowsCopy");
 const CHECKS_UPDATES: PCWSTR = w!("ChecksUpdates");
 const FOLDER: PCWSTR = w!("Folder");
 const FILE_NAME: PCWSTR = w!("FileName");
@@ -71,6 +72,7 @@ impl RegistrySettings {
 
     fn write(&self, settings: &Settings) -> windows::core::Result<()> {
         registry::write_number(self.key, LANGUAGE, settings.language as u32)?;
+        registry::write_number(self.key, SHOWS_COPY, u32::from(settings.shows_copy))?;
         registry::write_number(self.key, NOTIFIES, u32::from(settings.notifies))?;
         registry::write_number(self.key, CHECKS_UPDATES, u32::from(settings.checks_updates))?;
         registry::write_number(self.key, REMEMBERS_AREA, u32::from(settings.remembers_area))?;
@@ -161,6 +163,7 @@ impl SettingsStore for RegistrySettings {
 
         Settings {
             language: language.copied().unwrap_or(self.windows_language),
+            shows_copy: registry::read_number(self.key, SHOWS_COPY).map_or(defaults.shows_copy, |number| number != 0),
             notifies: registry::read_number(self.key, NOTIFIES).map_or(defaults.notifies, |number| number != 0),
             checks_updates: registry::read_number(self.key, CHECKS_UPDATES)
                 .map_or(defaults.checks_updates, |number| number != 0),
@@ -311,6 +314,7 @@ mod tests {
 
         let changed = Settings {
             language: Language::English,
+            shows_copy: false,
             notifies: false,
             checks_updates: false,
             remembers_area: true,

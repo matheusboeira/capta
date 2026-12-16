@@ -138,6 +138,7 @@ pub fn nudged_quality(quality: u8, steps: i32) -> u8 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub language: Language,
+    pub shows_copy: bool,
     pub notifies: bool,
     pub checks_updates: bool,
     pub remembers_area: bool,
@@ -159,6 +160,7 @@ impl Default for Settings {
     fn default() -> Settings {
         Settings {
             language: Language::default(),
+            shows_copy: true,
             notifies: true,
             checks_updates: true,
             remembers_area: false,
@@ -181,6 +183,7 @@ impl Default for Settings {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
     Language,
+    ShowsCopy,
     Notifies,
     ChecksUpdates,
     RemembersArea,
@@ -209,6 +212,7 @@ impl Settings {
 
         match field {
             Field::Language => reset.language = default.language,
+            Field::ShowsCopy => reset.shows_copy = default.shows_copy,
             Field::Notifies => reset.notifies = default.notifies,
             Field::ChecksUpdates => reset.checks_updates = default.checks_updates,
             Field::RemembersArea => reset.remembers_area = default.remembers_area,
@@ -278,6 +282,7 @@ mod tests {
     fn changed() -> Settings {
         Settings {
             language: Language::English,
+            shows_copy: false,
             notifies: false,
             folder: Some(PathBuf::from("D:\\Capturas")),
             file_name: "tela {time}".into(),

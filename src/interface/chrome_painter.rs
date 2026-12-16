@@ -16,11 +16,13 @@ use crate::{
     application::{
         caption::{CaptionAction, CaptionButton, TitleBar},
         chrome::{Chrome, Label, Loupe, OptionsTitle, ToolbarChrome, ToolbarItem},
+        copied_card::{CARD_ACTIONS, CardAction, CopiedCard},
         scroll_panel::ScrollPanel,
         scrolling::Phase,
     },
     domain::{
         geometry::{Point, Rect, Scale},
+        image::Image,
         settings::ColorFormat,
         shapes::{Color, PALETTE, Stroke, Tool},
         toolbar::Button,
@@ -77,6 +79,9 @@ const PRIVATE_RADIUS: f32 = 6.0;
 const PICKED_OUTLINE_WIDTH: f32 = 2.0;
 const HOVERED_OUTLINE_WIDTH: f32 = 1.0;
 const ICON_SIZE: i32 = 18;
+const CARD_TEXT: i32 = 12;
+const COUNTDOWN: Color = Color { red: 0x60, green: 0xA5, blue: 0xFA };
+const CARD_ICONS: [Icon; 4] = [icons::PEN, icons::PIN, icons::SAVE, icons::CLOSE];
 const SWATCH_SIZE: f32 = 14.0;
 const RING_GAP: f32 = 3.5;
 const PICKED_CELL_RING: i32 = 1;
@@ -366,6 +371,39 @@ impl ChromePainter {
                 write_centered(dc, &piece.text, piece.area, font, colorref(style.text));
             }
         });
+    }
+
+    pub fn edge(&self) -> COLORREF {
+        colorref(self.toolbar.edge)
+    }
+
+    pub fn paint_copied_card(&self, scene: &mut Frame, card: &CopiedCard, preview: &Image) {
+        let dc = scene.dc();
+        let mut canvas = ChromeCanvas::new(scene, Point::default());
+        canvas.fill_rounded(Rect::sized(Point::default(), card.size()), 0.0, Tint::opaque(self.toolbar.panel));
+        canvas.fill_rounded(card.preview(), 0.0, Tint::opaque(self.toolbar.key));
+        canvas.picture(preview, card.picture().origin(), 0.0);
+        canvas.fill_rounded(card.line(), 0.0, Tint::opaque(self.toolbar.seam));
+        canvas.fill_rounded(card.time_left(), 0.0, Tint::opaque(COUNTDOWN));
+        CARD_ACTIONS.into_iter().for_each(|action| self.paint_card_button(&mut canvas, card, action));
+        let font = self.fonts.font(self.scale.px(CARD_TEXT));
+
+        with_viewport(dc, Point::default(), || {
+            for ((text, area), color) in card.labels().iter().zip([self.toolbar.icon, self.toolbar.name]) {
+                write_left(dc, text, *area, font, colorref(color));
+            }
+        });
+    }
+
+    fn paint_card_button(&self, canvas: &mut ChromeCanvas, card: &CopiedCard, action: CardAction) {
+        let area = card.button(action);
+
+        if card.hovered() == Some(action) {
+            canvas.fill_rounded(area, self.scale.exact_px(BUTTON_RADIUS), Tint::opaque(self.toolbar.hover));
+        }
+
+        let icon_area = centered_square(area, self.scale.px(ICON_SIZE));
+        canvas.icon(CARD_ICONS[action as usize], icon_area, Tint::opaque(self.toolbar.icon));
     }
 
     fn paint_parts(&self, dc: HDC, canvas: &mut ChromeCanvas, chrome: &Chrome) {

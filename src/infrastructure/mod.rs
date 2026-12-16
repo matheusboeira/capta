@@ -5,6 +5,7 @@ pub mod clipboard;
 pub mod cursor;
 pub mod executable_swap;
 pub mod explorer;
+pub mod file_drag;
 pub mod folder_picker;
 pub mod fonts;
 pub mod frame;

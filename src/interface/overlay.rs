@@ -27,7 +27,7 @@ use windows::{
 use super::{
     CaptureKit, app_window,
     chrome_painter::ChromePainter,
-    editor_window,
+    copied_card, editor_window,
     map_rail::MapRail,
     messages::{
         WM_MOUSELEAVE, ask_for_leave_notice, client_origin, cursor_position, cursor_resource, held_modifiers,
@@ -373,7 +373,13 @@ fn end_capture(window: HWND, ending: Ending) {
     }
 
     close(window);
-    handover.announce(handover.deliver());
+    let delivery = handover.deliver();
+    let is_a_copy = ending == Ending::Copy && delivery == Some(Ok(Receipt::Copied));
+    handover.announce(delivery);
+
+    if is_a_copy && let Ok(image) = handover.image {
+        copied_card::show(handover.app_window, image, handover.place);
+    }
 }
 
 fn pin_in_place(window: HWND) {

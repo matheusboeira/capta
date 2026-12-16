@@ -22,13 +22,14 @@ pub enum Receipt {
     Saved(PathBuf),
     Pinned,
     Scrolling,
+    Dropped,
 }
 
 impl Receipt {
     pub fn file(&self) -> Option<&Path> {
         match self {
             Receipt::Saved(path) => Some(path),
-            Receipt::Copied | Receipt::Pinned | Receipt::Scrolling => None,
+            Receipt::Copied | Receipt::Pinned | Receipt::Scrolling | Receipt::Dropped => None,
         }
     }
 }

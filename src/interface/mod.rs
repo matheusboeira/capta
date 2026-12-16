@@ -1,7 +1,9 @@
 pub mod app_window;
 mod chrome_painter;
+pub mod copied_card;
 pub mod dialog;
 pub mod editor_window;
+mod floating_window;
 mod map_rail;
 mod messages;
 pub mod overlay;
@@ -44,6 +46,8 @@ pub struct CaptureKit {
     pub destinations: Destinations,
     pub clipboard_as_is: Rc<dyn Destination>,
     pub previews: Rc<dyn Destination>,
+    pub drawings: Rc<dyn Destination>,
+    pub file_drag: Rc<dyn Destination>,
     pub text_fonts: Rc<Fonts>,
     pub chrome_fonts: Rc<Fonts>,
 }

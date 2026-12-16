@@ -96,7 +96,8 @@ pub fn remove(window: HWND) {
 
 pub fn announce(window: HWND, delivery: &std::result::Result<Receipt, DeliveryFailure>, texts: &'static Texts) -> bool {
     let balloon = match delivery {
-        Ok(Receipt::Copied | Receipt::Pinned | Receipt::Scrolling) | Err(DeliveryFailure::Cancelled) => return false,
+        Ok(Receipt::Copied | Receipt::Pinned | Receipt::Scrolling | Receipt::Dropped)
+        | Err(DeliveryFailure::Cancelled) => return false,
         Ok(Receipt::Saved(path)) => Balloon {
             title: texts.saved,
             text: path.display().to_string(),

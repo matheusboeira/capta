@@ -57,6 +57,7 @@ pub enum Control {
     ChecksUpdates,
     CheckUpdates,
     InstallUpdate,
+    ShowsCopy,
     Notifies,
     RemembersArea,
     ShowsLoupe,

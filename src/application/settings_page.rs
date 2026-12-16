@@ -32,7 +32,7 @@ const HEADING_TOP: i32 = 16;
 const HEADING_HEIGHT: i32 = 28;
 const PANEL_TOP: i32 = 60;
 const APP_ROWS: i32 = 2;
-const AFTER_ROWS: i32 = 1;
+const AFTER_ROWS: i32 = 2;
 const CAPTURE_ROWS: i32 = 4;
 const LOUPE_ROW: i32 = 1;
 const WHERE_ROWS: i32 = 2;
@@ -175,6 +175,7 @@ pub fn pieces(state: &PageState, texts: &Texts, scale: Scale, measure: &dyn Text
 
 fn toggled_field(control: Control) -> Option<Field> {
     match control {
+        Control::ShowsCopy => Some(Field::ShowsCopy),
         Control::Notifies => Some(Field::Notifies),
         Control::ChecksUpdates => Some(Field::ChecksUpdates),
         Control::RemembersArea => Some(Field::RemembersArea),
@@ -416,7 +417,13 @@ impl Page<'_> {
 
         self.startup_row(self.row_at(app, 1), state.starts_with_windows, texts);
         let after = self.group(self.next_group_top(app), texts.after_group, AFTER_ROWS);
-        self.toggles(after, 0, &[(texts.notifies, texts.notifies_hint, Control::Notifies, settings.notifies)]);
+
+        let toggles = [
+            (texts.shows_copy, texts.shows_copy_hint, Control::ShowsCopy, settings.shows_copy),
+            (texts.notifies, texts.notifies_hint, Control::Notifies, settings.notifies),
+        ];
+
+        self.toggles(after, 0, &toggles);
     }
 
     fn capturing(&mut self, settings: &Settings, texts: &Texts) {
@@ -1037,7 +1044,7 @@ mod tests {
 
         assert!(looks(&page).contains(&&Look::Segment("English".into(), true)));
         assert!(looks(&page).contains(&&Look::Segment("Português".into(), false)));
-        assert_eq!(switches(&page), [(Control::Startup, true), (Control::Notifies, false)]);
+        assert_eq!(switches(&page), [(Control::Startup, true), (Control::ShowsCopy, true), (Control::Notifies, false)]);
     }
 
     #[test]
@@ -1136,8 +1143,8 @@ mod tests {
         assert_eq!(cards.len(), 2);
         assert!(labels.iter().zip(&cards).all(|(label, card)| label.left == card.left && label.bottom < card.top));
         assert!(labels[1].top > cards[0].bottom);
-        assert_eq!(switches, [1, 1]);
-        assert_eq!(dividers, [1, 0]);
+        assert_eq!(switches, [1, 2]);
+        assert_eq!(dividers, [1, 1]);
     }
 
     fn side_tabs(pieces: &[Piece]) -> Vec<(Rect, &SideTab)> {
@@ -1194,6 +1201,7 @@ mod tests {
                 Control::Language(Language::Portuguese),
                 Control::Language(Language::English),
                 Control::Startup,
+                Control::ShowsCopy,
                 Control::Notifies,
             ]
         );

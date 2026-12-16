@@ -1,6 +1,7 @@
 pub mod bar;
 pub mod caption;
 pub mod chrome;
+pub mod copied_card;
 pub mod delivery;
 pub mod element_search;
 pub mod hotkey_recording;

@@ -7,25 +7,23 @@ use windows::{
             BeginPaint, BitBlt, CombineRgn, CreateRectRgn, DC_BRUSH, DeleteObject, EndPaint, FillRect, GetStockObject,
             HBRUSH, InvalidateRect, PAINTSTRUCT, RGN_DIFF, SRCCOPY, SetDCBrushColor, SetWindowRgn,
         },
-        System::LibraryLoader::GetModuleHandleW,
         UI::{
             HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::{MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_ESCAPE},
             WindowsAndMessaging::{
-                CS_DROPSHADOW, CreateWindowExW, DestroyWindow, GW_OWNER, GetWindow, IDC_ARROW, LoadCursorW,
-                RegisterClassExW, SET_WINDOW_POS_FLAGS, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SetTimer,
-                SetWindowDisplayAffinity, SetWindowPos, ShowWindow, WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE,
-                WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_PAINT, WM_TIMER, WNDCLASS_STYLES, WNDCLASSEXW, WNDPROC,
-                WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                CS_DROPSHADOW, DestroyWindow, GW_OWNER, GetWindow, SET_WINDOW_POS_FLAGS, SW_SHOWNOACTIVATE,
+                SWP_NOACTIVATE, SWP_NOZORDER, SetTimer, SetWindowPos, ShowWindow, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP,
+                WM_PAINT, WM_TIMER, WNDCLASS_STYLES,
             },
         },
     },
-    core::{Error, PCWSTR, Result, w},
+    core::{PCWSTR, Result, w},
 };
 
 use super::{
     app_window,
     chrome_painter::{ChromePainter, scroll_ring},
+    floating_window::{create_window, register},
     messages::point_from,
     window_state::{self, Message},
 };
@@ -45,7 +43,6 @@ use crate::{
 
 const PANEL_CLASS: PCWSTR = w!("capta.scroll");
 const RING_CLASS: PCWSTR = w!("capta.scroll.ring");
-const FLOATING: WINDOW_EX_STYLE = WINDOW_EX_STYLE(WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0);
 const PLACE_ONLY: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(SWP_NOZORDER.0 | SWP_NOACTIVATE.0);
 const NO_CLASS_STYLE: WNDCLASS_STYLES = WNDCLASS_STYLES(0);
 const TICK_TIMER: usize = 1;
@@ -82,23 +79,6 @@ pub fn register_classes() -> Result<()> {
     register(PANEL_CLASS, Some(panel_proc), CS_DROPSHADOW)?;
 
     register(RING_CLASS, Some(ring_proc), NO_CLASS_STYLE)
-}
-
-fn register(name: PCWSTR, procedure: WNDPROC, style: WNDCLASS_STYLES) -> Result<()> {
-    let class = WNDCLASSEXW {
-        cbSize: size_of::<WNDCLASSEXW>() as u32,
-        style,
-        lpfnWndProc: procedure,
-        hInstance: unsafe { GetModuleHandleW(None)?.into() },
-        hCursor: unsafe { LoadCursorW(None, IDC_ARROW)? },
-        lpszClassName: name,
-        ..Default::default()
-    };
-
-    match unsafe { RegisterClassExW(&class) } {
-        0 => Err(Error::from_thread()),
-        _ => Ok(()),
-    }
 }
 
 struct LiveScroll {
@@ -146,31 +126,6 @@ fn live_scroll(kit: Rc<ScrollKit>, area: Rect, scale: Scale, ring: HWND) -> Live
         ring,
         kit,
     }
-}
-
-fn create_window(class: PCWSTR, area: Rect, owner: Option<HWND>) -> Result<HWND> {
-    let window = unsafe {
-        let instance = GetModuleHandleW(None)?;
-
-        CreateWindowExW(
-            FLOATING,
-            class,
-            w!(""),
-            WS_POPUP,
-            area.left,
-            area.top,
-            area.width(),
-            area.height(),
-            owner,
-            None,
-            Some(instance.into()),
-            None,
-        )?
-    };
-
-    let _ = unsafe { SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE) };
-
-    Ok(window)
 }
 
 fn keep_only_the_edge(window: HWND, size: Size, width: i32) {

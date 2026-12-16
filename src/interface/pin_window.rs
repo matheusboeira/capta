@@ -102,15 +102,20 @@ type Arrange = fn(Pin, Rect) -> Pin;
 pub struct ScreenPins {
     kit: Rc<PinKit>,
     arrange: Arrange,
+    once_open: fn(HWND),
 }
 
 impl ScreenPins {
     pub fn new(kit: Rc<PinKit>) -> ScreenPins {
-        ScreenPins { kit, arrange: over_place }
+        ScreenPins { kit, arrange: over_place, once_open: |_| {} }
+    }
+
+    pub fn open_to_draw(kit: Rc<PinKit>) -> ScreenPins {
+        ScreenPins { once_open: press_the_pencil, ..ScreenPins::new(kit) }
     }
 
     pub fn previews(kit: Rc<PinKit>) -> ScreenPins {
-        ScreenPins { kit, arrange: Pin::previewed_in }
+        ScreenPins { arrange: Pin::previewed_in, ..ScreenPins::new(kit) }
     }
 
     fn open(&self, image: &Image, place: Rect) -> Result<()> {
@@ -120,6 +125,7 @@ impl ScreenPins {
         let pin = Pin::new(picture.size(), look, editor_window::scale_of(window), self.kit.fonts.clone());
         let pin = (self.arrange)(pin, place);
         show_in(window, Rc::clone(&self.kit), pin, PinnedPicture::without_drawings(picture));
+        (self.once_open)(window);
 
         Ok(())
     }
@@ -513,9 +519,13 @@ fn pin_menu(labels: [&str; 4]) -> Vec<Entry> {
 }
 
 fn ask_to_draw(window: HWND) -> Option<LRESULT> {
-    let _ = unsafe { PostMessageW(Some(window), PENCIL_PRESSED, WPARAM(0), LPARAM(0)) };
+    press_the_pencil(window);
 
     HANDLED
+}
+
+fn press_the_pencil(window: HWND) {
+    let _ = unsafe { PostMessageW(Some(window), PENCIL_PRESSED, WPARAM(0), LPARAM(0)) };
 }
 
 fn show_as(window: HWND, state: SHOW_WINDOW_CMD) -> Option<LRESULT> {

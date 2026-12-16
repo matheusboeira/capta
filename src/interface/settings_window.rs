@@ -487,6 +487,7 @@ impl SettingsWindow {
             }
             Control::CheckUpdates => app_window::check_updates_now(self.app_window),
             Control::InstallUpdate => app_window::install_available_update(self.app_window),
+            Control::ShowsCopy => self.change(window, |settings| settings.shows_copy = !settings.shows_copy),
             Control::Notifies => self.change(window, |settings| settings.notifies = !settings.notifies),
             Control::RemembersArea => {
                 self.change(window, |settings| settings.remembers_area = !settings.remembers_area)
@@ -947,6 +948,8 @@ mod tests {
             },
             clipboard_as_is: Rc::new(Nowhere),
             previews: Rc::new(Nowhere),
+            drawings: Rc::new(Nowhere),
+            file_drag: Rc::new(Nowhere),
             text_fonts: Rc::clone(&fonts),
             chrome_fonts: fonts,
         }
