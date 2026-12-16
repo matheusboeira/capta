@@ -32,6 +32,7 @@ pub const SCROLL: Icon = Icon(scroll);
 pub const MAXIMIZE: Icon = Icon(maximize);
 pub const RESTORE: Icon = Icon(restore);
 pub const CLOSE: Icon = Icon(close);
+pub const SEARCH: Icon = Icon(search);
 pub const VIEWFINDER: Icon = Icon(viewfinder);
 pub const MONITOR: Icon = Icon(monitor);
 pub const CHECK: Icon = Icon(check);
@@ -175,6 +176,11 @@ fn trash(path: &mut PathBuilder) {
     lines(path, &[at(5.0, 7.0), at(19.0, 7.0)]);
     lines(path, &[at(9.5, 7.0), at(9.5, 4.5), at(14.5, 4.5), at(14.5, 7.0)]);
     lines(path, &[at(7.0, 7.0), at(8.0, 20.0), at(16.0, 20.0), at(17.0, 7.0)]);
+}
+
+fn search(path: &mut PathBuilder) {
+    path.push_circle(11.0, 11.0, 6.0);
+    lines(path, &[at(16.0, 16.0), at(20.0, 20.0)]);
 }
 
 fn minus(path: &mut PathBuilder) {

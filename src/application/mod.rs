@@ -1,5 +1,6 @@
 pub mod bar;
 pub mod caption;
+pub mod captures_page;
 pub mod chrome;
 pub mod copied_card;
 pub mod delivery;

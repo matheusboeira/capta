@@ -37,7 +37,7 @@ use infrastructure::{
     wheel::PostedWheel,
 };
 use interface::{
-    CaptureKit, app_window, copied_card, editor_window, overlay,
+    CaptureKit, app_window, captures_window, copied_card, editor_window, overlay,
     page_editor::PageEditor,
     pin_window::{PinKit, ScreenPins},
     scroll_window::{self, ScrollKit, ScrollingCaptures},
@@ -72,6 +72,7 @@ fn run() -> Result<()> {
     copied_card::register_class()?;
     settings_window::register_class()?;
     welcome_window::register_class()?;
+    captures_window::register_class()?;
     let window = app_window::create()?;
     let is_first_run = RegistrySettings::new().is_first_run();
     app_window::start(window, capture_kit(window)?, updates_from(PublishedReleases));
@@ -117,7 +118,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
     });
 
     let pins = Rc::new(ScreenPins::new(pin_kit.clone()));
-    let drawings = Rc::new(ScreenPins::open_to_draw(pin_kit.clone()));
+    let drawings = Rc::new(ScreenPins::new(pin_kit.clone()).with_the_pencil());
 
     let saved_as_is = Rc::new(PinKit {
         app_window: window,
@@ -156,7 +157,8 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         settings,
         destinations,
         clipboard_as_is,
-        previews: Rc::new(ScreenPins::previews(saved_as_is)),
+        previews: Rc::new(ScreenPins::previews(saved_as_is.clone())),
+        previews_to_draw: Rc::new(ScreenPins::previews(saved_as_is).with_the_pencil()),
         drawings,
         file_drag,
         text_fonts: Rc::new(Fonts::new(TEXT_FACE)?),

@@ -63,6 +63,7 @@ pub trait AreaMemory {
 pub trait CaptureMemory {
     fn recall_captures(&self) -> Vec<PathBuf>;
     fn remember_capture(&self, file: &Path);
+    fn forget_captures(&self, files: &[PathBuf]);
 }
 
 pub trait ChoiceMemory {

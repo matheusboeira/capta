@@ -1,8 +1,14 @@
-use std::path::Path;
+use std::{
+    os::windows::ffi::OsStrExt,
+    path::{Path, PathBuf},
+};
 
 use windows::{
     Win32::UI::{
-        Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems, ShellExecuteW},
+        Shell::{
+            FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING,
+            ILCreateFromPathW, ILFree, SHFILEOPSTRUCTW, SHFileOperationW, SHOpenFolderAndSelectItems, ShellExecuteW,
+        },
         WindowsAndMessaging::SW_SHOWNORMAL,
     },
     core::{Error, HSTRING, PCWSTR, Result, w},
@@ -12,6 +18,20 @@ const PRINT_SCREEN_SETTING: PCWSTR = w!("ms-settings:easeofaccess-keyboard");
 
 pub fn open_print_screen_setting() {
     unsafe { ShellExecuteW(None, w!("open"), PRINT_SCREEN_SETTING, None, None, SW_SHOWNORMAL) };
+}
+
+pub fn recycle(files: &[PathBuf]) -> bool {
+    let separated = files.iter().flat_map(|file| file.as_os_str().encode_wide().chain([0]));
+    let list: Vec<u16> = separated.chain([0]).collect();
+
+    let mut request = SHFILEOPSTRUCTW {
+        wFunc: FO_DELETE,
+        pFrom: PCWSTR(list.as_ptr()),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING).0 as u16,
+        ..Default::default()
+    };
+
+    unsafe { SHFileOperationW(&mut request) == 0 }
 }
 
 pub fn select_in_folder(file: &Path) -> Result<()> {

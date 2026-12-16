@@ -6,7 +6,7 @@ use windows::{
         Graphics::Imaging::{
             CLSID_WICImagingFactory, GUID_WICPixelFormat32bppBGRA, GUID_WICPixelFormat32bppPBGRA,
             IWICBitmapFrameDecode, IWICBitmapSource, IWICFormatConverter, IWICImagingFactory, WICBitmapDitherTypeNone,
-            WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
+            WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand, WICRect,
         },
         System::{
             Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
@@ -17,7 +17,11 @@ use windows::{
 };
 
 use super::screenshots::moment_of;
-use crate::domain::{geometry::Size, image::Image, settings::Moment};
+use crate::domain::{
+    geometry::{Point, Rect, Size},
+    image::Image,
+    settings::Moment,
+};
 
 const HEADER_LIMIT: u64 = 16 * 1024;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
@@ -123,15 +127,29 @@ pub fn read(file: &Path) -> Result<Image> {
     image_from(&converter)
 }
 
-pub fn thumbnail(file: &Path, bounds: Size) -> Result<Image> {
-    let (factory, frame) = decode(file)?;
-    let converter = converted(&factory, &frame, &GUID_WICPixelFormat32bppPBGRA)?;
+pub fn thumbnail(file: &Path, frame: Size) -> Result<Image> {
+    let (factory, picture) = decode(file)?;
+    let converter = converted(&factory, &picture, &GUID_WICPixelFormat32bppPBGRA)?;
     let (mut width, mut height) = (0, 0);
     unsafe { converter.GetSize(&mut width, &mut height)? };
-    let fitted = Size { width: width as i32, height: height as i32 }.shrunk_to_fit(bounds);
+    let whole = Size { width: width as i32, height: height as i32 };
+    let part = whole.part_to_fill(frame);
+    let shown = part.map_or_else(|| whole.shrunk_to_fit(frame), |_| frame);
+    let part = part.unwrap_or(Rect::sized(Point::default(), whole));
+    let clipper = unsafe { factory.CreateBitmapClipper()? };
     let scaler = unsafe { factory.CreateBitmapScaler()? };
-    let (scaled_width, scaled_height) = (fitted.width as u32, fitted.height as u32);
-    unsafe { scaler.Initialize(&converter, scaled_width, scaled_height, WICBitmapInterpolationModeFant)? };
+
+    let clip = WICRect {
+        X: part.left,
+        Y: part.top,
+        Width: part.width(),
+        Height: part.height(),
+    };
+
+    unsafe {
+        clipper.Initialize(&converter, &clip)?;
+        scaler.Initialize(&clipper, shown.width as u32, shown.height as u32, WICBitmapInterpolationModeFant)?;
+    }
 
     image_from(&scaler)
 }
@@ -219,17 +237,22 @@ mod tests {
     }
 
     #[test]
-    fn a_thumbnail_fits_inside_its_box_and_keeps_the_colors() {
+    fn a_thumbnail_fills_its_frame_from_the_top_and_a_small_picture_keeps_its_size() {
         const INK: u32 = 0x0033_6699;
+        const TOP_INK: u32 = 0x00CC_8844;
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let file = std::env::temp_dir().join(format!("capta-test-thumbnail-{}.png", std::process::id()));
-        let image = Image { width: 40, height: 20, bgra_pixels: vec![INK; 800] };
-        write_png(&image, &file, SCREENSHOT).unwrap();
-        let small = thumbnail(&file, Size { width: 10, height: 10 }).unwrap();
+        let mut bgra_pixels = vec![INK; 800];
+        bgra_pixels[..400].fill(TOP_INK);
+        write_png(&Image { width: 20, height: 40, bgra_pixels }, &file, SCREENSHOT).unwrap();
+        let filling = thumbnail(&file, Size { width: 10, height: 10 }).unwrap();
+        let whole = thumbnail(&file, Size { width: 40, height: 50 }).unwrap();
         std::fs::remove_file(&file).unwrap();
 
-        assert_eq!((small.width, small.height), (10, 5));
-        assert!(small.bgra_pixels.iter().all(|pixel| *pixel == INK | OPAQUE));
+        assert_eq!((filling.width, filling.height), (10, 10));
+        assert!(filling.bgra_pixels.iter().all(|pixel| *pixel == TOP_INK | OPAQUE));
+        assert_eq!((whole.width, whole.height), (20, 40));
+        assert_eq!(whole.bgra_pixels.last(), Some(&(INK | OPAQUE)));
     }
 
     #[test]

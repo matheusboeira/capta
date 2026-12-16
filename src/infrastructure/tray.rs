@@ -36,7 +36,8 @@ pub const SETTINGS_COMMAND: i32 = 4;
 pub const EXIT_COMMAND: i32 = 5;
 pub const UPDATE_COMMAND: i32 = 6;
 pub const CHECK_UPDATES_COMMAND: i32 = 7;
-const FIRST_DELAYED_COMMAND: i32 = 8;
+pub const CAPTURES_COMMAND: i32 = 8;
+const FIRST_DELAYED_COMMAND: i32 = 9;
 const CAPTURES: [(i32, Icon); 3] =
     [(CAPTURE_COMMAND, icons::VIEWFINDER), (SCREEN_COMMAND, icons::MONITOR), (WINDOW_COMMAND, icons::WINDOW)];
 const DELAYS: [usize; 2] = [3, 5];
@@ -251,6 +252,7 @@ fn recent_captures(texts: &Texts, recent: &[RecentEntry]) -> Vec<Entry> {
             label: recent.label.clone(),
             icon: Some(RECENT_ICONS[usize::from(recent.is_copy)]),
         })
+        .chain([Entry::command(CAPTURES_COMMAND, texts.all_captures_menu, icons::RECENT)])
         .collect();
 
     vec![Entry::Submenu {
@@ -393,7 +395,7 @@ mod tests {
     }
 
     #[test]
-    fn the_recent_captures_open_in_their_own_menu_with_their_commands() {
+    fn the_recent_captures_open_in_their_own_menu_with_their_commands_and_the_window_with_all_of_them() {
         let recent = [saved("1920 × 1080\t14:32"), saved("640 × 480\t09/12")];
         let [_, recent, _, _] = menu_with(&recent, UpdateStatus::Unknown);
 
@@ -409,8 +411,9 @@ mod tests {
             })
             .collect();
 
-        assert_eq!(labels(entries), ["1920 × 1080\t14:32", "640 × 480\t09/12"]);
-        assert_eq!(commands, [Some(0), Some(1)]);
+        assert_eq!(labels(entries), ["1920 × 1080\t14:32", "640 × 480\t09/12", "Ver todas"]);
+        assert_eq!(commands, [Some(0), Some(1), None]);
+        assert!(matches!(entries.last(), Some(Entry::Command { id: CAPTURES_COMMAND, .. })));
     }
 
     fn saved(label: &str) -> RecentEntry {
@@ -437,6 +440,7 @@ mod tests {
 
         let icons: Vec<Vec<u32>> = entries
             .iter()
+            .take(2)
             .map(|entry| match entry {
                 Entry::Command { icon, .. } => drawn(*icon),
                 _ => Vec::new(),
@@ -488,6 +492,7 @@ mod tests {
             EXIT_COMMAND,
             UPDATE_COMMAND,
             CHECK_UPDATES_COMMAND,
+            CAPTURES_COMMAND,
         ];
 
         assert!(fixed.iter().all(|command| delay_of(*command).is_none() && recent_of(*command).is_none()));

@@ -35,19 +35,34 @@ pub enum Tab {
     Capturing,
     Hotkeys,
     Saving,
-    Recent,
     About,
 }
 
-pub const TABS: [Tab; 6] = [Tab::General, Tab::Capturing, Tab::Hotkeys, Tab::Saving, Tab::Recent, Tab::About];
+pub const TABS: [Tab; 5] = [Tab::General, Tab::Capturing, Tab::Hotkeys, Tab::Saving, Tab::About];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureAction {
     Copy,
+    Draw,
+    Pin,
     Reveal,
+    Delete,
 }
 
-pub const CAPTURE_ACTIONS: [CaptureAction; 2] = [CaptureAction::Copy, CaptureAction::Reveal];
+pub const CAPTURE_ACTIONS: [CaptureAction; 5] =
+    [CaptureAction::Copy, CaptureAction::Draw, CaptureAction::Pin, CaptureAction::Reveal, CaptureAction::Delete];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Filter {
+    #[default]
+    All,
+    Copied,
+    Saved,
+}
+
+impl Filter {
+    pub const ALL: [Filter; 3] = [Filter::All, Filter::Copied, Filter::Saved];
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
@@ -80,6 +95,9 @@ pub enum Control {
     PrintScreen,
     CloseWindow,
     CaptureNow,
+    Search,
+    Filter(Filter),
+    DeleteAll,
     Capture(usize),
     CaptureAction(usize, CaptureAction),
 }
@@ -90,6 +108,7 @@ pub enum Glyph {
     Folder,
     Check,
     Viewfinder,
+    Trash,
 }
 
 impl Control {
@@ -108,6 +127,7 @@ pub enum TextStyle {
     Heading,
     Group,
     Title,
+    Small,
     Hint,
     Warning,
     Path,
@@ -127,15 +147,19 @@ pub enum Look {
     Button(String),
     GlyphButton(Glyph, String),
     PrimaryButton(Glyph, String),
+    DangerButton(Glyph, String),
     Mark(Glyph),
     Key(String),
     BigKey(String),
     Prompt(String),
-    Badge(String),
     Reset,
     Field,
+    SearchField,
+    Backdrop,
+    ScrollThumb,
     Tile,
     Thumbnail(usize),
+    ActionStrip(usize),
     CaptureAction(CaptureAction),
     EmptyIcon,
     Swatch(Color),
@@ -157,7 +181,16 @@ pub struct Piece {
 }
 
 pub fn control_at(pieces: &[Piece], at: Point) -> Option<Control> {
-    pieces.iter().rev().filter(|piece| piece.area.contains(at)).find_map(|piece| piece.control)
+    let under = pieces.iter().rev().filter(|piece| piece.area.contains(at));
+
+    under.take_while(|piece| piece.look != Look::Backdrop).find_map(|piece| piece.control)
+}
+
+pub fn capture_of(piece: &Piece) -> Option<usize> {
+    match piece.look {
+        Look::ActionStrip(index) => Some(index),
+        _ => piece.control.and_then(Control::capture),
+    }
 }
 
 pub fn controls(pieces: &[Piece]) -> Vec<Control> {

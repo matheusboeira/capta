@@ -10,7 +10,7 @@ use crate::{
     application::{
         page::{
             CaptureAction, Control, GLYPH_GAP, GLYPH_SIZE, Glyph, Look, Piece, SMALL_TEXT, SideTab, TITLE_TEXT,
-            TextStyle,
+            TextStyle, capture_of,
         },
         ports::TextMeasure,
         settings_page::{slider_knob, slider_track},
@@ -37,7 +37,6 @@ const SKY: Color = Color { red: 0x60, green: 0xA5, blue: 0xFA };
 const NAVY: Color = Color { red: 0x1E, green: 0x3A, blue: 0x8A };
 const NIGHT: Color = Color { red: 0x0B, green: 0x1A, blue: 0x45 };
 const EMPTY_ICON: Color = Color { red: 0x8A, green: 0x8A, blue: 0x8A };
-const NO_EDGE: Tint = Tint { color: BLACK, opacity: 0x00 };
 
 pub struct Palette {
     pub background: Color,
@@ -51,7 +50,7 @@ pub struct Palette {
     muted: Color,
     label: Color,
     segment: Color,
-    segment_edge: Tint,
+    chosen_segment_text: Color,
     segment_text: Color,
     warning: Color,
     key_side: Color,
@@ -59,8 +58,6 @@ pub struct Palette {
     accent: Color,
     on_knob: Color,
     knob_ring: Color,
-    badge: Tint,
-    badge_text: Color,
     switch_off_edge: Color,
     switch_off_knob: Color,
     active_tile: Color,
@@ -87,17 +84,15 @@ const DARK: Palette = Palette {
     button: Color { red: 0x37, green: 0x37, blue: 0x37 },
     muted: Color { red: 0xA3, green: 0xA3, blue: 0xA3 },
     label: Color { red: 0xD4, green: 0xD4, blue: 0xD4 },
-    segment: Color { red: 0x45, green: 0x45, blue: 0x45 },
-    segment_edge: NO_EDGE,
-    segment_text: Color { red: 0xC8, green: 0xC8, blue: 0xC8 },
+    segment: Color { red: 0x26, green: 0x37, blue: 0x52 },
+    chosen_segment_text: Color { red: 0x93, green: 0xC5, blue: 0xFD },
+    segment_text: Color { red: 0xF2, green: 0xF2, blue: 0xF2 },
     warning: Color { red: 0xFF, green: 0x99, blue: 0xA4 },
     key_side: Color { red: 0x4B, green: 0x4B, blue: 0x4B },
     focus: SKY,
     accent: SKY,
     on_knob: NIGHT,
     knob_ring: Color { red: 0x45, green: 0x45, blue: 0x45 },
-    badge: Tint { color: SKY, opacity: 0x2E },
-    badge_text: Color { red: 0x93, green: 0xC5, blue: 0xFD },
     switch_off_edge: Color { red: 0x9C, green: 0xA3, blue: 0xAF },
     switch_off_knob: Color { red: 0xD4, green: 0xD4, blue: 0xD4 },
     active_tile: Color { red: 0x33, green: 0x33, blue: 0x33 },
@@ -127,8 +122,8 @@ const LIGHT: Palette = Palette {
     button: Color { red: 0xFD, green: 0xFD, blue: 0xFD },
     muted: Color { red: 0x5D, green: 0x5D, blue: 0x5D },
     label: Color { red: 0x3D, green: 0x3D, blue: 0x3D },
-    segment: WHITE,
-    segment_edge: Tint { color: BLACK, opacity: 0x1A },
+    segment: Color { red: 0xD3, green: 0xE3, blue: 0xFF },
+    chosen_segment_text: Color { red: 0x1D, green: 0x4E, blue: 0xD8 },
     segment_text: Color { red: 0x3D, green: 0x3D, blue: 0x3D },
     warning: Color { red: 0xC4, green: 0x2B, blue: 0x1C },
     key_side: Color { red: 0xCF, green: 0xCF, blue: 0xCF },
@@ -136,8 +131,6 @@ const LIGHT: Palette = Palette {
     accent: NAVY,
     on_knob: WHITE,
     knob_ring: WHITE,
-    badge: Tint { color: NAVY, opacity: 0x1A },
-    badge_text: NAVY,
     switch_off_edge: Color { red: 0x8A, green: 0x8A, blue: 0x8A },
     switch_off_knob: Color { red: 0x5D, green: 0x5D, blue: 0x5D },
     active_tile: Color { red: 0xF5, green: 0xF5, blue: 0xF5 },
@@ -154,12 +147,14 @@ const LIGHT: Palette = Palette {
 };
 
 const PALETTES: [Palette; 2] = [DARK, LIGHT];
-const TAB_ICONS: [Icon; 6] =
-    [icons::SLIDERS, icons::VIEWFINDER, icons::KEYBOARD, icons::SAVE, icons::RECENT, icons::INFO];
-const GLYPHS: [Icon; 4] = [icons::REFRESH, icons::FOLDER, icons::CHECK, icons::VIEWFINDER];
-const ACTION_ICONS: [Icon; 2] = [icons::COPY, icons::FOLDER];
-const ACTION_ICON_SIZE: i32 = 16;
-const THUMBNAIL_RADIUS: f32 = 4.0;
+const TAB_ICONS: [Icon; 5] = [icons::SLIDERS, icons::VIEWFINDER, icons::KEYBOARD, icons::SAVE, icons::INFO];
+const GLYPHS: [Icon; 5] = [icons::REFRESH, icons::FOLDER, icons::CHECK, icons::VIEWFINDER, icons::TRASH];
+const ACTION_ICONS: [Icon; 5] = [icons::COPY, icons::PEN, icons::PIN, icons::FOLDER, icons::TRASH];
+const ACTION_ICON_SIZE: i32 = 18;
+const RESET_ICON_SIZE: i32 = 16;
+const SEARCH_ICON_SIZE: i32 = 16;
+const SEARCH_ICON_LEFT: i32 = 11;
+const DANGER: [Color; 2] = [Color { red: 0xB3, green: 0x26, blue: 0x1E }, Color { red: 0xC4, green: 0x2B, blue: 0x1C }];
 const TAB_PADDING: i32 = 10;
 const TAB_ICON_SIZE: i32 = 18;
 const TAB_ICON_GAP: i32 = 12;
@@ -219,10 +214,10 @@ impl SettingsPainter<'_> {
         let focused_capture = highlight.focused.and_then(Control::capture);
         let active = highlight.hovered.and_then(Control::capture).or(focused_capture);
 
-        for piece in pieces {
+        for piece in pieces.iter().filter(|piece| piece.area.intersection(whole).is_some()) {
             let lighting = Lighting {
                 is_hovered: piece.control.is_some() && piece.control == highlight.hovered,
-                is_active: active.is_some() && piece.control.and_then(Control::capture) == active,
+                is_active: active.is_some() && capture_of(piece) == active,
             };
 
             self.paint_piece(frame, piece, lighting);
@@ -261,14 +256,25 @@ impl SettingsPainter<'_> {
             Look::Slider(quality) => self.paint_slider(frame, area, *quality, is_hovered),
             Look::Button(label) => self.paint_button(frame, area, label, is_hovered),
             Look::GlyphButton(glyph, label) => self.paint_glyph_button(frame, area, (*glyph, label), is_hovered),
-            Look::PrimaryButton(glyph, label) => self.paint_primary_button(frame, area, (*glyph, label), is_hovered),
+            Look::PrimaryButton(glyph, label) => {
+                let colors = [[PRIMARY, PRIMARY_EDGE], [PRIMARY_EDGE; 2]][usize::from(is_hovered)];
+                self.paint_filled_button(frame, area, (*glyph, label), colors)
+            }
+            Look::DangerButton(glyph, label) => {
+                let colors = [DANGER, [DANGER[1]; 2]][usize::from(is_hovered)];
+                self.paint_filled_button(frame, area, (*glyph, label), colors)
+            }
             Look::Mark(glyph) => self.paint_glyph(frame, area, *glyph, palette.accent),
             Look::Key(label) => self.paint_key(frame, area, label),
             Look::BigKey(label) => self.paint_big_key(frame, area, label),
             Look::Prompt(label) => self.paint_prompt(frame, area, label),
-            Look::Badge(label) => self.paint_badge(frame, area, label),
             Look::Reset => self.paint_reset(frame, area, is_hovered),
             Look::Field => self.paint_field(frame, area),
+            Look::SearchField => self.paint_search_field(frame, area),
+            Look::Backdrop => self.fill(frame, area, 0.0, Tint::opaque(self.palette.background)),
+            Look::ScrollThumb => self.fill(frame, area, area.width() as f32 / 2.0, self.palette.track),
+            Look::ActionStrip(_) if lighting.is_active => self.fill(frame, area, 0.0, self.palette.floating),
+            Look::ActionStrip(_) => {}
             Look::Tile => self.paint_tile(frame, area, lighting.is_active),
             Look::Thumbnail(index) => self.paint_thumbnail(frame, area, *index),
             Look::CaptureAction(action) => self.paint_capture_action(frame, area, *action, lighting),
@@ -307,6 +313,7 @@ impl SettingsPainter<'_> {
             TextStyle::Heading => (self.heading_fonts.font(self.scale.px(HEADING_TEXT)), palette.text, DT_END_ELLIPSIS),
             TextStyle::Group => (self.heading_fonts.font(self.scale.px(GROUP_TEXT)), palette.label, DT_END_ELLIPSIS),
             TextStyle::Title => (self.fonts.font(self.scale.px(TITLE_TEXT)), palette.text, DT_END_ELLIPSIS),
+            TextStyle::Small => (self.fonts.font(self.scale.px(SMALL_TEXT)), palette.text, DT_END_ELLIPSIS),
             TextStyle::Hint => (self.fonts.font(self.scale.px(SMALL_TEXT)), palette.muted, DT_END_ELLIPSIS),
             TextStyle::Warning => (self.fonts.font(self.scale.px(SMALL_TEXT)), palette.warning, DT_END_ELLIPSIS),
             TextStyle::Path => (self.fonts.font(self.scale.px(SMALL_TEXT)), palette.muted, DT_PATH_ELLIPSIS),
@@ -372,27 +379,17 @@ impl SettingsPainter<'_> {
         write(frame, Written { text, area, font, color: colorref(color), format: DT_CENTER });
     }
 
-    fn strong_centered(&self, frame: &Frame, area: Rect, text: &str, color: Color) {
-        let font = self.heading_fonts.font(self.scale.px(SMALL_TEXT));
-        write(frame, Written { text, area, font, color: colorref(color), format: DT_CENTER });
-    }
-
     fn paint_segment(&self, frame: &mut Frame, area: Rect, label: &str, is_chosen: bool, is_hovered: bool) {
+        let palette = self.palette;
+
         match (is_chosen, is_hovered) {
-            (true, _) => self.paint_chosen_segment(frame, area, label),
-            (false, true) => self.fill(frame, area, CONTROL_RADIUS, self.palette.hover),
+            (true, _) => self.fill(frame, area, CONTROL_RADIUS, Tint::opaque(palette.segment)),
+            (false, true) => self.fill(frame, area, CONTROL_RADIUS, palette.hover),
             (false, false) => {}
         }
 
-        if !is_chosen {
-            self.small_centered(frame, area, label, self.palette.segment_text);
-        }
-    }
-
-    fn paint_chosen_segment(&self, frame: &mut Frame, area: Rect, label: &str) {
-        self.fill(frame, area, CONTROL_RADIUS, Tint::opaque(self.palette.segment));
-        self.outline(frame, area, CONTROL_RADIUS, self.palette.segment_edge);
-        self.strong_centered(frame, area, label, self.palette.text);
+        let ink = [palette.segment_text, palette.chosen_segment_text][usize::from(is_chosen)];
+        self.small_centered(frame, area, label, ink);
     }
 
     fn paint_switch(&self, frame: &mut Frame, area: Rect, is_on: bool) {
@@ -436,9 +433,9 @@ impl SettingsPainter<'_> {
         self.paint_glyph_and_words(frame, area, face, self.palette.text);
     }
 
-    fn paint_primary_button(&self, frame: &mut Frame, area: Rect, face: (Glyph, &str), is_hovered: bool) {
-        self.fill(frame, area, CONTROL_RADIUS, Tint::opaque([PRIMARY, PRIMARY_EDGE][usize::from(is_hovered)]));
-        self.outline(frame, area, CONTROL_RADIUS, Tint::opaque(PRIMARY_EDGE));
+    fn paint_filled_button(&self, frame: &mut Frame, area: Rect, face: (Glyph, &str), [fill, edge]: [Color; 2]) {
+        self.fill(frame, area, CONTROL_RADIUS, Tint::opaque(fill));
+        self.outline(frame, area, CONTROL_RADIUS, Tint::opaque(edge));
         self.paint_glyph_and_words(frame, area, face, WHITE);
     }
 
@@ -492,20 +489,12 @@ impl SettingsPainter<'_> {
         self.small_centered(frame, area, label, self.palette.text);
     }
 
-    fn paint_badge(&self, frame: &mut Frame, area: Rect, label: &str) {
-        let radius = area.height() as f32 / 2.0;
-        let mut canvas = ChromeCanvas::new(frame, Point::default());
-        canvas.fill_rounded(area, radius, Tint::opaque(self.palette.card));
-        canvas.fill_rounded(area, radius, self.palette.badge);
-        self.strong_centered(frame, area, label, self.palette.badge_text);
-    }
-
     fn paint_reset(&self, frame: &mut Frame, area: Rect, is_hovered: bool) {
         if is_hovered {
             self.fill(frame, area, CONTROL_RADIUS, self.palette.hover);
         }
 
-        let side = self.scale.px(ACTION_ICON_SIZE);
+        let side = self.scale.px(RESET_ICON_SIZE);
         let ink = Tint::opaque([self.palette.muted, self.palette.text][usize::from(is_hovered)]);
         ChromeCanvas::new(frame, Point::default()).icon(
             icons::UNDO,
@@ -517,19 +506,21 @@ impl SettingsPainter<'_> {
     fn paint_tile(&self, frame: &mut Frame, area: Rect, is_active: bool) {
         let palette = self.palette;
         self.fill(frame, area, CARD_RADIUS, Tint::opaque([palette.card, palette.active_tile][usize::from(is_active)]));
-        self.outline(frame, area, CARD_RADIUS, [palette.card_edge, palette.edge][usize::from(is_active)]);
+        let edge = [palette.edge, Tint::opaque(palette.focus)][usize::from(is_active)];
+        self.outline(frame, area, CARD_RADIUS, edge);
     }
 
     fn paint_thumbnail(&self, frame: &mut Frame, area: Rect, index: usize) {
-        self.fill(frame, area, THUMBNAIL_RADIUS, Tint::opaque(self.palette.well));
+        let radius = self.radius(CARD_RADIUS - HAIRLINE);
+        let mut canvas = ChromeCanvas::new(frame, Point::default());
+        canvas.fill_rounded_on_top(area, radius, Tint::opaque(self.palette.well));
 
         let Some(Some(picture)) = self.thumbnails.get(index) else {
             return;
         };
 
         let size = Size { width: picture.width, height: picture.height };
-        let corner = centered(area, size).origin();
-        ChromeCanvas::new(frame, Point::default()).picture(picture, corner, self.radius(THUMBNAIL_RADIUS));
+        canvas.picture_in(picture, centered(area, size).origin(), area, radius);
     }
 
     fn paint_capture_action(&self, frame: &mut Frame, area: Rect, action: CaptureAction, lighting: Lighting) {
@@ -537,16 +528,22 @@ impl SettingsPainter<'_> {
             return;
         }
 
-        self.fill(frame, area, CONTROL_RADIUS, self.palette.floating);
-
         if lighting.is_hovered {
             self.fill(frame, area, CONTROL_RADIUS, self.palette.hover);
         }
 
-        self.outline(frame, area, CONTROL_RADIUS, self.palette.key_edge);
         let side = self.scale.px(ACTION_ICON_SIZE);
         let (icon, ink) = (centered(area, Size { width: side, height: side }), Tint::opaque(self.palette.text));
         ChromeCanvas::new(frame, Point::default()).icon(ACTION_ICONS[action as usize], icon, ink);
+    }
+
+    fn paint_search_field(&self, frame: &mut Frame, area: Rect) {
+        self.fill(frame, area, WELL_RADIUS, Tint::opaque(self.palette.field));
+        self.outline(frame, area, WELL_RADIUS, self.palette.key_edge);
+        let side = self.scale.px(SEARCH_ICON_SIZE);
+        let slot = Rect { left: area.left + self.scale.px(SEARCH_ICON_LEFT), ..area };
+        let icon = centered(Rect { right: slot.left + side, ..slot }, Size { width: side, height: side });
+        ChromeCanvas::new(frame, Point::default()).icon(icons::SEARCH, icon, Tint::opaque(self.palette.muted));
     }
 
     fn paint_empty_icon(&self, frame: &mut Frame, area: Rect) {
@@ -594,8 +591,9 @@ pub mod tests {
     use super::*;
     use crate::{
         application::{
-            page::Tab,
-            settings_page::{About, PageState, RecentCapture, client_size, pieces},
+            captures_page::{self, Capture, Shelf},
+            page::{Filter, Tab},
+            settings_page::{About, PageState, client_size, pieces},
         },
         domain::{
             release::UpdateStatus,
@@ -622,10 +620,10 @@ pub mod tests {
     }
 
     fn page(scale: Scale, fonts: &Fonts) -> Vec<Piece> {
-        page_of(Tab::General, scale, fonts, &[])
+        page_of(Tab::General, scale, fonts)
     }
 
-    fn page_of(tab: Tab, scale: Scale, fonts: &Fonts, captures: &[RecentCapture]) -> Vec<Piece> {
+    fn page_of(tab: Tab, scale: Scale, fonts: &Fonts) -> Vec<Piece> {
         let keycaps =
             [vec!["PrtSc".to_string()], vec!["Shift".into(), "PrtSc".into()], vec!["Alt".into(), "PrtSc".into()]];
 
@@ -638,7 +636,6 @@ pub mod tests {
             hotkeys: &keycaps,
             recording: None,
             refusal: None,
-            captures,
             update: UpdateStatus::Unknown,
             about: &About::default(),
         };
@@ -680,10 +677,13 @@ pub mod tests {
 
             let pairs = [
                 (palette.label, palette.background),
-                (palette.text, palette.segment),
+                (palette.chosen_segment_text, palette.segment),
                 (palette.segment_text, palette.well),
                 (palette.muted, palette.well),
-                (palette.badge_text, palette.card),
+                (palette.text, palette.active_tile),
+                (palette.muted, palette.active_tile),
+                (WHITE, DANGER[0]),
+                (WHITE, DANGER[1]),
             ];
 
             for (ink, surface) in pairs {
@@ -705,21 +705,38 @@ pub mod tests {
     #[test]
     fn a_tile_size_and_time_stand_on_one_baseline() {
         let (fonts, heading_fonts) = (Fonts::new(CHROME_FACE).unwrap(), Fonts::new(HEADING_FACE).unwrap());
-        let captures = [RecentCapture {
+        let settings = Settings::default();
+        let captures = [Capture {
             size: "1920 × 1080".into(),
-            saved: "14:32".into(),
+            day: "Hoje".into(),
+            time: "14:32".into(),
             is_copy: false,
+            text: None,
         }];
 
         for dpi in DPIS {
             let scale = Scale::from_dpi(dpi);
             let painter = painter_for(scale, &fonts, &heading_fonts);
-            let frame = Frame::blank(client_size(scale)).unwrap();
-            let pieces = page_of(Tab::Recent, scale, &fonts, &captures);
-            let size = text_area(&pieces, "1920 × 1080", TextStyle::Title);
-            let saved = text_area(&pieces, "14:32", TextStyle::Hint);
-            painter.paint_text(&frame, size, "1920 × 1080", TextStyle::Title);
-            painter.paint_text(&frame, saved, "14:32", TextStyle::Hint);
+            let client = captures_page::client_size(scale);
+            let frame = Frame::blank(client).unwrap();
+
+            let shelf = Shelf {
+                captures: &captures,
+                settings: &settings,
+                filter: Filter::All,
+                query: "",
+                client,
+                scroll: 0,
+                is_confirming: false,
+                is_typing: false,
+                scale,
+            };
+
+            let pieces = shelf.pieces(&PORTUGUESE, &fonts);
+            let size = text_area(&pieces, "1920 × 1080", TextStyle::Small);
+            let saved = text_area(&pieces, "Salva, 14:32", TextStyle::Hint);
+            painter.paint_text(&frame, size, "1920 × 1080", TextStyle::Small);
+            painter.paint_text(&frame, saved, "Salva, 14:32", TextStyle::Hint);
             let size_ink = ink_rows(&frame, size, [size.left, size.right]);
             let saved_ink = ink_rows(&frame, saved, [saved.left, saved.right]);
 
@@ -740,7 +757,7 @@ pub mod tests {
             let scale = Scale::from_dpi(dpi);
             let painter = painter_for(scale, &fonts, &heading_fonts);
             let mut frame = Frame::blank(client_size(scale)).unwrap();
-            let pieces = page_of(Tab::Saving, scale, &fonts, &[]);
+            let pieces = page_of(Tab::Saving, scale, &fonts);
             let slider = pieces.iter().find(|piece| matches!(piece.look, Look::Slider(_))).unwrap().area;
             painter.paint_slider(&mut frame, slider, DEFAULT_JPEG_QUALITY, false);
             let (track, knob) = (slider_track(slider, scale), slider_knob(slider, DEFAULT_JPEG_QUALITY, scale));

@@ -65,6 +65,17 @@ pub struct Size {
 }
 
 impl Size {
+    pub fn part_to_fill(self, bounds: Size) -> Option<Rect> {
+        if self.width < bounds.width || self.height < bounds.height {
+            return None;
+        }
+
+        let width = self.width.min(self.height * bounds.width / bounds.height);
+        let height = self.height.min(self.width * bounds.height / bounds.width);
+
+        Some(Rect::sized(Point { x: (self.width - width) / 2, y: 0 }, Size { width, height }))
+    }
+
     pub fn shrunk_to_fit(self, bounds: Size) -> Size {
         let across = bounds.width as f32 / self.width.max(SMALLEST_SIDE) as f32;
         let down = bounds.height as f32 / self.height.max(SMALLEST_SIDE) as f32;
@@ -327,6 +338,17 @@ mod tests {
 
     const SCREEN: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
     const AREA: Rect = Rect { left: 100, top: 100, right: 300, bottom: 200 };
+
+    #[test]
+    fn a_picture_fills_a_frame_with_its_middle_across_and_its_top_down() {
+        let frame = Size { width: 200, height: 100 };
+        let part = |width: i32, height: i32| Size { width, height }.part_to_fill(frame);
+
+        assert_eq!(part(800, 400), Some(Rect { left: 0, top: 0, right: 800, bottom: 400 }));
+        assert_eq!(part(900, 3200), Some(Rect { left: 0, top: 0, right: 900, bottom: 450 }));
+        assert_eq!(part(1000, 100), Some(Rect { left: 400, top: 0, right: 600, bottom: 100 }));
+        assert_eq!(part(900, 60), None);
+    }
 
     #[test]
     fn nearby_pieces_are_painted_as_one_and_scattered_ones_apart() {

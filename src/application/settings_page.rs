@@ -1,16 +1,15 @@
 use super::{
     page::{
-        BUTTON_HEIGHT, CAPTURE_ACTIONS, CARD_PADDING, Control, GLYPH_SIZE, GROUP_GAP, GROUP_LABEL_GAP,
-        GROUP_LABEL_HEIGHT, Glyph, HINT_HEIGHT, HINT_TOP, Look, Page, Piece, ROW_HEIGHT, RowButton, SEGMENT_HEIGHT,
-        SMALL_TEXT, SWITCH, SideTab, TABS, TITLE_HEIGHT, TITLE_TEXT, TITLE_TOP, TRAILING_GAP, Tab, TextStyle,
-        WELL_PADDING,
+        BUTTON_HEIGHT, CARD_PADDING, Control, GLYPH_SIZE, GROUP_GAP, GROUP_LABEL_GAP, GROUP_LABEL_HEIGHT, Glyph,
+        HINT_HEIGHT, HINT_TOP, Look, Page, Piece, ROW_HEIGHT, RowButton, SEGMENT_HEIGHT, SMALL_TEXT, SWITCH, SideTab,
+        TABS, TITLE_HEIGHT, TITLE_TEXT, TITLE_TOP, TRAILING_GAP, Tab, TextStyle, WELL_PADDING,
     },
     ports::TextMeasure,
     tips::{name_and_key, tool_tip},
 };
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
-    recent::{KEPT_CAPTURES, moment_label},
+    recent::moment_label,
     release::{OlderCopy, UpdateStatus, Version},
     settings::{
         COLOR_FORMATS, ColorFormat, Field, IMAGE_FORMATS, ImageFormat, JPEG_QUALITIES, Moment, Settings, TOKENS,
@@ -32,7 +31,7 @@ const HEADING_TOP: i32 = 16;
 const HEADING_HEIGHT: i32 = 28;
 const PANEL_TOP: i32 = 60;
 const APP_ROWS: i32 = 2;
-const AFTER_ROWS: i32 = 2;
+const AFTER_ROWS: i32 = 3;
 const CAPTURE_ROWS: i32 = 4;
 const LOUPE_ROW: i32 = 1;
 const WHERE_ROWS: i32 = 2;
@@ -49,9 +48,6 @@ const PANEL_HEIGHT: i32 = HOTKEY_ROWS * HOTKEY_ROW_HEIGHT
     + KEY_ROWS * KEY_ROW_HEIGHT;
 const SWATCH_SIZE: i32 = 10;
 const SWATCH_GAP: i32 = 6;
-const BADGE_HEIGHT: i32 = 18;
-const BADGE_PADDING: i32 = 7;
-const THUMBNAIL_BADGE_INSET: i32 = 6;
 const RESET_SIZE: i32 = 24;
 const RESET_GAP: i32 = 4;
 const STARTS_WITH_WINDOWS_BY_DEFAULT: bool = true;
@@ -73,20 +69,6 @@ const FIELD_TOP: i32 = 38;
 const FIELD_HEIGHT: i32 = 32;
 const FIELD_GAP: i32 = 8;
 const PREVIEW_TOP: i32 = 78;
-const GRID_COLUMNS: i32 = 3;
-const TILE_GAP: i32 = 12;
-const TILE_PADDING: i32 = 6;
-const TILE_LABEL_GAP: i32 = 8;
-const TILE_LABEL_HEIGHT: i32 = 18;
-const TILE_LABEL_INSET: i32 = 4;
-const TILE_BOTTOM_PADDING: i32 = 8;
-const THUMBNAIL_RATIO: Size = Size { width: 16, height: 10 };
-const ACTION_SIZE: i32 = 28;
-const ACTION_INSET: i32 = 4;
-const ACTION_GAP: i32 = 4;
-const EMPTY_ICON_SIZE: i32 = 32;
-const EMPTY_GAP: i32 = 8;
-const EMPTY_HINT_GAP: i32 = 4;
 const SLIDER: Size = Size { width: 180, height: 28 };
 const SLIDER_KNOB: i32 = 18;
 const SLIDER_TRACK_HEIGHT: i32 = 4;
@@ -107,13 +89,6 @@ const DRAWING_TOOLS: [Tool; 10] = [
 ];
 const EXAMPLE_COLOR: Color = Color { red: 0xF9, green: 0x73, blue: 0x16 };
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RecentCapture {
-    pub size: String,
-    pub saved: String,
-    pub is_copy: bool,
-}
-
 pub struct PageState<'a> {
     pub tab: Tab,
     pub settings: &'a Settings,
@@ -123,7 +98,6 @@ pub struct PageState<'a> {
     pub hotkeys: &'a [Vec<String>; 3],
     pub recording: Option<usize>,
     pub refusal: Option<Refusal>,
-    pub captures: &'a [RecentCapture],
     pub update: UpdateStatus,
     pub about: &'a About,
 }
@@ -166,7 +140,6 @@ pub fn pieces(state: &PageState, texts: &Texts, scale: Scale, measure: &dyn Text
         Tab::Capturing => page.capturing(state.settings, texts),
         Tab::Hotkeys => page.hotkeys(state, texts),
         Tab::Saving => page.saving(state, texts),
-        Tab::Recent => page.recent(state, texts),
         Tab::About => page.about(state, texts),
     }
 
@@ -239,21 +212,8 @@ fn older_copy_label(copy: &OlderCopy, texts: &Texts) -> String {
     place.replace(PATH, &copy.path) + ["", texts.copy_updates_itself][usize::from(copy.updates_itself)]
 }
 
-pub fn thumbnail_size(scale: Scale) -> Size {
-    let width = tile_width(scale) - 2 * scale.px(TILE_PADDING);
-
-    Size {
-        width,
-        height: width * THUMBNAIL_RATIO.height / THUMBNAIL_RATIO.width,
-    }
-}
-
 fn content_width(scale: Scale) -> i32 {
     scale.px(CONTENT_WIDTH) - 2 * scale.px(PADDING)
-}
-
-fn tile_width(scale: Scale) -> i32 {
-    (content_width(scale) - (GRID_COLUMNS - 1) * scale.px(TILE_GAP)) / GRID_COLUMNS
 }
 
 pub fn slider_track(slider: Rect, scale: Scale) -> Rect {
@@ -324,10 +284,6 @@ struct HotkeyRow<'a> {
 }
 
 impl Page<'_> {
-    fn content_width(&self) -> i32 {
-        content_width(self.scale)
-    }
-
     fn sidebar(&mut self, chosen: Tab, texts: &Texts) {
         let height = client_size(self.scale).height;
         let panel = Rect {
@@ -420,6 +376,7 @@ impl Page<'_> {
 
         let toggles = [
             (texts.shows_copy, texts.shows_copy_hint, Control::ShowsCopy, settings.shows_copy),
+            (texts.keeps_copies, texts.keeps_copies_hint, Control::KeepsCopies, settings.keeps_copies),
             (texts.notifies, texts.notifies_hint, Control::Notifies, settings.notifies),
         ];
 
@@ -766,141 +723,12 @@ impl Page<'_> {
 
         Rect::sized(corner, size)
     }
-
-    fn recent(&mut self, state: &PageState, texts: &Texts) {
-        let keeps_copies = state.settings.keeps_copies;
-        let card = self.card(self.px(PANEL_TOP), self.px(ROW_HEIGHT));
-        self.toggle(card, &(texts.keeps_copies, texts.keeps_copies_hint, Control::KeepsCopies, keeps_copies));
-        let top = self.next_group_top(card);
-
-        if state.captures.is_empty() {
-            self.no_captures(top, texts, keeps_copies);
-            return;
-        }
-
-        let hint = [texts.recent_hint, texts.recent_copies_hint][usize::from(keeps_copies)];
-        let hint = hint.replace(PLACEHOLDER, &KEPT_CAPTURES.to_string());
-        let row = self.heading_row();
-        self.text(Rect { left: row.right - self.width_of(&hint, SMALL_TEXT), ..row }, &hint, TextStyle::Hint);
-        let (size, gap) = (self.tile_size(), self.px(TILE_GAP));
-        let first = Point { x: self.px(CONTENT_LEFT), y: top };
-
-        for (index, capture) in state.captures.iter().enumerate() {
-            let (column, line) = (index as i32 % GRID_COLUMNS, index as i32 / GRID_COLUMNS);
-            let x = first.x + column * (size.width + gap);
-            let y = first.y + line * (size.height + gap);
-            self.tile(Rect::sized(Point { x, y }, size), index, capture, texts);
-        }
-    }
-
-    fn tile_size(&self) -> Size {
-        let thumbnail = thumbnail_size(self.scale);
-        let below = self.px(TILE_LABEL_GAP + TILE_LABEL_HEIGHT + TILE_BOTTOM_PADDING);
-
-        Size {
-            width: tile_width(self.scale),
-            height: self.px(TILE_PADDING) + thumbnail.height + below,
-        }
-    }
-
-    fn tile(&mut self, area: Rect, index: usize, capture: &RecentCapture, texts: &Texts) {
-        self.add(area, Look::Tile, Some(Control::Capture(index)));
-        let inset = self.px(TILE_PADDING);
-        let thumbnail = Rect::sized(Point { x: area.left + inset, y: area.top + inset }, thumbnail_size(self.scale));
-        self.add(thumbnail, Look::Thumbnail(index), None);
-
-        if capture.is_copy {
-            self.copy_badge(thumbnail, texts.copy_badge);
-        }
-
-        self.tile_labels(thumbnail, capture);
-        self.capture_actions(thumbnail, index);
-    }
-
-    fn copy_badge(&mut self, thumbnail: Rect, label: &str) {
-        let width = self.width_of(label, SMALL_TEXT) + 2 * self.px(BADGE_PADDING);
-        let inset = self.px(THUMBNAIL_BADGE_INSET);
-        let corner = Point { x: thumbnail.left + inset, y: thumbnail.top + inset };
-        self.add(Rect::sized(corner, Size { width, height: self.px(BADGE_HEIGHT) }), Look::Badge(label.into()), None);
-    }
-
-    fn tile_labels(&mut self, thumbnail: Rect, capture: &RecentCapture) {
-        let inset = self.px(TILE_LABEL_INSET);
-
-        let line = Rect {
-            left: thumbnail.left + inset,
-            top: thumbnail.bottom,
-            right: thumbnail.right - inset,
-            bottom: thumbnail.bottom + self.px(TILE_LABEL_GAP + TILE_LABEL_HEIGHT),
-        };
-
-        let saved_width = self.width_of(&capture.saved, SMALL_TEXT);
-        let saved = Rect { left: line.right - saved_width, ..line };
-        let size = Rect { right: saved.left - inset, ..line };
-        self.text(self.on_bottom(saved, &capture.saved, SMALL_TEXT), &capture.saved, TextStyle::Hint);
-        self.text(self.on_bottom(size, &capture.size, TITLE_TEXT), &capture.size, TextStyle::Title);
-    }
-
-    fn on_bottom(&self, area: Rect, text: &str, size: i32) -> Rect {
-        let height = self.measure.measure(text, self.px(size)).height;
-
-        Rect { top: area.bottom - height, ..area }
-    }
-
-    fn capture_actions(&mut self, thumbnail: Rect, index: usize) {
-        let (side, gap) = (self.px(ACTION_SIZE), self.px(ACTION_GAP));
-        let count = CAPTURE_ACTIONS.len() as i32;
-        let mut left = thumbnail.right - self.px(ACTION_INSET) - count * side - (count - 1) * gap;
-
-        for action in CAPTURE_ACTIONS {
-            let corner = Point { x: left, y: thumbnail.top + self.px(ACTION_INSET) };
-            let area = Rect::sized(corner, Size { width: side, height: side });
-            self.add(area, Look::CaptureAction(action), Some(Control::CaptureAction(index, action)));
-            left = area.right + gap;
-        }
-    }
-
-    fn no_captures(&mut self, below: i32, texts: &Texts, keeps_copies: bool) {
-        let side = self.px(EMPTY_ICON_SIZE);
-        let block = side + self.px(EMPTY_GAP + TITLE_HEIGHT + EMPTY_HINT_GAP + HINT_HEIGHT);
-        let bottom = self.px(PANEL_TOP) + self.px(PANEL_HEIGHT);
-        let corner = Point {
-            x: self.px(CONTENT_LEFT),
-            y: below + (bottom - below - block) / 2,
-        };
-        let panel = Rect::sized(corner, Size { width: self.content_width(), height: block });
-        let icon_corner = Point { x: panel.left + (panel.width() - side) / 2, y: panel.top };
-        let icon = Rect::sized(icon_corner, Size { width: side, height: side });
-        self.add(icon, Look::EmptyIcon, None);
-        let title = self.line_below(icon, EMPTY_GAP, TITLE_HEIGHT, panel);
-        let copies = usize::from(keeps_copies);
-        self.centered_text(title, [texts.no_recent, texts.no_recent_copies][copies], TextStyle::Title, TITLE_TEXT);
-        let hint = self.line_below(title, EMPTY_HINT_GAP, HINT_HEIGHT, panel);
-        self.centered_text(
-            hint,
-            [texts.no_recent_hint, texts.no_recent_copies_hint][copies],
-            TextStyle::Hint,
-            SMALL_TEXT,
-        );
-    }
-
-    fn line_below(&self, above: Rect, gap: i32, height: i32, panel: Rect) -> Rect {
-        let top = above.bottom + self.px(gap);
-
-        Rect { top, bottom: top + self.px(height), ..panel }
-    }
-
-    fn centered_text(&mut self, row: Rect, text: &str, style: TextStyle, size: i32) {
-        let width = self.width_of(text, size);
-        let left = row.left + (row.width() - width) / 2;
-        self.text(Rect { left, right: left + width, ..row }, text, style);
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::application::page::{CaptureAction, area_of, control_at, controls};
+    use crate::application::page::{area_of, control_at, controls};
     use crate::domain::{
         settings::{DEFAULT_HOTKEYS, DEFAULT_JPEG_QUALITY, Language, Token},
         styles::TOOL_ORDER,
@@ -932,16 +760,9 @@ mod tests {
     }
 
     fn page_with(tab: Tab, settings: &Settings, recording: Option<usize>, refusal: Option<Refusal>) -> Vec<Piece> {
-        let captures = captures(KEPT_CAPTURES);
+        let bench = Bench { recording, refusal, ..bare_bench(UpdateStatus::Unknown) };
 
-        let bench = Bench {
-            recording,
-            refusal,
-            captures: &captures,
-            ..bare_bench(UpdateStatus::Unknown)
-        };
-
-        recent_page(tab, settings, bench)
+        page_on_bench(tab, settings, bench)
     }
 
     fn update_page(update: UpdateStatus) -> Vec<Piece> {
@@ -949,38 +770,26 @@ mod tests {
     }
 
     fn about_page(update: UpdateStatus, about: About) -> Vec<Piece> {
-        recent_page(Tab::About, &Settings::default(), Bench { about, ..bare_bench(update) })
+        page_on_bench(Tab::About, &Settings::default(), Bench { about, ..bare_bench(update) })
     }
 
-    fn bare_bench(update: UpdateStatus) -> Bench<'static> {
+    fn bare_bench(update: UpdateStatus) -> Bench {
         Bench {
             recording: None,
             refusal: None,
-            captures: &[],
             update,
             about: About::default(),
         }
     }
 
-    struct Bench<'a> {
+    struct Bench {
         recording: Option<usize>,
         refusal: Option<Refusal>,
-        captures: &'a [RecentCapture],
         update: UpdateStatus,
         about: About,
     }
 
-    fn captures(count: usize) -> Vec<RecentCapture> {
-        let capture = RecentCapture {
-            size: "1920 × 1080".into(),
-            saved: "14:32".into(),
-            is_copy: false,
-        };
-
-        vec![capture; count]
-    }
-
-    fn recent_page(tab: Tab, settings: &Settings, bench: Bench) -> Vec<Piece> {
+    fn page_on_bench(tab: Tab, settings: &Settings, bench: Bench) -> Vec<Piece> {
         let keycaps = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
         let hotkeys = [keycaps(&["PrtSc"]), keycaps(&["Shift", "PrtSc"]), keycaps(&["Alt", "PrtSc"])];
 
@@ -993,7 +802,6 @@ mod tests {
             hotkeys: &hotkeys,
             recording: bench.recording,
             refusal: bench.refusal,
-            captures: bench.captures,
             update: bench.update,
             about: &bench.about,
         };
@@ -1044,7 +852,15 @@ mod tests {
 
         assert!(looks(&page).contains(&&Look::Segment("English".into(), true)));
         assert!(looks(&page).contains(&&Look::Segment("Português".into(), false)));
-        assert_eq!(switches(&page), [(Control::Startup, true), (Control::ShowsCopy, true), (Control::Notifies, false)]);
+        assert_eq!(
+            switches(&page),
+            [
+                (Control::Startup, true),
+                (Control::ShowsCopy, true),
+                (Control::KeepsCopies, true),
+                (Control::Notifies, false)
+            ]
+        );
     }
 
     #[test]
@@ -1078,7 +894,6 @@ mod tests {
             hotkeys: &hotkeys,
             recording: None,
             refusal: None,
-            captures: &[],
             update: UpdateStatus::Unknown,
             about: &About::default(),
         };
@@ -1143,8 +958,8 @@ mod tests {
         assert_eq!(cards.len(), 2);
         assert!(labels.iter().zip(&cards).all(|(label, card)| label.left == card.left && label.bottom < card.top));
         assert!(labels[1].top > cards[0].bottom);
-        assert_eq!(switches, [1, 2]);
-        assert_eq!(dividers, [1, 1]);
+        assert_eq!(switches, [1, 3]);
+        assert_eq!(dividers, [1, 2]);
     }
 
     fn side_tabs(pieces: &[Piece]) -> Vec<(Rect, &SideTab)> {
@@ -1202,6 +1017,7 @@ mod tests {
                 Control::Language(Language::English),
                 Control::Startup,
                 Control::ShowsCopy,
+                Control::KeepsCopies,
                 Control::Notifies,
             ]
         );
@@ -1295,78 +1111,6 @@ mod tests {
 
     fn areas_of(pieces: &[Piece], look: &Look) -> Vec<Rect> {
         pieces.iter().filter(|piece| piece.look == *look).map(|piece| piece.area).collect()
-    }
-
-    fn capture_controls(index: usize) -> [Control; 3] {
-        [
-            Control::Capture(index),
-            Control::CaptureAction(index, CaptureAction::Copy),
-            Control::CaptureAction(index, CaptureAction::Reveal),
-        ]
-    }
-
-    #[test]
-    fn the_recent_section_lays_the_captures_in_rows_of_three_with_their_actions_on_the_picture() {
-        let page = page_of(Tab::Recent, &Settings::default());
-        let tiles = areas_of(&page, &Look::Tile);
-        let thumbnail = areas_of(&page, &Look::Thumbnail(4))[0];
-        let actions = CAPTURE_ACTIONS.map(|action| areas_of(&page, &Look::CaptureAction(action))[4]);
-        let expected: Vec<Control> = (0..KEPT_CAPTURES).flat_map(capture_controls).collect();
-
-        assert_eq!(tiles.len(), KEPT_CAPTURES);
-        assert!(tiles[..3].iter().all(|tile| tile.top == tiles[0].top) && tiles[3].left == tiles[0].left);
-        assert!(tiles[3].top > tiles[0].bottom && tiles[1].left > tiles[0].right);
-        assert_eq!(thumbnail.size(), thumbnail_size(scale()));
-        assert!(actions.iter().all(|action| thumbnail.intersection(*action) == Some(*action)));
-        assert!(actions[0].right < actions[1].left && actions[1].top - thumbnail.top == scale().px(ACTION_INSET));
-        assert_eq!(thumbnail.right - actions[1].right, scale().px(ACTION_INSET));
-        assert!(looks(&page).contains(&&Look::Text("Guarda as 5 últimas copiadas ou salvas".into(), TextStyle::Hint)));
-        assert_eq!(controls(&page)[TABS.len()..], [vec![Control::KeepsCopies], expected].concat());
-        assert_eq!(Control::CaptureAction(4, CaptureAction::Reveal).capture(), Some(4));
-        assert_eq!(Control::Startup.capture(), None);
-    }
-
-    #[test]
-    fn without_captures_the_recent_section_says_so_in_the_middle() {
-        let page = recent_page(Tab::Recent, &Settings::default(), bare_bench(UpdateStatus::Unknown));
-        let title = last_area_of(&page, Look::Text(PORTUGUESE.no_recent_copies.into(), TextStyle::Title));
-        let icon = areas_of(&page, &Look::EmptyIcon)[0];
-        let middle_twice = 2 * scale().px(CONTENT_LEFT) + scale().px(CONTENT_WIDTH) - 2 * scale().px(PADDING);
-        let is_centered = |area: Rect| (area.left + area.right - middle_twice).abs() <= 1;
-        let hint = Look::Text(PORTUGUESE.no_recent_copies_hint.into(), TextStyle::Hint);
-        let card = areas_of(&page, &Look::Card)[0];
-
-        assert!(is_centered(title) && is_centered(icon));
-        assert!(card.bottom < icon.top && icon.bottom < title.top && looks(&page).contains(&&hint));
-        assert_eq!(controls(&page)[TABS.len()..], [Control::KeepsCopies]);
-    }
-
-    #[test]
-    fn with_copies_off_the_recent_section_speaks_only_of_saved_captures() {
-        let settings = Settings { keeps_copies: false, ..Settings::default() };
-        let page = recent_page(Tab::Recent, &settings, bare_bench(UpdateStatus::Unknown));
-
-        assert!(looks(&page).contains(&&Look::Switch(false)));
-        assert!(looks(&page).contains(&&Look::Text(PORTUGUESE.no_recent.into(), TextStyle::Title)));
-        assert!(looks(&page).contains(&&Look::Text(PORTUGUESE.no_recent_hint.into(), TextStyle::Hint)));
-    }
-
-    #[test]
-    fn the_copies_switch_sits_above_the_grid_and_a_copy_wears_its_badge_on_the_picture() {
-        let mut shelf = captures(2);
-        shelf[1].is_copy = true;
-        let bench = Bench { captures: &shelf, ..bare_bench(UpdateStatus::Unknown) };
-        let page = recent_page(Tab::Recent, &Settings::default(), bench);
-        let card = areas_of(&page, &Look::Card)[0];
-        let tile = areas_of(&page, &Look::Tile)[0];
-        let badges = areas_of(&page, &Look::Badge(PORTUGUESE.copy_badge.into()));
-        let thumbnail = areas_of(&page, &Look::Thumbnail(1))[0];
-        let inset = scale().px(THUMBNAIL_BADGE_INSET);
-
-        assert_eq!(tile.top - card.bottom, scale().px(GROUP_GAP));
-        assert!(looks(&page).contains(&&Look::Switch(true)));
-        assert_eq!(badges.len(), 1);
-        assert_eq!((badges[0].left - thumbnail.left, badges[0].top - thumbnail.top), (inset, inset));
     }
 
     #[test]

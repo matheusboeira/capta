@@ -1,4 +1,5 @@
 pub mod app_window;
+pub mod captures_window;
 mod chrome_painter;
 pub mod copied_card;
 pub mod dialog;
@@ -13,6 +14,7 @@ pub mod pin_window;
 pub mod scroll_window;
 mod settings_painter;
 pub mod settings_window;
+mod text_field;
 pub mod welcome_window;
 mod window_state;
 
@@ -46,6 +48,7 @@ pub struct CaptureKit {
     pub destinations: Destinations,
     pub clipboard_as_is: Rc<dyn Destination>,
     pub previews: Rc<dyn Destination>,
+    pub previews_to_draw: Rc<dyn Destination>,
     pub drawings: Rc<dyn Destination>,
     pub file_drag: Rc<dyn Destination>,
     pub text_fonts: Rc<Fonts>,
@@ -65,10 +68,10 @@ impl CaptureKit {
         self.settings.load().hotkeys.map(keys::compact_label)
     }
 
-    pub fn saved_captures(&self) -> Vec<(PathBuf, SavedCapture)> {
+    pub fn saved_captures(&self) -> impl Iterator<Item = (PathBuf, SavedCapture)> {
         let files = self.recent_captures.recall_captures().into_iter();
 
-        files.filter_map(|file| saved_captures::details(&file).map(|found| (file, found))).collect()
+        files.filter_map(|file| saved_captures::details(&file).map(|found| (file, found)))
     }
 
     pub fn tray_tooltip(&self) -> String {

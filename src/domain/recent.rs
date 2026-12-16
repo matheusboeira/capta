@@ -7,7 +7,8 @@ use super::{
 };
 
 pub const KEPT_AREAS: usize = 10;
-pub const KEPT_CAPTURES: usize = 5;
+pub const KEPT_CAPTURES: usize = 50;
+pub const CAPTURES_IN_THE_MENU: usize = 5;
 
 pub fn with_newest<T: PartialEq + Clone>(items: &[T], newest: T, kept: usize) -> Vec<T> {
     let older = items.iter().filter(|item| **item != newest).cloned();
@@ -24,10 +25,25 @@ pub fn size_label(size: Size) -> String {
 }
 
 pub fn moment_label(saved_at: Moment, now: Moment, texts: &Texts) -> String {
-    if saved_at.is_same_day(now) {
-        return format!("{:02}:{:02}", saved_at.hour, saved_at.minute);
+    match saved_at.is_same_day(now) {
+        true => time_label(saved_at),
+        false => date_label(saved_at, texts),
     }
+}
 
+pub fn day_label(saved_at: Moment, now: Moment, texts: &Texts) -> String {
+    match (saved_at.is_same_day(now), saved_at.is_the_day_before(now)) {
+        (true, _) => texts.today.into(),
+        (_, true) => texts.yesterday.into(),
+        _ => date_label(saved_at, texts),
+    }
+}
+
+pub fn time_label(moment: Moment) -> String {
+    format!("{:02}:{:02}", moment.hour, moment.minute)
+}
+
+fn date_label(saved_at: Moment, texts: &Texts) -> String {
     let day = format!("{:02}", saved_at.day);
     let month = format!("{:02}", saved_at.month);
 
@@ -62,7 +78,7 @@ mod tests {
         assert_eq!(kept.len(), KEPT_AREAS);
         assert_eq!(kept.first(), Some(&item(0)));
         assert_eq!(kept.last(), Some(&item(KEPT_AREAS as i32 - 1)));
-        assert_eq!(with_newest(&items, item(0), KEPT_CAPTURES).len(), KEPT_CAPTURES);
+        assert_eq!(with_newest(&items, item(0), CAPTURES_IN_THE_MENU).len(), CAPTURES_IN_THE_MENU);
     }
 
     #[test]
@@ -70,6 +86,14 @@ mod tests {
         let later = Moment { hour: 17, ..SAVED_AT };
 
         assert_eq!(capture_label(SIZE, SAVED_AT, later, texts(Language::Portuguese)), "1280 × 720\t08:05");
+    }
+
+    #[test]
+    fn a_day_is_named_when_it_is_today_or_yesterday_and_dated_before_that() {
+        let texts = texts(Language::Portuguese);
+        let seen_on = |day: u16| day_label(SAVED_AT, Moment { day, hour: 1, ..SAVED_AT }, texts);
+
+        assert_eq!([seen_on(9), seen_on(10), seen_on(11)], ["Hoje", "Ontem", "09/03"]);
     }
 
     #[test]

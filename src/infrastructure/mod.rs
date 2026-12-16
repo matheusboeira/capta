@@ -1,5 +1,6 @@
 pub mod app_icon;
 pub mod blueprint;
+pub mod captures_reader;
 pub mod chrome_canvas;
 pub mod clipboard;
 pub mod cursor;

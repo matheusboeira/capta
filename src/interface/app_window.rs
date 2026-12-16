@@ -29,7 +29,7 @@ use windows::{
 };
 
 use super::{
-    AREA_HOTKEY, CaptureKit, PLACEHOLDER, copied_card,
+    AREA_HOTKEY, CaptureKit, PLACEHOLDER, captures_window, copied_card,
     messages::{is_theme_change, low_word},
     overlay, settings_window, welcome_window,
     window_state::{self, Message},
@@ -44,7 +44,7 @@ use crate::{
     domain::{
         geometry::{Point, Rect, Size},
         image::Image,
-        recent::capture_label,
+        recent::{CAPTURES_IN_THE_MENU, capture_label},
         release::{Release, UpdateStatus},
         settings::{Hotkey, Moment, PRINT_SCREEN_HOTKEYS},
         texts::Texts,
@@ -272,6 +272,10 @@ pub fn preview(window: HWND, kit: &CaptureKit, file: &Path, area: Rect) {
     reopen(window, kit, file, |image| kit.previews.deliver(image, area));
 }
 
+pub fn draw_on(window: HWND, kit: &CaptureKit, file: &Path, area: Rect) {
+    reopen(window, kit, file, |image| kit.previews_to_draw.deliver(image, area));
+}
+
 fn reopen(window: HWND, kit: &CaptureKit, file: &Path, deliver: impl FnOnce(&Image) -> Delivery) {
     let texts = kit.texts();
 
@@ -287,7 +291,7 @@ pub fn pump_messages() {
     let mut message = MSG::default();
 
     while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
-        if settings_window::forward_key(&message) {
+        if settings_window::forward_key(&message) || captures_window::forward_key(&message) {
             continue;
         }
 
@@ -399,6 +403,7 @@ impl App {
             Ok(tray::SCREEN_COMMAND) => self.capture(window, screen_areas::monitor_under_cursor()),
             Ok(tray::WINDOW_COMMAND) => self.capture(window, screen_areas::last_active_window()),
             Ok(tray::SETTINGS_COMMAND) => self.open_settings(window),
+            Ok(tray::CAPTURES_COMMAND) => self.open_captures(window),
             Ok(tray::UPDATE_COMMAND) => self.install_update(window),
             Ok(tray::CHECK_UPDATES_COMMAND) => self.ask_for_update(window, Asker::Tray),
             Ok(tray::EXIT_COMMAND) => {
@@ -420,7 +425,9 @@ impl App {
             is_copy: self.kit.kept_copies.is_copy(file),
         };
 
-        self.kit.saved_captures().iter().map(|(file, found)| (file.clone(), entry(file, found))).collect()
+        let newest = self.kit.saved_captures().take(CAPTURES_IN_THE_MENU);
+
+        newest.map(|(file, found)| (file.clone(), entry(&file, &found))).collect()
     }
 
     fn copy_recent(&self, window: HWND, file: Option<&PathBuf>) {
@@ -489,6 +496,12 @@ impl App {
 
     fn open_settings(&self, window: HWND) {
         if let Err(error) = settings_window::open(window, Rc::clone(&self.kit)) {
+            show_error(&error);
+        }
+    }
+
+    fn open_captures(&self, window: HWND) {
+        if let Err(error) = captures_window::open(window, Rc::clone(&self.kit)) {
             show_error(&error);
         }
     }

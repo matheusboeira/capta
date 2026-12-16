@@ -123,15 +123,33 @@ impl<'a> ChromeCanvas<'a> {
         self.stroke(&path, &stroke, tint, transform);
     }
 
+    pub fn fill_rounded_on_top(&mut self, area: Rect, radius: f32, tint: Tint) {
+        if let Some(path) = self.rounded_on_top(area, radius) {
+            self.fill(&path, tint);
+        }
+    }
+
+    pub fn picture_in(&mut self, picture: &Image, at: Point, window: Rect, radius: f32) {
+        let area = Rect::sized(at, Size { width: picture.width, height: picture.height });
+
+        match area == window {
+            true => self.paint_picture(picture, at, self.rounded_on_top(area, radius)),
+            false => self.picture(picture, at, 0.0),
+        }
+    }
+
     pub fn picture(&mut self, picture: &Image, at: Point, radius: f32) {
-        let size = Size { width: picture.width, height: picture.height };
+        let area = Rect::sized(at, Size { width: picture.width, height: picture.height });
+        self.paint_picture(picture, at, self.rounded(area, radius, 0.0));
+    }
+
+    fn paint_picture(&mut self, picture: &Image, at: Point, path: Option<Path>) {
         let pixels = picture.bgra_pixels.as_slice();
         let bytes = unsafe { slice::from_raw_parts(pixels.as_ptr().cast::<u8>(), size_of_val(pixels)) };
 
-        let (Some(source), Some(path)) = (
-            PixmapRef::from_bytes(bytes, size.width as u32, size.height as u32),
-            self.rounded(Rect::sized(at, size), radius, 0.0),
-        ) else {
+        let source = PixmapRef::from_bytes(bytes, picture.width as u32, picture.height as u32);
+
+        let (Some(source), Some(path)) = (source, path) else {
             return;
         };
 
@@ -193,6 +211,16 @@ impl<'a> ChromeCanvas<'a> {
         path.finish()
     }
 
+    fn rounded_on_top(&self, area: Rect, radius: f32) -> Option<Path> {
+        let middle = self.local(area.center());
+        let [from, to] = [area.origin(), area.corners()[2]].map(|corner| self.local(corner));
+        let mut path = PathBuilder::new();
+        push_rounded(&mut path, from, to, radius);
+        path.push_rect(tiny_skia::Rect::from_ltrb(from.x, middle.y, to.x, to.y)?);
+
+        path.finish()
+    }
+
     fn circle(&self, area: Rect, radius: f32) -> Option<Path> {
         let corner = self.local(area.origin());
         let center = Vector {
@@ -231,6 +259,16 @@ mod tests {
 
         assert_eq!(pixel_at(&frame, Point { x: 0, y: 0 }), 0);
         assert_eq!(pixel_at(&frame, Point { x: 12, y: 0 }), 0xFFFF_FFFF);
+        assert_eq!(pixel_at(&frame, Point { x: 12, y: 12 }), 0xFFFF_FFFF);
+    }
+
+    #[test]
+    fn a_fill_rounded_on_top_keeps_its_bottom_corners_square() {
+        let mut frame = blank();
+        ChromeCanvas::new(&mut frame, ORIGIN).fill_rounded_on_top(SQUARE, 8.0, WHITE);
+
+        assert_eq!([0, 23].map(|x| pixel_at(&frame, Point { x, y: 0 })), [0, 0]);
+        assert_eq!([0, 23].map(|x| pixel_at(&frame, Point { x, y: 23 })), [0xFFFF_FFFF; 2]);
         assert_eq!(pixel_at(&frame, Point { x: 12, y: 12 }), 0xFFFF_FFFF);
     }
 

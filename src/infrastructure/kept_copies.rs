@@ -71,6 +71,10 @@ impl CaptureMemory for KeptCopies {
         self.memory.remember_capture(file);
         self.tidy();
     }
+
+    fn forget_captures(&self, files: &[PathBuf]) {
+        self.memory.forget_captures(files);
+    }
 }
 
 pub struct KeepingCopy {
@@ -125,6 +129,10 @@ mod tests {
         fn remember_capture(&self, file: &Path) {
             let files = recent::with_newest(&self.0.borrow(), file.to_path_buf(), KEPT_CAPTURES);
             self.0.replace(files);
+        }
+
+        fn forget_captures(&self, files: &[PathBuf]) {
+            self.0.borrow_mut().retain(|file| !files.contains(file));
         }
     }
 

@@ -238,6 +238,13 @@ fn with_default_hotkey(hotkeys: [Hotkey; 3], index: usize) -> [Hotkey; 3] {
     std::array::from_fn(|slot| [hotkeys[slot], DEFAULT_HOTKEYS[slot]][usize::from(slot == index)])
 }
 
+const FEBRUARY: u16 = 2;
+const DECEMBER: u16 = 12;
+const SHORT_MONTHS: [u16; 4] = [4, 6, 9, 11];
+const DAYS_IN_FEBRUARY: u16 = 28;
+const DAYS_IN_A_SHORT_MONTH: u16 = 30;
+const DAYS_IN_A_MONTH: u16 = 31;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Moment {
     pub year: u16,
@@ -250,7 +257,34 @@ pub struct Moment {
 
 impl Moment {
     pub fn is_same_day(self, other: Moment) -> bool {
-        (self.year, self.month, self.day) == (other.year, other.month, other.day)
+        self.date() == other.date()
+    }
+
+    pub fn is_the_day_before(self, other: Moment) -> bool {
+        self.next_date() == other.date()
+    }
+
+    fn date(self) -> (u16, u16, u16) {
+        (self.year, self.month, self.day)
+    }
+
+    fn next_date(self) -> (u16, u16, u16) {
+        match (self.day < days_in(self.year, self.month), self.month < DECEMBER) {
+            (true, _) => (self.year, self.month, self.day + 1),
+            (false, true) => (self.year, self.month + 1, 1),
+            (false, false) => (self.year + 1, 1, 1),
+        }
+    }
+}
+
+fn days_in(year: u16, month: u16) -> u16 {
+    let is_leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+
+    match month {
+        FEBRUARY if is_leap => DAYS_IN_FEBRUARY + 1,
+        FEBRUARY => DAYS_IN_FEBRUARY,
+        _ if SHORT_MONTHS.contains(&month) => DAYS_IN_A_SHORT_MONTH,
+        _ => DAYS_IN_A_MONTH,
     }
 }
 
@@ -290,6 +324,21 @@ mod tests {
             hotkeys: [DEFAULT_HOTKEYS[0], DEFAULT_HOTKEYS[2], DEFAULT_HOTKEYS[2]],
             ..Settings::default()
         }
+    }
+
+    #[test]
+    fn the_day_before_is_found_across_months_years_and_leap_days() {
+        let on = |year: u16, month: u16, day: u16| Moment { year, month, day, hour: 23, ..Moment::default() };
+
+        assert!(on(2026, 12, 15).is_the_day_before(on(2026, 12, 16)));
+        assert!(on(2026, 11, 30).is_the_day_before(on(2026, 12, 1)));
+        assert!(on(2026, 12, 31).is_the_day_before(on(2027, 1, 1)));
+        assert!(
+            on(2028, 2, 28).is_the_day_before(on(2028, 2, 29)) && on(2027, 2, 28).is_the_day_before(on(2027, 3, 1))
+        );
+        assert!(
+            !on(2028, 2, 28).is_the_day_before(on(2028, 3, 1)) && !on(2026, 12, 14).is_the_day_before(on(2026, 12, 16))
+        );
     }
 
     #[test]

@@ -12,10 +12,11 @@ use windows::{
             HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow},
             Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB},
             WindowsAndMessaging::{
-                CreateWindowExW, DestroyWindow, FindWindowW, IDC_ARROW, LoadCursorW, RegisterClassExW, SW_RESTORE,
-                SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindow, WINDOW_EX_STYLE,
-                WINDOW_STYLE, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
-                WM_SETTINGCHANGE, WNDCLASSEXW, WS_CAPTION, WS_CLIPCHILDREN, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+                CreateWindowExW, DestroyWindow, FindWindowW, GWL_STYLE, GetWindowLongPtrW, IDC_ARROW, LoadCursorW,
+                RegisterClassExW, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
+                ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONUP,
+                WM_MOUSEMOVE, WM_PAINT, WM_SETTINGCHANGE, WNDCLASSEXW, WS_CAPTION, WS_CLIPCHILDREN, WS_MINIMIZEBOX,
+                WS_OVERLAPPED, WS_SYSMENU,
             },
         },
     },
@@ -33,7 +34,10 @@ use crate::{
         ports::TextMeasure,
         settings_input::{Pointer, PointerChange, next_focus},
     },
-    domain::geometry::{Point, Scale, Size},
+    domain::{
+        geometry::{Point, Scale, Size},
+        image::Image,
+    },
     infrastructure::{
         app_icon::executable_icon,
         fonts::{Fonts, HEADING_FACE},
@@ -47,11 +51,27 @@ pub const DIALOG_STYLE: WINDOW_STYLE =
     WINDOW_STYLE(WS_OVERLAPPED.0 | WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_CLIPCHILDREN.0);
 const FOCUS_STEPS: [isize; 2] = [1, -1];
 
+pub type Thumbnails = Rc<RefCell<Vec<Option<Image>>>>;
+
 pub trait Content {
+    const STYLE: WINDOW_STYLE = DIALOG_STYLE;
+
     fn size(&self, scale: Scale) -> Size;
     fn pieces(&self, scale: Scale, measure: &dyn TextMeasure) -> Vec<Piece>;
     fn activate(&self, window: HWND, control: Control);
     fn handle(&self, message: Message) -> Option<LRESULT>;
+
+    fn opened(&self, _window: HWND) {}
+
+    fn focused(&self, _window: HWND, _control: Control) {}
+
+    fn typing(&self) -> Option<Control> {
+        None
+    }
+
+    fn thumbnails(&self) -> Thumbnails {
+        Thumbnails::default()
+    }
 }
 
 struct Dialog<C> {
@@ -93,8 +113,8 @@ pub fn open<C: Content + 'static>(name: PCWSTR, title: &str, content: C, fonts: 
     create(name, title, content, fonts).map(show)
 }
 
-fn create<C: Content + 'static>(name: PCWSTR, title: &str, content: C, fonts: Rc<Fonts>) -> Result<HWND> {
-    let window = create_window(name, title)?;
+pub fn create<C: Content + 'static>(name: PCWSTR, title: &str, content: C, fonts: Rc<Fonts>) -> Result<HWND> {
+    let window = create_window_with(C::STYLE, name, title)?;
 
     let view = View {
         scale: scale_of(window),
@@ -115,7 +135,15 @@ fn create<C: Content + 'static>(name: PCWSTR, title: &str, content: C, fonts: Rc
 
     window_state::attach(window, dialog);
 
+    if let Some(content) = content_of::<C>(window) {
+        content.opened(window);
+    }
+
     Ok(window)
+}
+
+pub fn content_of<'a, C: Content + 'static>(window: HWND) -> Option<&'a C> {
+    window_state::state_of::<Dialog<C>>(window).map(|dialog| &dialog.content)
 }
 
 pub fn scale_of(window: HWND) -> Scale {
@@ -136,6 +164,10 @@ pub fn bring_forward(name: PCWSTR) -> bool {
 }
 
 pub fn create_window(name: PCWSTR, title: &str) -> Result<HWND> {
+    create_window_with(DIALOG_STYLE, name, title)
+}
+
+fn create_window_with(style: WINDOW_STYLE, name: PCWSTR, title: &str) -> Result<HWND> {
     let center = screen_areas::work_area_under_cursor().unwrap_or_default().center();
 
     unsafe {
@@ -143,7 +175,7 @@ pub fn create_window(name: PCWSTR, title: &str) -> Result<HWND> {
             WINDOW_EX_STYLE::default(),
             name,
             &HSTRING::from(title),
-            DIALOG_STYLE,
+            style,
             center.x,
             center.y,
             0,
@@ -168,11 +200,20 @@ pub fn vanish(window: HWND) {
     }
 }
 
-pub fn fit(window: HWND, client: Size) {
+pub fn outer_size(window: HWND, client: Size) -> Size {
     let mut outer = RECT { left: 0, top: 0, right: client.width, bottom: client.height };
     let dpi = unsafe { GetDpiForWindow(window) };
-    let _ = unsafe { AdjustWindowRectExForDpi(&mut outer, DIALOG_STYLE, false, WINDOW_EX_STYLE::default(), dpi) };
-    let (width, height) = (outer.right - outer.left, outer.bottom - outer.top);
+    let style = WINDOW_STYLE(unsafe { GetWindowLongPtrW(window, GWL_STYLE) } as u32);
+    let _ = unsafe { AdjustWindowRectExForDpi(&mut outer, style, false, WINDOW_EX_STYLE::default(), dpi) };
+
+    Size {
+        width: outer.right - outer.left,
+        height: outer.bottom - outer.top,
+    }
+}
+
+pub fn fit(window: HWND, client: Size) {
+    let Size { width, height } = outer_size(window, client);
     let work = screen_areas::work_area_under_cursor().unwrap_or_default();
 
     let corner = Point {
@@ -244,6 +285,10 @@ impl<C: Content> Dialog<C> {
     fn handle(&self, message: Message) -> Option<LRESULT> {
         let Message { window, id, wparam, lparam } = message;
 
+        if let Some(answer) = self.content.handle(message) {
+            return Some(answer);
+        }
+
         match id {
             WM_PAINT => self.paint(window),
             WM_ERASEBKGND => return Some(LRESULT(1)),
@@ -253,7 +298,7 @@ impl<C: Content> Dialog<C> {
             WM_KEYDOWN => self.key(window, VIRTUAL_KEY(wparam.0 as u16)),
             WM_DPICHANGED => self.rescale(window, low_word(wparam.0), lparam),
             WM_SETTINGCHANGE if is_theme_change(lparam) => self.follow_theme(window),
-            _ => return self.content.handle(message),
+            _ => return None,
         }
 
         Some(LRESULT(0))
@@ -266,16 +311,21 @@ impl<C: Content> Dialog<C> {
     fn paint(&self, window: HWND) {
         let pieces = self.pieces();
         let view = self.view.borrow();
+        let thumbnails = self.content.thumbnails();
 
         let painter = SettingsPainter {
             fonts: &self.fonts,
             heading_fonts: &self.heading_fonts,
             scale: view.scale,
-            thumbnails: &[],
+            thumbnails: &thumbnails.borrow(),
             palette: palette_for(view.theme),
         };
 
-        let highlight = Highlight { hovered: view.pointer.hovered(), focused: view.focused };
+        let highlight = Highlight {
+            hovered: view.pointer.hovered(),
+            focused: self.content.typing().or(view.focused),
+        };
+
         paint(window, &painter, &pieces, &highlight, self.content.size(view.scale));
     }
 
@@ -321,17 +371,24 @@ impl<C: Content> Dialog<C> {
 
     fn move_focus(&self, window: HWND) {
         let order = controls(&self.pieces());
-        let focused = self.view.borrow().focused;
-        self.view.borrow_mut().focused = next_focus(&order, focused, focus_step());
+
+        let Some(control) = next_focus(&order, self.focused(), focus_step()) else {
+            return;
+        };
+
+        self.view.borrow_mut().focused = Some(control);
+        self.content.focused(window, control);
         invalidate(window);
     }
 
     fn activate_focused(&self, window: HWND) {
-        let focused = self.view.borrow().focused;
-
-        if let Some(control) = focused {
+        if let Some(control) = self.focused() {
             self.content.activate(window, control);
         }
+    }
+
+    fn focused(&self) -> Option<Control> {
+        self.content.typing().or(self.view.borrow().focused)
     }
 
     fn rescale(&self, window: HWND, dpi: u32, lparam: LPARAM) {

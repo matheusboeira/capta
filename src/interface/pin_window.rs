@@ -110,12 +110,12 @@ impl ScreenPins {
         ScreenPins { kit, arrange: over_place, once_open: |_| {} }
     }
 
-    pub fn open_to_draw(kit: Rc<PinKit>) -> ScreenPins {
-        ScreenPins { once_open: press_the_pencil, ..ScreenPins::new(kit) }
-    }
-
     pub fn previews(kit: Rc<PinKit>) -> ScreenPins {
         ScreenPins { arrange: Pin::previewed_in, ..ScreenPins::new(kit) }
+    }
+
+    pub fn with_the_pencil(self) -> ScreenPins {
+        ScreenPins { once_open: press_the_pencil, ..self }
     }
 
     fn open(&self, image: &Image, place: Rect) -> Result<()> {
