@@ -6,6 +6,7 @@ pub const DEFAULT_FILE_NAME: &str = "Captura {date} {time}";
 const FALLBACK_FILE_NAME: &str = "capta";
 const FORBIDDEN_IN_FILE_NAMES: &[char] = &['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
 const REPLACEMENT: char = '-';
+pub const TOKENS: [Token; 2] = [Token::Date, Token::Time];
 const DATE_TOKEN: &str = "{date}";
 const TIME_TOKEN: &str = "{time}";
 const PORTUGUESE_TOKENS: [(&str, &str); 2] = [("{data}", DATE_TOKEN), ("{hora}", TIME_TOKEN)];
@@ -49,6 +50,18 @@ pub const PRINT_SCREEN_HOTKEYS: [Hotkey; 3] = [
 
 const fn control_shift(key: u16) -> Hotkey {
     Hotkey { key, is_control: true, is_alt: false, is_shift: true }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Token {
+    Date,
+    Time,
+}
+
+impl Token {
+    pub fn text(self) -> &'static str {
+        [DATE_TOKEN, TIME_TOKEN][self as usize]
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

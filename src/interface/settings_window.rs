@@ -54,7 +54,7 @@ use crate::{
         geometry::{Point, Scale},
         image::Image,
         recent::{moment_label, size_label},
-        settings::{DEFAULT_FILE_NAME, DEFAULT_HOTKEYS, Field, Moment, Settings, file_name, nudged_quality},
+        settings::{DEFAULT_FILE_NAME, DEFAULT_HOTKEYS, Field, Moment, Settings, Token, file_name, nudged_quality},
         texts::{Texts, texts},
     },
     infrastructure::{
@@ -79,6 +79,8 @@ const STYLE: WINDOW_STYLE =
 const EDIT_STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_CHILD.0 | WS_TABSTOP.0 | AUTO_SCROLL_SIDEWAYS);
 const AUTO_SCROLL_SIDEWAYS: u32 = 0x0080;
 const SET_TEXT_LIMIT: u32 = 0x00C5;
+const SELECT_TEXT: u32 = 0x00B1;
+const REPLACE_SELECTION: u32 = 0x00C2;
 const TEXT_CHANGED: u32 = 0x0300;
 const POINTER_LEFT: u32 = 0x02A3;
 const FILE_NAME_LIMIT: usize = 120;
@@ -246,6 +248,8 @@ fn attach(window: HWND, app_window: HWND, kit: Rc<CaptureKit>, texts: &'static T
         SetWindowTextW(edit, &file_name_text)?;
     }
 
+    caret_to_the_end(edit);
+
     window_state::attach(window, state);
 
     let Some(state) = window_state::state_of::<SettingsWindow>(window) else {
@@ -275,6 +279,11 @@ fn create_edit(parent: HWND) -> Result<HWND> {
             None,
         )
     }
+}
+
+fn caret_to_the_end(edit: HWND) {
+    let end = unsafe { GetWindowTextLengthW(edit) } as usize;
+    unsafe { SendMessageW(edit, SELECT_TEXT, Some(WPARAM(end)), Some(LPARAM(end as isize))) };
 }
 
 fn paint_title_bar(window: HWND, theme: Theme) {
@@ -573,6 +582,7 @@ impl SettingsWindow {
             Control::FileName => {
                 let _ = unsafe { SetFocus(Some(self.edit)) };
             }
+            Control::AddToken(token) => self.add_to_file_name(token),
             Control::ChangeHotkey(index) => self.start_recording(window, index),
             Control::Reset(field) => self.reset(control, || self.restore(window, field)),
             Control::ResetStartup => self.reset(control, || self.toggle_startup(window)),
@@ -613,7 +623,7 @@ impl SettingsWindow {
     fn shelf_for(&self, tab: Tab) -> RecentShelf {
         match tab {
             Tab::Recent => self.load_shelf(),
-            Tab::General | Tab::Hotkeys | Tab::Saving | Tab::Formats => RecentShelf::default(),
+            Tab::General | Tab::Hotkeys | Tab::Saving => RecentShelf::default(),
         }
     }
 
@@ -736,6 +746,16 @@ impl SettingsWindow {
 
     fn reset_file_name(&self) {
         let _ = unsafe { SetWindowTextW(self.edit, &HSTRING::from(DEFAULT_FILE_NAME)) };
+        caret_to_the_end(self.edit);
+    }
+
+    fn add_to_file_name(&self, token: Token) {
+        let text = HSTRING::from(token.text());
+
+        unsafe {
+            SendMessageW(self.edit, REPLACE_SELECTION, Some(WPARAM(1)), Some(LPARAM(text.as_ptr() as isize)));
+            let _ = SetFocus(Some(self.edit));
+        }
     }
 
     fn toggle_keeping_copies(&self, window: HWND) {

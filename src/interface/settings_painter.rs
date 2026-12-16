@@ -85,7 +85,7 @@ const DARK: Palette = Palette {
     segment_edge: NO_EDGE,
     segment_text: Color { red: 0xC8, green: 0xC8, blue: 0xC8 },
     warning: Color { red: 0xFF, green: 0x99, blue: 0xA4 },
-    key_side: Color { red: 0x1C, green: 0x1C, blue: 0x1C },
+    key_side: Color { red: 0x4B, green: 0x4B, blue: 0x4B },
     focus: SKY,
     accent: SKY,
     on_knob: NIGHT,
@@ -148,7 +148,7 @@ const LIGHT: Palette = Palette {
 };
 
 const PALETTES: [Palette; 2] = [DARK, LIGHT];
-const TAB_ICONS: [Icon; 5] = [icons::SLIDERS, icons::KEYBOARD, icons::SAVE, icons::IMAGE, icons::RECENT];
+const TAB_ICONS: [Icon; 4] = [icons::SLIDERS, icons::KEYBOARD, icons::SAVE, icons::RECENT];
 const ACTION_ICONS: [Icon; 2] = [icons::COPY, icons::FOLDER];
 const ACTION_ICON_SIZE: i32 = 16;
 const THUMBNAIL_RADIUS: f32 = 4.0;
@@ -674,7 +674,7 @@ pub mod tests {
             let scale = Scale::from_dpi(dpi);
             let painter = painter_for(scale, &fonts, &heading_fonts);
             let mut frame = Frame::blank(client_size(scale)).unwrap();
-            let pieces = page_of(Tab::Formats, scale, &fonts, &[]);
+            let pieces = page_of(Tab::Saving, scale, &fonts, &[]);
             let slider = pieces.iter().find(|piece| matches!(piece.look, Look::Slider(_))).unwrap().area;
             painter.paint_slider(&mut frame, slider, DEFAULT_JPEG_QUALITY, false);
             let (track, knob) = (slider_track(slider, scale), slider_knob(slider, DEFAULT_JPEG_QUALITY, scale));

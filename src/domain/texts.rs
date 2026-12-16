@@ -82,7 +82,7 @@ pub struct Texts {
     pub startup_failed: &'static str,
     pub hotkey_taken: &'static str,
     pub settings_title: &'static str,
-    pub tabs: [&'static str; 5],
+    pub tabs: [&'static str; 4],
     pub recent_hint: &'static str,
     pub recent_copies_hint: &'static str,
     pub keeps_copies: &'static str,
@@ -112,9 +112,10 @@ pub struct Texts {
     pub capture_group: &'static str,
     pub where_group: &'static str,
     pub file_group: &'static str,
-    pub loupe_group: &'static str,
+    pub drawing_keys_group: &'static str,
+    pub capture_keys_group: &'static str,
+    pub last_area: &'static str,
     pub hotkeys: [&'static str; 3],
-    pub hotkey_hint: &'static str,
     pub change_hotkey: &'static str,
     pub press_keys: &'static str,
     pub hotkey_refused: &'static str,
@@ -124,7 +125,7 @@ pub struct Texts {
     pub folder: &'static str,
     pub change_folder: &'static str,
     pub file_name: &'static str,
-    pub file_name_hint: &'static str,
+    pub adds_tokens: [&'static str; 2],
     pub preview: &'static str,
     pub image_format: &'static str,
     pub image_format_hint: &'static str,
@@ -214,7 +215,7 @@ pub const PORTUGUESE: Texts = Texts {
     startup_failed: "Não foi possível mudar o início com o Windows",
     hotkey_taken: "A tecla Print Screen já está em uso por outro programa.\n\nNo Windows, desligue Configurações > Acessibilidade > Teclado > \"Usar a tecla Print Screen para abrir a captura de tela\" e abra o capta de novo.\n\nAté lá, clique no ícone dele na bandeja para capturar.",
     settings_title: "capta: Configurações",
-    tabs: ["Geral", "Atalhos", "Salvar", "Formatos", "Recentes"],
+    tabs: ["Geral", "Atalhos", "Salvar", "Recentes"],
     recent_hint: "Guarda as {} últimas salvas",
     recent_copies_hint: "Guarda as {} últimas copiadas ou salvas",
     keeps_copies: "Guardar as cópias",
@@ -244,11 +245,12 @@ pub const PORTUGUESE: Texts = Texts {
     capture_group: "Ao capturar",
     where_group: "Onde salvar",
     file_group: "Arquivo",
-    loupe_group: "Lupa",
+    drawing_keys_group: "Para desenhar",
+    capture_keys_group: "Durante a captura",
+    last_area: "Área anterior",
     hotkeys: ["Capturar uma área", "Capturar a tela inteira", "Capturar a janela ativa"],
-    hotkey_hint: "Clique em Alterar e aperte a nova combinação. Esc cancela.",
     change_hotkey: "Alterar",
-    press_keys: "Aperte as teclas…",
+    press_keys: "Aperte as teclas (Esc cancela)",
     hotkey_refused: "já está em uso",
     hotkey_in_use: "O atalho {} já está em uso. Escolha outra combinação.",
     asks_where_to_save: "Perguntar onde salvar",
@@ -256,7 +258,7 @@ pub const PORTUGUESE: Texts = Texts {
     folder: "Pasta",
     change_folder: "Alterar…",
     file_name: "Nome do arquivo",
-    file_name_hint: "Use {date} e {time} onde quiser",
+    adds_tokens: ["+ data", "+ hora"],
     preview: "Fica assim:",
     image_format: "Formato do arquivo",
     image_format_hint: "Ao salvar e no Salvar como",
@@ -264,7 +266,7 @@ pub const PORTUGUESE: Texts = Texts {
     jpeg_quality_hint: "Menos qualidade, arquivo menor",
     shrinks_zoomed: "Reduzir em telas com zoom",
     shrinks_zoomed_hint: "Com zoom de 150%, 1500 px saem como 1000 px",
-    loupe_color: "Cor copiada pela lupa (C)",
+    loupe_color: "C copia a cor: {}",
     settings_not_saved: "Não foi possível guardar as configurações.",
 };
 
@@ -346,7 +348,7 @@ pub const ENGLISH: Texts = Texts {
     startup_failed: "Could not change starting with Windows",
     hotkey_taken: "The Print Screen key is already taken by another program.\n\nIn Windows, turn off Settings > Accessibility > Keyboard > \"Use the Print screen key to open screen capture\" and open capta again.\n\nUntil then, click its icon in the tray to capture.",
     settings_title: "capta: Settings",
-    tabs: ["General", "Hotkeys", "Saving", "Formats", "Recent"],
+    tabs: ["General", "Hotkeys", "Saving", "Recent"],
     recent_hint: "Keeps the last {} saved",
     recent_copies_hint: "Keeps the last {} copied or saved",
     keeps_copies: "Keep copies",
@@ -376,11 +378,12 @@ pub const ENGLISH: Texts = Texts {
     capture_group: "When capturing",
     where_group: "Where to save",
     file_group: "File",
-    loupe_group: "Magnifier",
+    drawing_keys_group: "For drawing",
+    capture_keys_group: "While capturing",
+    last_area: "Last area",
     hotkeys: ["Capture an area", "Capture the whole screen", "Capture the active window"],
-    hotkey_hint: "Click Change and press the new combination. Esc cancels.",
     change_hotkey: "Change",
-    press_keys: "Press the keys…",
+    press_keys: "Press the keys (Esc cancels)",
     hotkey_refused: "is already in use",
     hotkey_in_use: "The hotkey {} is already in use. Pick another combination.",
     asks_where_to_save: "Ask where to save",
@@ -388,7 +391,7 @@ pub const ENGLISH: Texts = Texts {
     folder: "Folder",
     change_folder: "Change…",
     file_name: "File name",
-    file_name_hint: "Use {date} and {time} anywhere",
+    adds_tokens: ["+ date", "+ time"],
     preview: "Looks like:",
     image_format: "File format",
     image_format_hint: "When saving and in Save As",
@@ -396,7 +399,7 @@ pub const ENGLISH: Texts = Texts {
     jpeg_quality_hint: "Lower quality, smaller file",
     shrinks_zoomed: "Shrink on zoomed screens",
     shrinks_zoomed_hint: "At 150% zoom, 1500 px come out as 1000 px",
-    loupe_color: "Color copied by the magnifier (C)",
+    loupe_color: "C copies the color: {}",
     settings_not_saved: "Could not keep the settings.",
 };
 
@@ -412,7 +415,7 @@ mod tests {
 
     #[test]
     fn each_language_has_its_own_texts() {
-        assert_eq!(texts(Language::Portuguese).tabs, ["Geral", "Atalhos", "Salvar", "Formatos", "Recentes"]);
-        assert_eq!(texts(Language::English).tabs, ["General", "Hotkeys", "Saving", "Formats", "Recent"]);
+        assert_eq!(texts(Language::Portuguese).tabs, ["Geral", "Atalhos", "Salvar", "Recentes"]);
+        assert_eq!(texts(Language::English).tabs, ["General", "Hotkeys", "Saving", "Recent"]);
     }
 }

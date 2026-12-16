@@ -1,10 +1,16 @@
-use super::ports::TextMeasure;
+use super::{
+    ports::TextMeasure,
+    tips::{name_and_key, tool_tip},
+};
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
     recent::KEPT_CAPTURES,
     release::{UpdateStatus, Version},
-    settings::{COLOR_FORMATS, ColorFormat, Field, IMAGE_FORMATS, ImageFormat, JPEG_QUALITIES, Language, Settings},
-    shapes::Color,
+    settings::{
+        COLOR_FORMATS, ColorFormat, Field, IMAGE_FORMATS, ImageFormat, JPEG_QUALITIES, Language, Settings, TOKENS,
+        Token,
+    },
+    shapes::{Color, Stroke, Tool},
     texts::{PLACEHOLDER, Texts},
 };
 
@@ -25,9 +31,9 @@ const HAIRLINE: i32 = 1;
 const PANEL_TOP: i32 = 60;
 const APP_ROWS: i32 = 4;
 const CAPTURE_ROWS: i32 = 4;
+const LOUPE_ROW: i32 = 1;
 const WHERE_ROWS: i32 = 2;
 const FILE_ROWS: i32 = 3;
-const LOUPE_ROWS: i32 = 1;
 const GENERAL_GROUPS: i32 = 2;
 const PANEL_HEIGHT: i32 = GENERAL_GROUPS * (GROUP_LABEL_HEIGHT + GROUP_LABEL_GAP)
     + (APP_ROWS + CAPTURE_ROWS) * ROW_HEIGHT
@@ -58,14 +64,20 @@ const STARTS_WITH_WINDOWS_BY_DEFAULT: bool = true;
 const KEY_HEIGHT: i32 = 26;
 const KEY_PADDING: i32 = 8;
 const KEY_GAP: i32 = 4;
-const HOTKEY_ROW_HEIGHT: i32 = 52;
-const HOTKEY_HINT_GAP: i32 = 8;
+const HOTKEY_ROW_HEIGHT: i32 = 46;
+const KEY_COLUMNS: i32 = 2;
+const KEY_COLUMN_GAP: i32 = 32;
+const KEY_ROW_HEIGHT: i32 = 30;
+const KEY_CARD_PADDING: i32 = 7;
+const COPY_KEY: &str = "Enter";
+const LAST_AREA_KEY: &str = "U";
 const STACKED_TEXT_TOP: i32 = (HOTKEY_ROW_HEIGHT - TITLE_HEIGHT - HINT_HEIGHT) / 2;
 const TRAILING_GAP: i32 = 12;
-const FILE_CARD_HEIGHT: i32 = 108;
-const FILE_HINT_TOP: i32 = 14;
+const FILE_NAME_HEIGHT: i32 = 108;
+const FILE_TITLE_TOP: i32 = 12;
 const FIELD_TOP: i32 = 38;
 const FIELD_HEIGHT: i32 = 32;
+const FIELD_GAP: i32 = 8;
 const PREVIEW_TOP: i32 = 78;
 pub const SMALL_TEXT: i32 = 12;
 pub const TITLE_TEXT: i32 = 14;
@@ -90,6 +102,18 @@ const WIDEST_QUALITY: &str = "100";
 const LANGUAGES: [(Language, &str); 2] = [(Language::Portuguese, "Português"), (Language::English, "English")];
 const FORMAT_LABELS: [&str; 2] = ["PNG", "JPEG"];
 const COLOR_FORMAT_LABELS: [&str; 3] = ["HEX", "RGB", "HSL"];
+const DRAWING_TOOLS: [Tool; 10] = [
+    Tool::Stroke(Stroke::Pen),
+    Tool::Stroke(Stroke::Marker),
+    Tool::Stroke(Stroke::Arrow),
+    Tool::Stroke(Stroke::Line),
+    Tool::Stroke(Stroke::Rectangle),
+    Tool::Stroke(Stroke::Ellipse),
+    Tool::Text,
+    Tool::Badge,
+    Tool::Stroke(Stroke::Pixelate),
+    Tool::Stroke(Stroke::Spotlight),
+];
 const EXAMPLE_COLOR: Color = Color { red: 0xF9, green: 0x73, blue: 0x16 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,11 +121,10 @@ pub enum Tab {
     General,
     Hotkeys,
     Saving,
-    Formats,
     Recent,
 }
 
-pub const TABS: [Tab; 5] = [Tab::General, Tab::Hotkeys, Tab::Saving, Tab::Formats, Tab::Recent];
+pub const TABS: [Tab; 4] = [Tab::General, Tab::Hotkeys, Tab::Saving, Tab::Recent];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureAction {
@@ -128,6 +151,7 @@ pub enum Control {
     AsksWhereToSave,
     Folder,
     FileName,
+    AddToken(Token),
     Format(ImageFormat),
     JpegQuality,
     ShrinksZoomed,
@@ -238,7 +262,6 @@ pub fn pieces(state: &PageState, texts: &Texts, scale: Scale, measure: &dyn Text
         Tab::General => page.general(state, texts),
         Tab::Hotkeys => page.hotkeys(state, texts),
         Tab::Saving => page.saving(state, texts),
-        Tab::Formats => page.formats(state, texts),
         Tab::Recent => page.recent(state, texts),
     }
 
@@ -364,6 +387,22 @@ pub fn controls(pieces: &[Piece]) -> Vec<Control> {
 
 pub fn area_of(pieces: &[Piece], control: Control) -> Option<Rect> {
     pieces.iter().find(|piece| piece.control == Some(control)).map(|piece| piece.area)
+}
+
+struct KeyHint {
+    name: &'static str,
+    keys: Vec<&'static str>,
+}
+
+impl KeyHint {
+    fn of(tip: &'static str) -> KeyHint {
+        let (name, key) = name_and_key(tip);
+
+        KeyHint {
+            name,
+            keys: key.into_iter().flat_map(|key| key.split('+')).collect(),
+        }
+    }
 }
 
 type Toggle<'a> = (&'a str, &'a str, Control, bool);
@@ -594,14 +633,34 @@ impl Page<'_> {
         self.toggle(self.row_at(app, 3), &(texts.notifies, texts.notifies_hint, Control::Notifies, settings.notifies));
         let capturing = self.group(self.next_group_top(app), texts.capture_group, CAPTURE_ROWS);
 
+        let loupe_hint = [texts.shows_loupe_hint, ""][usize::from(settings.shows_loupe)];
+
         let capture_toggles = [
             (texts.remembers_area, texts.remembers_area_hint, Control::RemembersArea, settings.remembers_area),
-            (texts.shows_loupe, texts.shows_loupe_hint, Control::ShowsLoupe, settings.shows_loupe),
+            (texts.shows_loupe, loupe_hint, Control::ShowsLoupe, settings.shows_loupe),
             (texts.captures_cursor, texts.captures_cursor_hint, Control::CapturesCursor, settings.captures_cursor),
             (texts.detects_elements, texts.detects_elements_hint, Control::DetectsElements, settings.detects_elements),
         ];
 
         self.toggles(capturing, 0, &capture_toggles);
+
+        if settings.shows_loupe {
+            self.loupe_color(self.row_at(capturing, LOUPE_ROW), settings.color_format, texts);
+        }
+    }
+
+    fn loupe_color(&mut self, row: Rect, chosen: ColorFormat, texts: &Texts) {
+        let example = texts.loupe_color.replace(PLACEHOLDER, &chosen.write(EXAMPLE_COLOR));
+        let line = self.example_color(row, &example);
+        self.reset_after(line, line.left + self.width_of(&example, SMALL_TEXT), Some(Field::ColorFormat));
+        let switch = self.trailing(row, self.size(SWITCH.width, SWITCH.height));
+        let before_switch = Rect {
+            right: switch.left - self.px(TRAILING_GAP) + self.px(CARD_PADDING),
+            ..row
+        };
+        let label = |format: ColorFormat| COLOR_FORMAT_LABELS[format as usize];
+        let option = |format: ColorFormat| (Control::ColorFormat(format), label(format), format == chosen);
+        self.segments(before_switch, &COLOR_FORMATS.map(option));
     }
 
     fn update_row(&mut self, row: Rect, state: &PageState, texts: &Texts) {
@@ -683,12 +742,42 @@ impl Page<'_> {
             top += self.px(HOTKEY_ROW_HEIGHT);
         }
 
-        let hint = Rect {
-            top: card.bottom + self.px(HOTKEY_HINT_GAP),
-            bottom: 0,
-            ..card
-        };
-        self.text(Rect { bottom: hint.top + self.px(HINT_HEIGHT), ..hint }, texts.hotkey_hint, TextStyle::Hint);
+        let drawing = DRAWING_TOOLS.map(|tool| KeyHint::of(tool_tip(tool, texts)));
+        let card = self.key_hints(self.next_group_top(card), texts.drawing_keys_group, &drawing);
+
+        let capturing = [
+            KeyHint { name: name_and_key(texts.copy).0, keys: vec![COPY_KEY] },
+            KeyHint::of(texts.pin),
+            KeyHint { name: texts.last_area, keys: vec![LAST_AREA_KEY] },
+            KeyHint::of(texts.undo),
+        ];
+
+        self.key_hints(self.next_group_top(card), texts.capture_keys_group, &capturing);
+    }
+
+    fn key_hints(&mut self, top: i32, label: &str, hints: &[KeyHint]) -> Rect {
+        let rows = (hints.len() as i32 + KEY_COLUMNS - 1) / KEY_COLUMNS;
+        let card_top = self.group_label(top, label);
+        let card = self.card(card_top, self.px(rows * KEY_ROW_HEIGHT + 2 * KEY_CARD_PADDING));
+        let gap = self.px(KEY_COLUMN_GAP);
+        let width = (card.width() - 2 * self.px(CARD_PADDING) - (KEY_COLUMNS - 1) * gap) / KEY_COLUMNS;
+        let size = Size { width, height: self.px(KEY_ROW_HEIGHT) };
+
+        for (index, hint) in (0..).zip(hints) {
+            let corner = Point {
+                x: card.left + self.px(CARD_PADDING) + index % KEY_COLUMNS * (width + gap),
+                y: card.top + self.px(KEY_CARD_PADDING) + index / KEY_COLUMNS * size.height,
+            };
+
+            self.key_hint(Rect::sized(corner, size), hint);
+        }
+
+        card
+    }
+
+    fn key_hint(&mut self, row: Rect, hint: &KeyHint) {
+        let keys_left = self.keycaps(row, row.right, &hint.keys);
+        self.text(Rect { right: keys_left - self.px(TRAILING_GAP), ..row }, hint.name, TextStyle::Title);
     }
 
     fn hotkey_row(&mut self, card: Rect, hotkey: &HotkeyRow, texts: &Texts) {
@@ -721,9 +810,13 @@ impl Page<'_> {
             return self.keycap(row, right, texts.press_keys, Look::Prompt);
         }
 
+        self.keycaps(row, right, hotkey.keycaps)
+    }
+
+    fn keycaps<T: AsRef<str>>(&mut self, row: Rect, right: i32, keys: &[T]) -> i32 {
         let gap = self.px(KEY_GAP);
 
-        hotkey.keycaps.iter().rev().fold(right, |right, key| self.keycap(row, right, key, Look::Key) - gap) + gap
+        keys.iter().rev().fold(right, |right, key| self.keycap(row, right, key.as_ref(), Look::Key) - gap) + gap
     }
 
     fn keycap(&mut self, row: Rect, right: i32, text: &str, look: fn(String) -> Look) -> i32 {
@@ -761,8 +854,31 @@ impl Page<'_> {
         let (title, hint) = (texts.asks_where_to_save, texts.asks_where_to_save_hint);
         self.toggle(self.row_at(place, 0), &(title, hint, Control::AsksWhereToSave, state.settings.asks_where_to_save));
         self.folder(self.row_at(place, 1), state, texts);
-        let name_top = self.group_label(self.next_group_top(place), texts.file_name);
-        self.file_name(name_top, state, texts);
+        self.file(self.next_group_top(place), state, texts);
+    }
+
+    fn file(&mut self, top: i32, state: &PageState, texts: &Texts) {
+        let card_top = self.group_label(top, texts.file_group);
+        let card = self.card(card_top, self.px(FILE_NAME_HEIGHT + FILE_ROWS * ROW_HEIGHT));
+        self.file_name(card, state, texts);
+        let below_name = Rect { top: card.top + self.px(FILE_NAME_HEIGHT), ..card };
+        let [format, quality, shrinking] = [0, 1, 2].map(|index| self.row_at(below_name, index));
+
+        for row in [format, quality, shrinking] {
+            self.divider_above(row);
+        }
+
+        self.image_format(format, state.settings.format, texts);
+        self.jpeg_quality(quality, state, texts);
+        let (title, hint) = (texts.shrinks_zoomed, texts.shrinks_zoomed_hint);
+        self.toggle(shrinking, &(title, hint, Control::ShrinksZoomed, state.settings.shrinks_zoomed));
+    }
+
+    fn image_format(&mut self, row: Rect, chosen: ImageFormat, texts: &Texts) {
+        self.row_text(row, texts.image_format, texts.image_format_hint);
+        self.reset_after_title(row, texts.image_format, Some(Field::Format));
+        let option = |format: ImageFormat| (Control::Format(format), FORMAT_LABELS[format as usize], format == chosen);
+        self.segments(row, &IMAGE_FORMATS.map(option));
     }
 
     fn folder(&mut self, row: Rect, state: &PageState, texts: &Texts) {
@@ -780,47 +896,35 @@ impl Page<'_> {
         }
     }
 
-    fn file_name(&mut self, top: i32, state: &PageState, texts: &Texts) {
-        let card = self.card(top, self.px(FILE_CARD_HEIGHT));
-        let hint = self.card_line(card, FILE_HINT_TOP, HINT_HEIGHT);
-        self.text(hint, texts.file_name_hint, TextStyle::Hint);
-        self.reset_after(hint, hint.left + self.width_of(texts.file_name_hint, SMALL_TEXT), Some(Field::FileName));
-        let field = self.card_line(card, FIELD_TOP, FIELD_HEIGHT);
+    fn file_name(&mut self, card: Rect, state: &PageState, texts: &Texts) {
+        let title = self.card_line(card, FILE_TITLE_TOP, TITLE_HEIGHT);
+        self.text(title, texts.file_name, TextStyle::Title);
+        self.reset_after(title, title.left + self.width_of(texts.file_name, TITLE_TEXT), Some(Field::FileName));
+        let line = self.card_line(card, FIELD_TOP, FIELD_HEIGHT);
+        let widths = TOKENS.map(|token| self.button_width(texts.adds_tokens[token as usize]) + self.px(FIELD_GAP));
+        let field = Rect { right: line.right - widths.iter().sum::<i32>(), ..line };
         self.add(field, Look::Field, Some(Control::FileName));
+        let mut left = field.right;
+
+        for (token, width) in TOKENS.into_iter().zip(widths) {
+            let button = Rect { left: left + self.px(FIELD_GAP), right: left + width, ..line };
+            self.add(button, Look::Button(texts.adds_tokens[token as usize].into()), Some(Control::AddToken(token)));
+            left = button.right;
+        }
+
         let preview = format!("{} {}", texts.preview, state.preview);
         self.card_text(card, PREVIEW_TOP, HINT_HEIGHT, &preview, TextStyle::Hint);
     }
 
-    fn formats(&mut self, state: &PageState, texts: &Texts) {
-        let (settings, chosen) = (state.settings, state.settings.format);
-        let file = self.group(self.px(PANEL_TOP), texts.file_group, FILE_ROWS);
-        let format = self.row_at(file, 0);
-        self.row_text(format, texts.image_format, texts.image_format_hint);
-        self.reset_after_title(format, texts.image_format, Some(Field::Format));
-        let option = |format: ImageFormat| (Control::Format(format), FORMAT_LABELS[format as usize], format == chosen);
-        self.segments(format, &IMAGE_FORMATS.map(option));
-        self.jpeg_quality(self.row_at(file, 1), state, texts);
-        let (title, hint) = (texts.shrinks_zoomed, texts.shrinks_zoomed_hint);
-        self.toggle(self.row_at(file, 2), &(title, hint, Control::ShrinksZoomed, settings.shrinks_zoomed));
-        let loupe = self.group(self.next_group_top(file), texts.loupe_group, LOUPE_ROWS);
-        self.color_format(self.row_at(loupe, 0), settings.color_format, texts);
-    }
-
-    fn color_format(&mut self, row: Rect, chosen: ColorFormat, texts: &Texts) {
-        self.card_text(row, TITLE_TOP, TITLE_HEIGHT, texts.loupe_color, TextStyle::Title);
-        self.reset_after_title(row, texts.loupe_color, Some(Field::ColorFormat));
-        self.example_color(row, &chosen.write(EXAMPLE_COLOR));
-        let label = |format: ColorFormat| COLOR_FORMAT_LABELS[format as usize];
-        let option = |format: ColorFormat| (Control::ColorFormat(format), label(format), format == chosen);
-        self.segments(row, &COLOR_FORMATS.map(option));
-    }
-
-    fn example_color(&mut self, row: Rect, example: &str) {
+    fn example_color(&mut self, row: Rect, example: &str) -> Rect {
         let line = self.card_line(row, HINT_TOP, HINT_HEIGHT);
         let side = self.px(SWATCH_SIZE);
         let corner = Point { x: line.left, y: line.top + (line.height() - side) / 2 };
         self.add(Rect::sized(corner, Size { width: side, height: side }), Look::Swatch(EXAMPLE_COLOR), None);
-        self.text(Rect { left: corner.x + side + self.px(SWATCH_GAP), ..line }, example, TextStyle::Hint);
+        let text = Rect { left: corner.x + side + self.px(SWATCH_GAP), ..line };
+        self.text(text, example, TextStyle::Hint);
+
+        text
     }
 
     fn jpeg_quality(&mut self, row: Rect, state: &PageState, texts: &Texts) {
@@ -992,6 +1096,7 @@ mod tests {
     use super::*;
     use crate::domain::{
         settings::{DEFAULT_HOTKEYS, DEFAULT_JPEG_QUALITY},
+        styles::TOOL_ORDER,
         texts::PORTUGUESE,
     };
 
@@ -1004,6 +1109,7 @@ mod tests {
     }
 
     const STANDARD_DPI: i32 = 96;
+    const KEYS_OF_THE_HINTS: usize = DRAWING_TOOLS.len() + 5;
 
     fn scale() -> Scale {
         Scale::from_dpi(STANDARD_DPI)
@@ -1150,7 +1256,7 @@ mod tests {
     }
 
     #[test]
-    fn the_file_name_reset_follows_the_hint_above_the_field_and_a_veiled_folder_has_none() {
+    fn the_file_name_reset_follows_its_title_and_a_veiled_folder_has_none() {
         let settings = Settings {
             folder: Some("D:\\Capturas".into()),
             file_name: "tela".into(),
@@ -1158,14 +1264,11 @@ mod tests {
         };
 
         let page = page_of(Tab::Saving, &settings);
-        let hint = last_area_of(&page, Look::Text(PORTUGUESE.file_name_hint.into(), TextStyle::Hint));
+        let title = last_area_of(&page, Look::Text(PORTUGUESE.file_name.into(), TextStyle::Title));
         let reset = area_of(&page, Control::Reset(Field::FileName)).unwrap();
 
-        assert_eq!(
-            reset.left,
-            hint.left + 10 * PORTUGUESE.file_name_hint.chars().count() as i32 + scale().px(RESET_GAP)
-        );
-        assert_eq!(reset.top + reset.bottom, hint.top + hint.bottom);
+        assert_eq!(reset.left, title.left + 10 * PORTUGUESE.file_name.chars().count() as i32 + scale().px(RESET_GAP));
+        assert_eq!(reset.top + reset.bottom, title.top + title.bottom);
         assert_eq!(area_of(&page, Control::Reset(Field::Folder)), None);
     }
 
@@ -1265,9 +1368,9 @@ mod tests {
 
         assert_eq!(control_at(&page, center), Some(Control::Startup));
         assert_eq!(control_at(&page, Point { x: 1, y: 1 }), None);
-        assert_eq!(order[..5], TABS.map(Control::Tab));
+        assert_eq!(order[..TABS.len()], TABS.map(Control::Tab));
         assert_eq!(
-            order[5..],
+            order[TABS.len()..],
             [
                 Control::Language(Language::Portuguese),
                 Control::Language(Language::English),
@@ -1290,20 +1393,34 @@ mod tests {
         assert!(looks(&page).contains(&&Look::Text("C:\\Fotos".into(), TextStyle::Path)));
         assert!(looks(&page).contains(&&Look::Text("Fica assim: x.png".into(), TextStyle::Hint)));
         let reset = Control::Reset(Field::AsksWhereToSave);
-        assert_eq!(controls(&page)[5..], [reset, Control::AsksWhereToSave, Control::Folder, Control::FileName]);
-        assert!(!looks(&page).contains(&&Look::Veil));
+        let place = [reset, Control::AsksWhereToSave, Control::Folder, Control::FileName];
+        assert_eq!(controls(&page)[TABS.len()..][..place.len()], place);
+        assert_eq!(areas_of(&page, &Look::Veil).len(), 1);
+    }
+
+    #[test]
+    fn the_buttons_that_add_the_date_and_the_time_stand_in_line_after_the_file_name_field() {
+        let page = page_of(Tab::Saving, &Settings::default());
+        let field = area_of(&page, Control::FileName).unwrap();
+        let [date, time] = TOKENS.map(|token| area_of(&page, Control::AddToken(token)).unwrap());
+        let card = areas_of(&page, &Look::Card)[1];
+
+        assert_eq!([date.left - field.right, time.left - date.right], [scale().px(FIELD_GAP); 2]);
+        assert_eq!(card.right - time.right, scale().px(CARD_PADDING));
+        assert!([date, time].iter().all(|button| button.top == field.top && button.bottom == field.bottom));
+        assert!(looks(&page).contains(&&Look::Button("+ data".into())));
     }
 
     #[test]
     fn asking_where_to_save_is_the_default_and_veils_the_folder_taking_its_button_away() {
         let page = page_of(Tab::Saving, &Settings::default());
         let path = page.iter().find(|piece| piece.look == Look::Text("C:\\Fotos".into(), TextStyle::Path)).unwrap();
-        let veil = last_area_of(&page, Look::Veil);
+        let veil = areas_of(&page, &Look::Veil)[0];
         let asking = area_of(&page, Control::AsksWhereToSave).unwrap();
 
         assert!(looks(&page).contains(&&Look::Switch(true)));
         assert_eq!(veil.intersection(asking), None);
-        assert_eq!(controls(&page)[5..], [Control::AsksWhereToSave, Control::FileName]);
+        assert_eq!(controls(&page)[TABS.len()..][..2], [Control::AsksWhereToSave, Control::FileName]);
         assert_eq!(veil.intersection(path.area), Some(path.area));
         assert!(page.iter().position(|piece| piece.look == Look::Veil) > page.iter().position(|piece| piece == path));
     }
@@ -1319,10 +1436,28 @@ mod tests {
         let alt = last_area_of(&page, Look::Key("Alt".into()));
         let print_screen = last_area_of(&page, Look::Key("PrtSc".into()));
 
-        assert_eq!(keycaps, 3);
-        assert!(looks(&page).contains(&&Look::Prompt("Aperte as teclas…".into())));
+        assert_eq!(keycaps, 3 + KEYS_OF_THE_HINTS);
+        assert!(looks(&page).contains(&&Look::Prompt("Aperte as teclas (Esc cancela)".into())));
         assert!(alt.right < print_screen.left && alt.top == print_screen.top);
-        assert_eq!(controls(&page)[5..], [0, 1, 2].map(Control::ChangeHotkey));
+        assert_eq!(controls(&page)[TABS.len()..], [0, 1, 2].map(Control::ChangeHotkey));
+    }
+
+    #[test]
+    fn every_drawing_tool_and_capture_key_is_listed_in_two_columns() {
+        let page = hotkeys_page(None, None);
+        let cards = areas_of(&page, &Look::Card);
+        let name = |text: &str| last_area_of(&page, Look::Text(text.into(), TextStyle::Title));
+        let key = |text: &str| last_area_of(&page, Look::Key(text.into()));
+        let (pen, marker, arrow) = (name("Caneta"), name("Marca-texto"), name("Seta"));
+        let is_beside = |name: Rect, key: Rect| name.right + scale().px(TRAILING_GAP) == key.left && name.top < key.top;
+
+        assert_eq!(cards.len(), 3);
+        assert!(TOOL_ORDER.iter().all(|tool| DRAWING_TOOLS.contains(tool)));
+        assert!(pen.top == marker.top && pen.right < marker.left && pen.left == arrow.left && pen.bottom == arrow.top);
+        assert!(is_beside(name("Copiar"), key("Enter")) && is_beside(name("Fixar na tela"), key("F")));
+        assert!(is_beside(name("Área anterior"), key("U")) && is_beside(name("Desfazer"), key("Ctrl")));
+        assert_eq!(key("Ctrl").right + scale().px(KEY_GAP), key("Z").left);
+        assert_eq!(cards[2].right - key("Z").right, scale().px(CARD_PADDING));
     }
 
     #[test]
@@ -1364,7 +1499,7 @@ mod tests {
         assert!(actions[0].right < actions[1].left && actions[1].top - thumbnail.top == scale().px(ACTION_INSET));
         assert_eq!(thumbnail.right - actions[1].right, scale().px(ACTION_INSET));
         assert!(looks(&page).contains(&&Look::Text("Guarda as 5 últimas copiadas ou salvas".into(), TextStyle::Hint)));
-        assert_eq!(controls(&page)[5..], [vec![Control::KeepsCopies], expected].concat());
+        assert_eq!(controls(&page)[TABS.len()..], [vec![Control::KeepsCopies], expected].concat());
         assert_eq!(Control::CaptureAction(4, CaptureAction::Reveal).capture(), Some(4));
         assert_eq!(Control::Startup.capture(), None);
     }
@@ -1413,8 +1548,8 @@ mod tests {
     }
 
     #[test]
-    fn the_formats_tab_offers_png_and_jpeg_and_veils_the_quality_while_png_is_chosen() {
-        let page = page_of(Tab::Formats, &Settings::default());
+    fn the_saving_tab_offers_png_and_jpeg_and_veils_the_quality_while_png_is_chosen() {
+        let page = page_of(Tab::Saving, &Settings::default());
 
         assert!(looks(&page).contains(&&Look::Segment("PNG".into(), true)));
         assert!(looks(&page).contains(&&Look::Segment("JPEG".into(), false)));
@@ -1422,14 +1557,15 @@ mod tests {
         assert!(looks(&page).contains(&&Look::Veil));
 
         assert_eq!(
-            controls(&page)[5..],
+            controls(&page)[TABS.len()..],
             [
+                Control::AsksWhereToSave,
+                Control::FileName,
+                Control::AddToken(Token::Date),
+                Control::AddToken(Token::Time),
                 Control::Format(ImageFormat::Png),
                 Control::Format(ImageFormat::Jpeg),
                 Control::ShrinksZoomed,
-                Control::ColorFormat(ColorFormat::Hex),
-                Control::ColorFormat(ColorFormat::Rgb),
-                Control::ColorFormat(ColorFormat::Hsl),
             ]
         );
     }
@@ -1442,36 +1578,46 @@ mod tests {
             ..Settings::default()
         };
 
-        let page = page_of(Tab::Formats, &settings);
+        let page = page_of(Tab::Saving, &settings);
         let slider = area_of(&page, Control::JpegQuality).unwrap();
         let value = last_area_of(&page, Look::Segment("75".into(), false));
 
-        assert!(!looks(&page).contains(&&Look::Veil));
+        assert_eq!(areas_of(&page, &Look::Veil).len(), 1);
         assert!(slider.right < value.left && slider.top + slider.bottom == value.top + value.bottom);
 
         assert_eq!(
-            controls(&page)[5..10],
+            controls(&page)[TABS.len() + 4..],
             [
                 Control::Reset(Field::Format),
                 Control::Format(ImageFormat::Png),
                 Control::Format(ImageFormat::Jpeg),
                 Control::Reset(Field::JpegQuality),
-                Control::JpegQuality
+                Control::JpegQuality,
+                Control::ShrinksZoomed
             ]
         );
     }
 
     #[test]
     fn the_loupe_color_row_shows_a_swatch_and_an_example_in_the_chosen_format() {
-        let settings = Settings { color_format: ColorFormat::Rgb, ..Settings::default() };
-        let page = page_of(Tab::Formats, &settings);
-        let example = last_area_of(&page, Look::Text("rgb(249, 115, 22)".into(), TextStyle::Hint));
+        let settings = Settings {
+            color_format: ColorFormat::Rgb,
+            shows_loupe: true,
+            ..Settings::default()
+        };
+        let page = page_of(Tab::General, &settings);
+        let example = last_area_of(&page, Look::Text("C copia a cor: rgb(249, 115, 22)".into(), TextStyle::Hint));
+        let switch = area_of(&page, Control::ShowsLoupe).unwrap();
+        let last_segment = area_of(&page, Control::ColorFormat(ColorFormat::Hsl)).unwrap();
+        let without_loupe = page_of(Tab::General, &Settings::default());
         let swatch = last_area_of(&page, Look::Swatch(EXAMPLE_COLOR));
 
         assert!(swatch.right < example.left);
         assert_eq!(swatch.top + swatch.bottom, example.top + example.bottom);
         assert!(looks(&page).contains(&&Look::Segment("RGB".into(), true)));
         assert!(looks(&page).contains(&&Look::Segment("HEX".into(), false)));
+        assert_eq!(switch.left - last_segment.right, scale().px(TRAILING_GAP + WELL_PADDING));
+        assert!(!looks(&without_loupe).iter().any(|look| matches!(look, Look::Swatch(_))));
     }
 
     #[test]
