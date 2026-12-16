@@ -705,8 +705,6 @@ pub mod tests {
         }
 
         fn remember_capture(&self, _file: &Path) {}
-
-        fn forget_captures(&self, _files: &[PathBuf]) {}
     }
 
     impl ChoiceMemory for NoArea {

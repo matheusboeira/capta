@@ -16,8 +16,8 @@ use windows::{
             WindowsAndMessaging::{
                 KillTimer, MINMAXINFO, MSG, SendMessageW, SetTimer, WA_INACTIVE, WINDOW_STYLE, WM_ACTIVATE,
                 WM_CAPTURECHANGED, WM_COMMAND, WM_CTLCOLOREDIT, WM_DPICHANGED, WM_GETMINMAXINFO, WM_KEYDOWN,
-                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_SETTINGCHANGE, WM_SIZE, WM_TIMER,
-                WS_MAXIMIZEBOX, WS_THICKFRAME,
+                WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_SETTINGCHANGE, WM_SIZE,
+                WM_TIMER, WS_MAXIMIZEBOX, WS_THICKFRAME,
             },
         },
     },
@@ -194,7 +194,7 @@ impl Content for Captures {
                 return HANDLED;
             }
             WM_KEYDOWN => return self.scroll_with(window, VIRTUAL_KEY(wparam.0 as u16)),
-            WM_LBUTTONDOWN => return self.grab(window, point_from(lparam)),
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => return self.grab(window, point_from(lparam)),
             WM_MOUSEMOVE => return self.drag(window, point_from(lparam)),
             WM_LBUTTONUP => return self.let_go(),
             WM_CAPTURECHANGED => self.grabbed_at.set(None),
@@ -327,6 +327,7 @@ impl Captures {
     }
 
     fn load(&self, window: HWND) {
+        self.view.borrow_mut().is_confirming = false;
         let (texts, today) = (self.kit.texts(), now());
         let before = self.shelf.take();
 
@@ -399,11 +400,7 @@ impl Captures {
             }
         }
 
-        for (file, text) in texts {
-            if let Some(index) = self.index_of(&file) {
-                self.shelf.borrow_mut().captures[index].text = Some(text);
-            }
-        }
+        self.take_texts(texts);
 
         if has_all_thumbnails && has_all_texts {
             let _ = unsafe { KillTimer(Some(window), ARRIVAL_TIMER) };
@@ -411,6 +408,21 @@ impl Captures {
 
         if has_news {
             dialog::invalidate(window);
+        }
+    }
+
+    fn take_texts(&self, texts: Vec<(PathBuf, String)>) {
+        let shown = || self.with_shelf(|shelf| shelf.shown());
+        let before = shown();
+
+        for (file, text) in texts {
+            if let Some(index) = self.index_of(&file) {
+                self.shelf.borrow_mut().captures[index].text = Some(text);
+            }
+        }
+
+        if shown() != before {
+            self.view.borrow_mut().is_confirming = false;
         }
     }
 
@@ -473,8 +485,6 @@ impl Captures {
             app_window::announce_failure(self.app_window, texts.delete_failed, texts);
         }
 
-        let gone: Vec<PathBuf> = files.into_iter().filter(|file| !file.exists()).collect();
-        self.kit.recent_captures.forget_captures(&gone);
         self.load(window);
         self.scroll_by(window, 0);
     }
@@ -601,13 +611,11 @@ mod tests {
         }
 
         fn remember_capture(&self, _file: &Path) {}
-
-        fn forget_captures(&self, _files: &[PathBuf]) {}
     }
 
     #[test]
     fn the_window_lists_the_captures_fills_their_pictures_and_narrows_them() {
-        register_class().unwrap();
+        let _ = register_class();
         let file = temp_dir().join(format!("capta-test-captures-{}.png", std::process::id()));
         let picture = Image {
             width: 300,
@@ -644,5 +652,35 @@ mod tests {
 
         assert_eq!((listed, copied, found), (vec![0], vec![], vec![]));
         assert_eq!(pictures, [Some(width)]);
+    }
+
+    #[test]
+    fn deleting_all_is_asked_again_when_the_captures_shown_change() {
+        let _ = register_class();
+        let file = temp_dir().join(format!("capta-test-confirming-{}.png", std::process::id()));
+        let picture = Image { width: 1, height: 1, bgra_pixels: vec![0x0033_6699] };
+        write_png(&picture, &file, SCREENSHOT).unwrap();
+        let kit = Rc::new(CaptureKit {
+            recent_captures: Rc::new(Listed(vec![file.clone()])),
+            ..kit()
+        });
+        let fonts = Rc::clone(&kit.chrome_fonts);
+        let window = dialog::create(CLASS_NAME, "capta", Captures::new(HWND::default(), kit), fonts).unwrap();
+        let content = dialog::content_of::<Captures>(window).unwrap();
+        let is_confirming = || content.view.borrow().is_confirming;
+
+        content.activate(window, Control::DeleteAll);
+        content.take_texts(vec![(file.clone(), "nota".into())]);
+        let after_a_text_out_of_the_search = is_confirming();
+        content.load(window);
+        let after_loading = is_confirming();
+        content.view.borrow_mut().query = "fiscal".into();
+        content.activate(window, Control::DeleteAll);
+        content.take_texts(vec![(file.clone(), "nota fiscal".into())]);
+        let after_a_text_found = is_confirming();
+        unsafe { DestroyWindow(window).unwrap() };
+        std::fs::remove_file(&file).unwrap();
+
+        assert_eq!([after_a_text_out_of_the_search, after_loading, after_a_text_found], [true, false, false]);
     }
 }

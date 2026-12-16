@@ -12,6 +12,9 @@
 - **Color, size and background work on the text being typed**, also when an old text is opened again. The click used to end the typing first and then change the tool in hand, or even drop the chosen area.
 - **Hidden data can no longer be read back**: each detail is covered by one flat block of a single color. The mosaic kept enough of small text to work out a CPF number from its blocks. A mosaic you draw yourself is still a mosaic: don't count on it over small text.
 - **A card number right after a year is hidden whole**. Its last four digits used to stay out.
+- **"Delete all" asks before it deletes**: a double click, or Enter held down, answered the question before anyone could read it. It also asks again when the captures in view change in between.
+- **A copy brought back from the Recycle Bin stays**. The next copy used to delete it for good.
+- **A copy the clipboard refused is not lost**: with "Keep copies" on, it goes to the recent captures and can be copied again from there.
 - **AltGr no longer counts as Ctrl**: AltGr + C while typing copied the capture and closed it.
 - **Holding an arrow key with Pixelate in hand** reads the text of the area once it stops, not once per step.
 

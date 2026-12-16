@@ -71,10 +71,6 @@ impl CaptureMemory for KeptCopies {
         self.memory.remember_capture(file);
         self.tidy();
     }
-
-    fn forget_captures(&self, files: &[PathBuf]) {
-        self.memory.forget_captures(files);
-    }
 }
 
 pub struct KeepingCopy {
@@ -91,10 +87,7 @@ impl KeepingCopy {
 impl Destination for KeepingCopy {
     fn deliver(&self, image: &Image, place: Rect) -> Result<Receipt, DeliveryFailure> {
         let delivery = self.inner.deliver(image, place);
-
-        if delivery == Ok(Receipt::Copied) {
-            self.copies.keep(image);
-        }
+        self.copies.keep(image);
 
         delivery
     }
@@ -129,10 +122,6 @@ mod tests {
         fn remember_capture(&self, file: &Path) {
             let files = recent::with_newest(&self.0.borrow(), file.to_path_buf(), KEPT_CAPTURES);
             self.0.replace(files);
-        }
-
-        fn forget_captures(&self, files: &[PathBuf]) {
-            self.0.borrow_mut().retain(|file| !files.contains(file));
         }
     }
 
@@ -215,9 +204,30 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_kept_when_copies_are_off_or_the_copy_failed() {
-        let bench = Bench::new("skipped");
+    fn a_copy_the_clipboard_refused_is_still_kept() {
+        let bench = Bench::new("refused");
         bench.copy(Err(DeliveryFailure::ClipboardBusy));
+
+        assert_eq!((bench.memory.recall_captures().len(), bench.files()), (1, 1));
+    }
+
+    #[test]
+    fn a_copy_brought_back_from_the_recycle_bin_survives_the_next_one() {
+        let bench = Bench::new("restored");
+        bench.copy(Ok(Receipt::Copied));
+        let file = bench.memory.recall_captures().remove(0);
+        let picture = fs::read(&file).unwrap();
+        fs::remove_file(&file).unwrap();
+        bench.copy(Ok(Receipt::Copied));
+        fs::write(&file, picture).unwrap();
+        bench.copy(Ok(Receipt::Copied));
+
+        assert!(file.exists());
+    }
+
+    #[test]
+    fn nothing_is_kept_when_copies_are_off() {
+        let bench = Bench::new("skipped");
         bench.settings.0.set(false);
         bench.copy(Ok(Receipt::Copied));
 

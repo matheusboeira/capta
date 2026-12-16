@@ -12,11 +12,11 @@ use windows::{
             HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow},
             Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB},
             WindowsAndMessaging::{
-                CreateWindowExW, DestroyWindow, FindWindowW, GWL_STYLE, GetWindowLongPtrW, IDC_ARROW, LoadCursorW,
-                RegisterClassExW, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
-                ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
-                WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETTINGCHANGE, WNDCLASSEXW, WS_CAPTION, WS_CLIPCHILDREN,
-                WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+                CS_DBLCLKS, CreateWindowExW, DestroyWindow, FindWindowW, GWL_STYLE, GetWindowLongPtrW, IDC_ARROW,
+                LoadCursorW, RegisterClassExW, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow,
+                SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN,
+                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETTINGCHANGE, WNDCLASSEXW, WS_CAPTION,
+                WS_CLIPCHILDREN, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
             },
         },
     },
@@ -24,7 +24,7 @@ use windows::{
 };
 
 use super::{
-    messages::{WM_MOUSELEAVE, ask_for_leave_notice, is_theme_change, low_word, point_from},
+    messages::{WM_MOUSELEAVE, ask_for_leave_notice, is_held_down, is_theme_change, low_word, point_from},
     settings_painter::{Highlight, SettingsPainter, palette_for},
     window_state::{self, Message, Procedure},
 };
@@ -97,6 +97,7 @@ pub fn register_class<C: Content + 'static>(name: PCWSTR) -> Result<()> {
 pub fn register_procedure(name: PCWSTR, procedure: Procedure) -> Result<()> {
     let class = WNDCLASSEXW {
         cbSize: size_of::<WNDCLASSEXW>() as u32,
+        style: CS_DBLCLKS,
         lpfnWndProc: Some(procedure),
         hInstance: unsafe { GetModuleHandleW(None)?.into() },
         hCursor: unsafe { LoadCursorW(None, IDC_ARROW)? },
@@ -299,7 +300,7 @@ impl<C: Content> Dialog<C> {
             WM_MOUSELEAVE => self.leave(window),
             WM_LBUTTONDOWN => self.press.start(control_at(&self.pieces(), point_from(lparam))),
             WM_LBUTTONUP => self.click(window, point_from(lparam)),
-            WM_KEYDOWN => self.key(window, VIRTUAL_KEY(wparam.0 as u16)),
+            WM_KEYDOWN => self.key(window, VIRTUAL_KEY(wparam.0 as u16), lparam),
             WM_DPICHANGED => self.rescale(window, low_word(wparam.0), lparam),
             WM_SETTINGCHANGE if is_theme_change(lparam) => self.follow_theme(window),
             _ => return None,
@@ -363,13 +364,13 @@ impl<C: Content> Dialog<C> {
         }
     }
 
-    fn key(&self, window: HWND, key: VIRTUAL_KEY) {
+    fn key(&self, window: HWND, key: VIRTUAL_KEY, lparam: LPARAM) {
         match key {
             VK_ESCAPE => {
                 let _ = unsafe { DestroyWindow(window) };
             }
             VK_TAB => self.move_focus(window),
-            VK_RETURN | VK_SPACE => self.activate_focused(window),
+            VK_RETURN | VK_SPACE if !is_held_down(lparam) => self.activate_focused(window),
             _ => {}
         }
     }
@@ -413,7 +414,7 @@ impl<C: Content> Dialog<C> {
 #[cfg(test)]
 mod tests {
     use windows::{
-        Win32::UI::WindowsAndMessaging::{IsWindow, SendMessageW},
+        Win32::UI::WindowsAndMessaging::{GCL_STYLE, GetClassLongPtrW, IsWindow, SendMessageW, WM_LBUTTONDBLCLK},
         core::w,
     };
 
@@ -477,6 +478,40 @@ mod tests {
 
         assert_eq!(*pressed.borrow(), [Control::Startup, Control::Language(Default::default())]);
         assert!(!is_open);
+    }
+
+    #[test]
+    fn a_double_click_and_a_key_held_down_press_a_control_only_once() {
+        const CLASS: PCWSTR = w!("capta.test-double-click");
+        const HELD_DOWN: LPARAM = LPARAM(1 << 30);
+        let pressed = Rc::new(RefCell::new(Vec::new()));
+        let fonts = Rc::new(Fonts::new(CHROME_FACE).unwrap());
+        register_class::<Recording>(CLASS).unwrap();
+        let window = create(CLASS, "capta", Recording(Rc::clone(&pressed)), fonts).unwrap();
+        let dialog = window_state::state_of::<Dialog<Recording>>(window).unwrap();
+        let startup = area_of(&dialog.pieces(), Control::Startup).unwrap().center();
+        let at = LPARAM((startup.y << 16 | startup.x) as isize);
+        let send = |id: u32, key: VIRTUAL_KEY, lparam: LPARAM| unsafe {
+            SendMessageW(window, id, Some(WPARAM(key.0 as usize)), Some(lparam))
+        };
+
+        for id in [WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK, WM_LBUTTONUP] {
+            send(id, VIRTUAL_KEY(0), at);
+        }
+
+        let clicked = pressed.take();
+        send(WM_KEYDOWN, VK_TAB, LPARAM(0));
+
+        for lparam in [LPARAM(0), HELD_DOWN, HELD_DOWN] {
+            send(WM_KEYDOWN, VK_RETURN, lparam);
+        }
+
+        let tells_double_clicks_apart = unsafe { GetClassLongPtrW(window, GCL_STYLE) } as u32 & CS_DBLCLKS.0 != 0;
+        unsafe { DestroyWindow(window).unwrap() };
+
+        assert!(tells_double_clicks_apart);
+        assert_eq!(clicked, [Control::Startup]);
+        assert_eq!(pressed.borrow().len(), 1);
     }
 
     #[test]

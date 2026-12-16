@@ -242,11 +242,6 @@ impl CaptureMemory for RegistrySettings {
     fn remember_capture(&self, file: &Path) {
         self.write_captures(&recent::with_newest(&self.recall_captures(), file.to_path_buf(), KEPT_CAPTURES));
     }
-
-    fn forget_captures(&self, files: &[PathBuf]) {
-        let left: Vec<PathBuf> = self.recall_captures().into_iter().filter(|file| !files.contains(file)).collect();
-        self.write_captures(&left);
-    }
 }
 
 fn written_area(area: Rect) -> String {
