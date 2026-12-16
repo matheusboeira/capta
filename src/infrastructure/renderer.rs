@@ -238,7 +238,7 @@ mod tests {
     fn doubled_offset_of(fonts: &Fonts, text: &str, (side, height): (i32, i32)) -> Point {
         let (mut frame, screen) = (frame_of(side, &vec![BGRA_RED; (side * side) as usize]), white_frame());
         let area = Rect::sized(Point::default(), Size { width: side, height: side });
-        let font = Font { color: PALETTE[4], height };
+        let font = Font { color: PALETTE[5], height };
         FrameCanvas::new(&mut frame, Point::default(), &screen, fonts).write_centered(area, text, font);
         let points = (0..side).flat_map(|y| (0..side).map(move |x| Point { x, y }));
         let inked: Vec<Point> = points.filter(|at| (pixel_at(&frame, *at) ^ BGRA_RED) & COLOR_BITS != 0).collect();
@@ -317,7 +317,7 @@ mod tests {
     fn written_text_changes_pixels_near_its_corner_only() {
         let mut frame = Frame::blank(Size { width: 60, height: 30 }).unwrap();
         let fonts = Fonts::new(TEXT_FACE).unwrap();
-        let font = Font { color: PALETTE[4], height: 20 };
+        let font = Font { color: PALETTE[5], height: 20 };
         let screen = white_frame();
         FrameCanvas::new(&mut frame, ORIGIN, &screen, &fonts).write(Point { x: 100, y: 200 }, "W", font);
         let lit = frame.image().bgra_pixels.iter().filter(|pixel| **pixel & 0x00FF_FFFF != 0).count();

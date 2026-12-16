@@ -210,7 +210,7 @@ mod tests {
     use crate::{domain::shapes::PALETTE, infrastructure::frame::tests::pixel_at};
 
     const ORIGIN: Point = Point { x: 100, y: 200 };
-    const WHITE: Tint = Tint::opaque(PALETTE[4]);
+    const WHITE: Tint = Tint::opaque(PALETTE[5]);
     const SQUARE: Rect = Rect { left: 100, top: 200, right: 124, bottom: 224 };
 
     fn blank() -> Frame {

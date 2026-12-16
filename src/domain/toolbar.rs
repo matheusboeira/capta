@@ -33,8 +33,15 @@ pub const EFFECTS: [Tool; 2] = [PIXELATE, SPOTLIGHT];
 const FAMILIES: [&[Tool]; 7] = [&[PEN], &LINES, &BOXES, &[MARKER], &[Tool::Text], &[Tool::Badge], &EFFECTS];
 const FAMILIES_WITH_VARIANTS: [&[Tool]; 3] = [&LINES, &BOXES, &EFFECTS];
 
-const COLORS: [Button; PALETTE.len()] =
-    [Button::Color(0), Button::Color(1), Button::Color(2), Button::Color(3), Button::Color(4), Button::Color(5)];
+const COLORS: [Button; PALETTE.len()] = [
+    Button::Color(0),
+    Button::Color(1),
+    Button::Color(2),
+    Button::Color(3),
+    Button::Color(4),
+    Button::Color(5),
+    Button::Color(6),
+];
 
 const SIZES: [Button; 3] = [Button::Size(0), Button::Size(1), Button::Size(2)];
 const HISTORY: [Button; 2] = [Button::Undo, Button::Redo];
@@ -593,8 +600,8 @@ mod tests {
         let offered = |tool: Tool| option_slots(Subject { tool, is_picked: false }).concat();
         let count = |tool: Tool| offered(tool).len();
 
-        assert_eq!(count(PEN), 6 + 3);
-        assert_eq!(count(ARROW), 2 + 6 + 3);
+        assert_eq!(count(PEN), 7 + 3);
+        assert_eq!(count(ARROW), 2 + 7 + 3);
         assert_eq!(count(PIXELATE), 2 + 3);
         assert_eq!(offered(SPOTLIGHT), EFFECTS.map(Button::Variant));
     }

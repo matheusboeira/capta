@@ -6,6 +6,7 @@
 
 - **One toolbar with no menus**: every tool is a button, and the one in hand shows its colors, sizes and variants in a row below. Arrow and line share a button, and so do rectangle and ellipse, pixelate and spotlight.
 - **Each tool keeps its own color and thickness**, also in the next capture. The highlighter starts yellow and the others red.
+- **A new color, purple**, between blue and white.
 - **Enter always copies**. It used to repeat the last of copy, save, pin and copy text.
 - **Scrolling captures open in a window of their own**, ready to draw on, with a map of the whole page on the right. The window can be moved, minimized and maximized, and several can be open at once.
 - **Pins have a title bar** with the name, the size and the zoom, and a button in the taskbar. Copy, copy the text and save are in the right-click menu.

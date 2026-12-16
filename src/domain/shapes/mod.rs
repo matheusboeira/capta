@@ -86,11 +86,12 @@ const CHANNEL_MAX: f32 = 255.0;
 const SIXTH_OF_A_TURN: f32 = 60.0;
 const FULL_TURN: u32 = 360;
 
-pub const PALETTE: [Color; 6] = [
+pub const PALETTE: [Color; 7] = [
     Color { red: 0xE5, green: 0x39, blue: 0x35 },
     Color { red: 0xFD, green: 0xD8, blue: 0x35 },
     Color { red: 0x43, green: 0xA0, blue: 0x47 },
     Color { red: 0x1E, green: 0x88, blue: 0xE5 },
+    Color { red: 0x9C, green: 0x4D, blue: 0xE0 },
     Color { red: 0xFF, green: 0xFF, blue: 0xFF },
     Color { red: 0x00, green: 0x00, blue: 0x00 },
 ];

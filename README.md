@@ -51,7 +51,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 **Draw**
 
 - Pen, line, arrow, rectangle, ellipse, highlighter and text
-- One bar with no menus: pick a tool and its colors and sizes show in a row under it
+- One bar with no menus: pick a tool and its seven colors and three sizes show in a row under it
 - Each tool keeps its own color and thickness, also in the next capture: a red arrow and a yellow highlighter stay that way
 - Numbered steps that renumber themselves when one is deleted
 - Spotlight darkens everything except the parts you mark, and pixelate hides what you mark

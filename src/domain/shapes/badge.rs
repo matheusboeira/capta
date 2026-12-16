@@ -168,7 +168,7 @@ mod tests {
             vec![Drawn::Circle(disc, YELLOW, FULL_OPACITY), Drawn::CenteredText(disc, "7".to_owned(), dark)]
         );
 
-        assert_eq!(PALETTE.map(number_color), [RING, NUMBER_COLORS[1], RING, RING, NUMBER_COLORS[1], RING]);
+        assert_eq!(PALETTE.map(number_color), [RING, NUMBER_COLORS[1], RING, RING, RING, NUMBER_COLORS[1], RING]);
     }
 
     #[test]

@@ -62,6 +62,7 @@ mod tests {
         assert_eq!(tip_text(pen, &ENGLISH), "Pen (P)");
         assert_eq!(tip_text(Button::Size(2), &PORTUGUESE), "Grossa");
         assert_eq!(tip_text(Button::Color(3), &ENGLISH), "Blue");
+        assert_eq!(tip_text(Button::Color(4), &PORTUGUESE), "Roxo");
     }
 
     #[test]
