@@ -759,7 +759,7 @@ mod tests {
     }
 
     const STANDARD_DPI: i32 = 96;
-    const NEWS_VERSION: &str = "0.9.0";
+    const NEWS_VERSION: &str = "0.9.1";
     const KEYS_OF_THE_HINTS: usize = DRAWING_TOOLS.len() + 6;
 
     fn scale() -> Scale {

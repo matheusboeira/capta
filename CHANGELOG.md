@@ -1,13 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.9.1 — 2026-12-16
 
 ### App
 
-- **The tray menu stays open while it looks for an update**, and the answer shows in the same entry.
-- **See all captures from the settings**: a button in the Capture tab opens the window with the last 50.
-- **Closing a pin no longer clicks what is under it**: with the pointer over another capture in the Captures window, the X closed the pin and opened that capture.
+- **See all captures from the settings**: a button in the Capture tab opens the window with the last 50, which only opened from a submenu of the tray menu.
 - **A narrower toolbar**: the text's background is one button with an icon instead of two with words, which had made the whole bar wider and left empty space around the tools.
+
+### Fixes
+
+- **The tray menu stays open while it looks for an update**, and the answer shows in the same entry. It used to close on the click, with nothing to say the search had started.
+- **Closing a pin no longer clicks what is under it**: with the pointer over another capture in the Captures window, the X closed the pin and opened that capture.
 
 ## 0.9.0 — 2026-12-16
 
