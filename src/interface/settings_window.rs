@@ -829,7 +829,10 @@ fn key_of(wparam: WPARAM) -> VIRTUAL_KEY {
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::{
+        path::{Path, PathBuf},
+        sync::mpsc::{self, Receiver},
+    };
 
     use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, PM_REMOVE, PeekMessageW, PostMessageW};
 
@@ -839,7 +842,7 @@ mod tests {
             delivery::Destinations,
             ports::{
                 AreaMemory, CaptureMemory, ChoiceMemory, DeliveryFailure, Destination, ElementFinder, FoundElement,
-                Receipt, SettingsNotSaved, SettingsStore,
+                Lines, Receipt, SettingsNotSaved, SettingsStore, WordReader,
             },
         },
         domain::{
@@ -907,6 +910,14 @@ mod tests {
         }
     }
 
+    struct NoWords;
+
+    impl WordReader for NoWords {
+        fn read(&self, _picture: Image) -> Receiver<Lines> {
+            mpsc::channel().1
+        }
+    }
+
     struct Nowhere;
 
     impl Destination for Nowhere {
@@ -925,6 +936,7 @@ mod tests {
             kept_copies: Rc::new(KeptCopies::new(Rc::new(NoArea), Rc::new(DefaultSettings))),
             last_choices: Rc::new(NoArea),
             elements: Rc::new(NoElements),
+            words: Rc::new(NoWords),
             destinations: Destinations {
                 clipboard: Rc::new(Nowhere),
                 text: Rc::new(Nowhere),

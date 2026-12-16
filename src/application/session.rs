@@ -9,6 +9,7 @@ use super::{
     picking::{Grab, Picking},
     picture_map::Mark,
     ports::{ElementFinder, TextMeasure},
+    private_spots::{HIDING, PrivateSpots, spot_clicked},
     tips::{blocked_tip, tip_text},
     viewport::Viewport,
 };
@@ -17,6 +18,7 @@ use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
     input::{Cursor, Key, Modifiers},
     layers::{Layer, Layers, is_same},
+    private_data::Word,
     selection::{Adjustable, Drag, Fixed, Handle, Selecting, handle_at, handle_squares, label_origin, square_around},
     shapes::{
         Backing, Badge, Color, FULL_OPACITY, Font, Ink, Measures, PALETTE, Shape, Sizes, Stroke, Text, Thickening, Tool,
@@ -41,6 +43,7 @@ const TIP_GAP: i32 = 6;
 const FIXED_LINE: i32 = 1;
 const HIT_SLOP: i32 = 4;
 const OUTLINE_GAP: i32 = 4;
+const PRIVATE_GAP: i32 = 4;
 const SIZE_PRESETS: [i32; 3] = [2, 4, 8];
 const THICKNESS_STEP: i32 = 1;
 const STROKE_GROWTH: Growth = Growth { base: 0, per_thickness: 1 };
@@ -100,6 +103,12 @@ pub enum Reaction {
     Finish(Ending),
 }
 
+#[derive(Default, PartialEq)]
+struct ShownPrivacy {
+    outlines: Vec<Rect>,
+    to_hide: usize,
+}
+
 pub struct CaptureSession {
     bounds: Rect,
     viewport: Viewport,
@@ -120,6 +129,8 @@ pub struct CaptureSession {
     pointer: Option<Point>,
     shows_loupe: bool,
     shown_loupe: Option<Loupe>,
+    privacy: PrivateSpots,
+    shown_privacy: ShownPrivacy,
     is_measuring: bool,
     measures: Option<Measures>,
     is_veiled: bool,
@@ -165,6 +176,8 @@ impl CaptureSession {
             pointer: None,
             shows_loupe: true,
             shown_loupe: None,
+            privacy: PrivateSpots::default(),
+            shown_privacy: ShownPrivacy::default(),
             is_measuring: false,
             measures: None,
             is_veiled: false,
@@ -218,6 +231,16 @@ impl CaptureSession {
 
     pub fn is_looking_for_element(&self) -> bool {
         self.elements.as_ref().is_some_and(ElementSearch::is_waiting)
+    }
+
+    pub fn area_to_read(&mut self) -> Option<Rect> {
+        let area = self.chosen_area().filter(|_| self.tool == Some(HIDING) && self.drag.is_none())?;
+
+        self.privacy.ask_about(area)
+    }
+
+    pub fn receive_words(&mut self, lines: &[Vec<Word>]) {
+        self.privacy.receive(lines);
     }
 
     pub fn start_measuring(&mut self) {
@@ -383,7 +406,10 @@ impl CaptureSession {
             return;
         };
 
-        self.keep(stroke);
+        match spot_clicked(&self.to_hide(), stroke.bounds(), CLICK_SLOP) {
+            Some(spot) => self.hide(spot),
+            None => self.keep(stroke),
+        }
     }
 
     pub fn key(&mut self, key: Key, modifiers: Modifiers) -> Reaction {
@@ -495,6 +521,7 @@ impl CaptureSession {
     }
 
     pub fn take_dirty(&mut self) -> Vec<Rect> {
+        self.refresh_privacy();
         self.refresh_measures();
         self.refresh_loupe();
         self.refresh_veil();
@@ -603,6 +630,7 @@ impl CaptureSession {
             editing_box: self.editing.as_ref().map(|text| self.shown(text.editing_box())),
             window_outline: self.hovered_window.map(|window| self.shown(window)),
             measured_outline: self.measured_element(),
+            private_outlines: self.private_outlines(),
         })
     }
 
@@ -630,6 +658,7 @@ impl CaptureSession {
             editing_box: None,
             window_outline: self.measures.is_none().then_some(self.shown(window)),
             measured_outline: self.measured_element(),
+            private_outlines: Vec::new(),
         }
     }
 
@@ -902,6 +931,7 @@ impl CaptureSession {
             Button::Backing(backing) => self.choose_backing(backing),
             Button::Color(index) => self.choose_color(index),
             Button::Size(index) => self.choose_size(index),
+            Button::HideData => self.hide_all(),
             Button::Delete => self.delete_picked(),
             Button::Undo => self.walk_history(Layers::undo),
             Button::Redo => self.walk_history(Layers::redo),
@@ -1306,6 +1336,49 @@ impl CaptureSession {
         window.inflated(reach).around_hole(window.inflated(-reach))
     }
 
+    fn refresh_privacy(&mut self) {
+        let privacy = ShownPrivacy {
+            outlines: self.private_outlines(),
+            to_hide: self.to_hide().len(),
+        };
+
+        if privacy == self.shown_privacy {
+            return;
+        }
+
+        let outlines = [&self.shown_privacy, &privacy].into_iter().flat_map(|shown| &shown.outlines);
+        let changed: Vec<Rect> = outlines.map(|outline| outline.inflated(self.scale.px(FIXED_LINE))).collect();
+        self.dirty_on_window.extend(changed);
+        self.refresh_toolbar();
+        self.shown_privacy = privacy;
+    }
+
+    fn private_outlines(&self) -> Vec<Rect> {
+        let area = self.chosen_area().filter(|_| self.tool == Some(HIDING));
+        let around = |spot: Rect| self.shown(spot).inflated(self.scale.px(PRIVATE_GAP));
+
+        area.into_iter().flat_map(|area| self.privacy.inside(area)).map(around).collect()
+    }
+
+    fn to_hide(&self) -> Vec<Rect> {
+        let area = self.chosen_area().filter(|_| self.tool == Some(HIDING));
+
+        area.map(|area| self.privacy.still_shown(area, self.layers.shapes())).unwrap_or_default()
+    }
+
+    fn hide(&mut self, spot: Rect) {
+        let [from, _, to, _] = spot.corners();
+        let mut pixelation = Stroke::Pixelate.start(from, self.ink());
+        pixelation.extend(to);
+        self.keep(pixelation);
+    }
+
+    fn hide_all(&mut self) -> Reaction {
+        self.to_hide().into_iter().for_each(|spot| self.hide(spot));
+
+        Reaction::Continue
+    }
+
     fn refresh_measures(&mut self) {
         let measures = self.is_measuring.then(|| self.measured()).flatten();
 
@@ -1417,7 +1490,13 @@ impl CaptureSession {
     }
 
     fn toolbar_layout(&self, area: Rect) -> Layout {
-        self.bar.layout(self.choices, self.subject(), &self.place_of(area))
+        let (place, subject) = (self.place_of(area), self.subject());
+        let to_hide = self.to_hide().len();
+
+        match subject.filter(|_| to_hide > 0) {
+            Some(subject) => self.bar.layout_hiding(to_hide, self.choices, subject, &place),
+            None => self.bar.layout(self.choices, subject, &place),
+        }
     }
 
     fn place_of(&self, area: Rect) -> Place {
@@ -1473,7 +1552,10 @@ impl CaptureSession {
             is_enabled: self.is_enabled(button),
             is_hovered: self.hovered == Some((button, area)),
             color: self.item_color(button),
-            text: self.bar.text_on(button),
+            text: match button {
+                Button::HideData => Some(self.bar.text_hiding(self.to_hide().len())),
+                _ => self.bar.text_on(button),
+            },
         }
     }
 
@@ -3279,6 +3361,91 @@ mod tests {
         assert!(toolbar_buttons(&second).contains(&Button::Copy));
         assert_eq!(second.key(Key::Enter, NO_MODIFIERS), Reaction::Finish(Ending::Copy));
         assert_eq!(second.key(Key::C, CONTROL), Reaction::Finish(Ending::Copy));
+    }
+
+    const ADDRESS: Rect = Rect { left: 40, top: 40, right: 160, bottom: 56 };
+    const PHONE: Rect = Rect { left: 40, top: 90, right: 180, bottom: 106 };
+
+    fn private_lines() -> Vec<Vec<Word>> {
+        let word = |text: &str, area: Rect| Word { text: text.into(), area };
+
+        vec![vec![word("ana@exemplo.com", ADDRESS)], vec![word("51999990000", PHONE)]]
+    }
+
+    fn with_private_data() -> CaptureSession {
+        let mut session = selected();
+        session.key(Key::X, NO_MODIFIERS);
+        session.take_dirty();
+        session.area_to_read();
+        session.receive_words(&private_lines());
+        session.take_dirty();
+
+        session
+    }
+
+    fn words_on(session: &CaptureSession, button: Button) -> Option<String> {
+        let items = bar_of(session).items.into_iter();
+
+        items.filter(|item| item.button == button).find_map(|item| item.text).map(|text| text.words)
+    }
+
+    #[test]
+    fn the_text_of_the_area_is_read_only_with_pixelate_in_hand() {
+        let mut session = selected();
+        assert_eq!(session.area_to_read(), None);
+
+        session.key(Key::X, NO_MODIFIERS);
+        assert_eq!(session.area_to_read(), Some(AREA));
+        assert_eq!(session.area_to_read(), None);
+    }
+
+    #[test]
+    fn private_data_is_outlined_and_the_button_hides_all_of_it_as_drawings() {
+        let mut session = with_private_data();
+        let width = bar_of(&session).panel.width();
+
+        assert_eq!(session.chrome().unwrap().private_outlines.len(), 2);
+        assert_eq!(words_on(&session, Button::HideData).as_deref(), Some("Esconder os 2 dados"));
+        assert!(bar_of(&session).title.is_none() && width == bar_of(&selected()).panel.width());
+
+        click(&mut session, Button::HideData);
+        session.take_dirty();
+
+        assert_eq!(shape_bounds(&session).len(), 2);
+        assert_eq!(words_on(&session, Button::HideData), None);
+        assert!(bar_of(&session).title.is_some());
+
+        session.key(Key::Z, CONTROL);
+
+        assert_eq!(words_on(&session, Button::HideData).as_deref(), Some("Esconder o dado"));
+    }
+
+    #[test]
+    fn a_click_on_private_data_hides_just_that_one_and_a_drag_pixelates_where_it_was_drawn() {
+        let mut session = with_private_data();
+        let address = ADDRESS.translated(AREA.origin());
+        session.press(address.center(), NO_MODIFIERS);
+        session.release();
+
+        assert_eq!(shape_bounds(&session), [address.inflated(2)]);
+
+        drag(&mut session, point(700, 300), point(800, 350));
+
+        assert_eq!(shape_bounds(&session)[1], Rect { left: 700, top: 300, right: 800, bottom: 350 });
+    }
+
+    #[test]
+    fn the_outlines_leave_with_the_tool_and_come_back_without_reading_again() {
+        let mut session = with_private_data();
+        session.key(Key::P, NO_MODIFIERS);
+        let without_the_tool = session.chrome().unwrap().private_outlines.len();
+        let changed = session.take_dirty();
+        session.key(Key::X, NO_MODIFIERS);
+
+        assert_eq!(without_the_tool, 0);
+        assert!(changed.iter().any(|area| area.contains(ADDRESS.translated(AREA.origin()).center())));
+        assert_eq!(session.area_to_read(), None);
+        assert_eq!(session.chrome().unwrap().private_outlines.len(), 2);
     }
 
     #[test]

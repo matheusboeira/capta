@@ -1,6 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    sync::mpsc::{Receiver, TryRecvError},
 };
 
 use windows::{
@@ -43,7 +44,7 @@ use crate::{
         caption::{CaptionAction, WindowState},
         chrome::{Chrome, ChromeText, Loupe},
         page_window::Room,
-        ports::{DeliveryFailure, Destination, Receipt},
+        ports::{DeliveryFailure, Destination, Lines, Receipt},
         session::{CaptureSession, Ending, Reaction},
         viewport::{SCROLL_AXES, Viewport},
         window_bar::WindowBar,
@@ -79,6 +80,8 @@ const TIP_TIMER: usize = 1;
 const TIP_DELAY_MS: u32 = 500;
 const ELEMENT_TIMER: usize = 2;
 const ELEMENT_POLL_MS: u32 = 10;
+const WORDS_TIMER: usize = 4;
+const WORDS_POLL_MS: u32 = 30;
 
 fn start_polling_element(window: HWND) {
     unsafe { SetTimer(Some(window), ELEMENT_TIMER, ELEMENT_POLL_MS, None) };
@@ -256,6 +259,7 @@ struct Overlay {
     backdrop: u32,
     wheel_rest: Cell<i32>,
     is_polling_element: Cell<bool>,
+    coming_words: RefCell<Option<Receiver<Lines>>>,
 }
 
 struct Stage {
@@ -549,6 +553,7 @@ impl Overlay {
             backdrop: stage.backdrop,
             wheel_rest: Cell::new(0),
             is_polling_element: Cell::new(false),
+            coming_words: RefCell::new(None),
         }
     }
 
@@ -560,6 +565,7 @@ impl Overlay {
             WM_LBUTTONDBLCLK => self.double_press(window, lparam, pointer_modifiers(wparam)),
             WM_MOUSEMOVE => self.move_pointer(window, lparam, pointer_modifiers(wparam)),
             WM_TIMER if wparam.0 == ELEMENT_TIMER => self.change(window, CaptureSession::receive_element),
+            WM_TIMER if wparam.0 == WORDS_TIMER => self.receive_words(window),
             WM_TIMER => self.show_tip(window),
             WM_LBUTTONUP => self.release(window),
             WM_CAPTURECHANGED => self.lose_capture(),
@@ -815,11 +821,36 @@ impl Overlay {
         }
 
         self.poll_element(window, is_looking);
+        self.look_for_private_data(window);
 
         match reaction {
             Reaction::Continue => Outcome::Handled,
             Reaction::Finish(ending) => Outcome::Finish(ending),
         }
+    }
+
+    fn look_for_private_data(&self, window: HWND) {
+        let Some(area) = self.session.borrow_mut().area_to_read() else {
+            return;
+        };
+
+        if let Ok(part) = self.screen.region(area) {
+            self.coming_words.replace(Some(self.kit.words.read(part.image())));
+            unsafe { SetTimer(Some(window), WORDS_TIMER, WORDS_POLL_MS, None) };
+        }
+    }
+
+    fn receive_words(&self, window: HWND) -> Outcome {
+        let received = self.coming_words.borrow().as_ref().map(Receiver::try_recv);
+
+        if received == Some(Err(TryRecvError::Empty)) {
+            return Outcome::Handled;
+        }
+
+        let lines = received.and_then(std::result::Result::ok).unwrap_or_default();
+        let _ = unsafe { KillTimer(Some(window), WORDS_TIMER) };
+
+        self.change(window, |session| session.receive_words(&lines))
     }
 
     fn poll_element(&self, window: HWND, is_looking: bool) {

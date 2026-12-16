@@ -1,8 +1,12 @@
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::mpsc::Receiver,
+};
 
 use crate::domain::{
     geometry::{Point, Rect, Size},
     image::Image,
+    private_data::Word,
     release::Release,
     settings::Settings,
     toolbar::LastChoices,
@@ -81,6 +85,12 @@ pub trait ElementFinder {
     fn look_for(&self, at: Point, window: Rect);
     fn found(&self) -> Option<FoundElement>;
     fn touching(&self, area: Rect) -> Vec<Rect>;
+}
+
+pub type Lines = Vec<Vec<Word>>;
+
+pub trait WordReader {
+    fn read(&self, picture: Image) -> Receiver<Lines>;
 }
 
 pub trait Wheel {

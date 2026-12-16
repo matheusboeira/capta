@@ -25,6 +25,7 @@ pub struct Chrome {
     pub editing_box: Option<Rect>,
     pub window_outline: Option<Rect>,
     pub measured_outline: Option<Rect>,
+    pub private_outlines: Vec<Rect>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -62,7 +63,7 @@ pub struct OptionsTitle {
 
 impl ToolbarChrome {
     pub fn translated(&self, by: Point) -> ToolbarChrome {
-        let moved = |item: &ToolbarItem| ToolbarItem { area: item.area.translated(by), ..*item };
+        let moved = |item: &ToolbarItem| ToolbarItem { area: item.area.translated(by), ..item.clone() };
 
         ToolbarChrome {
             panel: self.panel.translated(by),
@@ -81,7 +82,7 @@ impl OptionsTitle {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ToolbarItem {
     pub button: Button,
     pub area: Rect,
@@ -92,8 +93,8 @@ pub struct ToolbarItem {
     pub text: Option<ItemText>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ItemText {
-    pub words: &'static str,
+    pub words: String,
     pub height: i32,
 }

@@ -3,7 +3,7 @@ use std::rc::Rc;
 use windows::{
     Globalization,
     Graphics::Imaging::{BitmapAlphaMode, BitmapPixelFormat, SoftwareBitmap},
-    Media::Ocr::OcrEngine,
+    Media::Ocr::{OcrEngine, OcrLine, OcrWord},
     Storage::Streams::DataWriter,
     Win32::Foundation::HWND,
     core::{HSTRING, Result},
@@ -12,7 +12,12 @@ use windows::{
 use super::clipboard::copy_text;
 use crate::{
     application::ports::{DeliveryFailure, Destination, Receipt, SettingsStore},
-    domain::{geometry::Rect, image::Image, settings::Language},
+    domain::{
+        geometry::{Point, Rect},
+        image::Image,
+        private_data::Word,
+        settings::Language,
+    },
 };
 
 const LINE_BREAK: &str = "\r\n";
@@ -45,6 +50,43 @@ impl Destination for TextCopy {
 
         copy_text(self.owner, &text).map(|_| Receipt::Copied).map_err(|_| DeliveryFailure::ClipboardBusy)
     }
+}
+
+pub fn read_words(image: &Image, language: Language) -> Result<Vec<Vec<Word>>> {
+    let engine = engine(language)?;
+    let mut lines = Vec::new();
+    let mut top = 0;
+
+    for band in bands(image, largest_side()?) {
+        lines.extend(words_of_band(&engine, &band, top)?);
+        top += band.height;
+    }
+
+    Ok(lines)
+}
+
+fn words_of_band(engine: &OcrEngine, band: &Image, top: i32) -> Result<Vec<Vec<Word>>> {
+    let recognized = engine.RecognizeAsync(&bitmap(&with_margin(band))?)?.join()?;
+    let to_picture = Point { x: -MARGIN, y: top - MARGIN };
+    let words_of = |line: OcrLine| line.Words()?.into_iter().map(|word| word_at(&word, to_picture)).collect();
+
+    recognized.Lines()?.into_iter().map(words_of).collect()
+}
+
+fn word_at(word: &OcrWord, to_picture: Point) -> Result<Word> {
+    let found = word.BoundingRect()?;
+
+    let area = Rect {
+        left: found.X.floor() as i32,
+        top: found.Y.floor() as i32,
+        right: (found.X + found.Width).ceil() as i32,
+        bottom: (found.Y + found.Height).ceil() as i32,
+    };
+
+    Ok(Word {
+        text: word.Text()?.to_string_lossy(),
+        area: area.translated(to_picture),
+    })
 }
 
 pub fn read(image: &Image, language: Language) -> Result<String> {
@@ -168,8 +210,8 @@ mod tests {
 
     const WHITE_PAPER: u32 = 0xFFFF_FFFF;
     const DARK_PAPER: u32 = 0xFF19_1919;
-    const BLACK_INK: usize = 5;
-    const WHITE_INK: usize = 4;
+    const BLACK_INK: usize = PALETTE.len() - 1;
+    const WHITE_INK: usize = PALETTE.len() - 2;
 
     fn written(lines: &[&str], height: i32) -> Image {
         let size = Size { width: 40 * height, height: 3 * height * lines.len() as i32 };
@@ -287,6 +329,19 @@ mod tests {
             read(&frame.image(), Language::Portuguese).unwrap(),
             ["Primeira linha", "Fim da captura"].join(LINE_BREAK)
         );
+    }
+
+    #[test]
+    #[ignore = "needs a Windows language with text recognition"]
+    fn each_word_comes_with_the_place_it_was_written() {
+        let lines = read_words(&written(&["Ana Exemplo", "ana@exemplo.com"], 24), Language::Portuguese).unwrap();
+        let [first, second] = &lines[..] else {
+            panic!("{lines:?}");
+        };
+
+        assert_eq!([first[0].text.as_str(), &first[1].text, &second[0].text], ["Ana", "Exemplo", "ana@exemplo.com"]);
+        assert!(first[0].area.left >= 24 && first[0].area.right < first[1].area.left);
+        assert!(first[0].area.top >= 24 && first[0].area.bottom <= 56 && second[0].area.top >= 96);
     }
 
     #[test]

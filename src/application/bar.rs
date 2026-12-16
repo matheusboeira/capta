@@ -3,6 +3,7 @@ use std::rc::Rc;
 use super::{
     chrome::{ChromeText, ItemText, Label, OptionsTitle},
     ports::TextMeasure,
+    private_spots::HIDING,
     tips::{name_and_key, tip_text},
 };
 use crate::domain::{
@@ -10,7 +11,8 @@ use crate::domain::{
     styles::{BACKINGS, TOOL_ORDER},
     texts::Texts,
     toolbar::{
-        self, Button, Contents, EFFECTS, Floating, LastChoices, Layout, Metrics, Options, Place, Placement, Subject,
+        self, Button, Contents, EFFECTS, Floating, LastChoices, Layout, Metrics, Options, OptionsEnd, Place, Placement,
+        Subject,
     },
 };
 
@@ -32,6 +34,7 @@ const WORD_PADDING: i32 = 9;
 const KEY_GAP: i32 = 6;
 const KEY_WIDTH: i32 = 22;
 const KEY_HEIGHT: i32 = 18;
+const MOST_DATA_COUNTED: usize = 88;
 
 pub struct Bar {
     scale: Scale,
@@ -101,13 +104,19 @@ impl Bar {
     fn widest(&self) -> i32 {
         let subjects =
             TOOL_ORDER.into_iter().flat_map(|tool| [false, true].map(|is_picked| Subject { tool, is_picked }));
-        let width = |subject| toolbar::width_of(&self.contents(LastChoices::default(), Some(subject)), &self.metrics);
+        let contents = subjects.map(|subject| self.contents(LastChoices::default(), Some(subject)));
+        let hiding =
+            self.contents_hiding(MOST_DATA_COUNTED, LastChoices::default(), Subject { tool: HIDING, is_picked: false });
 
-        subjects.map(width).max().unwrap_or_default()
+        contents.chain([hiding]).map(|contents| toolbar::width_of(&contents, &self.metrics)).max().unwrap_or_default()
     }
 
     pub fn layout(&self, choices: LastChoices, subject: Option<Subject>, place: &Place) -> Layout {
         toolbar::layout(&self.contents(choices, subject), self.placement.as_ref(), place, &self.metrics)
+    }
+
+    pub fn layout_hiding(&self, data: usize, choices: LastChoices, subject: Subject, place: &Place) -> Layout {
+        toolbar::layout(&self.contents_hiding(data, choices, subject), self.placement.as_ref(), place, &self.metrics)
     }
 
     pub fn reach(&self, place: &Place) -> Rect {
@@ -142,14 +151,15 @@ impl Bar {
         };
 
         has_words.then(|| ItemText {
-            words: name_and_key(tip_text(button, self.texts)).0,
+            words: name_and_key(tip_text(button, self.texts)).0.into(),
             height: self.scale.px(TEXT_HEIGHT),
         })
     }
 
     fn contents(&self, choices: LastChoices, subject: Option<Subject>) -> Contents {
         let options = subject.map(|subject| Options {
-            title_width: self.title_width(subject),
+            at_the_end: OptionsEnd::Title,
+            end_width: self.title_width(subject),
             slots: toolbar::option_slots(subject),
         });
 
@@ -157,6 +167,33 @@ impl Bar {
             tools: toolbar::tool_groups(choices),
             endings: self.placement.endings().iter().map(|group| group.to_vec()).collect(),
             options,
+        }
+    }
+
+    fn contents_hiding(&self, data: usize, choices: LastChoices, subject: Subject) -> Contents {
+        let options = Options {
+            at_the_end: OptionsEnd::HideData,
+            end_width: self.width_of(&self.hiding_words(data)) + 2 * self.scale.px(WORD_PADDING),
+            slots: toolbar::option_slots(subject),
+        };
+
+        Contents {
+            options: Some(options),
+            ..self.contents(choices, Some(subject))
+        }
+    }
+
+    pub fn text_hiding(&self, data: usize) -> ItemText {
+        ItemText {
+            words: self.hiding_words(data),
+            height: self.scale.px(TEXT_HEIGHT),
+        }
+    }
+
+    fn hiding_words(&self, data: usize) -> String {
+        match data {
+            1 => self.texts.hide_one.into(),
+            _ => format!("{} {data} {}", self.texts.hide_all[0], self.texts.hide_all[1]),
         }
     }
 

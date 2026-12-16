@@ -36,6 +36,12 @@ pub struct ChromeCanvas<'a> {
     origin: Point,
 }
 
+#[derive(Clone, Copy)]
+pub struct Dashes {
+    pub width: f32,
+    pub length: f32,
+}
+
 impl<'a> ChromeCanvas<'a> {
     pub fn new(frame: &'a mut Frame, origin: Point) -> ChromeCanvas<'a> {
         ChromeCanvas { frame, origin }
@@ -53,16 +59,17 @@ impl<'a> ChromeCanvas<'a> {
         self.fill(&path, tint);
     }
 
-    pub fn outline_dashed(&mut self, area: Rect, tint: Tint, width: f32, dash: f32) {
-        let Some(path) = self.rounded(area, 0.0, width / 2.0) else {
+    pub fn outline_dashed(&mut self, area: Rect, radius: f32, tint: Tint, dashes: Dashes) {
+        let Some(path) = self.rounded(area, radius, dashes.width / 2.0) else {
             return;
         };
 
         let stroke = Stroke {
-            width,
-            dash: StrokeDash::new(vec![dash, dash], 0.0),
+            width: dashes.width,
+            dash: StrokeDash::new(vec![dashes.length, dashes.length], 0.0),
             ..Default::default()
         };
+
         self.stroke(&path, &stroke, tint, Transform::identity());
     }
 

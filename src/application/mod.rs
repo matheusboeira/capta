@@ -12,6 +12,7 @@ pub mod picking;
 pub mod picture_map;
 pub mod pin;
 pub mod ports;
+pub mod private_spots;
 pub mod scroll_panel;
 pub mod scrolling;
 pub mod session;

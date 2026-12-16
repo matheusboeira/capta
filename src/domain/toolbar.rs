@@ -13,6 +13,7 @@ pub enum Button {
     Backing(Backing),
     Color(usize),
     Size(usize),
+    HideData,
     Delete,
     Undo,
     Redo,
@@ -120,8 +121,15 @@ pub struct Contents {
 }
 
 pub struct Options {
-    pub title_width: i32,
+    pub at_the_end: OptionsEnd,
+    pub end_width: i32,
     pub slots: Slots,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OptionsEnd {
+    Title,
+    HideData,
 }
 
 #[derive(Clone, Copy)]
@@ -340,7 +348,7 @@ impl Layout {
         };
 
         let right = spot.options.right - metrics.options_right;
-        let title = Rect { left: right - options.title_width, right, ..spot.options };
+        let end = Rect { left: right - options.end_width, right, ..spot.options };
         let slots = options.filled(metrics.slot_starts(spot.options.left));
         let placed = slots.iter().map(|(slot, start)| row.placed(slice::from_ref(slot), *start));
         let between = slots.iter().skip(1).map(|(_, start)| row.divider_between(start - metrics.option_gap, *start));
@@ -350,9 +358,11 @@ impl Layout {
             ..Layout::default()
         };
 
-        Layout {
-            title: Some(title),
-            ..placed.fold(self, Layout::joined).joined(lines)
+        let filled = placed.fold(self, Layout::joined).joined(lines);
+
+        match options.at_the_end {
+            OptionsEnd::Title => Layout { title: Some(end), ..filled },
+            OptionsEnd::HideData => filled.joined(row.single(Button::HideData, end)),
         }
     }
 }
@@ -367,7 +377,7 @@ impl Options {
             self.filled(metrics.slot_starts(0)).into_iter().map(|(slot, start)| start + metrics.width_of_all(slot));
         let end = ends.max().unwrap_or_default();
 
-        end + metrics.title_gap + self.title_width + metrics.options_right
+        end + metrics.title_gap + self.end_width + metrics.options_right
     }
 }
 
@@ -448,6 +458,15 @@ struct Row<'a> {
 }
 
 impl Row<'_> {
+    fn single(&self, button: Button, area: Rect) -> Layout {
+        let top = self.strip.top + (self.strip.height() - self.height) / 2;
+
+        Layout {
+            buttons: vec![(button, Rect { top, bottom: top + self.height, ..area })],
+            ..Layout::default()
+        }
+    }
+
     fn placed(&self, groups: &[Vec<Button>], start: i32) -> Layout {
         let y = self.strip.top + (self.strip.height() - self.height) / 2;
         let mut x = start;
@@ -546,7 +565,11 @@ mod tests {
         Contents {
             tools: tool_groups(LastChoices::default()),
             endings: placement.endings().iter().map(|group| group.to_vec()).collect(),
-            options: subject.map(|subject| Options { title_width: TITLE, slots: option_slots(subject) }),
+            options: subject.map(|subject| Options {
+                at_the_end: OptionsEnd::Title,
+                end_width: TITLE,
+                slots: option_slots(subject),
+            }),
         }
     }
 

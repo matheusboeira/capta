@@ -24,6 +24,7 @@ pub mod resampling;
 pub mod saved_captures;
 pub mod screen_areas;
 pub mod screen_camera;
+pub mod screen_words;
 pub mod screenshots;
 pub mod settings_store;
 pub mod signature;

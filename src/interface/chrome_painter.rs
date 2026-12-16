@@ -26,7 +26,7 @@ use crate::{
         toolbar::Button,
     },
     infrastructure::{
-        chrome_canvas::{CIRCLE, ChromeCanvas, Tint},
+        chrome_canvas::{CIRCLE, ChromeCanvas, Dashes, Tint},
         fonts::Fonts,
         frame::Frame,
         gdi::{colorref, draw_text, from_win_rect, win_rect, with_selected},
@@ -70,6 +70,10 @@ const SELECTION_LINE_PIXELS: i32 = 1;
 const SELECTION_SHADOW_PIXELS: i32 = 1;
 const DETECTED_DASH: f32 = 4.0;
 const OUTLINE_RADIUS: f32 = 4.0;
+const PRIVATE: Color = PALETTE[4];
+const PRIVATE_OUTLINE_WIDTH: f32 = 1.6;
+const PRIVATE_DASH: f32 = 4.0;
+const PRIVATE_RADIUS: f32 = 6.0;
 const PICKED_OUTLINE_WIDTH: f32 = 2.0;
 const HOVERED_OUTLINE_WIDTH: f32 = 1.0;
 const ICON_SIZE: i32 = 18;
@@ -410,6 +414,15 @@ impl ChromePainter {
         for handle in &chrome.picked_handles {
             self.paint_handle(canvas, *handle);
         }
+
+        for area in &chrome.private_outlines {
+            let dashes = Dashes {
+                width: self.scale.exact_px(PRIVATE_OUTLINE_WIDTH),
+                length: self.scale.exact_px(PRIVATE_DASH),
+            };
+
+            canvas.outline_dashed(*area, self.scale.exact_px(PRIVATE_RADIUS), Tint::opaque(PRIVATE), dashes);
+        }
     }
 
     fn paint_selection_line(&self, canvas: &mut ChromeCanvas, area: Rect) {
@@ -422,7 +435,8 @@ impl ChromePainter {
         let (line, shadow) = (SELECTION_LINE_PIXELS, SELECTION_SHADOW_PIXELS);
         let dash = self.scale.exact_px(DETECTED_DASH);
         canvas.outline_rounded(area.inflated(line + shadow), 0.0, SELECTION_SHADOW, (line + 2 * shadow) as f32);
-        canvas.outline_dashed(area.inflated(line), Tint::opaque(WHITE), line as f32, dash);
+        let dashes = Dashes { width: line as f32, length: dash };
+        canvas.outline_dashed(area.inflated(line), 0.0, Tint::opaque(WHITE), dashes);
     }
 
     fn paint_grips(&self, canvas: &mut ChromeCanvas, selection: Rect) {
@@ -521,9 +535,12 @@ impl ChromePainter {
 
     fn fill_area(&self, item: &ToolbarItem) -> Rect {
         let inset = match item.button {
-            Button::Variant(_) | Button::Backing(_) | Button::Color(_) | Button::Size(_) | Button::Delete => {
-                OPTION_INSET
-            }
+            Button::Variant(_)
+            | Button::Backing(_)
+            | Button::Color(_)
+            | Button::Size(_)
+            | Button::HideData
+            | Button::Delete => OPTION_INSET,
             _ => BUTTON_INSET,
         };
 
@@ -533,8 +550,8 @@ impl ChromePainter {
     fn paint_button(&self, dc: HDC, canvas: &mut ChromeCanvas, item: &ToolbarItem) {
         let color = self.icon_color(item);
 
-        if let Some(text) = item.text {
-            write_centered(dc, text.words, item.area, self.fonts.font(text.height), colorref(color));
+        if let Some(text) = &item.text {
+            write_centered(dc, &text.words, item.area, self.fonts.font(text.height), colorref(color));
             return;
         }
 
@@ -591,6 +608,7 @@ impl ChromePainter {
 
         let [resting, hovered] = match (item.button, item.is_active && !is_dot) {
             (Button::Copy, _) => COPY_FILLS.map(Some),
+            (Button::HideData, _) => [PRIMARY, ACCENT].map(Some),
             (_, true) => [self.toolbar.chosen, self.toolbar.chosen_hover].map(Some),
             (_, false) => [None, Some(self.toolbar.hover)],
         };
@@ -600,7 +618,7 @@ impl ChromePainter {
 
     fn icon_color(&self, item: &ToolbarItem) -> Color {
         match (item.button, item.is_enabled, item.is_active) {
-            (Button::Copy, ..) => WHITE,
+            (Button::Copy | Button::HideData, ..) => WHITE,
             (_, false, _) => self.toolbar.disabled,
             (Button::Delete, ..) => self.toolbar.delete,
             (_, true, true) => self.toolbar.chosen_icon,
@@ -625,7 +643,7 @@ fn distance(one: Color, other: Color) -> u32 {
 fn icon(button: Button) -> Option<Icon> {
     match button {
         Button::Tool(tool) | Button::Variant(tool) => Some(tool_icon(tool)),
-        Button::Backing(_) | Button::Color(_) | Button::Size(_) => None,
+        Button::Backing(_) | Button::Color(_) | Button::Size(_) | Button::HideData => None,
         Button::Delete => Some(icons::TRASH),
         Button::Undo => Some(icons::UNDO),
         Button::Redo => Some(icons::REDO),
@@ -845,6 +863,7 @@ mod tests {
             editing_box: None,
             window_outline: None,
             measured_outline: None,
+            private_outlines: Vec::new(),
         }
     }
 
@@ -1176,7 +1195,7 @@ mod tests {
 
     #[test]
     fn the_words_on_a_toolbar_stay_opaque_over_the_screen() {
-        let words = ItemText { words: "Pixelar", height: 12 };
+        let words = ItemText { words: "Pixelar".into(), height: 12 };
         let area = Rect { left: 0, top: 0, right: 90, bottom: 30 };
         let pixelate = Button::Variant(Tool::Stroke(Stroke::Pixelate));
         let chosen = ToolbarItem { text: Some(words), is_active: true, ..item(pixelate, area) };
