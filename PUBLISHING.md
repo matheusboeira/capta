@@ -14,7 +14,7 @@ git tag v0.8.2
 git push origin main v0.8.2
 ```
 
-5. Approve the run on the repository's Actions page. It waits for you before it gets the update key.
+5. The push is the last step: the version goes out about three minutes later, with nothing left to approve. Check that its release has `capta-setup.exe`, `capta.exe` and `latest.txt`.
 
 ## What the workflow does
 
@@ -34,7 +34,6 @@ The key is `%USERPROFILE%\.capta\update-key.bin`, created once by `scripts/updat
 
 The `release` environment is set up once, in the repository's Settings > Environments:
 
-- **Required reviewers:** yourself, so every run waits for your approval.
 - **Deployment branches and tags:** selected tags only, with the rule `v*`.
 - **Secret `UPDATE_KEY`:** the key in Base64. From PowerShell, with the GitHub CLI:
 
