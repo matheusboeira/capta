@@ -10,7 +10,7 @@ use windows::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             HiDpi::GetDpiForWindow,
-            Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent},
+            Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
             WindowsAndMessaging::{
                 CS_DBLCLKS, CS_DROPSHADOW, CreateWindowExW, GetWindowRect, IDC_SIZEALL, LoadCursorW, RegisterClassExW,
                 SET_WINDOW_POS_FLAGS, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
@@ -28,10 +28,10 @@ use super::{
     app_window,
     chrome_painter::{ChromePainter, pin_border},
     messages::{
-        client_origin, cursor_position, cursor_resource, held_modifiers, key_from, point_from, wheel_delta,
-        whole_notches,
+        WM_MOUSELEAVE, ask_for_leave_notice, client_origin, cursor_position, cursor_resource, held_modifiers, key_from,
+        point_from, wheel_delta, whole_notches,
     },
-    overlay::{Appearing, EditedPin, OverPin, PinReturn, WholeMonitor},
+    overlay::{Appearing, EditedPin, OverPin, OwnWindow, PinReturn},
     window_state::{self, Message},
 };
 use crate::{
@@ -62,7 +62,6 @@ use crate::{
 };
 
 const CLASS_NAME: PCWSTR = w!("capta.pin");
-const WM_MOUSELEAVE: u32 = 0x02A3;
 const HANDLED: Option<LRESULT> = Some(LRESULT(0));
 const CURSOR_WAS_SET: Option<LRESULT> = Some(LRESULT(1));
 const MOVE_ONLY: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(SWP_NOSIZE.0 | SWP_NOZORDER.0 | SWP_NOACTIVATE.0);
@@ -152,7 +151,7 @@ fn editing(kit: &Rc<PinKit>, placement: Placement, look: PinLook, layers: Vec<La
         look,
         layers,
         closing: Closing::BackToThePin,
-        frame: Box::new(WholeMonitor),
+        frame: Box::new(OwnWindow),
     }
 }
 
@@ -387,7 +386,13 @@ impl PinnedCapture {
             CaptionAction::Save => self.act(window, PinAction::Save),
             CaptionAction::Draw => self.edit(window),
             CaptionAction::Close => close(window),
-            CaptionAction::ZoomOut | CaptionAction::ActualSize | CaptionAction::ZoomIn | CaptionAction::Fit => HANDLED,
+            CaptionAction::ZoomOut
+            | CaptionAction::ActualSize
+            | CaptionAction::ZoomIn
+            | CaptionAction::Fit
+            | CaptionAction::Minimize
+            | CaptionAction::Maximize
+            | CaptionAction::Restore => HANDLED,
         }
     }
 
@@ -506,17 +511,8 @@ impl PinnedCapture {
             return HANDLED;
         }
 
-        let mut leaving = TRACKMOUSEEVENT {
-            cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-            dwFlags: TME_LEAVE,
-            hwndTrack: window,
-            ..Default::default()
-        };
-
-        unsafe {
-            let _ = TrackMouseEvent(&mut leaving);
-            let _ = InvalidateRect(Some(window), None, false);
-        }
+        let _ = ask_for_leave_notice(window);
+        let _ = unsafe { InvalidateRect(Some(window), None, false) };
 
         color_border(window, pin_border(pointer.is_some()));
 

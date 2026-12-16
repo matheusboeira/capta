@@ -5,6 +5,7 @@ pub mod delivery;
 pub mod element_search;
 pub mod hotkey_recording;
 pub mod loupe;
+pub mod page_window;
 pub mod picking;
 pub mod picture_map;
 pub mod pin;

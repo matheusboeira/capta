@@ -44,7 +44,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 - Drag an area, or click a window to take it whole
 - A magnifier, turned on in the settings, shows the pixel under the pointer, and C copies its color as HEX, RGB or HSL
 - A timer of 3 or 5 seconds, from the tray menu
-- A scrolling capture that turns a long page, stitches it into one picture and opens it ready to draw on, with a map of the whole page to move around
+- A scrolling capture that turns a long page, stitches it into one picture and opens it in a window of its own, ready to draw on, with a map of the whole page to move around
 - U brings back any of the last 10 areas
 
 **Draw**

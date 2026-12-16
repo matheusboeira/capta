@@ -65,6 +65,10 @@ impl Viewport {
         .clamped()
     }
 
+    pub fn on_stage(self, stage: Rect) -> Viewport {
+        Viewport { stage, ..self }.clamped()
+    }
+
     pub fn scale(self) -> Scale {
         self.scale
     }
@@ -314,6 +318,26 @@ mod tests {
         assert_eq!(screen.scroll_bars(), Vec::new());
         assert!(!screen.can_zoom());
         assert_eq!(screen.zoomed(1, point(700, 300)), screen);
+    }
+
+    #[test]
+    fn a_window_that_changes_size_keeps_the_zoom_and_the_row_at_its_top() {
+        let scrolled = page(PAGE).zoomed(1, point(720, 450)).scrolled(-5 * SCROLL_UP);
+        let smaller = Rect { left: 0, top: 0, right: 1000, bottom: 600 };
+        let resized = scrolled.on_stage(smaller);
+
+        assert_eq!((resized.stage(), resized.percent()), (smaller, scrolled.percent()));
+        assert_eq!(view(resized).top, view(scrolled).top);
+    }
+
+    #[test]
+    fn a_window_that_grows_at_the_end_of_the_page_never_shows_past_it() {
+        let end = page(PAGE).scrolled(SCROLL_DOWN * 100);
+        let taller = Rect { left: 0, top: 0, right: 1440, bottom: 1300 };
+        let resized = end.on_stage(taller);
+
+        assert_eq!(resized, resized.scrolled(SCROLL_DOWN));
+        assert_eq!(resized.point_on_window(point(0, PAGE.height)).y, 1300 - 96);
     }
 
     #[test]

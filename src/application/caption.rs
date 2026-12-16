@@ -1,7 +1,7 @@
 use super::{chrome::Label, pin::PinKind, ports::TextMeasure};
 use crate::domain::geometry::{Point, Rect, Scale, Size};
 
-const CLOSE_WIDTH: i32 = 46;
+const WINDOW_BUTTON_WIDTH: i32 = 46;
 const WORD_WIDTH: i32 = 52;
 const ICON_WIDTH: i32 = 36;
 const TITLE_ICON: i32 = 16;
@@ -9,6 +9,9 @@ const TITLE_ICON_LEFT: i32 = 12;
 const TITLE_GAP: i32 = 10;
 const TEXT_HEIGHT: i32 = 12;
 const TEXT_DROP: i32 = 1;
+const DIVIDER: Size = Size { width: 1, height: 18 };
+const DIVIDER_GAP: i32 = 12;
+const TOOLS_GAP: i32 = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptionAction {
@@ -19,19 +22,23 @@ pub enum CaptionAction {
     Copy,
     Save,
     Draw,
+    Minimize,
+    Maximize,
+    Restore,
     Close,
 }
 
 pub const PIN_ACTIONS: [CaptionAction; 4] =
     [CaptionAction::Copy, CaptionAction::Save, CaptionAction::Draw, CaptionAction::Close];
 
-pub const PAGE_ACTIONS: [CaptionAction; 5] = [
-    CaptionAction::ZoomOut,
-    CaptionAction::ActualSize,
-    CaptionAction::ZoomIn,
-    CaptionAction::Fit,
-    CaptionAction::Close,
-];
+pub const PAGE_TOOLS: [CaptionAction; 4] =
+    [CaptionAction::ZoomOut, CaptionAction::ActualSize, CaptionAction::ZoomIn, CaptionAction::Fit];
+
+pub const RESTORED_ACTIONS: [CaptionAction; 3] =
+    [CaptionAction::Minimize, CaptionAction::Maximize, CaptionAction::Close];
+
+pub const MAXIMIZED_ACTIONS: [CaptionAction; 3] =
+    [CaptionAction::Minimize, CaptionAction::Restore, CaptionAction::Close];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CaptionButton {
@@ -48,7 +55,9 @@ pub struct TitleBar {
     pub icon: Rect,
     pub title: Option<Label>,
     pub info: Option<Label>,
+    pub divider: Option<Rect>,
     pub buttons: Vec<CaptionButton>,
+    pub is_active: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -61,13 +70,18 @@ pub struct TitleRow<'a> {
     pub area: Rect,
     pub scale: Scale,
     pub measure: &'a dyn TextMeasure,
+    pub title: Option<&'a str>,
+    pub info: String,
+    pub tools: &'static [CaptionAction],
     pub actions: &'static [CaptionAction],
 }
 
 impl CaptionAction {
     fn width(self) -> i32 {
         match self {
-            CaptionAction::Close => CLOSE_WIDTH,
+            CaptionAction::Minimize | CaptionAction::Maximize | CaptionAction::Restore | CaptionAction::Close => {
+                WINDOW_BUTTON_WIDTH
+            }
             CaptionAction::ActualSize | CaptionAction::Fit => WORD_WIDTH,
             _ => ICON_WIDTH,
         }
@@ -104,17 +118,35 @@ impl TitleRow<'_> {
         Rect::sized(origin, Size { width: side, height: side })
     }
 
-    pub fn labels(&self, title: Option<&str>, info: String) -> (Option<Label>, Option<Label>) {
-        let title = title.and_then(|title| self.label(title.to_string(), self.icon().right));
+    pub fn labels(&self) -> (Option<Label>, Option<Label>) {
+        let title = self.title.and_then(|title| self.label(title, self.icon().right));
         let after_title = title.as_ref().map_or(self.icon().right, |label| label.area.right);
 
-        (title, self.label(info, after_title))
+        (title, self.label(&self.info, after_title))
+    }
+
+    pub fn divider(&self) -> Option<Rect> {
+        let size = Size {
+            width: self.scale.px(DIVIDER.width),
+            height: self.scale.px(DIVIDER.height),
+        };
+
+        let origin = Point {
+            x: self.labels_end() + self.scale.px(DIVIDER_GAP),
+            y: self.area.top + (self.area.height() - size.height) / 2,
+        };
+
+        (!self.tools.is_empty()).then(|| Rect::sized(origin, size))
     }
 
     fn places(&self) -> Vec<(CaptionAction, Rect)> {
-        let widths = self.actions.iter().map(|action| self.scale.px(action.width()));
-        let first = self.area.right - widths.sum::<i32>();
+        let after_divider = self.divider().map_or(self.area.left, |divider| divider.right + self.scale.px(TOOLS_GAP));
+        let tools = self.side_by_side(self.tools, after_divider);
 
+        tools.into_iter().chain(self.side_by_side(self.actions, self.actions_start())).collect()
+    }
+
+    fn side_by_side(&self, actions: &[CaptionAction], first: i32) -> Vec<(CaptionAction, Rect)> {
         let place = |left: &mut i32, action: &CaptionAction| {
             let area = Rect {
                 left: *left,
@@ -126,22 +158,44 @@ impl TitleRow<'_> {
             Some((*action, area))
         };
 
-        self.actions.iter().scan(first, place).collect()
+        actions.iter().scan(first, place).collect()
     }
 
-    fn buttons_start(&self) -> i32 {
-        self.places().first().map_or(self.area.right, |(_, area)| area.left)
+    fn actions_start(&self) -> i32 {
+        self.area.right - self.width_of(self.actions)
     }
 
-    fn label(&self, text: String, after: i32) -> Option<Label> {
+    fn width_of(&self, actions: &[CaptionAction]) -> i32 {
+        actions.iter().map(|action| self.scale.px(action.width())).sum()
+    }
+
+    fn labels_end(&self) -> i32 {
+        let (title, info) = self.labels();
+
+        info.or(title).map_or(self.icon().right, |label| label.area.right)
+    }
+
+    fn labels_limit(&self) -> i32 {
+        self.actions_start() - self.tools_width()
+    }
+
+    fn tools_width(&self) -> i32 {
+        if self.tools.is_empty() {
+            return 0;
+        }
+
+        self.scale.px(DIVIDER_GAP) + self.scale.px(DIVIDER.width) + self.scale.px(TOOLS_GAP) + self.width_of(self.tools)
+    }
+
+    fn label(&self, text: &str, after: i32) -> Option<Label> {
         let text_height = self.scale.px(TEXT_HEIGHT);
         let gap = self.scale.px(TITLE_GAP);
-        let width = self.measure.measure(&text, text_height).width;
+        let width = self.measure.measure(text, text_height).width;
         let left = after + gap;
-        let fits = left + width + gap <= self.buttons_start();
+        let fits = left + width + gap <= self.labels_limit();
 
         fits.then(|| Label {
-            text,
+            text: text.to_string(),
             area: self.dropped(Rect { left, right: left + width, ..self.area }),
             text_height,
         })

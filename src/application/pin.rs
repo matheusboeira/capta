@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use super::{
-    caption::{CaptionAction, CaptionState, PAGE_ACTIONS, PIN_ACTIONS, TitleBar, TitleRow},
+    caption::{CaptionAction, CaptionState, PAGE_TOOLS, PIN_ACTIONS, RESTORED_ACTIONS, TitleBar, TitleRow},
     ports::TextMeasure,
     session::Ending,
     viewport,
@@ -483,13 +483,16 @@ impl Pin {
             area: self.title_area(),
             scale: self.scale,
             measure: &*self.measure,
+            title: None,
+            info: self.info_text(),
+            tools: &[],
             actions: &PIN_ACTIONS,
         }
     }
 
     fn title_bar(&self) -> TitleBar {
         let row = self.title_row();
-        let (title, info) = row.labels(None, self.info_text());
+        let (title, info) = row.labels();
 
         TitleBar {
             area: row.area,
@@ -497,7 +500,9 @@ impl Pin {
             icon: row.icon(),
             title,
             info,
+            divider: row.divider(),
             buttons: row.buttons(CaptionState { hovered: self.hovered_action, lit: None }, |_| None),
+            is_active: true,
         }
     }
 
@@ -512,8 +517,10 @@ pub struct EditingBar {
     look: PinLook,
     percent: i32,
     title: Option<&'static str>,
+    tools: &'static [CaptionAction],
     actions: &'static [CaptionAction],
     caption: CaptionState,
+    is_active: bool,
     scale: Scale,
     measure: Rc<dyn TextMeasure>,
 }
@@ -526,8 +533,10 @@ impl EditingBar {
             look,
             percent: PERCENT,
             title: None,
+            tools: &[],
             actions: &PIN_ACTIONS,
             caption: CaptionState { hovered: None, lit: Some(CaptionAction::Draw) },
+            is_active: true,
             scale,
             measure,
         }
@@ -538,7 +547,22 @@ impl EditingBar {
     }
 
     pub fn of_a_page(self) -> EditingBar {
-        EditingBar { title: Some(self.look.title), actions: &PAGE_ACTIONS, ..self }
+        EditingBar {
+            title: Some(self.look.title),
+            tools: &PAGE_TOOLS,
+            actions: &RESTORED_ACTIONS,
+            ..self
+        }
+    }
+
+    pub fn stretch(&mut self, width: i32, actions: &'static [CaptionAction]) {
+        self.width = width;
+        self.actions = actions;
+        self.caption.hovered = None;
+    }
+
+    pub fn light(&mut self, is_active: bool) {
+        self.is_active = is_active;
     }
 
     pub fn zoom_to(&mut self, percent: i32) {
@@ -561,7 +585,7 @@ impl EditingBar {
 
     pub fn title_bar(&self) -> TitleBar {
         let row = self.row();
-        let (title, info) = row.labels(self.title, self.info());
+        let (title, info) = row.labels();
 
         TitleBar {
             area: row.area,
@@ -569,7 +593,9 @@ impl EditingBar {
             icon: row.icon(),
             title,
             info,
+            divider: row.divider(),
             buttons: row.buttons(self.caption, |action| self.words_on(action)),
+            is_active: self.is_active,
         }
     }
 
@@ -595,6 +621,9 @@ impl EditingBar {
             area: self.area(),
             scale: self.scale,
             measure: &*self.measure,
+            title: self.title,
+            info: self.info(),
+            tools: self.tools,
             actions: self.actions,
         }
     }
@@ -639,7 +668,7 @@ impl Axis {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::caption::MAXIMIZED_ACTIONS, *};
     use crate::{
         application::chrome::Label,
         domain::texts::{ENGLISH, PORTUGUESE},
@@ -943,7 +972,7 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_of_a_long_capture_names_it_and_has_the_zoom_the_fit_and_the_close_button() {
+    fn the_bar_of_a_long_capture_has_the_zoom_beside_its_name_and_the_window_buttons_at_the_right() {
         let page = Size { width: 1640, height: 5920 };
         let look = PinLook { kind: PinKind::Scrolling, ..look() };
         let mut bar = EditingBar::new(page, look, Scale::from_dpi(96), Rc::new(FixedMeasure)).across(1920).of_a_page();
@@ -957,11 +986,47 @@ mod tests {
         assert_eq!(text_of(&title_bar.title).as_deref(), Some("Captura com rolagem"));
         assert_eq!(text_of(&title_bar.info).as_deref(), Some("1.640 × 5.920 px"));
         assert_eq!(words, ["67%", "Ajustar"]);
-        assert_eq!(area_of(&title_bar, CaptionAction::ZoomOut), row(1698, 1734));
-        assert_eq!(area_of(&title_bar, CaptionAction::ActualSize), row(1734, 1786));
-        assert_eq!(area_of(&title_bar, CaptionAction::ZoomIn), row(1786, 1822));
-        assert_eq!(area_of(&title_bar, CaptionAction::Fit), row(1822, 1874));
+        assert_eq!(title_bar.info.as_ref().map(|info| info.area.right), Some(293));
+        assert_eq!(title_bar.divider, Some(Rect { left: 305, top: 7, right: 306, bottom: 25 }));
+        assert_eq!(area_of(&title_bar, CaptionAction::ZoomOut), row(312, 348));
+        assert_eq!(area_of(&title_bar, CaptionAction::ActualSize), row(348, 400));
+        assert_eq!(area_of(&title_bar, CaptionAction::ZoomIn), row(400, 436));
+        assert_eq!(area_of(&title_bar, CaptionAction::Fit), row(436, 488));
+        assert_eq!(area_of(&title_bar, CaptionAction::Minimize), row(1782, 1828));
+        assert_eq!(area_of(&title_bar, CaptionAction::Maximize), row(1828, 1874));
         assert_eq!(area_of(&title_bar, CaptionAction::Close), row(1874, 1920));
+        assert_eq!(bar.action_at(Point { x: 900, y: 10 }), None);
+    }
+
+    fn page_bar(width: i32) -> EditingBar {
+        let page = Size { width: 820, height: 2960 };
+
+        EditingBar::new(page, look(), Scale::from_dpi(96), Rc::new(FixedMeasure)).across(width).of_a_page()
+    }
+
+    #[test]
+    fn a_maximized_long_capture_offers_to_restore_its_window_and_forgets_the_button_that_was_lit() {
+        let mut bar = page_bar(956);
+        bar.hover(Point { x: 880, y: 10 });
+
+        assert_eq!(hovered_in(&bar.title_bar()), [CaptionAction::Maximize]);
+
+        bar.stretch(1536, &MAXIMIZED_ACTIONS);
+
+        assert_eq!(area_of(&bar.title_bar(), CaptionAction::Restore).map(|area| area.right), Some(1490));
+        assert!(area_of(&bar.title_bar(), CaptionAction::Maximize).is_none());
+        assert!(hovered_in(&bar.title_bar()).is_empty());
+    }
+
+    #[test]
+    fn a_narrow_long_capture_drops_its_words_before_its_buttons_run_into_each_other() {
+        let title_bar = page_bar(400).title_bar();
+        let mut buttons: Vec<Rect> = title_bar.buttons.iter().map(|button| button.area).collect();
+        buttons.sort_by_key(|area| area.left);
+
+        assert!(title_bar.title.is_none() && title_bar.info.is_none());
+        assert_eq!(title_bar.buttons.len(), 7);
+        assert!(buttons.windows(2).all(|pair| pair[0].right <= pair[1].left), "{buttons:?}");
     }
 
     #[test]

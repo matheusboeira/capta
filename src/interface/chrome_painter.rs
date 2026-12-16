@@ -85,7 +85,26 @@ const CLOSE_HOVER: Color = Color { red: 0xC4, green: 0x2B, blue: 0x1C };
 const CAPTION_HOVER: Color = Color { red: 0x33, green: 0x33, blue: 0x33 };
 const CAPTION_ICON_SIZE: i32 = 16;
 const CAPTION_LINE: f32 = 1.07;
-const TITLE_ICON: Color = Color { red: 0x60, green: 0xA5, blue: 0xFA };
+const TITLE_DIVIDER: Color = Color { red: 0x45, green: 0x45, blue: 0x45 };
+const FADED: Color = Color { red: 0x77, green: 0x77, blue: 0x77 };
+
+struct TitleColors {
+    icon: Color,
+    title: Color,
+    info: Color,
+    button: Color,
+}
+
+const TITLE_COLORS: [TitleColors; 2] = [
+    TitleColors { icon: FADED, title: FADED, info: FADED, button: FADED },
+    TitleColors {
+        icon: Color { red: 0x60, green: 0xA5, blue: 0xFA },
+        title: WHITE,
+        info: HINT,
+        button: WHITE,
+    },
+];
+
 const PIN_KIND_ICONS: [Icon; 2] = [icons::PIN, icons::SCROLL];
 const SCROLL_BAR: Tint = Tint { color: PANEL, opacity: 0xB0 };
 const LIGHT_EDGE: Tint = Tint { color: WHITE, opacity: 0x80 };
@@ -294,25 +313,30 @@ impl ChromePainter {
 
     fn paint_title_bar(&self, dc: HDC, canvas: &mut ChromeCanvas, bar: &TitleBar) {
         canvas.fill_rounded(bar.area, 0.0, Tint::opaque(PANEL));
-        canvas.icon(PIN_KIND_ICONS[bar.kind.index()], bar.icon, Tint::opaque(TITLE_ICON));
-        let labels = [(&bar.title, WHITE), (&bar.info, HINT)];
+        let colors = &TITLE_COLORS[usize::from(bar.is_active)];
+        canvas.icon(PIN_KIND_ICONS[bar.kind.index()], bar.icon, Tint::opaque(colors.icon));
+        let labels = [(&bar.title, colors.title), (&bar.info, colors.info)];
         let shown = labels.into_iter().filter_map(|(label, color)| label.as_ref().map(|label| (label, color)));
 
         for (label, color) in shown {
             write_left(dc, &label.text, label.area, self.fonts.font(label.text_height), colorref(color));
         }
 
+        if let Some(divider) = bar.divider {
+            canvas.fill_rounded(divider, 0.0, Tint::opaque(TITLE_DIVIDER));
+        }
+
         for button in &bar.buttons {
-            self.paint_caption_button(dc, canvas, button);
+            self.paint_caption_button(dc, canvas, button, colors.button);
         }
     }
 
-    fn paint_caption_button(&self, dc: HDC, canvas: &mut ChromeCanvas, button: &CaptionButton) {
+    fn paint_caption_button(&self, dc: HDC, canvas: &mut ChromeCanvas, button: &CaptionButton, still: Color) {
         let (background, color) = match (button.action, button.is_lit, button.is_hovered) {
             (_, true, _) => (DARK_TOOLBAR.chosen, DARK_TOOLBAR.chosen_icon),
             (CaptionAction::Close, _, true) => (CLOSE_HOVER, WHITE),
             (_, _, true) => (CAPTION_HOVER, WHITE),
-            (_, _, false) => (PANEL, WHITE),
+            (_, _, false) => (PANEL, still),
         };
 
         canvas.fill_rounded(button.area, 0.0, Tint::opaque(background));
@@ -654,11 +678,13 @@ fn tool_icon(tool: Tool) -> Icon {
 fn caption_icon(action: CaptionAction) -> Option<Icon> {
     match action {
         CaptionAction::ActualSize | CaptionAction::Fit => None,
-        CaptionAction::ZoomOut => Some(icons::MINUS),
+        CaptionAction::ZoomOut | CaptionAction::Minimize => Some(icons::MINUS),
         CaptionAction::ZoomIn => Some(icons::PLUS),
         CaptionAction::Copy => Some(icons::COPY),
         CaptionAction::Save => Some(icons::SAVE),
         CaptionAction::Draw => Some(icons::PEN),
+        CaptionAction::Maximize => Some(icons::MAXIMIZE),
+        CaptionAction::Restore => Some(icons::RESTORE),
         CaptionAction::Close => Some(icons::CLOSE),
     }
 }
@@ -903,7 +929,9 @@ mod tests {
             icon: Rect { left: 13, top: 9, right: 29, bottom: 25 },
             title: Some(label("Captura", 39, 90)),
             info: Some(label("10 × 10", 95, 105)),
+            divider: None,
             buttons,
+            is_active: true,
         }
     }
 
@@ -958,6 +986,16 @@ mod tests {
     }
 
     #[test]
+    fn the_title_of_a_window_left_behind_fades_whole() {
+        let faded = TitleBar { is_active: false, ..title_bar(PinKind::Scrolling) };
+        let scene = painted_pin(faded, None);
+        let row = (1..199).flat_map(|x| (1..33).map(move |y| Point { x, y }));
+        let brightest = row.map(|at| Color::from_bgra(pixel_at(&scene, at)).blue).max();
+
+        assert!(brightest.is_some_and(|blue| blue <= FADED.blue), "{brightest:?}");
+    }
+
+    #[test]
     fn every_caption_icon_sits_in_the_middle_of_its_button_and_lights_up_under_the_pointer() {
         let actions = [
             CaptionAction::ZoomOut,
@@ -965,6 +1003,9 @@ mod tests {
             CaptionAction::Copy,
             CaptionAction::Save,
             CaptionAction::Draw,
+            CaptionAction::Minimize,
+            CaptionAction::Maximize,
+            CaptionAction::Restore,
         ];
 
         for action in actions {

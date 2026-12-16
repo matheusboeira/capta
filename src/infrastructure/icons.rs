@@ -29,6 +29,8 @@ pub const PLUS: Icon = Icon(plus);
 pub const SAVE: Icon = Icon(save);
 pub const PIN: Icon = Icon(pin);
 pub const SCROLL: Icon = Icon(scroll);
+pub const MAXIMIZE: Icon = Icon(maximize);
+pub const RESTORE: Icon = Icon(restore);
 pub const CLOSE: Icon = Icon(close);
 pub const VIEWFINDER: Icon = Icon(viewfinder);
 pub const SUBMENU: Icon = Icon(submenu);
@@ -199,6 +201,15 @@ fn folder(path: &mut PathBuilder) {
     path.line_to(5.0, 19.0);
     path.quad_to(3.0, 19.0, 3.0, 17.0);
     path.close();
+}
+
+fn maximize(path: &mut PathBuilder) {
+    closed(path, &[at(6.0, 6.0), at(18.0, 6.0), at(18.0, 18.0), at(6.0, 18.0)]);
+}
+
+fn restore(path: &mut PathBuilder) {
+    closed(path, &[at(6.0, 9.0), at(15.0, 9.0), at(15.0, 18.0), at(6.0, 18.0)]);
+    lines(path, &[at(9.0, 9.0), at(9.0, 6.0), at(18.0, 6.0), at(18.0, 15.0), at(15.0, 15.0)]);
 }
 
 fn close(path: &mut PathBuilder) {

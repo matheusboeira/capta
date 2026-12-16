@@ -1,5 +1,6 @@
 pub mod app_window;
 mod chrome_painter;
+pub mod editor_window;
 mod map_rail;
 mod messages;
 pub mod overlay;

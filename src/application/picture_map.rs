@@ -24,8 +24,12 @@ pub struct Mark {
     pub color: Option<Color>,
 }
 
+pub fn rail_width(scale: Scale) -> i32 {
+    scale.px(RAIL)
+}
+
 pub fn rail_beside(window: Rect, scale: Scale) -> Rect {
-    Rect { left: window.right - scale.px(RAIL), ..window }
+    Rect { left: window.right - rail_width(scale), ..window }
 }
 
 impl PictureMap {

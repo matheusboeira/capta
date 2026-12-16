@@ -248,6 +248,18 @@ impl CaptureSession {
         self.viewport = viewport;
     }
 
+    pub fn move_to_stage(&mut self, viewport: Viewport) {
+        self.show_notice(None);
+        self.look_through(viewport);
+    }
+
+    pub fn lose_pointer(&mut self) {
+        self.pointer = None;
+        self.set_hover(None);
+        let changed = self.picking.hover(None);
+        self.extend_outlines(changed);
+    }
+
     pub fn takes_the_wheel(&self) -> bool {
         self.picking.picked().is_some() || self.editing.is_some()
     }
@@ -2800,6 +2812,47 @@ mod tests {
 
         assert_eq!(tip(&session), None);
         assert!(session.take_dirty().contains(&shown.unwrap_or_default()));
+    }
+
+    #[test]
+    fn a_pointer_gone_from_the_window_leaves_no_button_lit_and_no_tip() {
+        let mut session = selected();
+        session.move_to(center_of(&session, PEN), NO_MODIFIERS);
+        session.show_tip();
+        session.lose_pointer();
+
+        assert_eq!(tip(&session), None);
+        assert!(bar_of(&session).items.iter().all(|item| !item.is_hovered));
+        assert!(session.take_dirty().contains(&area_of(&session, PEN)));
+    }
+
+    #[test]
+    fn a_stroke_dragged_out_of_the_window_goes_on_until_the_button_is_released() {
+        let mut session = selected();
+        click(&mut session, Button::Tool(Tool::Stroke(Stroke::Line)));
+        session.press(point(500, 200), NO_MODIFIERS);
+        session.move_to(point(600, 200), NO_MODIFIERS);
+        session.lose_pointer();
+        session.move_to(point(700, 200), NO_MODIFIERS);
+        session.release();
+
+        assert_eq!(shape_bounds(&session), shape_bounds(&with_line()));
+    }
+
+    #[test]
+    fn a_window_that_changes_size_takes_its_toolbar_along_and_drops_the_warning() {
+        let mut session = with_line();
+        session.key(Key::Escape, NO_MODIFIERS);
+        session.close();
+        let smaller = Rect { left: 0, top: 0, right: 700, bottom: 420 };
+
+        assert!(session.notice().is_some());
+
+        session.move_to_stage(Viewport::new(AREA.size(), smaller, Scale::from_dpi(96)));
+        let panel = bar_of(&session).panel;
+
+        assert!(session.notice().is_none());
+        assert_eq!(panel.intersection(smaller), Some(panel));
     }
 
     #[test]

@@ -1,12 +1,12 @@
 use windows::{
     Win32::{
-        Foundation::{LPARAM, POINT, WPARAM},
+        Foundation::{HWND, LPARAM, POINT, WPARAM},
         Graphics::Gdi::{ClientToScreen, ScreenToClient},
         UI::{
             Input::KeyboardAndMouse::{
-                GetKeyState, VIRTUAL_KEY, VK_A, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_E, VK_ESCAPE, VK_F, VK_L,
-                VK_LEFT, VK_M, VK_N, VK_P, VK_R, VK_RETURN, VK_RIGHT, VK_S, VK_SHIFT, VK_T, VK_U, VK_UP, VK_X, VK_Y,
-                VK_Z,
+                GetKeyState, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_A, VK_C, VK_CONTROL,
+                VK_DELETE, VK_DOWN, VK_E, VK_ESCAPE, VK_F, VK_L, VK_LEFT, VK_M, VK_N, VK_P, VK_R, VK_RETURN, VK_RIGHT,
+                VK_S, VK_SHIFT, VK_T, VK_U, VK_UP, VK_X, VK_Y, VK_Z,
             },
             WindowsAndMessaging::{
                 GetCursorPos, IDC_ARROW, IDC_CROSS, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE,
@@ -14,7 +14,7 @@ use windows::{
             },
         },
     },
-    core::PCWSTR,
+    core::{PCWSTR, Result},
 };
 
 use crate::domain::{
@@ -22,6 +22,7 @@ use crate::domain::{
     input::{Cursor, Key, Modifiers},
 };
 
+pub const WM_MOUSELEAVE: u32 = 0x02A3;
 const WAS_ALREADY_DOWN: isize = 1 << 30;
 const LOW_WORD: usize = 0xFFFF;
 const HIGH_WORD_SHIFT: usize = 16;
@@ -112,14 +113,25 @@ fn is_held(key: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(key.0.into()) < 0 }
 }
 
-pub fn client_origin(window: windows::Win32::Foundation::HWND) -> Point {
+pub fn ask_for_leave_notice(window: HWND) -> Result<()> {
+    let mut tracking = TRACKMOUSEEVENT {
+        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE,
+        hwndTrack: window,
+        ..Default::default()
+    };
+
+    unsafe { TrackMouseEvent(&mut tracking) }
+}
+
+pub fn client_origin(window: HWND) -> Point {
     let mut origin = POINT::default();
     let _ = unsafe { ClientToScreen(window, &mut origin) };
 
     Point { x: origin.x, y: origin.y }
 }
 
-pub fn cursor_position(window: windows::Win32::Foundation::HWND) -> Point {
+pub fn cursor_position(window: HWND) -> Point {
     let mut point = POINT::default();
 
     unsafe {

@@ -14,9 +14,8 @@ use windows::{
         UI::{
             HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow},
             Input::KeyboardAndMouse::{
-                GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT,
-                TrackMouseEvent, VIRTUAL_KEY, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE,
-                VK_TAB, VK_UP,
+                GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, VIRTUAL_KEY, VK_DOWN, VK_ESCAPE, VK_LEFT,
+                VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
             },
             WindowsAndMessaging::{
                 CreateWindowExW, DestroyWindow, FindWindowW, GetParent, GetWindowTextLengthW, GetWindowTextW,
@@ -36,7 +35,7 @@ use windows::{
 use super::{
     CaptureKit,
     app_window::{self, PAUSE_HOTKEYS, RESUME_HOTKEYS},
-    messages::{is_theme_change, low_word, point_from},
+    messages::{WM_MOUSELEAVE, ask_for_leave_notice, is_theme_change, low_word, point_from},
     settings_painter::{Highlight, SettingsPainter, palette_for},
     window_state::{self, Message},
 };
@@ -82,7 +81,6 @@ const SET_TEXT_LIMIT: u32 = 0x00C5;
 const SELECT_TEXT: u32 = 0x00B1;
 const REPLACE_SELECTION: u32 = 0x00C2;
 const TEXT_CHANGED: u32 = 0x0300;
-const POINTER_LEFT: u32 = 0x02A3;
 const FILE_NAME_LIMIT: usize = 120;
 const EDIT_TEXT_SIZE: i32 = 13;
 const EDIT_INSET: i32 = 10;
@@ -311,7 +309,7 @@ impl SettingsWindow {
             WM_PAINT => self.paint(window),
             WM_ERASEBKGND => return Some(LRESULT(1)),
             WM_MOUSEMOVE => self.pointer_moved(window, point_from(lparam)),
-            POINTER_LEFT => self.leave(window),
+            WM_MOUSELEAVE => self.leave(window),
             WM_LBUTTONDOWN => self.press(window, point_from(lparam)),
             WM_LBUTTONUP => self.release(window, point_from(lparam)),
             WM_CAPTURECHANGED => {
@@ -867,17 +865,6 @@ fn released(key: VIRTUAL_KEY) -> Keystroke {
 
 fn key_of(wparam: WPARAM) -> VIRTUAL_KEY {
     VIRTUAL_KEY(wparam.0 as u16)
-}
-
-fn ask_for_leave_notice(window: HWND) -> Result<()> {
-    let mut tracking = TRACKMOUSEEVENT {
-        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-        dwFlags: TME_LEAVE,
-        hwndTrack: window,
-        ..Default::default()
-    };
-
-    unsafe { TrackMouseEvent(&mut tracking) }
 }
 
 fn is_shift_held() -> bool {
