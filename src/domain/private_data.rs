@@ -30,11 +30,12 @@ const WALL: char = '\n';
 const LONGEST_JOINT: usize = 3;
 const LOOKALIKES: [(char, char); 5] = [('O', '0'), ('o', '0'), ('I', '1'), ('l', '1'), ('|', '1')];
 
-const PATTERNS: [Pattern; 18] = [
+const PATTERNS: [Pattern; 19] = [
     Pattern { digits: &[2, 2, 5, 4], marks: ANY },
     Pattern { digits: &[2, 2, 4, 4], marks: PHONE },
     Pattern { digits: &[3, 3, 3, 2], marks: DASH },
     Pattern { digits: &[1, 3, 3, 4], marks: PHONE },
+    Pattern { digits: &[4, 4, 4, 4, 4], marks: ANY },
     Pattern { digits: &[4, 4, 4, 4], marks: ANY },
     Pattern { digits: &[4, 6, 5], marks: ANY },
     Pattern { digits: &[2, 5, 4], marks: ANY },
@@ -216,6 +217,11 @@ mod tests {
         assert_eq!(hidden("CPF 123.456.789-00 de Ana"), ["123.456.789-00"]);
         assert_eq!(hidden("Fale com ana@exemplo.com ou (51) 99999-0000"), ["ana@exemplo.com", "(51) 99999-0000"]);
         assert_eq!(hidden("123.456.789-00 (51) 99999-0000"), ["123.456.789-00", "(51) 99999-0000"]);
+    }
+
+    #[test]
+    fn a_card_right_after_a_year_is_hidden_to_its_last_digit() {
+        assert_eq!(hidden("Venc. 12/2028 0000 0000 0000 0000"), ["12/2028 0000 0000 0000 0000"]);
     }
 
     #[test]

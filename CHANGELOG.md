@@ -10,6 +10,8 @@
 
 - **Dragging from the margin around a long capture no longer closes capta**: an area started between the title and the page took every open window with it, and so could C with the magnifier on and the pointer off the page.
 - **Color, size and background work on the text being typed**, also when an old text is opened again. The click used to end the typing first and then change the tool in hand, or even drop the chosen area.
+- **Hidden data can no longer be read back**: each detail is covered by one flat block of a single color. The mosaic kept enough of small text to work out a CPF number from its blocks. A mosaic you draw yourself is still a mosaic: don't count on it over small text.
+- **A card number right after a year is hidden whole**. Its last four digits used to stay out.
 - **AltGr no longer counts as Ctrl**: AltGr + C while typing copied the capture and closed it.
 - **Holding an arrow key with Pixelate in hand** reads the text of the area once it stops, not once per step.
 

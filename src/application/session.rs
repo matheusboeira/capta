@@ -1405,7 +1405,8 @@ impl CaptureSession {
 
     fn hide(&mut self, spot: Rect) {
         let [from, _, to, _] = spot.corners();
-        let mut pixelation = Stroke::Pixelate.start(from, self.ink());
+        let one_block = Ink { width: spot.width().max(spot.height()), ..self.ink() };
+        let mut pixelation = Stroke::Pixelate.start(from, one_block);
         pixelation.extend(to);
         self.keep(pixelation);
     }
@@ -1549,7 +1550,7 @@ impl CaptureSession {
     }
 
     fn tip(&self, area: Rect) -> Option<Label> {
-        let (button, place) = self.hovered.filter(|_| self.is_tip_shown)?;
+        let (button, place) = self.hovered.filter(|(button, _)| self.is_tip_shown && *button != Button::HideData)?;
         let panel = self.panel_around(area, place);
         let told = if self.is_enabled(button) { tip_text } else { blocked_tip };
         let text = told(button, self.texts).to_string();
@@ -3560,6 +3561,29 @@ mod tests {
         session.key(Key::X, NO_MODIFIERS);
         assert_eq!(session.area_to_read(), Some(AREA));
         assert_eq!(session.area_to_read(), None);
+    }
+
+    #[test]
+    fn the_button_that_says_how_much_it_hides_has_no_tip() {
+        let mut session = with_private_data();
+        session.move_to(center_of(&session, Button::HideData), NO_MODIFIERS);
+        session.show_tip();
+
+        assert_eq!(tip(&session), None);
+    }
+
+    #[test]
+    fn hidden_data_is_one_flat_block_with_nothing_left_to_read() {
+        let mut session = with_private_data();
+        click(&mut session, Button::HideData);
+
+        for shape in session.shapes() {
+            let Some(Drawn::Pixelated(area, block)) = drawing_of(shape).pop() else { panic!("not pixelated") };
+
+            assert_eq!(area.blocks(block, SCREEN), [area]);
+        }
+
+        assert_eq!(session.shapes().count(), 2);
     }
 
     #[test]
