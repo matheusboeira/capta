@@ -25,6 +25,12 @@ pub enum Button {
     Close,
 }
 
+impl Button {
+    pub fn restyles(self) -> bool {
+        matches!(self, Button::Backing | Button::Color(_) | Button::Size(_))
+    }
+}
+
 const PEN: Tool = Tool::Stroke(Stroke::Pen);
 const MARKER: Tool = Tool::Stroke(Stroke::Marker);
 const PIXELATE: Tool = Tool::Stroke(Stroke::Pixelate);

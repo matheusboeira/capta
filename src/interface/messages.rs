@@ -106,7 +106,14 @@ pub fn pointer_modifiers(wparam: WPARAM) -> Modifiers {
 }
 
 pub fn held_modifiers() -> Modifiers {
-    Modifiers { is_control: is_held(VK_CONTROL), is_shift: is_held(VK_SHIFT) }
+    modifiers_among(is_held)
+}
+
+fn modifiers_among(is_held: impl Fn(VIRTUAL_KEY) -> bool) -> Modifiers {
+    Modifiers {
+        is_control: is_held(VK_CONTROL) && !is_held(VK_MENU),
+        is_shift: is_held(VK_SHIFT),
+    }
 }
 
 pub fn is_alt_key(wparam: WPARAM) -> bool {
@@ -181,6 +188,15 @@ mod tests {
         assert!(is_theme_change(notice(&"ImmersiveColorSet".into())));
         assert!(!is_theme_change(notice(&"Policy".into())));
         assert!(!is_theme_change(LPARAM(0)));
+    }
+
+    #[test]
+    fn the_key_that_types_a_third_character_is_not_taken_for_control() {
+        let held = |keys: &'static [VIRTUAL_KEY]| modifiers_among(|key| keys.contains(&key));
+
+        assert!(held(&[VK_CONTROL]).is_control);
+        assert!(!held(&[VK_CONTROL, VK_MENU]).is_control);
+        assert!(held(&[VK_CONTROL, VK_SHIFT]).is_shift);
     }
 
     #[test]

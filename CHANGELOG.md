@@ -6,6 +6,13 @@
 
 - **A right click lets go of one thing at a time**: first the picked drawing or the tool in hand, then the area. It used to clear the area and its toolbar at once.
 
+### Fixes
+
+- **Dragging from the margin around a long capture no longer closes capta**: an area started between the title and the page took every open window with it, and so could C with the magnifier on and the pointer off the page.
+- **Color, size and background work on the text being typed**, also when an old text is opened again. The click used to end the typing first and then change the tool in hand, or even drop the chosen area.
+- **AltGr no longer counts as Ctrl**: AltGr + C while typing copied the capture and closed it.
+- **Holding an arrow key with Pixelate in hand** reads the text of the area once it stops, not once per step.
+
 ## 0.9.1 — 2026-12-16
 
 ### App

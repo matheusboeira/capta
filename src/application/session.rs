@@ -322,8 +322,11 @@ impl CaptureSession {
     pub fn press(&mut self, at: Point, modifiers: Modifiers) -> Reaction {
         self.pointer = Some(at);
         self.hide_tip();
-        self.finish_editing();
         let button = self.button_at(at);
+
+        if !button.is_some_and(Button::restyles) {
+            self.finish_editing();
+        }
 
         if button != Some(Button::Close) {
             self.show_notice(None);
@@ -562,8 +565,9 @@ impl CaptureSession {
     pub fn loupe(&self) -> Option<Loupe> {
         let is_sizing = self.drag.map_or(self.chosen_area().is_none(), Drag::is_sizing);
         let at = self.pointer.filter(|_| self.shows_loupe && is_sizing && self.measures.is_none())?;
+        let pixel = Some(self.on_picture(at)).filter(|pixel| self.bounds.contains(*pixel))?;
 
-        Some(loupe_at(at, self.scale, self.stage(), self.chrome_measure.as_ref()).showing(self.on_picture(at)))
+        Some(loupe_at(at, self.scale, self.stage(), self.chrome_measure.as_ref()).showing(pixel))
     }
 
     pub fn exported_area(&self, ending: Ending) -> Option<Rect> {
@@ -1010,6 +1014,8 @@ impl CaptureSession {
             ..StyleChange::default()
         });
         self.resize_picked();
+        let height = self.font().height;
+        self.edit_text(|text| text.set_font(Font { height, ..text.font() }));
         self.refresh_toolbar();
 
         Reaction::Continue
@@ -1027,6 +1033,8 @@ impl CaptureSession {
     fn choose_color(&mut self, index: usize) -> Reaction {
         self.restyle(StyleChange { color: PALETTE.get(index).copied(), ..StyleChange::default() });
         self.recolor_picked();
+        let color = self.style().color;
+        self.edit_text(|text| text.set_font(Font { color, ..text.font() }));
         self.refresh_toolbar();
 
         Reaction::Continue
@@ -1041,6 +1049,7 @@ impl CaptureSession {
             backed.unwrap_or_else(|| Rc::clone(layer))
         });
 
+        self.edit_text(|text| *text = text.clone().on(backing));
         self.refresh_toolbar();
 
         Reaction::Continue
@@ -1615,13 +1624,17 @@ impl CaptureSession {
     }
 
     fn shown_color(&self) -> Color {
-        self.picking.picked().and_then(|layer| layer.color()).unwrap_or(self.style().color)
+        self.restyled().and_then(Shape::color).unwrap_or(self.style().color)
     }
 
     fn shown_backing(&self) -> Backing {
-        let picked = self.picking.picked().and_then(|layer| layer.editable_text());
+        self.restyled().and_then(Shape::editable_text).map_or(self.style().backing, |text| text.backing())
+    }
 
-        picked.map_or(self.style().backing, |text| text.backing())
+    fn restyled(&self) -> Option<&dyn Shape> {
+        let typing = self.editing.as_ref().map(|text| text as &dyn Shape);
+
+        typing.or(self.picking.picked().map(Rc::as_ref))
     }
 
     fn is_enabled(&self, button: Button) -> bool {
@@ -2104,6 +2117,64 @@ mod tests {
         session.key(Key::Z, CONTROL);
 
         assert_eq!(shape_bounds(&session), typed);
+    }
+
+    fn with_a_text_open_again(tool: Option<Key>) -> CaptureSession {
+        let mut session = selected();
+        click(&mut session, TEXT);
+        session.press(point(500, 200), NO_MODIFIERS);
+        session.release();
+        type_text(&mut session, "hi");
+        session.key(Key::Escape, NO_MODIFIERS);
+        session.key(tool.unwrap_or(Key::Escape), NO_MODIFIERS);
+        session.double_press(point(505, 205), NO_MODIFIERS);
+        session.release();
+
+        session
+    }
+
+    fn kept_text(session: &mut CaptureSession) -> Text {
+        session.key(Key::Escape, NO_MODIFIERS);
+
+        session.layers.shapes()[0].editable_text().unwrap()
+    }
+
+    #[test]
+    fn a_color_a_size_and_a_background_chosen_while_typing_change_the_text_and_keep_it_open() {
+        for tool in [None, Some(Key::P)] {
+            let mut session = with_a_text_open_again(tool);
+            let before = session.editing.clone().unwrap();
+
+            for button in [Button::Color(3), Button::Size(2), Button::Backing] {
+                click(&mut session, button);
+
+                assert!(session.editing.is_some() && is_active(&session, button), "{button:?}");
+            }
+
+            let area = session.selection();
+            let text = kept_text(&mut session);
+
+            assert_eq!(area, Some(AREA));
+            assert_eq!((text.content(), text.font().color, text.backing()), ("hi", PALETTE[3], Backing::Plate));
+            assert!(text.font().height > before.font().height);
+            assert_eq!(session.layers.shapes().len(), 1);
+        }
+    }
+
+    #[test]
+    fn the_color_shown_while_typing_is_the_one_of_the_text() {
+        let mut session = with_a_text_open_again(None);
+        click(&mut session, Button::Color(3));
+        session.key(Key::Escape, NO_MODIFIERS);
+        click(&mut session, TEXT);
+        session.press(point(700, 300), NO_MODIFIERS);
+        session.release();
+        type_text(&mut session, "red");
+        click(&mut session, Button::Color(0));
+        session.key(Key::Escape, NO_MODIFIERS);
+        session.double_press(point(505, 205), NO_MODIFIERS);
+
+        assert!(is_active(&session, Button::Color(3)));
     }
 
     #[test]
@@ -3037,6 +3108,41 @@ mod tests {
         session.preselect(Rect { right: 400, ..SHORT_PICTURE });
 
         assert_eq!(label_text(&session), "400 × 600");
+    }
+
+    fn long_page() -> CaptureSession {
+        let page = Rect { left: 0, top: 0, right: 820, bottom: 2960 };
+        let stage = Rect { left: 0, top: 32, right: 1000, bottom: 900 };
+        let mut session = fresh_on(page);
+        session.look_through(Viewport::of_a_page(page.size(), stage, Scale::from_dpi(96)));
+        session.preselect(page);
+
+        session
+    }
+
+    #[test]
+    fn an_area_drawn_from_the_margin_of_a_page_stays_inside_the_page() {
+        let mut session = long_page();
+        drag(&mut session, point(400, 38), point(600, 300));
+        let from_above = session.selection();
+        session.step_back();
+        drag(&mut session, point(5, 300), point(300, 400));
+
+        assert_eq!(from_above, Some(Rect { left: 310, top: 0, right: 510, bottom: 248 }));
+        assert_eq!(session.selection(), Some(Rect { left: 0, top: 248, right: 210, bottom: 348 }));
+    }
+
+    #[test]
+    fn no_color_is_copied_with_the_pointer_off_the_page() {
+        let mut session = long_page();
+        session.step_back();
+        session.move_to(point(400, 300), NO_MODIFIERS);
+        let on_the_page = session.exported_area(Ending::CopyColor);
+        session.move_to(point(400, 38), NO_MODIFIERS);
+
+        assert_eq!(on_the_page, Some(Rect { left: 310, top: 248, right: 311, bottom: 249 }));
+        assert_eq!(session.exported_area(Ending::CopyColor), None);
+        assert_eq!(session.key(Key::C, NO_MODIFIERS), Reaction::Continue);
     }
 
     #[test]

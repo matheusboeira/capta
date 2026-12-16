@@ -18,7 +18,7 @@ pub struct PrivateSpots {
 
 impl PrivateSpots {
     pub fn ask_about(&mut self, area: Rect) -> Option<Rect> {
-        if self.asked == Some(area) || area.pixel_count() > LARGEST_READ {
+        if self.is_reading || self.asked == Some(area) || area.pixel_count() > LARGEST_READ {
             return None;
         }
 
@@ -94,9 +94,24 @@ mod tests {
         let wider = Rect { right: 900, ..AREA };
 
         assert_eq!(spots.ask_about(AREA), Some(AREA));
+        spots.receive(&[]);
+
         assert_eq!(spots.ask_about(AREA), None);
         assert_eq!(spots.ask_about(wider), Some(wider));
         assert!(spots.is_reading);
+    }
+
+    #[test]
+    fn an_area_that_keeps_changing_waits_for_the_reading_under_way() {
+        let moved = |by: i32| AREA.translated(Point { x: by, y: 0 });
+        let mut spots = PrivateSpots::default();
+        spots.ask_about(AREA);
+
+        assert_eq!([1, 2, 3].map(|by| spots.ask_about(moved(by))), [None; 3]);
+
+        spots.receive(&[]);
+
+        assert_eq!(spots.ask_about(moved(3)), Some(moved(3)));
     }
 
     #[test]

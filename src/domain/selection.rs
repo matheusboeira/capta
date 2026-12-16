@@ -148,7 +148,7 @@ impl Drag {
         let to = to.clamped(bounds);
 
         match self {
-            Drag::Draw { anchor } => Rect::spanning(anchor, to),
+            Drag::Draw { anchor } => Rect::spanning(anchor.clamped(bounds), to),
             Drag::Move { grab, start } => {
                 start.translated(Point { x: to.x - grab.x, y: to.y - grab.y }).moved_inside(bounds)
             }
