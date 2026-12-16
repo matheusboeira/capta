@@ -1,9 +1,9 @@
-use std::{iter, pin::Pin, ptr, rc::Rc};
+use std::{cell::RefCell, iter, pin::Pin, ptr, rc::Rc};
 
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
-        Graphics::Gdi::{BitBlt, CreateSolidBrush, DeleteObject, ExcludeClipRect, HBRUSH, SRCCOPY},
+        Graphics::Gdi::{BitBlt, CreateSolidBrush, DeleteObject, ExcludeClipRect, HBRUSH, InvalidateRect, SRCCOPY},
         System::Threading::GetCurrentThreadId,
         UI::{
             Accessibility::{MSAA_MENU_SIG, MSAAMENUINFO},
@@ -12,12 +12,15 @@ use windows::{
                 ODT_MENU,
             },
             HiDpi::GetDpiForWindow,
+            Input::KeyboardAndMouse::VK_RETURN,
             WindowsAndMessaging::{
-                CreatePopupMenu, DestroyMenu, EnumThreadWindows, GetClassNameW, GetCursorPos, GetMenuItemCount, HMENU,
-                InsertMenuItemW, MENU_ITEM_STATE, MENU_ITEM_TYPE, MENUINFO, MENUITEMINFOW, MFS_DISABLED, MFS_ENABLED,
-                MFT_OWNERDRAW, MFT_SEPARATOR, MIIM_DATA, MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_SUBMENU, MIM_BACKGROUND,
-                PostMessageW, SetForegroundWindow, SetMenuInfo, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-                WM_NULL,
+                CallNextHookEx, CreatePopupMenu, DestroyMenu, EnumThreadWindows, GetClassNameW, GetCursorPos,
+                GetMenuItemCount, GetMenuItemInfoW, HMENU, InsertMenuItemW, MENU_ITEM_STATE, MENU_ITEM_TYPE, MENUINFO,
+                MENUITEMINFOW, MFS_DISABLED, MFS_ENABLED, MFS_HILITE, MFT_OWNERDRAW, MFT_SEPARATOR, MIIM_DATA,
+                MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_SUBMENU, MIM_BACKGROUND, MN_GETHMENU, MSG, MSGF_MENU,
+                PostMessageW, SendMessageW, SetForegroundWindow, SetMenuInfo, SetMenuItemInfoW, SetWindowsHookExW,
+                TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, UnhookWindowsHookEx, WH_MSGFILTER, WM_COMMAND,
+                WM_KEYDOWN, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
             },
         },
     },
@@ -43,8 +46,10 @@ use crate::{
 };
 
 const FIRST_COMMAND: i32 = 1;
-const NO_COMMAND: u32 = 0;
+pub const NO_COMMAND: i32 = 0;
 const HANDLED: Option<LRESULT> = Some(LRESULT(1));
+const TAKEN_FROM_THE_MENU: LRESULT = LRESULT(1);
+const LEFT_TO_THE_MENU: LRESULT = LRESULT(0);
 const SHORTCUT_SEPARATOR: char = '\t';
 const ROW_HEIGHT: i32 = 32;
 const DIVIDER_HEIGHT: i32 = 9;
@@ -100,7 +105,8 @@ const PALETTES: [MenuPalette; 2] = [DARK, LIGHT];
 
 pub enum Entry {
     Command { id: i32, label: String, icon: Option<Icon> },
-    Note(String),
+    Staying { id: i32, label: String, icon: Icon },
+    Note { id: i32, label: String, icon: Option<Icon> },
     Submenu { label: String, icon: Icon, entries: Vec<Entry> },
 }
 
@@ -110,7 +116,10 @@ impl Entry {
     }
 
     fn has_icon(&self) -> bool {
-        matches!(self, Entry::Command { icon: Some(_), .. } | Entry::Submenu { .. })
+        match self {
+            Entry::Command { icon, .. } | Entry::Note { icon, .. } => icon.is_some(),
+            Entry::Staying { .. } | Entry::Submenu { .. } => true,
+        }
     }
 }
 
@@ -120,46 +129,37 @@ struct Item<'a> {
     state: MENU_ITEM_STATE,
     submenu: Option<HMENU>,
     kind: MENU_ITEM_TYPE,
+    stays: bool,
 }
 
 impl Item<'_> {
-    fn enabled(name: &str, id: u32) -> Item<'_> {
+    fn enabled(name: &str, id: i32) -> Item<'_> {
         Item {
             name,
-            id,
+            id: id as u32,
             state: MFS_ENABLED,
             submenu: None,
             kind: MFT_OWNERDRAW,
+            stays: false,
         }
+    }
+
+    fn staying(name: &str, id: i32) -> Item<'_> {
+        Item { stays: true, ..Item::enabled(name, id) }
     }
 
     fn opening(name: &str, submenu: HMENU) -> Item<'_> {
-        Item {
-            name,
-            id: NO_COMMAND,
-            state: MFS_ENABLED,
-            submenu: Some(submenu),
-            kind: MFT_OWNERDRAW,
-        }
+        Item { submenu: Some(submenu), ..Item::enabled(name, NO_COMMAND) }
     }
 
-    fn disabled(name: &str) -> Item<'_> {
-        Item {
-            name,
-            id: NO_COMMAND,
-            state: MFS_DISABLED,
-            submenu: None,
-            kind: MFT_OWNERDRAW,
-        }
+    fn disabled(name: &str, id: i32) -> Item<'_> {
+        Item { state: MFS_DISABLED, ..Item::enabled(name, id) }
     }
 
     fn divider() -> Item<'static> {
         Item {
-            name: "",
-            id: NO_COMMAND,
-            state: MFS_ENABLED,
-            submenu: None,
             kind: MFT_OWNERDRAW | MFT_SEPARATOR,
+            ..Item::enabled("", NO_COMMAND)
         }
     }
 }
@@ -324,10 +324,17 @@ struct Row {
     _accessible_name: Vec<u16>,
     style: Rc<Style>,
     piece: Box<dyn Piece>,
+    staying: Option<Choice>,
+}
+
+#[derive(Clone, Copy)]
+struct Choice {
+    owner: HWND,
+    command: u32,
 }
 
 impl Row {
-    fn new(name: &str, style: &Rc<Style>, piece: Box<dyn Piece>) -> Pin<Box<Row>> {
+    fn new(name: &str, style: &Rc<Style>, piece: Box<dyn Piece>, staying: Option<Choice>) -> Pin<Box<Row>> {
         let mut wide: Vec<u16> = name.encode_utf16().chain(iter::once(0)).collect();
 
         let accessible = MSAAMENUINFO {
@@ -341,6 +348,7 @@ impl Row {
             _accessible_name: wide,
             style: Rc::clone(style),
             piece,
+            staying,
         })
     }
 
@@ -378,18 +386,16 @@ impl Row {
     }
 }
 
-struct Menu {
+pub struct Menu {
+    owner: HWND,
     handle: HMENU,
     background: HBRUSH,
     style: Rc<Style>,
-    rows: Vec<Pin<Box<Row>>>,
+    rows: RefCell<Vec<Pin<Box<Row>>>>,
 }
 
 pub fn show(window: HWND, groups: &[&[Entry]]) -> Result<i32> {
-    let mut menu = Menu::new(Style::for_dpi(unsafe { GetDpiForWindow(window) })?)?;
-    menu.fill(groups)?;
-
-    Ok(track(window, menu.handle))
+    Ok(Menu::with(window, groups)?.pick())
 }
 
 pub fn measure(lparam: LPARAM) -> Option<LRESULT> {
@@ -419,10 +425,7 @@ pub fn draw(lparam: LPARAM) -> Option<LRESULT> {
 
 pub fn frame_open_menus() -> Option<LRESULT> {
     let palette = &PALETTES[system_theme() as usize];
-    let mut windows: Vec<HWND> = Vec::new();
-    let list = LPARAM((&raw mut windows) as isize);
-    let _ = unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(collect_window), list) };
-    windows.into_iter().for_each(|window| frame_menu(window, palette));
+    thread_windows().into_iter().for_each(|window| frame_menu(window, palette));
 
     None
 }
@@ -471,7 +474,44 @@ fn label_left<'a>(mut entries: impl Iterator<Item = &'a Entry>) -> i32 {
 }
 
 impl Menu {
-    fn new(style: Style) -> Result<Menu> {
+    pub fn with(owner: HWND, groups: &[&[Entry]]) -> Result<Menu> {
+        let menu = Menu::new(owner, Style::for_dpi(unsafe { GetDpiForWindow(owner) })?)?;
+        menu.fill(groups)?;
+
+        Ok(menu)
+    }
+
+    pub fn pick(&self) -> i32 {
+        let hook = unsafe { SetWindowsHookExW(WH_MSGFILTER, Some(keep_open), None, GetCurrentThreadId()) };
+        let picked = track(self.owner, self.handle);
+
+        if let Ok(hook) = hook {
+            let _ = unsafe { UnhookWindowsHookEx(hook) };
+        }
+
+        picked
+    }
+
+    pub fn change(&self, entry: &Entry) -> bool {
+        let (item, piece) = made_of(entry, ICONED_LABEL_LEFT);
+
+        let Some(shown) = items_of(self.handle).into_iter().find(|shown| shown.wID == item.id) else {
+            return false;
+        };
+
+        let lit = shown.fState.0 & MFS_HILITE.0;
+        let item = Item { state: MENU_ITEM_STATE(item.state.0 | lit), ..item };
+        let info = MENUITEMINFOW { fMask: MIIM_STATE | MIIM_DATA, ..self.info(&item, piece) };
+        let changed = unsafe { SetMenuItemInfoW(self.handle, item.id, false, &info) };
+
+        for (window, _) in open_menus().into_iter().filter(|(_, menu)| *menu == self.handle) {
+            let _ = unsafe { InvalidateRect(Some(window), None, false) };
+        }
+
+        changed.is_ok()
+    }
+
+    fn new(owner: HWND, style: Style) -> Result<Menu> {
         let background = unsafe { CreateSolidBrush(colorref(style.palette.background)) };
 
         if background.is_invalid() {
@@ -482,10 +522,16 @@ impl Menu {
             let _ = unsafe { DeleteObject(background.into()) };
         })?;
 
-        Ok(Menu { handle, background, style: Rc::new(style), rows: Vec::new() })
+        Ok(Menu {
+            owner,
+            handle,
+            background,
+            style: Rc::new(style),
+            rows: RefCell::default(),
+        })
     }
 
-    fn fill(&mut self, groups: &[&[Entry]]) -> Result<()> {
+    fn fill(&self, groups: &[&[Entry]]) -> Result<()> {
         let handle = self.handle;
         let filled: Vec<&[Entry]> = groups.iter().copied().filter(|group| !group.is_empty()).collect();
         let left = label_left(filled.iter().flat_map(|group| group.iter()));
@@ -501,54 +547,53 @@ impl Menu {
         Ok(())
     }
 
-    fn append_all(&mut self, menu: HMENU, entries: &[Entry], left: i32) -> Result<()> {
+    fn append_all(&self, menu: HMENU, entries: &[Entry], left: i32) -> Result<()> {
         entries.iter().try_for_each(|entry| self.append(menu, entry, left))
     }
 
-    fn append(&mut self, menu: HMENU, entry: &Entry, left: i32) -> Result<()> {
-        match entry {
-            Entry::Command { id, label, icon } => {
-                self.insert(menu, Item::enabled(label, *id as u32), Box::new(Command::new(label, *icon, left)))
-            }
-            Entry::Note(label) => self.insert(menu, Item::disabled(label), Box::new(Command::new(label, None, left))),
-            Entry::Submenu { label, icon, entries } => {
-                let opener = Opener {
-                    label: Label { text: label.clone(), icon: Some(*icon), left },
-                };
+    fn append(&self, menu: HMENU, entry: &Entry, left: i32) -> Result<()> {
+        let (item, piece) = made_of(entry, left);
 
-                self.append_submenu(menu, label, entries, opener)
-            }
-        }
+        let Entry::Submenu { label, entries, .. } = entry else {
+            return self.insert(menu, item, piece);
+        };
+
+        self.append_submenu(menu, label, entries, piece)
     }
 
-    fn append_submenu(&mut self, menu: HMENU, label: &str, entries: &[Entry], opener: Opener) -> Result<()> {
+    fn append_submenu(&self, menu: HMENU, label: &str, entries: &[Entry], opener: Box<dyn Piece>) -> Result<()> {
         let submenu = popup(self.background)?;
         let filled = self.append_all(submenu, entries, label_left(entries.iter()));
-        let appended = filled.and_then(|_| self.insert(menu, Item::opening(label, submenu), Box::new(opener)));
+        let appended = filled.and_then(|_| self.insert(menu, Item::opening(label, submenu), opener));
 
         appended.inspect_err(|_| {
             let _ = unsafe { DestroyMenu(submenu) };
         })
     }
 
-    fn insert(&mut self, menu: HMENU, item: Item, piece: Box<dyn Piece>) -> Result<()> {
-        let row = Row::new(item.name, &self.style, piece);
+    fn insert(&self, menu: HMENU, item: Item, piece: Box<dyn Piece>) -> Result<()> {
+        let info = self.info(&item, piece);
+        let end = unsafe { GetMenuItemCount(Some(menu)) } as u32;
 
-        let info = MENUITEMINFOW {
+        unsafe { InsertMenuItemW(menu, end, true, &info) }
+    }
+
+    fn info(&self, item: &Item, piece: Box<dyn Piece>) -> MENUITEMINFOW {
+        let staying = item.stays.then_some(Choice { owner: self.owner, command: item.id });
+        let row = Row::new(item.name, &self.style, piece, staying);
+        let data = ptr::from_ref::<Row>(&row) as usize;
+        self.rows.borrow_mut().push(row);
+
+        MENUITEMINFOW {
             cbSize: size_of::<MENUITEMINFOW>() as u32,
             fMask: MIIM_ID | MIIM_STATE | MIIM_SUBMENU | MIIM_FTYPE | MIIM_DATA,
             fType: item.kind,
             fState: item.state,
             wID: item.id,
             hSubMenu: item.submenu.unwrap_or_default(),
-            dwItemData: ptr::from_ref::<Row>(&row) as usize,
+            dwItemData: data,
             ..Default::default()
-        };
-
-        self.rows.push(row);
-        let end = unsafe { GetMenuItemCount(Some(menu)) } as u32;
-
-        unsafe { InsertMenuItemW(menu, end, true, &info) }
+        }
     }
 }
 
@@ -557,6 +602,86 @@ impl Drop for Menu {
         let _ = unsafe { DestroyMenu(self.handle) };
         let _ = unsafe { DeleteObject(self.background.into()) };
     }
+}
+
+fn made_of(entry: &Entry, left: i32) -> (Item<'_>, Box<dyn Piece>) {
+    match entry {
+        Entry::Command { id, label, icon } => (Item::enabled(label, *id), Box::new(Command::new(label, *icon, left))),
+        Entry::Staying { id, label, icon } => {
+            (Item::staying(label, *id), Box::new(Command::new(label, Some(*icon), left)))
+        }
+        Entry::Note { id, label, icon } => (Item::disabled(label, *id), Box::new(Command::new(label, *icon, left))),
+        Entry::Submenu { label, icon, .. } => {
+            let label_piece = Label { text: label.clone(), icon: Some(*icon), left };
+
+            (Item::enabled(label, NO_COMMAND), Box::new(Opener { label: label_piece }))
+        }
+    }
+}
+
+unsafe extern "system" fn keep_open(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let message = unsafe { (lparam.0 as *const MSG).as_ref() }.filter(|_| code == MSGF_MENU as i32);
+
+    let chosen = message.filter(|message| is_choice(message)).and_then(|message| Some((message, lit_choice()?)));
+
+    let Some((message, choice)) = chosen else {
+        return unsafe { CallNextHookEx(None, code, wparam, lparam) };
+    };
+
+    unsafe { SendMessageW(choice.owner, WM_COMMAND, Some(WPARAM(choice.command as usize)), None) };
+
+    if message.message == WM_KEYDOWN {
+        return TAKEN_FROM_THE_MENU;
+    }
+
+    LEFT_TO_THE_MENU
+}
+
+fn is_choice(message: &MSG) -> bool {
+    match message.message {
+        WM_LBUTTONUP | WM_RBUTTONUP => true,
+        WM_KEYDOWN => message.wParam.0 == usize::from(VK_RETURN.0),
+        _ => false,
+    }
+}
+
+fn lit_choice() -> Option<Choice> {
+    let items = open_menus().into_iter().flat_map(|(_, menu)| items_of(menu));
+    let lit = items.filter(|item| item.fState.0 & MFS_HILITE.0 != 0);
+
+    lit.filter_map(|item| row_of(ODT_MENU, item.dwItemData)).find_map(|row| row.staying)
+}
+
+fn items_of(menu: HMENU) -> Vec<MENUITEMINFOW> {
+    let count = unsafe { GetMenuItemCount(Some(menu)) }.max(0) as u32;
+
+    (0..count).filter_map(|place| item_at(menu, place).ok()).collect()
+}
+
+fn item_at(menu: HMENU, place: u32) -> Result<MENUITEMINFOW> {
+    let mut info = MENUITEMINFOW {
+        cbSize: size_of::<MENUITEMINFOW>() as u32,
+        fMask: MIIM_FTYPE | MIIM_ID | MIIM_STATE | MIIM_DATA,
+        ..Default::default()
+    };
+
+    unsafe { GetMenuItemInfoW(menu, place, true, &mut info)? };
+
+    Ok(info)
+}
+
+fn open_menus() -> Vec<(HWND, HMENU)> {
+    let menu_in = |window: HWND| HMENU(unsafe { SendMessageW(window, MN_GETHMENU, None, None) }.0 as _);
+
+    thread_windows().into_iter().filter(|window| is_menu(*window)).map(|window| (window, menu_in(window))).collect()
+}
+
+fn thread_windows() -> Vec<HWND> {
+    let mut windows: Vec<HWND> = Vec::new();
+    let list = LPARAM((&raw mut windows) as isize);
+    let _ = unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(collect_window), list) };
+
+    windows
 }
 
 fn popup(background: HBRUSH) -> Result<HMENU> {
@@ -600,8 +725,6 @@ fn frame_menu(window: HWND, palette: &MenuPalette) {
 
 #[cfg(test)]
 mod tests {
-    use windows::Win32::UI::WindowsAndMessaging::GetMenuItemInfoW;
-
     use super::*;
 
     const MENU_ICONS: [Icon; 11] = [
@@ -682,8 +805,9 @@ mod tests {
 
     #[test]
     fn a_short_command_is_a_row_of_the_minimum_width_scaled_by_dpi() {
-        let short = Row::new("Sair", &style(96), Box::new(Command::new("Sair", Some(icons::POWER), ICONED_LABEL_LEFT)));
-        let zoomed = Row::new("Sair", &style(144), Box::new(Command::new("Sair", None, ICONED_LABEL_LEFT)));
+        let short =
+            Row::new("Sair", &style(96), Box::new(Command::new("Sair", Some(icons::POWER), ICONED_LABEL_LEFT)), None);
+        let zoomed = Row::new("Sair", &style(144), Box::new(Command::new("Sair", None, ICONED_LABEL_LEFT)), None);
 
         assert_eq!(short.size(), Size { width: 200, height: 32 });
         assert_eq!(zoomed.size(), Size { width: 300, height: 48 });
@@ -693,7 +817,7 @@ mod tests {
     fn a_long_command_fits_its_label_its_shortcut_and_the_gap_between() {
         let style = style(96);
         let text = "Copiar o texto da captura inteira\tCtrl+Shift+C";
-        let row = Row::new(text, &style, Box::new(Command::new(text, None, ICONED_LABEL_LEFT)));
+        let row = Row::new(text, &style, Box::new(Command::new(text, None, ICONED_LABEL_LEFT)), None);
         let label = style.text_width("Copiar o texto da captura inteira", LABEL_TEXT);
         let shortcut = style.text_width("Ctrl+Shift+C", SHORTCUT_TEXT);
 
@@ -702,7 +826,7 @@ mod tests {
 
     #[test]
     fn a_selected_row_lights_a_band_inset_from_both_sides() {
-        let row = Row::new("Sair", &style(96), Box::new(Command::new("Sair", None, PLAIN_LABEL_LEFT)));
+        let row = Row::new("Sair", &style(96), Box::new(Command::new("Sair", None, PLAIN_LABEL_LEFT)), None);
         let lit = row.painted(ROW, ODS_SELECTED).unwrap();
         let idle = row.painted(ROW, ODS_FLAGS(0)).unwrap();
 
@@ -714,7 +838,7 @@ mod tests {
 
     #[test]
     fn a_disabled_row_never_lights_and_writes_in_the_muted_color() {
-        let row = Row::new("Versão", &style(96), Box::new(Command::new("Versão", None, PLAIN_LABEL_LEFT)));
+        let row = Row::new("Versão", &style(96), Box::new(Command::new("Versão", None, PLAIN_LABEL_LEFT)), None);
         let note = row.painted(ROW, ODS_FLAGS(ODS_SELECTED.0 | ODS_DISABLED.0)).unwrap();
         let brightest = note.pixels().iter().map(|pixel| pixel & BLUE).max().unwrap();
 
@@ -730,7 +854,7 @@ mod tests {
             left: PLAIN_LABEL_LEFT,
         };
 
-        let row = Row::new("Capturas recentes", &style(96), Box::new(Opener { label }));
+        let row = Row::new("Capturas recentes", &style(96), Box::new(Opener { label }), None);
         let frame = row.painted(ROW, ODS_FLAGS(0)).unwrap();
         let arrow = (ROW.width - RIGHT_PADDING - ICON_SIDE)..(ROW.width - RIGHT_PADDING);
         let mut inked = arrow.flat_map(|x| (0..ROW.height).map(move |y| (x, y)));
@@ -740,7 +864,7 @@ mod tests {
 
     #[test]
     fn a_divider_is_a_thin_line_across_the_middle_of_its_row() {
-        let row = Row::new("", &style(96), Box::new(Divider));
+        let row = Row::new("", &style(96), Box::new(Divider), None);
         let size = row.size();
         let frame = row.painted(size, ODS_FLAGS(0)).unwrap();
 
@@ -752,7 +876,7 @@ mod tests {
 
     #[test]
     fn only_menu_items_made_here_are_measured_or_drawn() {
-        let row = Row::new("Sair", &style(96), Box::new(Divider));
+        let row = Row::new("Sair", &style(96), Box::new(Divider), None);
         let stranger = [0u64; 4];
         let address = |data: &[u64; 4]| ptr::from_ref(data) as usize;
 
@@ -764,26 +888,44 @@ mod tests {
 
     #[test]
     fn a_filled_menu_owner_draws_every_item_with_a_divider_between_groups() {
-        let mut menu = Menu::new(dark(96)).unwrap();
-        let first = [Entry::command(1, "Capturar tela\tPrtSc", icons::VIEWFINDER), Entry::Note("Versão 0.8.0".into())];
+        let menu = Menu::new(HWND::default(), dark(96)).unwrap();
+        let first = [Entry::command(1, "Capturar tela\tPrtSc", icons::VIEWFINDER), note("Versão 0.8.0")];
         let second = [Entry::command(2, "Sair", icons::POWER)];
         menu.fill(&[&first, &[], &second]).unwrap();
 
-        let kinds: Vec<MENU_ITEM_TYPE> = (0..unsafe { GetMenuItemCount(Some(menu.handle)) } as u32)
-            .map(|index| {
-                let mut info = MENUITEMINFOW {
-                    cbSize: size_of::<MENUITEMINFOW>() as u32,
-                    fMask: MIIM_FTYPE,
-                    ..Default::default()
-                };
-
-                unsafe { GetMenuItemInfoW(menu.handle, index, true, &mut info).unwrap() };
-
-                info.fType
-            })
-            .collect();
+        let kinds: Vec<MENU_ITEM_TYPE> = items_of(menu.handle).iter().map(|item| item.fType).collect();
 
         assert_eq!(kinds, [MFT_OWNERDRAW, MFT_OWNERDRAW, MFT_OWNERDRAW | MFT_SEPARATOR, MFT_OWNERDRAW]);
-        assert_eq!(menu.rows.len(), 4);
+        assert_eq!(menu.rows.borrow().len(), 4);
+    }
+
+    fn note(label: &str) -> Entry {
+        Entry::Note { id: NO_COMMAND, label: label.into(), icon: None }
+    }
+
+    #[test]
+    fn changing_an_entry_swaps_what_it_shows_and_keeps_its_number_and_its_light() {
+        const ASKED: i32 = 6;
+        let menu = Menu::new(HWND::default(), dark(96)).unwrap();
+        let asking = Entry::Staying { id: ASKED, label: "Procurar".into(), icon: icons::REFRESH };
+        let waiting = Entry::Note {
+            id: ASKED,
+            label: "Procurando…".into(),
+            icon: Some(icons::REFRESH),
+        };
+        menu.fill(&[&[note("Versão 0.8.0"), asking]]).unwrap();
+        let before = items_of(menu.handle);
+        let lit = MENUITEMINFOW { fMask: MIIM_STATE, fState: MFS_HILITE, ..before[1] };
+        unsafe { SetMenuItemInfoW(menu.handle, 1, true, &lit).unwrap() };
+
+        assert!(menu.change(&waiting));
+
+        let after = items_of(menu.handle);
+        let staying = |item: &MENUITEMINFOW| row_of(ODT_MENU, item.dwItemData).unwrap().staying.is_some();
+
+        assert_eq!([after.len(), after[1].wID as usize], [2, ASKED as usize]);
+        assert_eq!(after[1].fState, MENU_ITEM_STATE(MFS_DISABLED.0 | MFS_HILITE.0));
+        assert_eq!([&before[1], &after[1]].map(staying), [true, false]);
+        assert!(!menu.change(&Entry::command(ASKED + 1, "Sair", icons::POWER)));
     }
 }

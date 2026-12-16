@@ -4,6 +4,7 @@
 
 ### App
 
+- **The tray menu stays open while it looks for an update**, and the answer shows in the same entry.
 - **A narrower toolbar**: the text's background is one button with an icon instead of two with words, which had made the whole bar wider and left empty space around the tools.
 
 ## 0.9.0 — 2026-12-16

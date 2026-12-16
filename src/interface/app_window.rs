@@ -1,7 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     path::{Path, PathBuf},
-    rc::Rc,
+    rc::{Rc, Weak},
     sync::{
         Arc,
         mpsc::{self, Receiver, Sender},
@@ -20,8 +20,8 @@ use windows::{
                 ASFW_ANY, AllowSetForegroundWindow, CreateWindowExW, DestroyWindow, DispatchMessageW, FindWindowW,
                 GetMessageW, KillTimer, MB_ICONERROR, MB_ICONWARNING, MSG, MessageBoxW, PostMessageW, PostQuitMessage,
                 RegisterClassExW, RegisterWindowMessageW, SetTimer, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE,
-                WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DRAWITEM, WM_ENTERIDLE, WM_HOTKEY,
-                WM_LBUTTONUP, WM_MEASUREITEM, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW,
+                WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DRAWITEM, WM_ENTERIDLE,
+                WM_HOTKEY, WM_LBUTTONUP, WM_MEASUREITEM, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW,
             },
         },
     },
@@ -51,7 +51,8 @@ use crate::{
     },
     infrastructure::{
         app_icon::AppIcon,
-        explorer, keys, popup_menu,
+        explorer, keys,
+        popup_menu::{self, Menu},
         saved_captures::{self, SavedCapture},
         screen_areas, screenshots, theme, tray,
     },
@@ -112,6 +113,7 @@ struct App {
     update_status: Cell<UpdateStatus>,
     last_check: Cell<Option<Moment>>,
     is_installing: Cell<bool>,
+    open_menu: RefCell<Weak<Menu>>,
 }
 
 pub fn create() -> Result<HWND> {
@@ -167,6 +169,7 @@ pub fn start(window: HWND, kit: CaptureKit, updates: Updates) {
         update_status: Cell::new(UpdateStatus::Unknown),
         last_check: Cell::new(None),
         is_installing: Cell::new(false),
+        open_menu: RefCell::default(),
     };
 
     if app.show_tray_icon(window).is_err() {
@@ -326,6 +329,7 @@ impl App {
             WM_MEASUREITEM => return popup_menu::measure(lparam),
             WM_DRAWITEM => return popup_menu::draw(lparam),
             WM_ENTERIDLE => return popup_menu::frame_open_menus(),
+            WM_COMMAND if wparam.0 as i32 == tray::UPDATE_COMMAND => self.update(window),
             WM_TIMER if wparam.0 == TRAY_RETRY_TIMER => self.retry_tray_icon(window),
             WM_TIMER if wparam.0 == COUNTDOWN_TIMER => self.count_down(window),
             WM_TIMER if wparam.0 == UPDATE_TIMER => self.check_for_update(window),
@@ -398,14 +402,13 @@ impl App {
             update: self.update_status.get(),
         };
 
-        match tray::show_menu(window, self.kit.texts(), &state) {
+        match self.pick_from_menu(tray::menu_for(window, self.kit.texts(), &state)) {
             Ok(tray::CAPTURE_COMMAND) => self.capture(window, None),
             Ok(tray::SCREEN_COMMAND) => self.capture(window, screen_areas::monitor_under_cursor()),
             Ok(tray::WINDOW_COMMAND) => self.capture(window, screen_areas::last_active_window()),
             Ok(tray::SETTINGS_COMMAND) => self.open_settings(window),
             Ok(tray::CAPTURES_COMMAND) => self.open_captures(window),
-            Ok(tray::UPDATE_COMMAND) => self.install_update(window),
-            Ok(tray::CHECK_UPDATES_COMMAND) => self.ask_for_update(window, Asker::Tray),
+            Ok(tray::UPDATE_COMMAND) => self.update(window),
             Ok(tray::EXIT_COMMAND) => {
                 let _ = unsafe { DestroyWindow(window) };
             }
@@ -414,6 +417,20 @@ impl App {
                 self.copy_recent(window, tray::recent_of(command).and_then(|index| files.get(index)));
             }
             Err(_) => {}
+        }
+    }
+
+    fn pick_from_menu(&self, menu: Result<Menu>) -> Result<i32> {
+        let menu = Rc::new(menu?);
+        self.open_menu.replace(Rc::downgrade(&menu));
+
+        Ok(menu.pick())
+    }
+
+    fn update(&self, window: HWND) {
+        match self.update_status.get() {
+            UpdateStatus::Available(_) => self.install_update(window),
+            _ => self.ask_for_update(window, Asker::Tray),
         }
     }
 
@@ -525,9 +542,12 @@ impl App {
         self.in_background(window, move |updates| UpdateEvent::Found(updates.check(), asker));
     }
 
-    fn show_update_status(&self, status: UpdateStatus) {
+    fn show_update_status(&self, status: UpdateStatus) -> bool {
         self.update_status.set(status);
         settings_window::refresh();
+        let open_menu = self.open_menu.borrow().upgrade();
+
+        open_menu.is_some_and(|menu| tray::show_in_the_menu(&menu, self.kit.texts(), status))
     }
 
     fn install_update(&self, window: HWND) {
@@ -572,9 +592,9 @@ impl App {
 
     fn settle(&self, window: HWND, asker: Asker, status: UpdateStatus, announce: fn(HWND, &'static Texts)) {
         self.last_check.set(Some(screenshots::now()));
-        self.show_update_status(status);
+        let is_in_the_menu = self.show_update_status(status);
 
-        if asker == Asker::Tray {
+        if asker == Asker::Tray && !is_in_the_menu {
             announce(window, self.kit.texts());
             self.announced.replace(Announcement::Nothing);
         }

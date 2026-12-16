@@ -14,7 +14,7 @@ use windows::{
 
 use super::{
     icons::{self, Icon},
-    popup_menu::{self, Entry},
+    popup_menu::{Entry, Menu, NO_COMMAND},
 };
 use crate::{
     application::{
@@ -35,9 +35,8 @@ pub const WINDOW_COMMAND: i32 = 3;
 pub const SETTINGS_COMMAND: i32 = 4;
 pub const EXIT_COMMAND: i32 = 5;
 pub const UPDATE_COMMAND: i32 = 6;
-pub const CHECK_UPDATES_COMMAND: i32 = 7;
-pub const CAPTURES_COMMAND: i32 = 8;
-const FIRST_DELAYED_COMMAND: i32 = 9;
+pub const CAPTURES_COMMAND: i32 = 7;
+const FIRST_DELAYED_COMMAND: i32 = 8;
 const CAPTURES: [(i32, Icon); 3] =
     [(CAPTURE_COMMAND, icons::VIEWFINDER), (SCREEN_COMMAND, icons::MONITOR), (WINDOW_COMMAND, icons::WINDOW)];
 const DELAYS: [usize; 2] = [3, 5];
@@ -194,10 +193,14 @@ pub fn announce_update_failure(window: HWND, failure: UpdateFailure, texts: &'st
     );
 }
 
-pub fn show_menu(window: HWND, texts: &Texts, state: &TrayMenu) -> Result<i32> {
+pub fn menu_for(window: HWND, texts: &Texts, state: &TrayMenu) -> Result<Menu> {
     let groups = menu(texts, state);
 
-    popup_menu::show(window, &groups.each_ref().map(Vec::as_slice))
+    Menu::with(window, &groups.each_ref().map(Vec::as_slice))
+}
+
+pub fn show_in_the_menu(menu: &Menu, texts: &Texts, update: UpdateStatus) -> bool {
+    menu.change(&update_answer(texts, update))
 }
 
 fn menu(texts: &Texts, state: &TrayMenu) -> [Vec<Entry>; 4] {
@@ -210,7 +213,12 @@ fn menu(texts: &Texts, state: &TrayMenu) -> [Vec<Entry>; 4] {
 }
 
 fn app_entries(texts: &Texts, update: UpdateStatus) -> Vec<Entry> {
-    let version = Entry::Note(texts.version_menu.replace(PLACEHOLDER, VERSION));
+    let version = Entry::Note {
+        id: NO_COMMAND,
+        label: texts.version_menu.replace(PLACEHOLDER, VERSION),
+        icon: None,
+    };
+
     let settings = Entry::command(SETTINGS_COMMAND, texts.settings_menu, icons::GEAR);
 
     vec![version, update_entry(texts, update), settings]
@@ -218,13 +226,32 @@ fn app_entries(texts: &Texts, update: UpdateStatus) -> Vec<Entry> {
 
 fn update_entry(texts: &Texts, update: UpdateStatus) -> Entry {
     match update {
+        UpdateStatus::Available(_) | UpdateStatus::Checking => update_answer(texts, update),
+        UpdateStatus::Unknown | UpdateStatus::Current | UpdateStatus::Unreachable => {
+            checking_again(texts.checks_updates)
+        }
+    }
+}
+
+fn update_answer(texts: &Texts, update: UpdateStatus) -> Entry {
+    let note = |label: &str, icon: Icon| Entry::Note { id: UPDATE_COMMAND, label: label.into(), icon: Some(icon) };
+
+    match update {
         UpdateStatus::Available(version) => {
             Entry::command(UPDATE_COMMAND, &texts.update_menu.replace(PLACEHOLDER, &version.to_string()), icons::SAVE)
         }
-        UpdateStatus::Checking => Entry::Note(texts.checking_updates.into()),
-        UpdateStatus::Unknown | UpdateStatus::Current | UpdateStatus::Unreachable => {
-            Entry::command(CHECK_UPDATES_COMMAND, texts.checks_updates, icons::REFRESH)
-        }
+        UpdateStatus::Checking => note(texts.checking_updates, icons::REFRESH),
+        UpdateStatus::Current => note(texts.up_to_date_title, icons::CHECK),
+        UpdateStatus::Unreachable => checking_again(texts.check_failed_menu),
+        UpdateStatus::Unknown => checking_again(texts.checks_updates),
+    }
+}
+
+fn checking_again(label: &str) -> Entry {
+    Entry::Staying {
+        id: UPDATE_COMMAND,
+        label: label.into(),
+        icon: icons::REFRESH,
     }
 }
 
@@ -368,7 +395,10 @@ mod tests {
 
     fn label(entry: &Entry) -> String {
         match entry {
-            Entry::Command { label, .. } | Entry::Note(label) | Entry::Submenu { label, .. } => label.clone(),
+            Entry::Command { label, .. }
+            | Entry::Staying { label, .. }
+            | Entry::Note { label, .. }
+            | Entry::Submenu { label, .. } => label.clone(),
         }
     }
 
@@ -391,7 +421,7 @@ mod tests {
         let version = format!("Versão {}", env!("CARGO_PKG_VERSION"));
         assert_eq!(labels(&app), [version, "Procurar atualizações".into(), "Configurações".into()]);
         assert_eq!(labels(&leaving), ["Sair"]);
-        assert!(matches!(app[0], Entry::Note(_)));
+        assert!(matches!(app[0], Entry::Note { .. }));
     }
 
     #[test]
@@ -473,13 +503,27 @@ mod tests {
     #[test]
     fn the_check_can_be_asked_again_after_any_answer_but_not_while_it_runs() {
         for update in [UpdateStatus::Unknown, UpdateStatus::Current, UpdateStatus::Unreachable] {
-            assert!(matches!(update_entry_for(update), Entry::Command { id: CHECK_UPDATES_COMMAND, .. }));
+            assert!(matches!(update_entry_for(update), Entry::Staying { id: UPDATE_COMMAND, .. }));
         }
 
         let checking = update_entry_for(UpdateStatus::Checking);
 
         assert_eq!(label(&checking), "Procurando atualizações…");
-        assert!(matches!(checking, Entry::Note(_)));
+        assert!(matches!(checking, Entry::Note { id: UPDATE_COMMAND, .. }));
+    }
+
+    #[test]
+    fn the_open_menu_shows_each_answer_in_the_entry_that_was_clicked() {
+        let version = Version::parse("0.10.0").unwrap();
+        let answer = |update| update_answer(&PORTUGUESE, update);
+        let current = answer(UpdateStatus::Current);
+        let unreachable = answer(UpdateStatus::Unreachable);
+
+        assert_eq!(label(&current), "O capta está atualizado");
+        assert!(matches!(current, Entry::Note { id: UPDATE_COMMAND, .. }));
+        assert_eq!(label(&unreachable), "Falhou. Tentar de novo");
+        assert!(matches!(unreachable, Entry::Staying { id: UPDATE_COMMAND, .. }));
+        assert!(matches!(answer(UpdateStatus::Available(version)), Entry::Command { id: UPDATE_COMMAND, .. }));
     }
 
     #[test]
@@ -491,7 +535,6 @@ mod tests {
             SETTINGS_COMMAND,
             EXIT_COMMAND,
             UPDATE_COMMAND,
-            CHECK_UPDATES_COMMAND,
             CAPTURES_COMMAND,
         ];
 
