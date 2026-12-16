@@ -171,6 +171,20 @@ impl Frame {
         }
     }
 
+    pub fn make_opaque(&mut self, area: Rect) {
+        let Some(area) = area.intersection(self.bounds()) else {
+            return;
+        };
+
+        let width = self.size.width;
+        let pixels = self.pixels_mut();
+
+        for row in area.top..area.bottom {
+            let start = (row * width + area.left) as usize;
+            pixels[start..start + area.width() as usize].iter_mut().for_each(|pixel| *pixel |= CHANNEL << ALPHA_SHIFT);
+        }
+    }
+
     pub fn stretch(&mut self, source: &Frame, from: Rect, to: Rect) {
         unsafe {
             SetStretchBltMode(self.dc, HALFTONE);
@@ -287,7 +301,7 @@ impl Frame {
         unsafe { slice::from_raw_parts(self.pixels, self.pixel_count()) }
     }
 
-    fn pixels_mut(&mut self) -> &mut [u32] {
+    pub fn pixels_mut(&mut self) -> &mut [u32] {
         let _ = unsafe { GdiFlush() };
 
         unsafe { slice::from_raw_parts_mut(self.pixels, self.pixel_count()) }

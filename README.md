@@ -44,12 +44,14 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 - Drag an area, or click a window to take it whole
 - A magnifier, turned on in the settings, shows the pixel under the pointer, and C copies its color as HEX, RGB or HSL
 - A timer of 3 or 5 seconds, from the tray menu
-- A scrolling capture that turns a long page, stitches it into one picture and opens it ready to draw on
+- A scrolling capture that turns a long page, stitches it into one picture and opens it ready to draw on, with a map of the whole page to move around
 - U brings back any of the last 10 areas
 
 **Draw**
 
 - Pen, line, arrow, rectangle, ellipse, highlighter and text
+- One bar with no menus: pick a tool and its colors and sizes show in a row under it
+- Each tool keeps its own color and thickness, also in the next capture: a red arrow and a yellow highlighter stay that way
 - Numbered steps that renumber themselves when one is deleted
 - Spotlight darkens everything except the parts you mark, and pixelate hides what you mark
 - Undo and redo, with Shift for squares, circles and 45° lines
@@ -58,7 +60,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 
 - Copy it, or save a PNG or a JPEG to `Pictures\Screenshots`
 - Copy the text in the area, read by Windows' own text recognition
-- Pin it on top of every window, then move, resize or zoom it, or click its pencil to draw on it where it is
+- Pin it on top of every window, then move, resize or zoom it, copy or save it from its title bar, or click its pencil to draw on it where it is
 - The last 5 captures copied or saved, one click away in the tray menu. Copies are kept as PNG files in `%LOCALAPPDATA%\capta\copies` (it can be turned off)
 
 **The app**
@@ -76,7 +78,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 | Ctrl+Shift+A          | Capture the whole monitor under the pointer              |
 | Ctrl+Shift+W          | Capture the active window                                |
 | Click a window        | Select the whole window (on the desktop, the monitor)    |
-| Enter                 | Copy, or the last of save, pin and copy text you used    |
+| Enter                 | Copy                                                     |
 | Ctrl+C                | Copy                                                     |
 | Ctrl+S                | Save                                                     |
 | Ctrl+Shift+C          | Copy the text in the area                                |
@@ -93,12 +95,12 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 | U / Shift+U           | Older / newer of the last 10 areas copied, saved, pinned |
 | C while picking       | Copy the color under the pointer (HEX, RGB or HSL)       |
 | Mouse wheel           | Picked shape's thickness; on a lit element, its parent   |
-| Ctrl+wheel            | Zoom a pin or scrolling capture you draw on, 100–400%    |
+| Ctrl+wheel            | Zoom a pin or scrolling capture you draw on, 20–400%     |
 | Shift+wheel           | Scroll that zoomed picture sideways                      |
 | Double click a text   | Edit it                                                  |
 | Ctrl+drag with a tool | Draw on top of a shape instead of picking it             |
-| Esc                   | Close a menu, drop the tool, then cancel                 |
-| Right click           | Clear the area, then cancel                              |
+| Esc                   | Drop the tool, then cancel (asks if you drew)            |
+| Right click           | Clear the area, then cancel (asks if you drew)           |
 
 The three capture hotkeys can be changed in the settings, PrtSc included. On Windows 11, PrtSc opens the Snipping Tool by default: turn off Settings > Accessibility > Keyboard > "Use the Print screen key to open screen capture" to let capta take it.
 

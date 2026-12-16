@@ -1,4 +1,4 @@
-use super::{Canvas, Color, Measure, Shape, Thickening, is_near_path, span::Span};
+use super::{Canvas, Color, Measure, Shape, Stroke, Thickening, Tool, is_near_path, span::Span};
 use crate::domain::geometry::{Point, Rect};
 
 #[derive(Clone)]
@@ -47,6 +47,10 @@ impl Shape for Spotlight {
 
     fn color(&self) -> Option<Color> {
         None
+    }
+
+    fn tool(&self) -> Tool {
+        Tool::Stroke(Stroke::Spotlight)
     }
 
     fn thickened(&self, _by: Thickening, _measure: Measure<'_>) -> Box<dyn Shape> {

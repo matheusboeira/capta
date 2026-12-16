@@ -159,6 +159,7 @@ pub trait Shape {
     fn reshaped(&self, to: Rect, measure: Measure<'_>) -> Box<dyn Shape>;
     fn recolored(&self, color: Color) -> Box<dyn Shape>;
     fn color(&self) -> Option<Color>;
+    fn tool(&self) -> Tool;
     fn thickened(&self, by: Thickening, measure: Measure<'_>) -> Box<dyn Shape>;
 
     fn constrained(&self, to: Point) -> Point {

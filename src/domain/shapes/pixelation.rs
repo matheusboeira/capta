@@ -1,4 +1,4 @@
-use super::{Canvas, Color, Ink, Measure, Shape, Thickening, span::Span};
+use super::{Canvas, Color, Ink, Measure, Shape, Stroke, Thickening, Tool, span::Span};
 use crate::domain::geometry::{Point, Rect};
 
 const BLOCK_PER_WIDTH: i32 = 4;
@@ -53,6 +53,10 @@ impl Shape for Pixelation {
 
     fn color(&self) -> Option<Color> {
         None
+    }
+
+    fn tool(&self) -> Tool {
+        Tool::Stroke(Stroke::Pixelate)
     }
 
     fn thickened(&self, by: Thickening, _measure: Measure<'_>) -> Box<dyn Shape> {

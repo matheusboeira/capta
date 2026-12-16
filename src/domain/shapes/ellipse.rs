@@ -1,6 +1,6 @@
 use std::f32::consts::TAU;
 
-use super::{Canvas, Color, Ink, Measure, Shape, Thickening, is_near_path, reach, span::Span, thicker};
+use super::{Canvas, Color, Ink, Measure, Shape, Stroke, Thickening, Tool, is_near_path, reach, span::Span, thicker};
 use crate::domain::geometry::{Point, Rect, Vector};
 
 const OUTLINE_SEGMENTS: u16 = 64;
@@ -52,6 +52,10 @@ impl Shape for Ellipse {
 
     fn color(&self) -> Option<Color> {
         Some(self.ink.color)
+    }
+
+    fn tool(&self) -> Tool {
+        Tool::Stroke(Stroke::Ellipse)
     }
 
     fn thickened(&self, by: Thickening, _measure: Measure<'_>) -> Box<dyn Shape> {

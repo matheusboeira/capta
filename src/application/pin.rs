@@ -1,6 +1,11 @@
 use std::rc::Rc;
 
-use super::{chrome::Label, ports::TextMeasure, session::Ending};
+use super::{
+    caption::{CaptionAction, CaptionState, PAGE_ACTIONS, PIN_ACTIONS, TitleBar, TitleRow},
+    ports::TextMeasure,
+    session::Ending,
+    viewport,
+};
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
     image::Image,
@@ -18,12 +23,6 @@ const GRIP_REACH: i32 = 8;
 const BORDER: i32 = 1;
 const FRAME: i32 = 12;
 const TITLE_BAR: i32 = 32;
-const CAPTION_BUTTON: i32 = 46;
-const TITLE_ICON: i32 = 16;
-const TITLE_ICON_LEFT: i32 = 12;
-const TITLE_GAP: i32 = 10;
-const TITLE_TEXT_HEIGHT: i32 = 12;
-const TITLE_TEXT_DROP: i32 = 1;
 const NARROWEST_WINDOW: i32 = 246;
 const DIGIT_GROUP: usize = 3;
 const SMALLEST_SIDE: i32 = 1;
@@ -64,19 +63,6 @@ impl PinKind {
     }
 }
 
-pub struct TitleBar {
-    pub area: Rect,
-    pub kind: PinKind,
-    pub icon: Rect,
-    pub title: Option<Label>,
-    pub info: Option<Label>,
-    pub edit_button: Option<Rect>,
-    pub close_button: Rect,
-    pub is_edit_hovered: bool,
-    pub is_close_hovered: bool,
-    pub is_editing: bool,
-}
-
 pub struct PinChrome {
     pub border: Rect,
     pub picture: Rect,
@@ -94,6 +80,7 @@ pub struct Drawings {
 pub struct PinLook {
     pub kind: PinKind,
     pub title: &'static str,
+    pub fit: &'static str,
     pub digit_group: char,
 }
 
@@ -110,6 +97,10 @@ impl Closing {
             (Ending::Pin, _) => Some(Ending::Cancel),
             (other, _) => Some(other),
         }
+    }
+
+    pub fn stays_open_after(self, ending: Ending) -> bool {
+        self == Closing::BackToThePin && matches!(ending, Ending::Copy | Ending::CopyText | Ending::Save)
     }
 }
 
@@ -136,8 +127,7 @@ pub struct Pin {
     tallest: i32,
     top: i32,
     is_hovered: bool,
-    is_edit_hovered: bool,
-    is_close_hovered: bool,
+    hovered_action: Option<CaptionAction>,
     is_bar_hovered: bool,
     scale: Scale,
     measure: Rc<dyn TextMeasure>,
@@ -152,8 +142,7 @@ impl Pin {
             tallest: UNLIMITED,
             top: 0,
             is_hovered: false,
-            is_edit_hovered: false,
-            is_close_hovered: false,
+            hovered_action: None,
             is_bar_hovered: false,
             scale,
             measure,
@@ -250,8 +239,8 @@ impl Pin {
         }
     }
 
-    pub fn whole_zoom(&self) -> i32 {
-        (self.percent() / PERCENT).max(1)
+    pub fn zoom(&self) -> i32 {
+        (self.zoom * viewport::ACTUAL_SIZE as f32).round() as i32
     }
 
     pub fn top_row(&self) -> i32 {
@@ -296,7 +285,7 @@ impl Pin {
         let handle = handle_at(window, at, self.scale.px(GRIP_REACH))?;
         let is_corner = handle.horizontal.is_some() && handle.vertical.is_some();
 
-        (is_corner && !self.is_on_close_button(at)).then_some(handle)
+        (is_corner && self.action_at(at).is_none()).then_some(handle)
     }
 
     pub fn hold_corner(&self, corner: Handle, start: Rect) -> HeldCorner {
@@ -323,27 +312,21 @@ impl Pin {
     }
 
     pub fn hover(&mut self, pointer: Option<Point>) -> bool {
-        let is_hovered = pointer.is_some();
-        let is_edit_hovered = pointer.is_some_and(|at| self.is_on_edit_button(at));
-        let is_close_hovered = pointer.is_some_and(|at| self.is_on_close_button(at));
+        let hovered_action = pointer.and_then(|at| self.action_at(at));
         let is_bar_hovered = pointer.is_some_and(|at| self.is_on_bar(at));
-        let now = (is_hovered, is_edit_hovered, is_close_hovered, is_bar_hovered);
-        let has_changed = now != (self.is_hovered, self.is_edit_hovered, self.is_close_hovered, self.is_bar_hovered);
-        (self.is_hovered, self.is_edit_hovered, self.is_close_hovered, self.is_bar_hovered) = now;
+        let now = (pointer.is_some(), hovered_action, is_bar_hovered);
+        let has_changed = now != (self.is_hovered, self.hovered_action, self.is_bar_hovered);
+        (self.is_hovered, self.hovered_action, self.is_bar_hovered) = now;
 
         has_changed
     }
 
-    pub fn is_on_edit_button(&self, at: Point) -> bool {
-        self.edit_button().contains(at)
-    }
-
-    pub fn is_on_close_button(&self, at: Point) -> bool {
-        self.close_button().contains(at)
+    pub fn action_at(&self, at: Point) -> Option<CaptionAction> {
+        self.title_row().action_at(at)
     }
 
     pub fn closes_on_double_click(&self, at: Point) -> bool {
-        !self.is_on_bar(at)
+        !self.is_on_bar(at) && self.action_at(at).is_none()
     }
 
     pub fn press_bar(&mut self, at: Point) -> Option<BarPress> {
@@ -372,7 +355,7 @@ impl Pin {
     }
 
     pub fn cursor_at(&self, at: Point) -> Cursor {
-        let is_on_button = self.is_on_edit_button(at) || self.is_on_close_button(at);
+        let is_on_button = self.action_at(at).is_some();
         let body = CURSORS[usize::from(is_on_button || self.is_on_bar(at))];
 
         self.corner_at(at).map_or(body, Handle::cursor)
@@ -500,21 +483,13 @@ impl Pin {
             area: self.title_area(),
             scale: self.scale,
             measure: &*self.measure,
+            actions: &PIN_ACTIONS,
         }
-    }
-
-    fn close_button(&self) -> Rect {
-        self.title_row().close_button()
-    }
-
-    fn edit_button(&self) -> Rect {
-        self.title_row().edit_button()
     }
 
     fn title_bar(&self) -> TitleBar {
         let row = self.title_row();
-        let edit_button = self.edit_button();
-        let (title, info) = row.labels(self.look.title, self.info_text(), edit_button.left);
+        let (title, info) = row.labels(None, self.info_text());
 
         TitleBar {
             area: row.area,
@@ -522,11 +497,7 @@ impl Pin {
             icon: row.icon(),
             title,
             info,
-            edit_button: Some(edit_button),
-            close_button: row.close_button(),
-            is_edit_hovered: self.is_edit_hovered,
-            is_close_hovered: self.is_close_hovered,
-            is_editing: false,
+            buttons: row.buttons(CaptionState { hovered: self.hovered_action, lit: None }, |_| None),
         }
     }
 
@@ -540,9 +511,9 @@ pub struct EditingBar {
     picture: Size,
     look: PinLook,
     percent: i32,
-    has_pencil: bool,
-    is_edit_hovered: bool,
-    is_close_hovered: bool,
+    title: Option<&'static str>,
+    actions: &'static [CaptionAction],
+    caption: CaptionState,
     scale: Scale,
     measure: Rc<dyn TextMeasure>,
 }
@@ -554,9 +525,9 @@ impl EditingBar {
             picture,
             look,
             percent: PERCENT,
-            has_pencil: false,
-            is_edit_hovered: false,
-            is_close_hovered: false,
+            title: None,
+            actions: &PIN_ACTIONS,
+            caption: CaptionState { hovered: None, lit: Some(CaptionAction::Draw) },
             scale,
             measure,
         }
@@ -566,8 +537,8 @@ impl EditingBar {
         EditingBar { width, ..self }
     }
 
-    pub fn with_pencil(self) -> EditingBar {
-        EditingBar { has_pencil: true, ..self }
+    pub fn of_a_page(self) -> EditingBar {
+        EditingBar { title: Some(self.look.title), actions: &PAGE_ACTIONS, ..self }
     }
 
     pub fn zoom_to(&mut self, percent: i32) {
@@ -579,28 +550,18 @@ impl EditingBar {
     }
 
     pub fn hover(&mut self, at: Point) -> bool {
-        let now = (self.is_on_edit_button(at), self.is_on_close_button(at));
-        let before = (self.is_edit_hovered, self.is_close_hovered);
-        (self.is_edit_hovered, self.is_close_hovered) = now;
+        let hovered = self.action_at(at);
 
-        now != before
+        std::mem::replace(&mut self.caption.hovered, hovered) != hovered
     }
 
-    pub fn is_on_close_button(&self, at: Point) -> bool {
-        self.row().close_button().contains(at)
-    }
-
-    pub fn is_on_edit_button(&self, at: Point) -> bool {
-        self.edit_button().is_some_and(|button| button.contains(at))
+    pub fn action_at(&self, at: Point) -> Option<CaptionAction> {
+        self.row().action_at(at)
     }
 
     pub fn title_bar(&self) -> TitleBar {
         let row = self.row();
-        let close_button = row.close_button();
-        let edit_button = self.edit_button();
-        let labels_end = edit_button.map_or(close_button.left, |button| button.left);
-        let info = format!("{} · {}%", size_text(self.picture, self.look.digit_group), self.percent);
-        let (title, info) = row.labels(self.look.title, info, labels_end);
+        let (title, info) = row.labels(self.title, self.info());
 
         TitleBar {
             area: row.area,
@@ -608,16 +569,25 @@ impl EditingBar {
             icon: row.icon(),
             title,
             info,
-            edit_button,
-            close_button,
-            is_edit_hovered: self.is_edit_hovered,
-            is_close_hovered: self.is_close_hovered,
-            is_editing: true,
+            buttons: row.buttons(self.caption, |action| self.words_on(action)),
         }
     }
 
-    fn edit_button(&self) -> Option<Rect> {
-        self.has_pencil.then(|| self.row().edit_button())
+    fn info(&self) -> String {
+        let size = size_text(self.picture, self.look.digit_group);
+
+        match self.title {
+            Some(_) => size,
+            None => format!("{size} · {}%", self.percent),
+        }
+    }
+
+    fn words_on(&self, action: CaptionAction) -> Option<String> {
+        match action {
+            CaptionAction::ActualSize => Some(format!("{}%", self.percent)),
+            CaptionAction::Fit => Some(self.look.fit.to_string()),
+            _ => None,
+        }
     }
 
     fn row(&self) -> TitleRow<'_> {
@@ -625,66 +595,8 @@ impl EditingBar {
             area: self.area(),
             scale: self.scale,
             measure: &*self.measure,
+            actions: self.actions,
         }
-    }
-}
-
-struct TitleRow<'a> {
-    area: Rect,
-    scale: Scale,
-    measure: &'a dyn TextMeasure,
-}
-
-impl TitleRow<'_> {
-    fn icon(&self) -> Rect {
-        let side = self.scale.px(TITLE_ICON);
-
-        let origin = Point {
-            x: self.area.left + self.scale.px(TITLE_ICON_LEFT),
-            y: self.area.top + (self.area.height() - side) / 2,
-        };
-
-        Rect::sized(origin, Size { width: side, height: side })
-    }
-
-    fn close_button(&self) -> Rect {
-        let width = self.scale.px(CAPTION_BUTTON);
-
-        Rect { left: self.area.right - width, ..self.area }
-    }
-
-    fn edit_button(&self) -> Rect {
-        let close = self.close_button();
-
-        Rect { left: close.left - close.width(), right: close.left, ..close }
-    }
-
-    fn labels(&self, title: &str, info: String, before: i32) -> (Option<Label>, Option<Label>) {
-        let title = self.label(title.to_string(), self.icon().right, before);
-        let after_title = title.as_ref().map_or(before, |label| label.area.right);
-        let info = title.as_ref().and_then(|_| self.label(info, after_title, before));
-
-        (title, info)
-    }
-
-    fn label(&self, text: String, after: i32, before: i32) -> Option<Label> {
-        let text_height = self.scale.px(TITLE_TEXT_HEIGHT);
-        let gap = self.scale.px(TITLE_GAP);
-        let width = self.measure.measure(&text, text_height).width;
-        let left = after + gap;
-        let drop = self.scale.px(TITLE_TEXT_DROP);
-        let fits = left + width + gap <= before;
-
-        fits.then(|| Label {
-            text,
-            area: Rect {
-                left,
-                top: self.area.top + drop,
-                right: left + width,
-                bottom: self.area.bottom + drop,
-            },
-            text_height,
-        })
     }
 }
 
@@ -728,7 +640,10 @@ impl Axis {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::texts::{ENGLISH, PORTUGUESE};
+    use crate::{
+        application::chrome::Label,
+        domain::texts::{ENGLISH, PORTUGUESE},
+    };
 
     #[test]
     fn closing_the_editor_of_a_pin_goes_back_to_the_pin_and_so_does_pinning() {
@@ -763,7 +678,8 @@ mod tests {
     fn look() -> PinLook {
         PinLook {
             kind: PinKind::Capture,
-            title: "Captura fixada",
+            title: "Captura com rolagem",
+            fit: "Ajustar",
             digit_group: '.',
         }
     }
@@ -843,17 +759,16 @@ mod tests {
     }
 
     #[test]
-    fn a_pin_is_drawn_on_at_its_zoom_rounded_down_to_a_whole_one_and_never_below_actual_size() {
+    fn a_pin_is_drawn_on_at_the_very_zoom_it_has() {
         let mut pin = pin();
-        let whole = |pin: &Pin| pin.whole_zoom();
 
-        assert_eq!(whole(&pin), 1);
+        assert_eq!(pin.zoom(), 1000);
         pin.zoom_by(4);
-        assert_eq!((pin.percent(), whole(&pin)), (200, 2));
+        assert_eq!((pin.percent(), pin.zoom()), (200, 2000));
         pin.zoom_by(-1);
-        assert_eq!((pin.percent(), whole(&pin)), (150, 1));
+        assert_eq!((pin.percent(), pin.zoom()), (150, 1500));
         pin.zoom_by(-7);
-        assert_eq!((pin.percent(), whole(&pin)), (50, 1));
+        assert_eq!((pin.percent(), pin.zoom()), (50, 500));
     }
 
     fn tall_pin() -> Pin {
@@ -990,53 +905,63 @@ mod tests {
         assert_eq!(pin.view().size(), Size { width: 1, height: 1 });
     }
 
+    fn area_of(bar: &TitleBar, action: CaptionAction) -> Option<Rect> {
+        bar.buttons.iter().find(|button| button.action == action).map(|button| button.area)
+    }
+
+    fn hovered_in(bar: &TitleBar) -> Vec<CaptionAction> {
+        bar.buttons.iter().filter(|button| button.is_hovered).map(|button| button.action).collect()
+    }
+
     #[test]
-    fn the_title_bar_shows_the_title_the_size_and_the_zoom_with_the_close_button_at_its_right() {
+    fn the_title_bar_of_a_pin_shows_its_size_and_zoom_and_the_buttons_at_its_right() {
         let bar = pin().chrome().title_bar;
-        let text_of = |label: Option<Label>| label.map(|label| (label.text, label.area.left, label.area.right));
+        let row = |left, right| Some(Rect { left, top: 1, right, bottom: 33 });
 
         assert_eq!(bar.area, Rect { left: 1, top: 1, right: 425, bottom: 33 });
         assert_eq!(bar.icon, Rect { left: 13, top: 9, right: 29, bottom: 25 });
-        assert_eq!(text_of(bar.title), Some(("Captura fixada".into(), 39, 137)));
-        assert_eq!(text_of(bar.info), Some(("400 × 200 px · 100%".into(), 147, 280)));
-        assert_eq!(bar.close_button, Rect { left: 379, top: 1, right: 425, bottom: 33 });
+        assert!(bar.title.is_none());
+        assert_eq!(
+            bar.info.as_ref().map(|info| (info.text.as_str(), info.area.left)),
+            Some(("400 × 200 px · 100%", 39))
+        );
+        assert_eq!(area_of(&bar, CaptionAction::Copy), row(271, 307));
+        assert_eq!(area_of(&bar, CaptionAction::Save), row(307, 343));
+        assert_eq!(area_of(&bar, CaptionAction::Draw), row(343, 379));
+        assert_eq!(area_of(&bar, CaptionAction::Close), row(379, 425));
     }
 
     #[test]
-    fn the_edit_button_sits_left_of_the_close_button_with_an_arrow_and_lights_up_under_the_pointer() {
+    fn a_title_button_shows_an_arrow_and_lights_up_alone_under_the_pointer() {
         let mut pin = pin();
 
-        assert_eq!(pin.chrome().title_bar.edit_button, Some(Rect { left: 333, top: 1, right: 379, bottom: 33 }));
         assert_eq!(pin.cursor_at(Point { x: 354, y: 18 }), Cursor::Arrow);
         assert!(pin.hover(Some(Point { x: 354, y: 15 })));
-        assert!(pin.chrome().title_bar.is_edit_hovered);
-        assert!(!pin.chrome().title_bar.is_close_hovered);
+        assert_eq!(hovered_in(&pin.chrome().title_bar), [CaptionAction::Draw]);
         assert!(pin.hover(Some(Point { x: 404, y: 15 })));
-        assert!(!pin.chrome().title_bar.is_edit_hovered);
+        assert_eq!(hovered_in(&pin.chrome().title_bar), [CaptionAction::Close]);
     }
 
     #[test]
-    fn the_editing_bar_spans_the_screen_with_its_title_the_size_and_only_a_close_button() {
-        let editing = PinLook {
-            kind: PinKind::Scrolling,
-            title: "Editando a captura com rolagem",
-            ..look()
-        };
-        let page = Size { width: 700, height: 6403 };
-        let mut bar = EditingBar::new(page, editing, Scale::from_dpi(96), Rc::new(FixedMeasure)).across(1920);
+    fn the_bar_of_a_long_capture_names_it_and_has_the_zoom_the_fit_and_the_close_button() {
+        let page = Size { width: 1640, height: 5920 };
+        let look = PinLook { kind: PinKind::Scrolling, ..look() };
+        let mut bar = EditingBar::new(page, look, Scale::from_dpi(96), Rc::new(FixedMeasure)).across(1920).of_a_page();
+        bar.zoom_to(67);
         let title_bar = bar.title_bar();
-        let text_of = |label: Option<Label>| label.map(|label| label.text);
+        let text_of = |label: &Option<Label>| label.as_ref().map(|label| label.text.clone());
+        let row = |left, right| Some(Rect { left, top: 0, right, bottom: 32 });
+        let words: Vec<String> = title_bar.buttons.iter().filter_map(|button| text_of(&button.text)).collect();
 
         assert_eq!(bar.area(), Rect { left: 0, top: 0, right: 1920, bottom: 32 });
-        assert_eq!(title_bar.close_button, Rect { left: 1874, top: 0, right: 1920, bottom: 32 });
-        assert_eq!(title_bar.edit_button, None);
-        assert_eq!(title_bar.kind, PinKind::Scrolling);
-        assert_eq!(text_of(title_bar.title).as_deref(), Some("Editando a captura com rolagem"));
-        assert_eq!(text_of(title_bar.info).as_deref(), Some("700 × 6.403 px · 100%"));
-
-        bar.zoom_to(300);
-
-        assert_eq!(text_of(bar.title_bar().info).as_deref(), Some("700 × 6.403 px · 300%"));
+        assert_eq!(text_of(&title_bar.title).as_deref(), Some("Captura com rolagem"));
+        assert_eq!(text_of(&title_bar.info).as_deref(), Some("1.640 × 5.920 px"));
+        assert_eq!(words, ["67%", "Ajustar"]);
+        assert_eq!(area_of(&title_bar, CaptionAction::ZoomOut), row(1698, 1734));
+        assert_eq!(area_of(&title_bar, CaptionAction::ActualSize), row(1734, 1786));
+        assert_eq!(area_of(&title_bar, CaptionAction::ZoomIn), row(1786, 1822));
+        assert_eq!(area_of(&title_bar, CaptionAction::Fit), row(1822, 1874));
+        assert_eq!(area_of(&title_bar, CaptionAction::Close), row(1874, 1920));
     }
 
     #[test]
@@ -1045,64 +970,54 @@ mod tests {
 
         assert!(!bar.hover(Point { x: 900, y: 10 }));
         assert!(bar.hover(Point { x: 1900, y: 10 }));
-        assert!(bar.title_bar().is_close_hovered);
-        assert!(bar.is_on_close_button(Point { x: 1900, y: 10 }));
+        assert_eq!(hovered_in(&bar.title_bar()), [CaptionAction::Close]);
         assert!(!bar.hover(Point { x: 1890, y: 20 }));
         assert!(bar.hover(Point { x: 1900, y: 40 }));
-        assert!(!bar.title_bar().is_close_hovered);
+        assert!(hovered_in(&bar.title_bar()).is_empty());
     }
 
     #[test]
-    fn the_editing_bar_of_a_pin_shows_its_pencil_lit_left_of_the_close_button_and_lights_it_on_hover() {
-        let mut bar =
-            EditingBar::new(PICTURE, look(), Scale::from_dpi(96), Rc::new(FixedMeasure)).across(400).with_pencil();
+    fn the_editing_bar_of_a_pin_keeps_the_buttons_of_the_pin_with_its_pencil_lit() {
+        let bar = EditingBar::new(PICTURE, look(), Scale::from_dpi(96), Rc::new(FixedMeasure)).across(424);
         let title_bar = bar.title_bar();
-        let pencil = Rect { left: 308, top: 0, right: 354, bottom: 32 };
+        let lit: Vec<CaptionAction> =
+            title_bar.buttons.iter().filter(|button| button.is_lit).map(|button| button.action).collect();
 
-        assert_eq!((title_bar.edit_button, title_bar.is_editing), (Some(pencil), true));
-        assert!(title_bar.info.is_some_and(|info| info.area.right <= pencil.left));
-        assert!(bar.is_on_edit_button(Point { x: 330, y: 10 }) && !bar.is_on_close_button(Point { x: 330, y: 10 }));
-        assert!(bar.hover(Point { x: 330, y: 10 }));
-        assert!(bar.title_bar().is_edit_hovered && !bar.title_bar().is_close_hovered);
-        assert!(bar.hover(Point { x: 380, y: 10 }));
-        assert!(!bar.title_bar().is_edit_hovered && bar.title_bar().is_close_hovered);
+        assert_eq!(lit, [CaptionAction::Draw]);
+        assert_eq!(title_bar.info.map(|info| info.text).as_deref(), Some("400 × 200 px · 100%"));
+        assert_eq!(bar.action_at(Point { x: 360, y: 10 }), Some(CaptionAction::Draw));
+        assert_eq!(bar.action_at(Point { x: 280, y: 10 }), Some(CaptionAction::Copy));
+        assert_eq!(bar.action_at(Point { x: 100, y: 10 }), None);
     }
 
     #[test]
-    fn the_title_texts_sit_one_pixel_below_the_middle_of_the_bar() {
-        let bar = pin().chrome().title_bar;
-        let rows_of = |label: Option<Label>| label.map(|label| (label.area.top, label.area.bottom));
+    fn copying_and_saving_leave_a_pin_being_drawn_on_open_and_everything_else_closes_it() {
+        let stays = |ending| Closing::BackToThePin.stays_open_after(ending);
 
-        assert_eq!(rows_of(bar.title), Some((2, 34)));
-        assert_eq!(rows_of(bar.info), Some((2, 34)));
+        assert!(stays(Ending::Copy) && stays(Ending::Save) && stays(Ending::CopyText));
+        assert!(!stays(Ending::Cancel) && !stays(Ending::Pin));
+        assert!(!Closing::Away.stays_open_after(Ending::Copy));
     }
 
     #[test]
-    fn a_narrow_pin_keeps_a_title_bar_wide_enough_for_its_title_and_drops_the_size() {
+    fn the_title_text_sits_one_pixel_below_the_middle_of_the_bar() {
+        let info = pin().chrome().title_bar.info;
+
+        assert_eq!(info.map(|label| (label.area.top, label.area.bottom)), Some((2, 34)));
+    }
+
+    #[test]
+    fn a_narrow_pin_keeps_a_title_bar_wide_enough_for_its_buttons_and_drops_the_size() {
         let mut pin = pin();
         pin.zoom_by(-6);
         let bar = pin.chrome().title_bar;
 
         assert_eq!(pin.view().size(), Size { width: 100, height: 50 });
         assert_eq!(pin.window_size().width, 246);
-        assert!(bar.title.is_some());
         assert!(bar.info.is_none());
-        assert!(pin.is_on_edit_button(Point { x: 160, y: 10 }));
-        assert!(pin.is_on_close_button(Point { x: 206, y: 10 }));
-        assert!(!pin.is_on_close_button(Point { x: 10, y: 10 }));
-    }
-
-    #[test]
-    fn the_close_button_lights_up_only_under_the_pointer() {
-        let mut pin = pin();
-
-        assert!(pin.hover(Some(Point { x: 200, y: 100 })));
-        assert!(!pin.chrome().title_bar.is_close_hovered);
-        assert!(pin.hover(Some(Point { x: 380, y: 15 })));
-        assert!(pin.chrome().title_bar.is_close_hovered);
-        assert!(!pin.hover(Some(Point { x: 381, y: 16 })));
-        assert!(pin.hover(None));
-        assert!(!pin.chrome().title_bar.is_close_hovered);
+        assert_eq!(pin.action_at(Point { x: 180, y: 10 }), Some(CaptionAction::Draw));
+        assert_eq!(pin.action_at(Point { x: 206, y: 10 }), Some(CaptionAction::Close));
+        assert_eq!(pin.action_at(Point { x: 10, y: 10 }), None);
     }
 
     #[test]
@@ -1211,11 +1126,5 @@ mod tests {
         assert_eq!(grouped(1000, ','), "1,000");
         assert_eq!(grouped(999, ','), "999");
         assert_eq!(grouped(0, '.'), "0");
-    }
-
-    #[test]
-    fn every_pin_kind_has_a_title_in_each_language() {
-        assert_eq!(PORTUGUESE.pin_titles[PinKind::Scrolling.index()], "Captura com rolagem");
-        assert_eq!(ENGLISH.pin_titles[PinKind::Capture.index()], "Pinned capture");
     }
 }

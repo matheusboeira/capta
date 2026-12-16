@@ -22,12 +22,17 @@ use crate::domain::{
     input::{Cursor, Key, Modifiers},
 };
 
+const WAS_ALREADY_DOWN: isize = 1 << 30;
 const LOW_WORD: usize = 0xFFFF;
 const HIGH_WORD_SHIFT: usize = 16;
 const POINTER_SHIFT: usize = 0x0004;
 const POINTER_CONTROL: usize = 0x0008;
 const WHEEL_NOTCH: i32 = 120;
 const THEME_CHANGE: &str = "ImmersiveColorSet";
+
+pub fn is_held_down(lparam: LPARAM) -> bool {
+    lparam.0 & WAS_ALREADY_DOWN != 0
+}
 
 pub fn low_word(value: usize) -> u32 {
     (value & LOW_WORD) as u32
@@ -162,6 +167,15 @@ mod tests {
     fn the_wheel_delta_keeps_its_sign() {
         assert_eq!(wheel_delta(WPARAM((240usize) << 16)), 240);
         assert_eq!(wheel_delta(WPARAM((-120i16 as u16 as usize) << 16)), -120);
+    }
+
+    #[test]
+    fn a_key_kept_down_repeats_and_its_first_press_does_not() {
+        let first_escape = LPARAM(0x0001_0001);
+        let repeated_escape = LPARAM(0x4001_0001);
+
+        assert!(!is_held_down(first_escape));
+        assert!(is_held_down(repeated_escape));
     }
 
     #[test]

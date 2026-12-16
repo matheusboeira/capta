@@ -1,4 +1,4 @@
-use super::{Canvas, Color, Ink, Measure, Shape, Thickening, is_near_path, reach, span::Span, thicker};
+use super::{Canvas, Color, Ink, Measure, Shape, Stroke, Thickening, Tool, is_near_path, reach, span::Span, thicker};
 use crate::domain::geometry::{Point, Rect, Vector};
 
 const HEAD_LENGTH_PER_WIDTH: f32 = 2.0;
@@ -67,6 +67,10 @@ impl Shape for Arrow {
 
     fn color(&self) -> Option<Color> {
         Some(self.ink.color)
+    }
+
+    fn tool(&self) -> Tool {
+        Tool::Stroke(Stroke::Arrow)
     }
 
     fn thickened(&self, by: Thickening, _measure: Measure<'_>) -> Box<dyn Shape> {

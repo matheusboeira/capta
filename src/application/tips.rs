@@ -1,36 +1,52 @@
 use crate::domain::{
     shapes::{Stroke, Tool},
     texts::Texts,
-    toolbar::{Button, Menu},
+    toolbar::Button,
 };
 
-pub fn tip_text(button: Button, texts: &'static Texts) -> &'static str {
+pub fn tip_text(button: Button, texts: &Texts) -> &'static str {
     match button {
-        Button::Tool(Tool::Stroke(Stroke::Pen)) => texts.pen,
-        Button::Tool(Tool::Stroke(Stroke::Line)) => texts.line,
-        Button::Tool(Tool::Stroke(Stroke::Arrow)) => texts.arrow,
-        Button::Tool(Tool::Stroke(Stroke::Rectangle)) => texts.rectangle,
-        Button::Tool(Tool::Stroke(Stroke::Ellipse)) => texts.ellipse,
-        Button::Tool(Tool::Stroke(Stroke::Marker)) => texts.marker,
-        Button::Tool(Tool::Stroke(Stroke::Pixelate)) => texts.pixelate,
-        Button::Tool(Tool::Stroke(Stroke::Spotlight)) => texts.spotlight,
-        Button::Tool(Tool::Text) => texts.text,
-        Button::Tool(Tool::Badge) => texts.badge,
+        Button::Tool(tool) | Button::Variant(tool) => tool_tip(tool, texts),
         Button::Color(index) => texts.colors.get(index).copied().unwrap_or_default(),
         Button::Size(index) => texts.sizes.get(index).copied().unwrap_or_default(),
-        Button::Open(Menu::Style) => texts.style,
-        Button::Open(Menu::Lines | Menu::Boxes) => texts.more_shapes,
-        Button::Open(Menu::Effects) => texts.more_effects,
-        Button::Open(Menu::Endings) => texts.more_endings,
+        Button::Delete => texts.delete,
         Button::Undo => texts.undo,
         Button::Redo => texts.redo,
         Button::Copy => texts.copy,
         Button::CopyText => texts.copy_text,
         Button::Save => texts.save,
         Button::Pin => texts.pin,
-        Button::Scroll => texts.scroll,
+        Button::Scroll => texts.scroll_page,
         Button::Close => texts.close,
     }
+}
+
+pub fn blocked_tip(button: Button, texts: &Texts) -> &'static str {
+    match button {
+        Button::Scroll => texts.scroll_blocked,
+        _ => tip_text(button, texts),
+    }
+}
+
+pub fn tool_tip(tool: Tool, texts: &Texts) -> &'static str {
+    match tool {
+        Tool::Stroke(Stroke::Pen) => texts.pen,
+        Tool::Stroke(Stroke::Line) => texts.line,
+        Tool::Stroke(Stroke::Arrow) => texts.arrow,
+        Tool::Stroke(Stroke::Rectangle) => texts.rectangle,
+        Tool::Stroke(Stroke::Ellipse) => texts.ellipse,
+        Tool::Stroke(Stroke::Marker) => texts.marker,
+        Tool::Stroke(Stroke::Pixelate) => texts.pixelate,
+        Tool::Stroke(Stroke::Spotlight) => texts.spotlight,
+        Tool::Text => texts.text,
+        Tool::Badge => texts.badge,
+    }
+}
+
+pub fn name_and_key(tip: &'static str) -> (&'static str, Option<&'static str>) {
+    let parts = tip.strip_suffix(')').and_then(|tip| tip.split_once(" ("));
+
+    parts.map_or((tip, None), |(name, key)| (name, Some(key)))
 }
 
 #[cfg(test)]
@@ -44,7 +60,14 @@ mod tests {
 
         assert_eq!(tip_text(pen, &PORTUGUESE), "Caneta (P)");
         assert_eq!(tip_text(pen, &ENGLISH), "Pen (P)");
-        assert_eq!(tip_text(Button::Size(2), &PORTUGUESE), "Grande");
+        assert_eq!(tip_text(Button::Size(2), &PORTUGUESE), "Grossa");
         assert_eq!(tip_text(Button::Color(3), &ENGLISH), "Blue");
+    }
+
+    #[test]
+    fn a_tip_splits_into_the_name_and_the_key_of_its_button() {
+        assert_eq!(name_and_key(PORTUGUESE.marker), ("Marca-texto", Some("M")));
+        assert_eq!(name_and_key(ENGLISH.copy), ("Copy", Some("Ctrl+C")));
+        assert_eq!(name_and_key(PORTUGUESE.colors[0]), ("Vermelho", None));
     }
 }

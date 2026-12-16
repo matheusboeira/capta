@@ -1,4 +1,4 @@
-use super::{ANTIALIAS_MARGIN, Canvas, Color, FULL_OPACITY, Font, Measure, Shape, Thickening};
+use super::{ANTIALIAS_MARGIN, Canvas, Color, FULL_OPACITY, Font, Measure, Shape, Thickening, Tool};
 use crate::domain::{
     geometry::{Point, Rect},
     selection::square_around,
@@ -89,6 +89,10 @@ impl Shape for Badge {
 
     fn color(&self) -> Option<Color> {
         Some(self.color)
+    }
+
+    fn tool(&self) -> Tool {
+        Tool::Badge
     }
 
     fn thickened(&self, by: Thickening, _measure: Measure<'_>) -> Box<dyn Shape> {

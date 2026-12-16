@@ -1,9 +1,12 @@
+pub mod bar;
+pub mod caption;
 pub mod chrome;
 pub mod delivery;
 pub mod element_search;
 pub mod hotkey_recording;
 pub mod loupe;
 pub mod picking;
+pub mod picture_map;
 pub mod pin;
 pub mod ports;
 pub mod scroll_panel;

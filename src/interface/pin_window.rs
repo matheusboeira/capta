@@ -13,8 +13,8 @@ use windows::{
             Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent},
             WindowsAndMessaging::{
                 CS_DBLCLKS, CS_DROPSHADOW, CreateWindowExW, GetWindowRect, IDC_SIZEALL, LoadCursorW, RegisterClassExW,
-                SET_WINDOW_POS_FLAGS, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetCursor,
-                SetForegroundWindow, SetWindowPos, ShowWindow, WM_CAPTURECHANGED, WM_DRAWITEM, WM_ENTERIDLE,
+                SET_WINDOW_POS_FLAGS, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+                SetCursor, SetForegroundWindow, SetWindowPos, ShowWindow, WM_CAPTURECHANGED, WM_DRAWITEM, WM_ENTERIDLE,
                 WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MEASUREITEM, WM_MOUSEMOVE,
                 WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
                 WS_POPUP,
@@ -31,11 +31,12 @@ use super::{
         client_origin, cursor_position, cursor_resource, held_modifiers, key_from, point_from, wheel_delta,
         whole_notches,
     },
-    overlay::{EditedPin, OverPin, PinReturn, WholeMonitor},
+    overlay::{Appearing, EditedPin, OverPin, PinReturn, WholeMonitor},
     window_state::{self, Message},
 };
 use crate::{
     application::{
+        caption::CaptionAction,
         pin::{
             BarPress, Closing, Drawings, FRESH_VIEW, HeldCorner, PIN_MENU, Pin, PinAction, PinKind, PinLook, PinView,
         },
@@ -46,7 +47,7 @@ use crate::{
         image::Image,
         input::{Key, Modifiers},
         layers::Layer,
-        texts::texts,
+        texts::{Texts, texts},
     },
     infrastructure::{
         fonts::Fonts,
@@ -105,7 +106,7 @@ impl Destination for ScreenPins {
             view: FRESH_VIEW,
         };
 
-        pinned(open(Rc::clone(&self.kit), image, placement, None))
+        pinned(open(Rc::clone(&self.kit), image, placement, None).map(taking_focus))
     }
 }
 
@@ -128,12 +129,7 @@ impl Destination for PinEditor {
             arrange: over_place,
             view: FRESH_VIEW,
         };
-        let words = texts(self.kit.settings.load().language);
-        let look = PinLook {
-            kind: self.kind,
-            title: words.pin_titles[self.kind.index()],
-            digit_group: words.digit_group,
-        };
+        let look = look_of(self.kind, texts(self.kit.settings.load().language));
 
         let edited = EditedPin {
             closing: Closing::Away,
@@ -144,21 +140,28 @@ impl Destination for PinEditor {
             return Ok(Receipt::Pinned);
         }
 
-        pinned(open(Rc::clone(&self.kit), image, placement, None))
+        pinned(open(Rc::clone(&self.kit), image, placement, None).map(taking_focus))
     }
 }
 
 fn editing(kit: &Rc<PinKit>, placement: Placement, look: PinLook, layers: Vec<Layer>) -> EditedPin {
-    let title = texts(kit.settings.load().language).editing_titles[placement.kind.index()];
-
     EditedPin {
         kit: Rc::clone(kit),
         back: returning_to(Rc::clone(kit), placement),
         place: placement.place,
-        look: PinLook { title, ..look },
+        look,
         layers,
         closing: Closing::BackToThePin,
         frame: Box::new(WholeMonitor),
+    }
+}
+
+fn look_of(kind: PinKind, words: &Texts) -> PinLook {
+    PinLook {
+        kind,
+        title: words.scroll,
+        fit: words.fit,
+        digit_group: words.digit_group,
     }
 }
 
@@ -166,22 +169,26 @@ struct ReturningPin {
     kit: Rc<PinKit>,
     placement: Placement,
     drawings: Cell<Option<Drawings>>,
+    appearing: Appearing,
 }
 
 impl Destination for ReturningPin {
     fn deliver(&self, image: &Image, place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
         let drawings = self.drawings.take().filter(|drawings| !drawings.layers.is_empty());
 
-        pinned(open(Rc::clone(&self.kit), image, Placement { place, ..self.placement }, drawings))
+        let opened = open(Rc::clone(&self.kit), image, Placement { place, ..self.placement }, drawings);
+
+        pinned(opened.map(self.appearing))
     }
 }
 
 fn returning_to(kit: Rc<PinKit>, placement: Placement) -> PinReturn {
-    Box::new(move |drawings| {
+    Box::new(move |drawings, appearing| {
         let back = ReturningPin {
             kit: Rc::clone(&kit),
             placement,
             drawings: Cell::new(Some(drawings)),
+            appearing,
         };
 
         Rc::new(back)
@@ -243,17 +250,12 @@ pub fn register_class() -> Result<()> {
     }
 }
 
-fn open(kit: Rc<PinKit>, image: &Image, placement: Placement, drawings: Option<Drawings>) -> Result<()> {
+fn open(kit: Rc<PinKit>, image: &Image, placement: Placement, drawings: Option<Drawings>) -> Result<HWND> {
     let Placement { place, kind, arrange, view } = placement;
     let picture = Frame::from_image(image)?;
     let window = create_window(place)?;
     let scale = Scale::from_dpi(unsafe { GetDpiForWindow(window) } as i32);
-    let words = texts(kit.settings.load().language);
-    let look = PinLook {
-        kind,
-        title: words.pin_titles[kind.index()],
-        digit_group: words.digit_group,
-    };
+    let look = look_of(kind, texts(kit.settings.load().language));
     let (pin, area) = arrange(Pin::new(picture.size(), look, scale, kit.fonts.clone()).showing(view), place);
     let painter = ChromePainter::new(Rc::clone(&kit.fonts), scale, Theme::Dark);
 
@@ -272,13 +274,20 @@ fn open(kit: Rc<PinKit>, image: &Image, placement: Placement, drawings: Option<D
     round_corners(window);
     color_border(window, pin_border(false));
 
+    let _ = unsafe { SetWindowPos(window, None, area.left, area.top, area.width(), area.height(), MOVE_AND_RESIZE) };
+
+    Ok(window)
+}
+
+pub fn taking_focus(window: HWND) {
     unsafe {
-        let _ = SetWindowPos(window, None, area.left, area.top, area.width(), area.height(), MOVE_AND_RESIZE);
         let _ = ShowWindow(window, SW_SHOW);
         let _ = SetForegroundWindow(window);
     }
+}
 
-    Ok(())
+pub fn without_focus(window: HWND) {
+    let _ = unsafe { ShowWindow(window, SW_SHOWNOACTIVATE) };
 }
 
 fn create_window(area: Rect) -> Result<HWND> {
@@ -360,18 +369,26 @@ impl PinnedCapture {
     }
 
     fn press(&self, window: HWND, at: Point) -> Option<LRESULT> {
-        if self.pin.borrow().is_on_close_button(at) {
-            return close(window);
-        }
+        let action = self.pin.borrow().action_at(at);
 
-        if self.pin.borrow().is_on_edit_button(at) {
-            return self.edit(window);
+        if let Some(action) = action {
+            return self.press_caption(window, action);
         }
 
         unsafe { SetCapture(window) };
         self.grip.set(self.grip_at(window, at));
 
         HANDLED
+    }
+
+    fn press_caption(&self, window: HWND, action: CaptionAction) -> Option<LRESULT> {
+        match action {
+            CaptionAction::Copy => self.act(window, PinAction::Copy),
+            CaptionAction::Save => self.act(window, PinAction::Save),
+            CaptionAction::Draw => self.edit(window),
+            CaptionAction::Close => close(window),
+            CaptionAction::ZoomOut | CaptionAction::ActualSize | CaptionAction::ZoomIn | CaptionAction::Fit => HANDLED,
+        }
     }
 
     fn edit(&self, window: HWND) -> Option<LRESULT> {
@@ -382,7 +399,7 @@ impl PinnedCapture {
         let frame = OverPin {
             window: on_screen,
             view: pin.view(),
-            zoom: pin.whole_zoom(),
+            zoom: pin.zoom(),
             top: pin.top_row(),
         };
 

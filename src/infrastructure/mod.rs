@@ -18,6 +18,7 @@ pub mod process;
 pub mod registry;
 pub mod release_feed;
 pub mod renderer;
+pub mod resampling;
 pub mod saved_captures;
 pub mod screen_areas;
 pub mod screen_camera;

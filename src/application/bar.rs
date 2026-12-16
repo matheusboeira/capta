@@ -1,0 +1,203 @@
+use std::rc::Rc;
+
+use super::{
+    chrome::{ChromeText, ItemText, Label, OptionsTitle},
+    ports::TextMeasure,
+    tips::{name_and_key, tip_text},
+};
+use crate::domain::{
+    geometry::{Rect, Scale, Size},
+    styles::TOOL_ORDER,
+    texts::Texts,
+    toolbar::{
+        self, Button, Contents, Docked, EFFECTS, Floating, LastChoices, Layout, Metrics, Options, Place, Placement,
+        Subject,
+    },
+};
+
+const BUTTON: i32 = 30;
+const OPTION: i32 = 28;
+const SWATCH: i32 = 28;
+const DOCKED_SWATCH: i32 = 24;
+const DOCKED_SIZE: i32 = 21;
+const GROUP_GAP: i32 = 9;
+const OPTION_GAP: i32 = 15;
+const DOCKED_OPTION_GAP: i32 = 9;
+const TITLE_GAP: i32 = 8;
+const PADDING: i32 = 3;
+const DOCKED_PADDING: i32 = 8;
+const OPTIONS_HEIGHT: i32 = 34;
+const OPTIONS_LEFT: i32 = 5;
+const OPTIONS_RIGHT: i32 = 7;
+const DIVIDER: Size = Size { width: 1, height: 18 };
+const DISTANCE: i32 = 10;
+const FLOOR: i32 = 14;
+const DOCK_ROW: i32 = 40;
+const TEXT_HEIGHT: i32 = 12;
+const WORD_PADDING: i32 = 9;
+const KEY_GAP: i32 = 6;
+const KEY_WIDTH: i32 = 22;
+const KEY_HEIGHT: i32 = 18;
+
+pub struct Bar {
+    scale: Scale,
+    measure: Rc<dyn TextMeasure>,
+    texts: &'static Texts,
+    metrics: Metrics,
+    placement: Box<dyn Placement>,
+}
+
+impl Bar {
+    pub fn new(scale: Scale, text: &ChromeText) -> Bar {
+        let words = |button: Button| {
+            let (name, _) = name_and_key(tip_text(button, text.texts));
+
+            text.measure.measure(name, scale.px(TEXT_HEIGHT)).width
+        };
+
+        let metrics = Metrics {
+            button: scale.px(BUTTON),
+            option: scale.px(OPTION),
+            color: scale.px(SWATCH),
+            size: scale.px(SWATCH),
+            effects: EFFECTS.map(|effect| words(Button::Variant(effect)) + 2 * scale.px(WORD_PADDING)),
+            group_gap: scale.px(GROUP_GAP),
+            option_gap: scale.px(OPTION_GAP),
+            title_gap: scale.px(TITLE_GAP),
+            padding: scale.px(PADDING),
+            options_height: scale.px(OPTIONS_HEIGHT),
+            options_left: scale.px(OPTIONS_LEFT),
+            options_right: scale.px(OPTIONS_RIGHT),
+            least_width: 0,
+            divider: Size {
+                width: scale.px(DIVIDER.width),
+                height: scale.px(DIVIDER.height),
+            },
+            distance: scale.px(DISTANCE),
+            floor: scale.px(FLOOR),
+            dock_row: scale.px(DOCK_ROW),
+        };
+
+        let bar = Bar {
+            scale,
+            measure: Rc::clone(&text.measure),
+            texts: text.texts,
+            metrics,
+            placement: Box::new(Floating),
+        };
+
+        bar.settled()
+    }
+
+    pub fn at(self, placement: Box<dyn Placement>) -> Bar {
+        Bar { placement, ..self }.settled()
+    }
+
+    pub fn docked(self, strip: Rect) -> Bar {
+        let padding = self.scale.px(DOCKED_PADDING);
+
+        let metrics = Metrics {
+            color: self.scale.px(DOCKED_SWATCH),
+            size: self.scale.px(DOCKED_SIZE),
+            option_gap: self.scale.px(DOCKED_OPTION_GAP),
+            padding,
+            options_left: padding,
+            options_right: padding,
+            ..self.metrics
+        };
+
+        Bar { metrics, ..self }.at(Box::new(Docked { strip }))
+    }
+
+    pub fn narrowest(&self) -> i32 {
+        self.metrics.least_width
+    }
+
+    fn settled(self) -> Bar {
+        let loose = Bar { metrics: Metrics { least_width: 0, ..self.metrics }, ..self };
+        let least_width = loose.widest();
+
+        Bar { metrics: Metrics { least_width, ..loose.metrics }, ..loose }
+    }
+
+    fn widest(&self) -> i32 {
+        let subjects =
+            TOOL_ORDER.into_iter().flat_map(|tool| [false, true].map(|is_picked| Subject { tool, is_picked }));
+        let width = |subject| toolbar::width_of(&self.contents(LastChoices::default(), Some(subject)), &self.metrics);
+
+        subjects.map(width).max().unwrap_or_default()
+    }
+
+    pub fn layout(&self, choices: LastChoices, subject: Option<Subject>, place: &Place) -> Layout {
+        toolbar::layout(&self.contents(choices, subject), self.placement.as_ref(), place, &self.metrics)
+    }
+
+    pub fn reach(&self, place: &Place) -> Rect {
+        toolbar::reach(&self.contents(LastChoices::default(), None), self.placement.as_ref(), place, &self.metrics)
+    }
+
+    pub fn title(&self, subject: Subject, area: Rect) -> OptionsTitle {
+        let (name, key) = self.name_and_key(subject);
+        let text_height = self.scale.px(TEXT_HEIGHT);
+        let name_area = Rect { right: area.left + self.width_of(name), ..area };
+        let key_height = self.scale.px(KEY_HEIGHT);
+        let key_top = area.top + (area.height() - key_height) / 2;
+        let key_area = Rect {
+            left: area.right - self.scale.px(KEY_WIDTH),
+            top: key_top,
+            right: area.right,
+            bottom: key_top + key_height,
+        };
+        let label = |text: &str, area| Label { text: text.into(), area, text_height };
+
+        OptionsTitle {
+            name: label(name, name_area),
+            key: key.map(|key| label(key, key_area)),
+        }
+    }
+
+    pub fn text_on(&self, button: Button) -> Option<ItemText> {
+        let has_words = matches!(button, Button::Variant(tool) if EFFECTS.contains(&tool));
+
+        has_words.then(|| ItemText {
+            words: name_and_key(tip_text(button, self.texts)).0,
+            height: self.scale.px(TEXT_HEIGHT),
+        })
+    }
+
+    fn contents(&self, choices: LastChoices, subject: Option<Subject>) -> Contents {
+        let options = subject.map(|subject| Options {
+            title_width: self.title_width(subject),
+            slots: toolbar::option_slots(subject),
+        });
+
+        Contents {
+            tools: toolbar::tool_groups(choices),
+            endings: self.placement.endings().iter().map(|group| group.to_vec()).collect(),
+            options,
+        }
+    }
+
+    fn title_width(&self, subject: Subject) -> i32 {
+        let (name, key) = self.name_and_key(subject);
+        let beside_name = self.scale.px(KEY_GAP) + self.scale.px(KEY_WIDTH);
+
+        self.width_of(name) + key.map_or(0, |_| beside_name)
+    }
+
+    fn name_and_key(&self, subject: Subject) -> (&'static str, Option<&'static str>) {
+        let (name, key) = name_and_key(tip_text(Button::Tool(subject.tool), self.texts));
+
+        (name, key.filter(|_| !subject.is_picked))
+    }
+
+    fn width_of(&self, text: &str) -> i32 {
+        self.measure.measure(text, self.scale.px(TEXT_HEIGHT)).width
+    }
+}
+
+pub fn docked_toolbar(below: Rect, scale: Scale) -> Rect {
+    let height = scale.px(DOCK_ROW) + scale.px(OPTIONS_HEIGHT);
+
+    Rect::sized(below.origin(), Size { width: below.width(), height })
+}

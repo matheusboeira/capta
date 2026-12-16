@@ -1,14 +1,18 @@
+use std::slice;
+
 use super::{
     geometry::{Point, Rect, Size},
     shapes::{PALETTE, Stroke, Tool},
+    styles::{Style, StyleChange, TOOL_ORDER, ToolStyles},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
     Tool(Tool),
+    Variant(Tool),
     Color(usize),
     Size(usize),
-    Open(Menu),
+    Delete,
     Undo,
     Redo,
     Copy,
@@ -19,177 +23,159 @@ pub enum Button {
     Close,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Menu {
-    Style,
-    Lines,
-    Boxes,
-    Effects,
-    Endings,
-}
-
-#[derive(Clone, Copy)]
-enum Slot {
-    Single(Button),
-    Split(Menu),
-}
-
-const PEN: Button = Button::Tool(Tool::Stroke(Stroke::Pen));
-const LINES: [Button; 2] = [Button::Tool(Tool::Stroke(Stroke::Arrow)), Button::Tool(Tool::Stroke(Stroke::Line))];
-const BOXES: [Button; 2] = [Button::Tool(Tool::Stroke(Stroke::Rectangle)), Button::Tool(Tool::Stroke(Stroke::Ellipse))];
-const EFFECTS: [Button; 2] =
-    [Button::Tool(Tool::Stroke(Stroke::Pixelate)), Button::Tool(Tool::Stroke(Stroke::Spotlight))];
-const ENDINGS: [Button; 4] = [Button::Copy, Button::Save, Button::Pin, Button::CopyText];
+const PEN: Tool = Tool::Stroke(Stroke::Pen);
+const MARKER: Tool = Tool::Stroke(Stroke::Marker);
+const PIXELATE: Tool = Tool::Stroke(Stroke::Pixelate);
+const SPOTLIGHT: Tool = Tool::Stroke(Stroke::Spotlight);
+const LINES: [Tool; 2] = [Tool::Stroke(Stroke::Arrow), Tool::Stroke(Stroke::Line)];
+const BOXES: [Tool; 2] = [Tool::Stroke(Stroke::Rectangle), Tool::Stroke(Stroke::Ellipse)];
+pub const EFFECTS: [Tool; 2] = [PIXELATE, SPOTLIGHT];
+const FAMILIES: [&[Tool]; 7] = [&[PEN], &LINES, &BOXES, &[MARKER], &[Tool::Text], &[Tool::Badge], &EFFECTS];
+const FAMILIES_WITH_VARIANTS: [&[Tool]; 3] = [&LINES, &BOXES, &EFFECTS];
 
 const COLORS: [Button; PALETTE.len()] =
     [Button::Color(0), Button::Color(1), Button::Color(2), Button::Color(3), Button::Color(4), Button::Color(5)];
 
 const SIZES: [Button; 3] = [Button::Size(0), Button::Size(1), Button::Size(2)];
-const STYLE_OPTIONS: [&[Button]; 2] = [&COLORS, &SIZES];
-const LINE_OPTIONS: [&[Button]; 1] = [&LINES];
-const BOX_OPTIONS: [&[Button]; 1] = [&BOXES];
-const EFFECT_OPTIONS: [&[Button]; 1] = [&EFFECTS];
-const ENDING_OPTIONS: [&[Button]; 1] = [&ENDINGS];
-const GROUPED: [Menu; 4] = [Menu::Lines, Menu::Boxes, Menu::Effects, Menu::Endings];
-const TOOL_ORDER: [Tool; 10] = [
-    Tool::Stroke(Stroke::Pen),
-    Tool::Stroke(Stroke::Line),
-    Tool::Stroke(Stroke::Arrow),
-    Tool::Stroke(Stroke::Rectangle),
-    Tool::Stroke(Stroke::Ellipse),
-    Tool::Stroke(Stroke::Marker),
-    Tool::Stroke(Stroke::Pixelate),
-    Tool::Stroke(Stroke::Spotlight),
-    Tool::Text,
-    Tool::Badge,
-];
+const HISTORY: [Button; 2] = [Button::Undo, Button::Redo];
+const PICTURE_ENDINGS: &[&[Button]] = &[&[Button::CopyText, Button::Pin, Button::Save, Button::Copy]];
+const SCREEN_ENDINGS: &[&[Button]] =
+    &[&[Button::Scroll], &[Button::CopyText, Button::Pin, Button::Save, Button::Copy, Button::Close]];
 
-const TOOLS: [Slot; 7] = [
-    Slot::Single(PEN),
-    Slot::Split(Menu::Lines),
-    Slot::Split(Menu::Boxes),
-    Slot::Split(Menu::Effects),
-    Slot::Single(Button::Tool(Tool::Stroke(Stroke::Marker))),
-    Slot::Single(Button::Tool(Tool::Text)),
-    Slot::Single(Button::Tool(Tool::Badge)),
-];
-
-const STYLE: [Slot; 1] = [Slot::Single(Button::Open(Menu::Style))];
-const HISTORY: [Slot; 2] = [Slot::Single(Button::Undo), Slot::Single(Button::Redo)];
-const ACTIONS: [Slot; 3] = [Slot::Single(Button::Scroll), Slot::Split(Menu::Endings), Slot::Single(Button::Close)];
-const GROUPS: [&[Slot]; 4] = [&TOOLS, &STYLE, &HISTORY, &ACTIONS];
-
-const DRAWING: [Button; 8] = [
-    PEN,
-    Button::Tool(Tool::Stroke(Stroke::Line)),
-    Button::Tool(Tool::Stroke(Stroke::Arrow)),
-    Button::Tool(Tool::Stroke(Stroke::Rectangle)),
-    Button::Tool(Tool::Stroke(Stroke::Ellipse)),
-    Button::Tool(Tool::Stroke(Stroke::Marker)),
-    Button::Tool(Tool::Text),
-    Button::Tool(Tool::Badge),
-];
-
-const UNDOING: [Button; 2] = [Button::Undo, Button::Redo];
-const EXPORTS: [Button; 3] = [Button::CopyText, Button::Save, Button::Copy];
-const DOCKED: [&[Button]; 6] = [&DRAWING, &EFFECTS, &COLORS, &SIZES, &UNDOING, &EXPORTS];
-const FINISHING: [Slot; 1] = [Slot::Split(Menu::Endings)];
-const DOCKED_GROUPS: [&[Slot]; 4] = [&TOOLS, &STYLE, &HISTORY, &FINISHING];
-const MENUS: [Menu; 5] = [Menu::Style, Menu::Lines, Menu::Boxes, Menu::Effects, Menu::Endings];
-
-pub const FLAT_BAR: Bar = Bar { groups: flat_groups };
-pub const GROUPED_BAR: Bar = Bar { groups: grouped_groups };
-
-pub struct Metrics {
-    pub button: i32,
-    pub opener: i32,
-    pub swatch: i32,
-    pub group_gap: i32,
-    pub distance: i32,
-    pub padding: i32,
-    pub dock_inset: i32,
-}
-
-pub trait Placement {
-    fn layout(&self, selection: Rect, bounds: Rect, metrics: &Metrics, choices: LastChoices) -> Vec<(Button, Rect)>;
-    fn panel(&self, layout: &[(Button, Rect)], metrics: &Metrics) -> Option<Rect>;
-}
-
-pub struct Floating;
+type Groups = Vec<Vec<Button>>;
+type Slots = [Vec<Button>; 3];
 
 #[derive(Clone, Copy)]
-pub struct Bar {
-    groups: fn(LastChoices) -> Vec<Vec<Button>>,
+pub struct Metrics {
+    pub button: i32,
+    pub option: i32,
+    pub color: i32,
+    pub size: i32,
+    pub effects: [i32; EFFECTS.len()],
+    pub group_gap: i32,
+    pub option_gap: i32,
+    pub title_gap: i32,
+    pub padding: i32,
+    pub options_height: i32,
+    pub options_left: i32,
+    pub options_right: i32,
+    pub least_width: i32,
+    pub divider: Size,
+    pub distance: i32,
+    pub floor: i32,
+    pub dock_row: i32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Edge {
-    Top,
-    Bottom,
+pub struct Subject {
+    pub tool: Tool,
+    pub is_picked: bool,
 }
 
-pub struct Docked {
-    pub strip: Rect,
-    pub bar: Bar,
-    pub edge: Edge,
+impl Metrics {
+    fn width(&self, button: Button) -> i32 {
+        match button {
+            Button::Variant(tool) => self.variant_width(tool),
+            Button::Color(_) => self.color,
+            Button::Size(_) => self.size,
+            Button::Delete => self.option,
+            _ => self.button,
+        }
+    }
+
+    fn variant_width(&self, tool: Tool) -> i32 {
+        let effect = EFFECTS.iter().position(|effect| *effect == tool);
+
+        effect.map_or(self.option, |effect| self.effects[effect])
+    }
+
+    fn width_of_all(&self, buttons: &[Button]) -> i32 {
+        buttons.iter().map(|button| self.width(*button)).sum()
+    }
+
+    fn slot_starts(&self, left: i32) -> [i32; 3] {
+        let widest_first = self.width_of_all(&COLORS).max(self.effects.iter().sum());
+        let first = left + self.options_left;
+        let second = first + widest_first + self.option_gap;
+        let third = second + self.width_of_all(&SIZES) + self.option_gap;
+
+        [first, second, third]
+    }
 }
 
-pub struct MenuSpot {
-    pub anchor: Rect,
-    pub toolbar: Rect,
+pub struct Contents {
+    pub tools: Groups,
+    pub endings: Groups,
+    pub options: Option<Options>,
+}
+
+pub struct Options {
+    pub title_width: i32,
+    pub slots: Slots,
+}
+
+#[derive(Clone, Copy)]
+pub struct Spot {
+    main: Rect,
+    options: Rect,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Layout {
+    pub panel: Rect,
+    pub title: Option<Rect>,
+    pub buttons: Vec<(Button, Rect)>,
+    pub dividers: Vec<Rect>,
+}
+
+pub struct Place {
     pub selection: Rect,
     pub bounds: Rect,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct LastChoices {
-    positions: [usize; 4],
-    tool: usize,
+pub trait Placement {
+    fn endings(&self) -> &'static [&'static [Button]];
+    fn spot(&self, width: i32, place: &Place, metrics: &Metrics) -> Spot;
+
+    fn panel(&self, rows: Rect) -> Rect {
+        rows
+    }
 }
 
-impl Menu {
-    pub fn has_labels(self) -> bool {
-        self != Menu::Style
-    }
+pub struct Floating;
 
-    pub fn is_split(self) -> bool {
-        GROUPED.contains(&self)
-    }
+pub struct AtTheFloor;
 
-    pub fn stays_open_after(self, choice: Button) -> bool {
-        self == Menu::Style && self.options().any(|option| option == choice)
-    }
+pub struct Docked {
+    pub strip: Rect,
+}
 
-    pub fn options(self) -> impl Iterator<Item = Button> {
-        self.groups().iter().flat_map(|group| group.iter().copied())
-    }
-
-    fn groups(self) -> &'static [&'static [Button]] {
-        match self {
-            Menu::Style => &STYLE_OPTIONS,
-            Menu::Lines => &LINE_OPTIONS,
-            Menu::Boxes => &BOX_OPTIONS,
-            Menu::Effects => &EFFECT_OPTIONS,
-            Menu::Endings => &ENDING_OPTIONS,
-        }
-    }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LastChoices {
+    positions: [usize; 3],
+    tool: usize,
+    styles: ToolStyles,
 }
 
 impl LastChoices {
-    pub fn from_positions(positions: [usize; 4]) -> LastChoices {
-        let last = |group: usize| GROUPED[group].options().count() - 1;
+    pub fn from_positions(positions: [usize; 3]) -> LastChoices {
+        let last = |family: usize| FAMILIES_WITH_VARIANTS[family].len() - 1;
 
         LastChoices {
-            positions: std::array::from_fn(|group| positions[group].min(last(group))),
-            tool: 0,
+            positions: std::array::from_fn(|family| positions[family].min(last(family))),
+            ..LastChoices::default()
         }
+    }
+
+    pub fn with_styles(self, styles: ToolStyles) -> LastChoices {
+        LastChoices { styles, ..self }
     }
 
     pub fn with_tool_at(self, position: usize) -> LastChoices {
         LastChoices { tool: position.min(TOOL_ORDER.len() - 1), ..self }
     }
 
-    pub fn positions(self) -> [usize; 4] {
+    pub fn positions(self) -> [usize; 3] {
         self.positions
     }
 
@@ -201,261 +187,297 @@ impl LastChoices {
         TOOL_ORDER[self.tool]
     }
 
-    pub fn face(self, menu: Menu) -> Option<Button> {
-        let group = GROUPED.iter().position(|grouped| *grouped == menu)?;
-
-        menu.options().nth(self.positions[group])
+    pub fn styles(self) -> ToolStyles {
+        self.styles
     }
 
-    pub fn showing(self, button: Button) -> LastChoices {
-        let positions = std::array::from_fn(|group| {
-            let chosen = GROUPED[group].options().position(|option| option == button);
+    pub fn style_of(self, tool: Tool) -> Style {
+        self.styles.of(tool)
+    }
 
-            chosen.unwrap_or(self.positions[group])
+    pub fn styling(self, tool: Tool, change: StyleChange) -> LastChoices {
+        self.with_styles(self.styles.with(tool, self.style_of(tool).changed(change)))
+    }
+
+    pub fn using(self, tool: Tool) -> LastChoices {
+        let positions = std::array::from_fn(|family| {
+            let chosen = FAMILIES_WITH_VARIANTS[family].iter().position(|variant| *variant == tool);
+
+            chosen.unwrap_or(self.positions[family])
         });
 
-        let tool = TOOL_ORDER.iter().position(|tool| Button::Tool(*tool) == button).unwrap_or(self.tool);
+        let tool = TOOL_ORDER.iter().position(|known| *known == tool).unwrap_or(self.tool);
 
-        LastChoices { positions, tool }
+        LastChoices { positions, tool, ..self }
+    }
+
+    fn faces(self) -> Vec<Button> {
+        let position = |family: &[Tool]| {
+            let remembered = FAMILIES_WITH_VARIANTS.iter().position(|variants| *variants == family);
+
+            remembered.map_or(0, |index| self.positions[index])
+        };
+
+        FAMILIES.iter().map(|family| Button::Tool(family[position(family)])).collect()
+    }
+}
+
+impl Spot {
+    fn downwards(origin: Point, width: i32, metrics: &Metrics) -> Spot {
+        let main = Rect::sized(origin, Size { width, height: metrics.button + 2 * metrics.padding });
+        let under = Point { x: origin.x, y: main.bottom };
+        let options = Rect::sized(under, Size { width, height: metrics.options_height });
+
+        Spot { main, options }
+    }
+
+    fn upwards(corner: Point, width: i32, metrics: &Metrics) -> Spot {
+        let height = metrics.button + 2 * metrics.padding;
+        let main = Rect::sized(Point { x: corner.x, y: corner.y - height }, Size { width, height });
+
+        let options = Rect {
+            top: main.top - metrics.options_height,
+            bottom: main.top,
+            ..main
+        };
+
+        Spot { main, options }
+    }
+
+    fn rows(self) -> Rect {
+        self.main.union(self.options)
     }
 }
 
 impl Placement for Floating {
-    fn layout(&self, selection: Rect, bounds: Rect, metrics: &Metrics, choices: LastChoices) -> Vec<(Button, Rect)> {
-        layout(selection, bounds, metrics, choices)
+    fn endings(&self) -> &'static [&'static [Button]] {
+        SCREEN_ENDINGS
     }
 
-    fn panel(&self, layout: &[(Button, Rect)], metrics: &Metrics) -> Option<Rect> {
-        panel(layout, metrics.padding)
+    fn spot(&self, width: i32, place: &Place, metrics: &Metrics) -> Spot {
+        let Place { selection, bounds } = place;
+        let x = (selection.right - width).min(bounds.right - width).max(bounds.left);
+        let height = metrics.button + 2 * metrics.padding + metrics.options_height;
+        let below = selection.bottom + metrics.distance;
+        let above = selection.top - metrics.distance;
+
+        match (below + height <= bounds.bottom, above - height >= bounds.top) {
+            (true, _) => Spot::downwards(Point { x, y: below }, width, metrics),
+            (false, true) => Spot::upwards(Point { x, y: above }, width, metrics),
+            (false, false) => Spot::upwards(Point { x, y: selection.bottom - metrics.distance }, width, metrics),
+        }
+    }
+}
+
+impl Placement for AtTheFloor {
+    fn endings(&self) -> &'static [&'static [Button]] {
+        PICTURE_ENDINGS
+    }
+
+    fn spot(&self, width: i32, place: &Place, metrics: &Metrics) -> Spot {
+        let room = place.bounds;
+
+        let corner = Point {
+            x: (room.left + (room.width() - width) / 2).max(room.left),
+            y: room.bottom - metrics.floor,
+        };
+
+        Spot::upwards(corner, width, metrics)
     }
 }
 
 impl Placement for Docked {
-    fn layout(&self, _selection: Rect, _bounds: Rect, metrics: &Metrics, choices: LastChoices) -> Vec<(Button, Rect)> {
-        let room = self.strip.deflated(metrics.dock_inset);
-        let mut rows = docked_rows((self.bar.groups)(choices), room.width(), metrics);
-        let last = rows.last_mut().and_then(Vec::pop).into_iter().collect::<Vec<_>>();
-        let top = |index: usize| room.top + index as i32 * (metrics.button + metrics.group_gap);
-
-        let at_the_right = Point {
-            x: room.right - row_width(&last, metrics),
-            y: top(rows.len() - 1),
-        };
-
-        let leading = rows
-            .iter()
-            .enumerate()
-            .flat_map(|(index, groups)| row(groups, Point { x: room.left, y: top(index) }, metrics));
-
-        leading.chain(row(&last, at_the_right, metrics)).collect()
+    fn endings(&self) -> &'static [&'static [Button]] {
+        &[]
     }
 
-    fn panel(&self, _layout: &[(Button, Rect)], metrics: &Metrics) -> Option<Rect> {
-        let reach = metrics.button;
+    fn spot(&self, _width: i32, _place: &Place, metrics: &Metrics) -> Spot {
+        let main = Rect { bottom: self.strip.top + metrics.dock_row, ..self.strip };
 
-        let sides = Rect {
+        Spot { main, options: Rect { top: main.bottom, ..self.strip } }
+    }
+
+    fn panel(&self, _rows: Rect) -> Rect {
+        let reach = self.strip.height();
+
+        Rect {
             left: self.strip.left - reach,
             right: self.strip.right + reach,
+            bottom: self.strip.bottom + reach,
             ..self.strip
-        };
-
-        let panel = match self.edge {
-            Edge::Top => Rect { top: sides.top - reach, ..sides },
-            Edge::Bottom => Rect { bottom: sides.bottom + reach, ..sides },
-        };
-
-        Some(panel)
+        }
     }
 }
 
-pub fn docked_height(bar: Bar, width: i32, metrics: &Metrics) -> i32 {
-    let rows = docked_rows((bar.groups)(LastChoices::default()), width - 2 * metrics.dock_inset, metrics).len() as i32;
+impl Layout {
+    pub fn control_at(&self, at: Point) -> Option<(Button, Rect)> {
+        self.buttons.iter().find(|(_, area)| area.contains(at)).copied()
+    }
 
-    rows * metrics.button + (rows - 1) * metrics.group_gap + 2 * metrics.dock_inset
-}
-
-pub fn narrowest_dock(bar: Bar, metrics: &Metrics) -> i32 {
-    let groups = (bar.groups)(LastChoices::default());
-    let widest = groups.into_iter().map(|group| row_width(&[group], metrics)).max().unwrap_or_default();
-
-    widest + 2 * metrics.dock_inset
-}
-
-pub fn tallest_menu(metrics: &Metrics) -> i32 {
-    let groups_of = |menu: Menu| menu.groups().iter().map(|group| group.to_vec()).collect::<Vec<_>>();
-    let height = |menu: Menu| menu_size(menu, &groups_of(menu), metrics, 0).height;
-    let tallest = MENUS.into_iter().map(height).max().unwrap_or_default();
-
-    tallest + 2 * metrics.padding + metrics.distance
-}
-
-fn flat_groups(_choices: LastChoices) -> Vec<Vec<Button>> {
-    DOCKED.map(<[Button]>::to_vec).to_vec()
-}
-
-fn grouped_groups(choices: LastChoices) -> Vec<Vec<Button>> {
-    DOCKED_GROUPS.iter().map(|group| shown(group, choices)).collect()
-}
-
-fn docked_rows(groups: Vec<Vec<Button>>, width: i32, metrics: &Metrics) -> Vec<Vec<Vec<Button>>> {
-    let mut rows: Vec<Vec<Vec<Button>>> = Vec::new();
-
-    for group in groups {
-        match rows.last_mut().filter(|row| fits_with(row, &group, width, metrics)) {
-            Some(row) => row.push(group),
-            None => rows.push(vec![group]),
+    fn joined(self, other: Layout) -> Layout {
+        Layout {
+            buttons: [self.buttons, other.buttons].concat(),
+            dividers: [self.dividers, other.dividers].concat(),
+            ..self
         }
     }
 
-    rows
-}
-
-fn fits_with(row: &[Vec<Button>], group: &[Button], width: i32, metrics: &Metrics) -> bool {
-    let widened: Vec<Vec<Button>> = row.iter().cloned().chain([group.to_vec()]).collect();
-
-    row_width(&widened, metrics) <= width
-}
-
-pub fn layout(selection: Rect, bounds: Rect, metrics: &Metrics, choices: LastChoices) -> Vec<(Button, Rect)> {
-    let groups = GROUPS.map(|group| shown(group, choices));
-
-    let size = Size {
-        width: row_width(&groups, metrics) + 2 * metrics.padding,
-        height: metrics.button + 2 * metrics.padding,
-    };
-
-    let left = (selection.right - size.width).min(bounds.right - size.width).max(bounds.left);
-    let top = top_edge(selection, bounds, size.height, metrics.distance);
-
-    row(&groups, Point { x: left + metrics.padding, y: top + metrics.padding }, metrics)
-}
-
-pub fn menu_layout(menu: Menu, spot: &MenuSpot, metrics: &Metrics, label_width: i32) -> Vec<(Button, Rect)> {
-    let groups: Vec<Vec<Button>> = menu.groups().iter().map(|group| group.to_vec()).collect();
-    let content = menu_size(menu, &groups, metrics, label_width);
-
-    let panel = Size {
-        width: content.width + 2 * metrics.padding,
-        height: content.height + 2 * metrics.padding,
-    };
-
-    let corner = menu_corner(spot, panel, metrics.distance);
-    let origin = Point { x: corner.x + metrics.padding, y: corner.y + metrics.padding };
-
-    if menu.has_labels() {
-        return column(menu, origin, Size { width: label_width, height: metrics.button });
-    }
-
-    row(&groups, origin, metrics)
-}
-
-fn menu_size(menu: Menu, groups: &[Vec<Button>], metrics: &Metrics, label_width: i32) -> Size {
-    if menu.has_labels() {
-        return Size {
-            width: label_width,
-            height: metrics.button * menu.options().count() as i32,
+    fn with_options(self, options: &Options, spot: Spot, metrics: &Metrics) -> Layout {
+        let row = Row {
+            strip: spot.options,
+            height: metrics.option,
+            gap: metrics.option_gap,
+            metrics,
         };
-    }
 
-    Size { width: row_width(groups, metrics), height: metrics.button }
+        let right = spot.options.right - metrics.options_right;
+        let title = Rect { left: right - options.title_width, right, ..spot.options };
+        let slots = options.filled(metrics.slot_starts(spot.options.left));
+        let placed = slots.iter().map(|(slot, start)| row.placed(slice::from_ref(slot), *start));
+        let between = slots.iter().skip(1).map(|(_, start)| row.divider_between(start - metrics.option_gap, *start));
+
+        let lines = Layout {
+            dividers: between.chain([seam(spot, metrics.divider.width)]).collect(),
+            ..Layout::default()
+        };
+
+        Layout {
+            title: Some(title),
+            ..placed.fold(self, Layout::joined).joined(lines)
+        }
+    }
 }
 
-fn menu_corner(spot: &MenuSpot, size: Size, gap: i32) -> Point {
-    let below = spot.toolbar.bottom + gap;
-    let above = spot.toolbar.top - gap - size.height;
-    let is_toolbar_below = spot.toolbar.top >= spot.selection.bottom;
-    let fits_below = below + size.height <= spot.bounds.bottom;
+impl Options {
+    fn filled(&self, starts: [i32; 3]) -> Vec<(&Vec<Button>, i32)> {
+        self.slots.iter().zip(starts).filter(|(slot, _)| !slot.is_empty()).collect()
+    }
 
-    let y = match (is_toolbar_below && fits_below, above >= spot.bounds.top) {
-        (true, _) => below,
-        (false, true) => above,
-        (false, false) => below,
+    fn width(&self, metrics: &Metrics) -> i32 {
+        let ends =
+            self.filled(metrics.slot_starts(0)).into_iter().map(|(slot, start)| start + metrics.width_of_all(slot));
+        let end = ends.max().unwrap_or_default();
+
+        end + metrics.title_gap + self.title_width + metrics.options_right
+    }
+}
+
+pub fn tool_groups(choices: LastChoices) -> Groups {
+    vec![choices.faces(), HISTORY.to_vec()]
+}
+
+pub fn option_slots(subject: Subject) -> Slots {
+    let Subject { tool, is_picked } = subject;
+    let family = FAMILIES_WITH_VARIANTS.iter().find(|family| family.contains(&tool));
+    let variants =
+        family.into_iter().flat_map(|family| family.iter().map(|variant| Button::Variant(*variant))).collect();
+    let sizes = SIZES.into_iter().filter(|_| tool != SPOTLIGHT).collect();
+
+    match (EFFECTS.contains(&tool), is_picked) {
+        (false, false) => [COLORS.to_vec(), sizes, variants],
+        (false, true) => [COLORS.to_vec(), sizes, vec![Button::Delete]],
+        (true, false) => [variants, sizes, Vec::new()],
+        (true, true) => [Vec::new(), sizes, vec![Button::Delete]],
+    }
+}
+
+pub fn width_of(contents: &Contents, metrics: &Metrics) -> i32 {
+    let first_row = [contents.tools.as_slice(), &contents.endings].concat();
+    let main = row_width(&first_row, metrics.group_gap, metrics) + 2 * metrics.padding;
+    let options = contents.options.as_ref().map_or(0, |options| options.width(metrics));
+
+    main.max(options).max(metrics.least_width)
+}
+
+pub fn reach(contents: &Contents, placement: &dyn Placement, place: &Place, metrics: &Metrics) -> Rect {
+    placement.panel(placement.spot(width_of(contents, metrics), place, metrics).rows())
+}
+
+pub fn layout(contents: &Contents, placement: &dyn Placement, place: &Place, metrics: &Metrics) -> Layout {
+    let spot = placement.spot(width_of(contents, metrics), place, metrics);
+
+    let main = Row {
+        strip: spot.main,
+        height: metrics.button,
+        gap: metrics.group_gap,
+        metrics,
     };
 
-    Point {
-        x: spot.anchor.left.min(spot.bounds.right - size.width).max(spot.bounds.left),
-        y,
-    }
+    let start = spot.main.left + metrics.padding;
+    let tools_end = start + row_width(&contents.tools, main.gap, metrics);
+    let endings_start = spot.main.right - metrics.padding - row_width(&contents.endings, main.gap, metrics);
+    let between = contents.endings.first().map(|_| main.divider_between(tools_end, endings_start));
+
+    let panel = Layout {
+        panel: placement.panel(contents.options.as_ref().map_or(spot.main, |_| spot.rows())),
+        dividers: between.into_iter().collect(),
+        ..Layout::default()
+    };
+
+    let tools = main.placed(&contents.tools, start);
+    let first_row = panel.joined(tools).joined(main.placed(&contents.endings, endings_start));
+
+    contents.options.iter().fold(first_row, |layout, options| layout.with_options(options, spot, metrics))
 }
 
-fn shown(slots: &[Slot], choices: LastChoices) -> Vec<Button> {
-    slots.iter().flat_map(|slot| buttons_of(*slot, choices)).collect()
+struct Row<'a> {
+    strip: Rect,
+    height: i32,
+    gap: i32,
+    metrics: &'a Metrics,
 }
 
-fn buttons_of(slot: Slot, choices: LastChoices) -> Vec<Button> {
-    match slot {
-        Slot::Single(button) => vec![button],
-        Slot::Split(menu) => choices.face(menu).into_iter().chain([Button::Open(menu)]).collect(),
-    }
-}
+impl Row<'_> {
+    fn placed(&self, groups: &[Vec<Button>], start: i32) -> Layout {
+        let y = self.strip.top + (self.strip.height() - self.height) / 2;
+        let mut x = start;
+        let mut layout = Layout::default();
 
-fn row(groups: &[Vec<Button>], origin: Point, metrics: &Metrics) -> Vec<(Button, Rect)> {
-    let mut x = origin.x;
-    let mut placed = Vec::new();
+        for (index, group) in groups.iter().enumerate() {
+            if index > 0 {
+                x += self.gap;
+                layout.dividers.push(self.divider_between(x - self.gap, x));
+            }
 
-    for group in groups {
-        for button in group {
-            let width = width_of(*button, metrics);
-            placed.push((*button, Rect::sized(Point { x, y: origin.y }, Size { width, height: metrics.button })));
-            x += width;
+            for button in group {
+                let size = Size { width: self.metrics.width(*button), height: self.height };
+                layout.buttons.push((*button, Rect::sized(Point { x, y }, size)));
+                x += size.width;
+            }
         }
 
-        x += metrics.group_gap;
+        layout
     }
 
-    placed
-}
+    fn divider_between(&self, left: i32, right: i32) -> Rect {
+        let divider = self.metrics.divider;
 
-fn column(menu: Menu, origin: Point, cell: Size) -> Vec<(Button, Rect)> {
-    let top = |index: i32| origin.y + index * cell.height;
+        let corner = Point {
+            x: (left + right - divider.width) / 2,
+            y: self.strip.top + (self.strip.height() - divider.height) / 2,
+        };
 
-    menu.options()
-        .zip(0..)
-        .map(|(button, index)| (button, Rect::sized(Point { x: origin.x, y: top(index) }, cell)))
-        .collect()
-}
-
-fn width_of(button: Button, metrics: &Metrics) -> i32 {
-    match button {
-        Button::Color(_) | Button::Size(_) => metrics.swatch,
-        Button::Open(Menu::Style) => metrics.button,
-        Button::Open(_) => metrics.opener,
-        _ => metrics.button,
+        Rect::sized(corner, divider)
     }
 }
 
-fn row_width(groups: &[Vec<Button>], metrics: &Metrics) -> i32 {
-    let buttons: i32 = groups.iter().flatten().map(|button| width_of(*button, metrics)).sum();
+fn seam(spot: Spot, thickness: i32) -> Rect {
+    let y = spot.main.bottom.min(spot.options.bottom);
+    let corner = Point { x: spot.options.left + thickness, y };
 
-    buttons + metrics.group_gap * (groups.len() as i32 - 1)
+    Rect::sized(
+        corner,
+        Size {
+            width: spot.options.width() - 2 * thickness,
+            height: thickness,
+        },
+    )
 }
 
-fn top_edge(selection: Rect, bounds: Rect, height: i32, distance: i32) -> i32 {
-    let below = selection.bottom + distance;
-    let above = selection.top - distance - height;
+fn row_width(groups: &[Vec<Button>], gap: i32, metrics: &Metrics) -> i32 {
+    let buttons: i32 = groups.iter().map(|group| metrics.width_of_all(group)).sum();
 
-    match (below + height <= bounds.bottom, above >= bounds.top) {
-        (true, _) => below,
-        (false, true) => above,
-        (false, false) => selection.bottom - distance - height,
-    }
-}
-
-pub fn control_at(layout: &[(Button, Rect)], at: Point) -> Option<(Button, Rect)> {
-    layout.iter().find(|(_, area)| area.contains(at)).copied()
-}
-
-pub fn piece_around(layout: &[(Button, Rect)], area: Rect) -> Rect {
-    layout
-        .windows(2)
-        .filter(|pair| matches!(pair[1].0, Button::Open(menu) if menu.is_split()))
-        .map(|pair| pair[0].1.union(pair[1].1))
-        .find(|piece| piece.contains(area.origin()))
-        .unwrap_or(area)
-}
-
-pub fn area_of(layout: &[(Button, Rect)], wanted: Button) -> Option<Rect> {
-    layout.iter().find(|(button, _)| *button == wanted).map(|(_, area)| *area)
+    buttons + gap * (groups.len() as i32 - 1).max(0)
 }
 
 pub fn tip_origin(button: Rect, panel: Rect, tip: Size, gap: i32, bounds: Rect) -> Point {
@@ -467,166 +489,225 @@ pub fn tip_origin(button: Rect, panel: Rect, tip: Size, gap: i32, bounds: Rect) 
     Point { x, y }
 }
 
-pub fn panel(layout: &[(Button, Rect)], padding: i32) -> Option<Rect> {
-    let buttons = layout.iter().map(|(_, area)| *area).reduce(Rect::union)?;
-
-    Some(buttons.inflated(padding))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const SCREEN: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
+    const SELECTION: Rect = Rect { left: 400, top: 100, right: 1000, bottom: 500 };
+    const ARROW: Tool = LINES[0];
+    const LINE: Tool = LINES[1];
+    const ELLIPSE: Tool = BOXES[1];
+    const TITLE: i32 = 50;
 
     const METRICS: Metrics = Metrics {
         button: 30,
-        opener: 14,
-        swatch: 20,
-        group_gap: 8,
-        distance: 6,
+        option: 28,
+        color: 26,
+        size: 25,
+        effects: [60, 70],
+        group_gap: 9,
+        option_gap: 15,
+        title_gap: 8,
         padding: 3,
-        dock_inset: 8,
+        options_height: 34,
+        options_left: 5,
+        options_right: 7,
+        least_width: 0,
+        divider: Size { width: 1, height: 18 },
+        distance: 10,
+        floor: 14,
+        dock_row: 40,
     };
 
-    const WIDTH: i32 = 13 * 30 + 4 * 14 + 3 * 8 + 2 * 3;
-    const TOOLS_WIDTH: i32 = 7 * 30 + 3 * 14;
-    const SELECTION: Rect = Rect { left: 400, top: 100, right: 1000, bottom: 500 };
-    const ARROW: Button = Button::Tool(Tool::Stroke(Stroke::Arrow));
-    const LINE: Button = Button::Tool(Tool::Stroke(Stroke::Line));
-    const ELLIPSE: Button = Button::Tool(Tool::Stroke(Stroke::Ellipse));
+    const MAIN_WIDTH: i32 = 15 * 30 + 3 * 9 + 2 * 3;
 
-    #[test]
-    fn only_the_style_menu_stays_open_after_one_of_its_choices() {
-        assert!(Menu::Style.stays_open_after(Button::Color(0)));
-        assert!(Menu::Style.stays_open_after(Button::Size(2)));
-        assert!(!Menu::Style.stays_open_after(Button::Undo));
-        assert!(!Menu::Lines.stays_open_after(LINES[0]));
-    }
-
-    fn button_at(layout: &[(Button, Rect)], at: Point) -> Option<Button> {
-        control_at(layout, at).map(|(button, _)| button)
-    }
-
-    fn placed(selection: Rect) -> Vec<(Button, Rect)> {
-        layout(selection, SCREEN, &METRICS, LastChoices::default())
-    }
-
-    fn spot(selection: Rect, choices: LastChoices, menu: Menu) -> MenuSpot {
-        let toolbar = layout(selection, SCREEN, &METRICS, choices);
-
-        MenuSpot {
-            anchor: area_of(&toolbar, Button::Open(menu)).unwrap(),
-            toolbar: panel(&toolbar, 3).unwrap(),
-            selection,
-            bounds: SCREEN,
+    fn contents(placement: &dyn Placement, subject: Option<Subject>) -> Contents {
+        Contents {
+            tools: tool_groups(LastChoices::default()),
+            endings: placement.endings().iter().map(|group| group.to_vec()).collect(),
+            options: subject.map(|subject| Options { title_width: TITLE, slots: option_slots(subject) }),
         }
+    }
+
+    fn in_hand(tool: Tool) -> Option<Subject> {
+        Some(Subject { tool, is_picked: false })
+    }
+
+    fn floating(selection: Rect, subject: Option<Subject>) -> Layout {
+        let place = Place { selection, bounds: SCREEN };
+
+        layout(&contents(&Floating, subject), &Floating, &place, &METRICS)
+    }
+
+    fn area_of(layout: &Layout, wanted: Button) -> Rect {
+        layout.buttons.iter().find(|(button, _)| *button == wanted).map(|(_, area)| *area).unwrap()
     }
 
     #[test]
     fn it_sits_under_the_selection_aligned_to_its_right_edge() {
-        let placed = placed(SELECTION);
-        let left = 1000 - WIDTH;
+        let layout = floating(SELECTION, None);
+        let left = 1000 - MAIN_WIDTH;
 
-        assert_eq!(WIDTH, 476);
-        assert_eq!(panel(&placed, 3), Some(Rect { left, top: 506, right: 1000, bottom: 542 }));
-        assert_eq!(placed[0], (PEN, Rect { left: left + 3, top: 509, right: left + 33, bottom: 539 }));
+        assert_eq!(layout.panel, Rect { left, top: 510, right: 1000, bottom: 546 });
+        assert_eq!(
+            layout.buttons[0],
+            (Button::Tool(PEN), Rect { left: left + 3, top: 513, right: left + 33, bottom: 543 })
+        );
+        assert_eq!(layout.dividers.len(), 3);
+        assert_eq!(layout.title, None);
     }
 
     #[test]
-    fn it_moves_above_then_inside_when_the_screen_ends() {
-        let near_bottom = placed(Rect { bottom: 1070, ..SELECTION });
-        let whole_screen = placed(SCREEN);
+    fn taking_a_tool_adds_its_options_and_moves_no_button_of_the_first_row() {
+        let places = [SELECTION, Rect { top: 300, bottom: 1070, ..SELECTION }, SCREEN];
 
-        assert_eq!(panel(&near_bottom, 3).map(|area| area.top), Some(58));
-        assert_eq!(panel(&whole_screen, 3), Some(Rect { left: 1920 - WIDTH, top: 1038, right: 1920, bottom: 1074 }));
+        for selection in places {
+            let without = floating(selection, None);
+            let with = floating(selection, in_hand(ARROW));
+
+            assert!(without.buttons.iter().all(|button| with.buttons.contains(button)));
+            assert_eq!(with.panel.height(), without.panel.height() + 34);
+            assert_eq!(with.panel.union(SCREEN), SCREEN);
+        }
+    }
+
+    #[test]
+    fn the_options_go_on_the_side_away_from_the_selection() {
+        let below = floating(SELECTION, in_hand(ARROW));
+        let above = floating(Rect { top: 300, bottom: 1070, ..SELECTION }, in_hand(ARROW));
+
+        assert!(area_of(&below, Button::Color(0)).top > area_of(&below, Button::Undo).bottom);
+        assert!(area_of(&above, Button::Color(0)).bottom < area_of(&above, Button::Undo).top);
+        assert_eq!(above.panel.bottom, 290);
+    }
+
+    #[test]
+    fn it_goes_inside_the_selection_when_the_screen_has_no_room_around_it() {
+        assert_eq!(floating(SCREEN, None).panel.bottom, 1070);
+        assert_eq!(floating(SCREEN, None).panel.right, 1920);
     }
 
     #[test]
     fn a_narrow_selection_at_the_left_edge_keeps_it_on_screen() {
-        let placed = placed(Rect { left: 0, top: 100, right: 50, bottom: 150 });
-
-        assert_eq!(panel(&placed, 3).map(|area| area.left), Some(0));
+        assert_eq!(floating(Rect { left: 0, top: 100, right: 50, bottom: 150 }, None).panel.left, 0);
     }
 
     #[test]
     fn clicks_find_their_button_and_gaps_find_none() {
-        let placed = placed(SELECTION);
-        let left = 1000 - WIDTH + 3;
+        let layout = floating(SELECTION, None);
+        let left = 1000 - MAIN_WIDTH + 3;
+        let button_at = |x: i32| layout.control_at(Point { x, y: 520 }).map(|(button, _)| button);
 
-        assert_eq!(button_at(&placed, Point { x: left + 1, y: 510 }), Some(PEN));
-        assert_eq!(button_at(&placed, Point { x: left + 31, y: 510 }), Some(ARROW));
-        assert_eq!(button_at(&placed, Point { x: left + 61, y: 510 }), Some(Button::Open(Menu::Lines)));
-        assert_eq!(button_at(&placed, Point { x: left + TOOLS_WIDTH + 4, y: 510 }), None);
-        assert_eq!(button_at(&placed, Point { x: left + TOOLS_WIDTH + 9, y: 510 }), Some(Button::Open(Menu::Style)));
-        assert_eq!(button_at(&placed, Point { x: 996, y: 530 }), Some(Button::Close));
-        assert_eq!(button_at(&placed, Point { x: 998, y: 530 }), None);
+        assert_eq!(button_at(left + 1), Some(Button::Tool(PEN)));
+        assert_eq!(button_at(left + 31), Some(Button::Tool(ARROW)));
+        assert_eq!(button_at(left + 7 * 30 + 4), None);
+        assert_eq!(button_at(left + 7 * 30 + 9), Some(Button::Undo));
+        assert_eq!(button_at(left + 9 * 30 + 2 * 9), Some(Button::Scroll));
+        assert_eq!(button_at(996), Some(Button::Close));
+        assert_eq!(button_at(998), None);
+    }
+
+    #[test]
+    fn each_tool_offers_only_the_options_that_change_it() {
+        let offered = |tool: Tool| option_slots(Subject { tool, is_picked: false }).concat();
+        let count = |tool: Tool| offered(tool).len();
+
+        assert_eq!(count(PEN), 6 + 3);
+        assert_eq!(count(ARROW), 2 + 6 + 3);
+        assert_eq!(count(PIXELATE), 2 + 3);
+        assert_eq!(offered(SPOTLIGHT), EFFECTS.map(Button::Variant));
+    }
+
+    #[test]
+    fn changing_tools_moves_no_color_no_size_and_no_end_of_the_title() {
+        let layouts: Vec<Layout> = TOOL_ORDER
+            .into_iter()
+            .flat_map(|tool| [false, true].map(|is_picked| Subject { tool, is_picked }))
+            .map(|subject| floating(SELECTION, Some(subject)))
+            .collect();
+        let pen = floating(SELECTION, in_hand(PEN));
+        let is_fixed = |button: &Button| matches!(button, Button::Color(_) | Button::Size(_));
+
+        for layout in &layouts {
+            let mut fixed = layout.buttons.iter().filter(|(button, _)| is_fixed(button));
+
+            assert!(fixed.all(|place| pen.buttons.contains(place)));
+            assert_eq!(layout.title.map(|title| title.right), pen.title.map(|title| title.right));
+        }
+    }
+
+    #[test]
+    fn a_bar_wider_than_its_buttons_keeps_the_endings_at_its_right_edge() {
+        let place = Place { selection: SELECTION, bounds: SCREEN };
+        let wide = Metrics { least_width: 600, ..METRICS };
+        let layout = layout(&contents(&AtTheFloor, None), &AtTheFloor, &place, &wide);
+        let copy = area_of(&layout, Button::Copy);
+
+        assert_eq!(layout.panel.width(), 600);
+        assert_eq!(copy.right, layout.panel.right - 3);
+        assert_eq!(area_of(&layout, Button::Tool(PEN)).left, layout.panel.left + 3);
+    }
+
+    #[test]
+    fn a_picked_drawing_offers_the_bin_and_no_other_kind_of_drawing() {
+        let buttons = option_slots(Subject { tool: ARROW, is_picked: true }).concat();
+
+        assert_eq!(buttons.last(), Some(&Button::Delete));
+        assert!(!buttons.iter().any(|button| matches!(button, Button::Variant(_))));
     }
 
     #[test]
     fn the_last_tool_chosen_is_remembered_and_starts_as_the_pen() {
-        let badge = Button::Tool(Tool::Badge);
-        let choices = LastChoices::default().showing(LINE).showing(badge).showing(Button::Save);
+        let choices = LastChoices::default().using(LINE).using(Tool::Badge);
 
-        assert_eq!(LastChoices::default().tool(), Tool::Stroke(Stroke::Pen));
+        assert_eq!(LastChoices::default().tool(), PEN);
         assert_eq!(choices.tool(), Tool::Badge);
         assert_eq!(LastChoices::default().with_tool_at(choices.tool_position()).tool(), Tool::Badge);
         assert_eq!(LastChoices::default().with_tool_at(99).tool(), Tool::Badge);
     }
 
     #[test]
-    fn each_split_button_shows_the_last_option_chosen_from_it() {
-        let choices = LastChoices::default().showing(LINE).showing(Button::Save).showing(PEN);
-        let buttons: Vec<Button> =
-            layout(SELECTION, SCREEN, &METRICS, choices).into_iter().map(|(button, _)| button).collect();
+    fn each_family_shows_the_variant_last_chosen_from_it() {
+        let faces = LastChoices::default().using(LINE).using(PEN).faces();
 
-        assert!(buttons.contains(&LINE) && !buttons.contains(&ARROW));
-        assert!(buttons.contains(&Button::Save) && !buttons.contains(&Button::Copy));
-        assert_eq!(choices.face(Menu::Boxes), Some(Button::Tool(Tool::Stroke(Stroke::Rectangle))));
-        assert_eq!(choices.face(Menu::Style), None);
+        assert_eq!(faces.len(), 7);
+        assert!(faces.contains(&Button::Tool(LINE)) && !faces.contains(&Button::Tool(ARROW)));
+        assert!(faces.contains(&Button::Tool(BOXES[0])));
     }
 
     #[test]
-    fn stored_choices_past_the_last_option_fall_back_to_it() {
-        let choices = LastChoices::from_positions([5, 1, 9, 9]);
+    fn stored_choices_past_the_last_variant_fall_back_to_it() {
+        let choices = LastChoices::from_positions([5, 1, 9]);
 
-        assert_eq!(choices.face(Menu::Lines), Some(LINE));
-        assert_eq!(choices.face(Menu::Boxes), Some(ELLIPSE));
-        assert_eq!(choices.face(Menu::Effects), Some(Button::Tool(Tool::Stroke(Stroke::Spotlight))));
-        assert_eq!(choices.face(Menu::Endings), Some(Button::CopyText));
-        assert_eq!(choices.positions(), [1, 1, 1, 3]);
+        assert_eq!(choices.positions(), [1, 1, 1]);
+        assert!([LINE, ELLIPSE, SPOTLIGHT].iter().all(|tool| choices.faces().contains(&Button::Tool(*tool))));
     }
 
     #[test]
-    fn the_style_menu_opens_under_the_toolbar_as_one_row_of_colors_then_sizes() {
-        let spot = spot(SELECTION, LastChoices::default(), Menu::Style);
-        let menu = menu_layout(Menu::Style, &spot, &METRICS, 0);
-        let row = Rect::sized(Point { x: spot.anchor.left + 3, y: 551 }, Size { width: 20, height: 30 });
+    fn over_a_long_capture_it_sits_centered_at_the_bottom_with_its_options_above() {
+        let bounds = Rect { left: 0, top: 32, right: 1824, bottom: 1080 };
+        let place = Place { selection: SELECTION, bounds };
+        let layout = layout(&contents(&AtTheFloor, in_hand(PEN)), &AtTheFloor, &place, &METRICS);
 
-        assert_eq!(menu.len(), 9);
-        assert_eq!(menu[0], (Button::Color(0), row));
-        assert_eq!(menu[6].1.left, row.left + 6 * 20 + 8);
-        assert_eq!(panel(&menu, 3).map(|area| area.top), Some(spot.toolbar.bottom + 6));
+        assert_eq!(layout.panel.bottom, 1080 - 14);
+        assert!((layout.panel.left + layout.panel.right - 1824).abs() <= 1);
+        assert!(area_of(&layout, Button::Color(0)).bottom < area_of(&layout, Button::Undo).top);
+        assert!(!layout.buttons.iter().any(|(button, _)| *button == Button::Close));
     }
 
     #[test]
-    fn a_menu_opens_above_a_toolbar_that_sits_above_the_selection() {
-        let selection = Rect { top: 300, bottom: 1070, ..SELECTION };
-        let spot = spot(selection, LastChoices::default(), Menu::Endings);
-        let menu = menu_layout(Menu::Endings, &spot, &METRICS, 120);
-        let menu_panel = panel(&menu, 3).unwrap();
+    fn docked_under_a_pin_it_spans_the_window_and_leaves_the_endings_to_the_title_bar() {
+        let strip = Rect { left: 0, top: 400, right: 389, bottom: 474 };
+        let place = Place { selection: SELECTION, bounds: SCREEN };
+        let layout = layout(&contents(&Docked { strip }, in_hand(PEN)), &Docked { strip }, &place, &METRICS);
 
-        assert_eq!(menu.iter().map(|(button, _)| *button).collect::<Vec<_>>(), ENDINGS);
-        assert_eq!(menu_panel.bottom, spot.toolbar.top - 6);
-        assert_eq!(menu_panel.size(), Size { width: 126, height: 126 });
-    }
-
-    #[test]
-    fn a_menu_near_the_right_edge_stays_on_screen() {
-        let spot = spot(SCREEN, LastChoices::default(), Menu::Endings);
-        let menu = menu_layout(Menu::Endings, &spot, &METRICS, 120);
-
-        assert_eq!(panel(&menu, 3).map(|area| area.right), Some(1920));
+        assert_eq!(layout.panel.top, strip.top);
+        assert!(
+            layout.panel.left < strip.left && layout.panel.right > strip.right && layout.panel.bottom > strip.bottom
+        );
+        assert_eq!(area_of(&layout, Button::Tool(PEN)), Rect { left: 3, top: 405, right: 33, bottom: 435 });
+        assert!(layout.buttons.iter().all(|(button, _)| !SCREEN_ENDINGS.concat().contains(button)));
     }
 
     #[test]
@@ -645,93 +726,5 @@ mod tests {
         let panel = Rect { left: 400, top: 1040, right: 1000, bottom: 1076 };
 
         assert_eq!(tip_origin(button, panel, Size { width: 60, height: 20 }, 6, SCREEN).y, 1014);
-    }
-
-    const TITLE_BAR: i32 = 32;
-    const ONE_ROW: i32 = 8 * 30 + 2 * 30 + 6 * 20 + 3 * 20 + 2 * 30 + 3 * 30 + 5 * 8 + 2 * 8;
-
-    fn docked(width: i32) -> Vec<(Button, Rect)> {
-        let height = docked_height(FLAT_BAR, width, &METRICS);
-        let strip = Rect::sized(Point { x: 0, y: TITLE_BAR }, Size { width, height });
-
-        Docked { strip, bar: FLAT_BAR, edge: Edge::Top }.layout(SELECTION, SCREEN, &METRICS, LastChoices::default())
-    }
-
-    fn top_of(layout: &[(Button, Rect)], button: Button) -> i32 {
-        area_of(layout, button).map(|area| area.top).unwrap()
-    }
-
-    #[test]
-    fn the_docked_toolbar_shows_every_tool_color_and_size_without_menus() {
-        let buttons: Vec<Button> = docked(1920).into_iter().map(|(button, _)| button).collect();
-        let count = |is_wanted: fn(&Button) -> bool| buttons.iter().filter(|button| is_wanted(button)).count();
-
-        assert_eq!(count(|button| matches!(button, Button::Tool(_))), 10);
-        assert_eq!(count(|button| matches!(button, Button::Color(_))), PALETTE.len());
-        assert_eq!(count(|button| matches!(button, Button::Size(_))), 3);
-        assert_eq!(count(|button| matches!(button, Button::Open(_) | Button::Pin | Button::Scroll | Button::Close)), 0);
-    }
-
-    #[test]
-    fn a_wide_docked_toolbar_keeps_one_row_with_the_endings_at_its_right_edge() {
-        let layout = docked(1920);
-
-        assert!(layout.iter().all(|(_, area)| area.top == TITLE_BAR + 8));
-        assert_eq!(area_of(&layout, Button::Copy).map(|area| area.right), Some(1920 - 8));
-        assert_eq!(docked_height(FLAT_BAR, 1920, &METRICS), 30 + 2 * 8);
-    }
-
-    #[test]
-    fn a_narrow_docked_toolbar_wraps_whole_groups_onto_the_next_row() {
-        let layout = docked(600);
-
-        assert_eq!(top_of(&layout, Button::Undo), top_of(&layout, PEN));
-        assert_eq!(top_of(&layout, Button::CopyText), TITLE_BAR + 8 + 30 + 8);
-        assert_eq!(top_of(&layout, Button::Copy), top_of(&layout, Button::CopyText));
-        assert_eq!(area_of(&layout, Button::Copy).map(|area| area.right), Some(600 - 8));
-        assert_eq!(docked_height(FLAT_BAR, 600, &METRICS), 2 * 30 + 8 + 2 * 8);
-    }
-
-    #[test]
-    fn the_docked_toolbar_wraps_only_once_it_no_longer_fits_in_one_row() {
-        assert_eq!(docked_height(FLAT_BAR, ONE_ROW, &METRICS), 30 + 2 * 8);
-        assert_eq!(docked_height(FLAT_BAR, ONE_ROW - 1, &METRICS), 2 * 30 + 8 + 2 * 8);
-    }
-
-    #[test]
-    fn a_docked_panel_shows_only_the_edge_that_faces_the_picture() {
-        let strip = Rect { left: 0, top: TITLE_BAR, right: 1920, bottom: TITLE_BAR + 46 };
-        let on_top = Docked { strip, bar: FLAT_BAR, edge: Edge::Top }.panel(&[], &METRICS).unwrap();
-        let at_the_bottom = Docked { strip, bar: GROUPED_BAR, edge: Edge::Bottom }.panel(&[], &METRICS).unwrap();
-
-        assert_eq!((on_top.bottom, at_the_bottom.top), (strip.bottom, strip.top));
-        assert!(on_top.left < strip.left && on_top.right > strip.right && on_top.top < strip.top);
-        assert!(at_the_bottom.left < strip.left && at_the_bottom.bottom > strip.bottom);
-    }
-
-    #[test]
-    fn the_grouped_docked_bar_keeps_its_menus_and_drops_scrolling_and_closing() {
-        let strip = Rect { left: 0, top: 200, right: 600, bottom: 246 };
-        let docked = Docked { strip, bar: GROUPED_BAR, edge: Edge::Bottom };
-        let layout = docked.layout(SELECTION, SCREEN, &METRICS, LastChoices::default());
-        let buttons: Vec<Button> = layout.iter().map(|(button, _)| *button).collect();
-
-        assert!(buttons.contains(&Button::Open(Menu::Style)) && buttons.contains(&Button::Open(Menu::Endings)));
-        assert!(!buttons.contains(&Button::Scroll) && !buttons.contains(&Button::Close));
-        assert_eq!(area_of(&layout, Button::Open(Menu::Endings)).map(|area| area.right), Some(600 - 8));
-    }
-
-    #[test]
-    fn a_grouped_docked_bar_too_narrow_for_one_row_wraps_and_never_gets_narrower_than_its_tools() {
-        let one_row = TOOLS_WIDTH + 30 + 2 * 30 + 30 + 14 + 3 * 8 + 2 * 8;
-
-        assert_eq!(docked_height(GROUPED_BAR, one_row, &METRICS), 30 + 2 * 8);
-        assert_eq!(docked_height(GROUPED_BAR, one_row - 1, &METRICS), 2 * 30 + 8 + 2 * 8);
-        assert_eq!(narrowest_dock(GROUPED_BAR, &METRICS), TOOLS_WIDTH + 2 * 8);
-    }
-
-    #[test]
-    fn the_tallest_menu_is_the_one_with_every_ending() {
-        assert_eq!(tallest_menu(&METRICS), 4 * 30 + 2 * 3 + 6);
     }
 }

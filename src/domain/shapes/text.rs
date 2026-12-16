@@ -1,4 +1,4 @@
-use super::{Canvas, Color, Font, Measure, Shape, Thickening};
+use super::{Canvas, Color, Font, Measure, Shape, Thickening, Tool};
 use crate::domain::geometry::{Point, Rect, Size};
 
 const BACKSPACE: u16 = 0x08;
@@ -86,6 +86,10 @@ impl Shape for Text {
 
     fn color(&self) -> Option<Color> {
         Some(self.font.color)
+    }
+
+    fn tool(&self) -> Tool {
+        Tool::Text
     }
 
     fn editable_text(&self) -> Option<Text> {

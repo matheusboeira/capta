@@ -23,14 +23,15 @@ pub const UNDO: Icon = Icon(undo);
 pub const REDO: Icon = Icon(redo);
 pub const COPY: Icon = Icon(copy);
 pub const COPY_TEXT: Icon = Icon(copy_text);
+pub const TRASH: Icon = Icon(trash);
+pub const MINUS: Icon = Icon(minus);
+pub const PLUS: Icon = Icon(plus);
 pub const SAVE: Icon = Icon(save);
 pub const PIN: Icon = Icon(pin);
 pub const SCROLL: Icon = Icon(scroll);
 pub const CLOSE: Icon = Icon(close);
 pub const VIEWFINDER: Icon = Icon(viewfinder);
-pub const CHEVRON: Icon = Icon(chevron);
 pub const SUBMENU: Icon = Icon(submenu);
-pub const CARET: Icon = Icon(caret);
 pub const TIMER: Icon = Icon(timer);
 pub const RECENT: Icon = Icon(recent);
 pub const GEAR: Icon = Icon(gear);
@@ -82,22 +83,13 @@ fn ellipse(path: &mut PathBuilder) {
     path.push_oval(oval);
 }
 
-fn chevron(path: &mut PathBuilder) {
-    lines(path, &[at(8.5, 10.25), at(12.0, 13.75), at(15.5, 10.25)]);
-}
-
 fn submenu(path: &mut PathBuilder) {
     lines(path, &[at(10.25, 8.5), at(13.75, 12.0), at(10.25, 15.5)]);
 }
 
-fn caret(path: &mut PathBuilder) {
-    closed(path, &[at(22.0, 18.5), at(22.0, 22.0), at(18.5, 22.0)]);
-}
-
 fn marker(path: &mut PathBuilder) {
-    closed(path, &[at(17.1, 2.7), at(21.3, 6.9), at(14.6, 13.6), at(10.4, 9.4)]);
-    lines(path, &[at(10.4, 9.4), at(7.9, 14.0), at(11.1, 15.0), at(14.6, 13.6)]);
-    lines(path, &[at(4.0, 20.0), at(13.0, 20.0)]);
+    closed(path, &[at(11.0, 3.8), at(18.6, 7.3), at(14.4, 16.4), at(6.8, 12.9)]);
+    lines(path, &[at(6.8, 12.9), at(6.9, 16.7), at(5.4, 20.0), at(10.7, 20.0), at(11.3, 18.7), at(14.4, 16.4)]);
 }
 
 fn pixelate(path: &mut PathBuilder) {
@@ -166,9 +158,27 @@ fn copy(path: &mut PathBuilder) {
 }
 
 fn copy_text(path: &mut PathBuilder) {
-    copy(path);
-    lines(path, &[at(11.0, 12.0), at(17.0, 12.0)]);
-    lines(path, &[at(11.0, 16.0), at(15.0, 16.0)]);
+    lines(path, &[at(4.0, 8.0), at(4.0, 4.0), at(8.0, 4.0)]);
+    lines(path, &[at(16.0, 4.0), at(20.0, 4.0), at(20.0, 8.0)]);
+    lines(path, &[at(20.0, 16.0), at(20.0, 20.0), at(16.0, 20.0)]);
+    lines(path, &[at(8.0, 20.0), at(4.0, 20.0), at(4.0, 16.0)]);
+    lines(path, &[at(8.0, 9.5), at(16.0, 9.5)]);
+    lines(path, &[at(8.0, 14.5), at(13.0, 14.5)]);
+}
+
+fn trash(path: &mut PathBuilder) {
+    lines(path, &[at(5.0, 7.0), at(19.0, 7.0)]);
+    lines(path, &[at(9.5, 7.0), at(9.5, 4.5), at(14.5, 4.5), at(14.5, 7.0)]);
+    lines(path, &[at(7.0, 7.0), at(8.0, 20.0), at(16.0, 20.0), at(17.0, 7.0)]);
+}
+
+fn minus(path: &mut PathBuilder) {
+    lines(path, &[at(6.0, 12.0), at(18.0, 12.0)]);
+}
+
+fn plus(path: &mut PathBuilder) {
+    minus(path);
+    lines(path, &[at(12.0, 6.0), at(12.0, 18.0)]);
 }
 
 fn save(path: &mut PathBuilder) {
@@ -357,9 +367,9 @@ fn handle(center: Vector, radius: f32, degrees: f32, reach: f32) -> Vector {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 34] = [
+    const ALL: [Icon; 35] = [
         PIN, PEN, LINE, ARROW, RECTANGLE, ELLIPSE, MARKER, PIXELATE, SPOTLIGHT, TEXT, BADGE, UNDO, REDO, COPY,
-        COPY_TEXT, SAVE, CLOSE, VIEWFINDER, CHEVRON, SUBMENU, CARET, TIMER, RECENT, GEAR, POWER, SLIDERS, KEYBOARD,
+        COPY_TEXT, SAVE, CLOSE, VIEWFINDER, TRASH, MINUS, PLUS, SUBMENU, TIMER, RECENT, GEAR, POWER, SLIDERS, KEYBOARD,
         FOLDER, IMAGE, DIGITS[0], DIGITS[1], DIGITS[2], DIGITS[3], DIGITS[4],
     ];
 

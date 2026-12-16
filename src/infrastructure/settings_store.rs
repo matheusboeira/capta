@@ -15,6 +15,7 @@ use crate::{
             COLOR_FORMATS, DEFAULT_HOTKEYS, Hotkey, IMAGE_FORMATS, Language, PRINT_SCREEN_HOTKEYS, Settings,
             jpeg_quality,
         },
+        styles::ToolStyles,
         toolbar::LastChoices,
     },
 };
@@ -43,8 +44,11 @@ const RECENT_CAPTURES: PCWSTR = w!("RecentCaptures");
 const FILE_SEPARATOR: &str = "|";
 const AREA_SEPARATOR: &str = ";";
 const SIDE_SEPARATOR: &str = ",";
-const LAST_CHOICES: [PCWSTR; 4] = [w!("LastLineTool"), w!("LastBoxTool"), w!("LastEffect"), w!("LastEnding")];
+const LAST_CHOICES: [PCWSTR; 3] = [w!("LastLineTool"), w!("LastBoxTool"), w!("LastEffect")];
 const LAST_TOOL: PCWSTR = w!("LastTool");
+const TOOL_STYLES: PCWSTR = w!("ToolStyles");
+const STYLE_SEPARATOR: &str = ";";
+const NUMBER_SEPARATOR: char = ',';
 const LANGUAGES: [Language; 2] = [Language::Portuguese, Language::English];
 const PRIMARY_LANGUAGE_BITS: u16 = 0x3FF;
 const PORTUGUESE: u16 = 0x16;
@@ -242,7 +246,9 @@ impl ChoiceMemory for RegistrySettings {
         let positions = LAST_CHOICES.map(|name| registry::read_number(self.key, name).unwrap_or_default() as usize);
         let tool = registry::read_number(self.key, LAST_TOOL).unwrap_or_default() as usize;
 
-        LastChoices::from_positions(positions).with_tool_at(tool)
+        let styles = registry::read_text(self.key, TOOL_STYLES).and_then(|text| parsed_styles(&text));
+
+        LastChoices::from_positions(positions).with_tool_at(tool).with_styles(styles.unwrap_or_default())
     }
 
     fn remember_choices(&self, choices: LastChoices) {
@@ -251,14 +257,35 @@ impl ChoiceMemory for RegistrySettings {
         }
 
         let _ = registry::write_number(self.key, LAST_TOOL, choices.tool_position() as u32);
+        let _ = registry::write_text(self.key, TOOL_STYLES, &written_styles(choices.styles()));
     }
+}
+
+fn written_styles(styles: ToolStyles) -> String {
+    styles.numbers().map(|(color, thickness)| format!("{color}{NUMBER_SEPARATOR}{thickness}")).join(STYLE_SEPARATOR)
+}
+
+fn parsed_styles(text: &str) -> Option<ToolStyles> {
+    let parsed_style = |style: &str| {
+        let (color, thickness) = style.split_once(NUMBER_SEPARATOR)?;
+
+        Some((color.parse().ok()?, thickness.parse().ok()?))
+    };
+
+    let numbers: Vec<(usize, i32)> = text.split(STYLE_SEPARATOR).map(parsed_style).collect::<Option<_>>()?;
+
+    Some(ToolStyles::from_numbers(&numbers))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
-        domain::settings::{ColorFormat, ImageFormat},
+        domain::{
+            settings::{ColorFormat, ImageFormat},
+            shapes::{PALETTE, Tool},
+            styles::StyleChange,
+        },
         infrastructure::registry::tests::clean_up,
     };
 
@@ -362,11 +389,12 @@ mod tests {
     }
 
     #[test]
-    fn the_faces_of_the_split_buttons_come_back_and_start_on_the_first_option() {
+    fn the_faces_of_the_split_buttons_and_the_styles_of_the_tools_come_back() {
         let key = w!("Software\\capta-tests\\last-choices");
         let store = RegistrySettings { key, windows_language: Language::Portuguese };
         let nothing = store.recall_choices();
-        let chosen = LastChoices::from_positions([1, 0, 1, 2]).with_tool_at(8);
+        let thick_blue = StyleChange { color: Some(PALETTE[3]), thickness: Some(8) };
+        let chosen = LastChoices::from_positions([1, 0, 1]).with_tool_at(8).styling(Tool::Text, thick_blue);
         store.remember_choices(chosen);
         let recalled = store.recall_choices();
         clean_up(key);

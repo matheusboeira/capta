@@ -17,11 +17,7 @@ pub struct Chrome {
     pub outlined: Option<Rect>,
     pub grips: Option<Rect>,
     pub label: Option<Label>,
-    pub toolbar_panel: Option<Rect>,
-    pub toolbar: Vec<ToolbarItem>,
-    pub size_preview: SizePreview,
-    pub style: StylePreview,
-    pub menu: Option<MenuChrome>,
+    pub toolbar: Option<ToolbarChrome>,
     pub tip: Option<Label>,
     pub picked_outline: Option<Rect>,
     pub picked_handles: Vec<Rect>,
@@ -42,30 +38,46 @@ pub struct Loupe {
     pub text_height: i32,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Label {
     pub text: String,
     pub area: Rect,
     pub text_height: i32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SizePreview {
-    Dots(Color),
-    Letters,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct StylePreview {
-    pub color: Color,
-    pub size: usize,
-}
-
-pub struct MenuChrome {
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolbarChrome {
     pub panel: Rect,
+    pub title: Option<OptionsTitle>,
     pub items: Vec<ToolbarItem>,
-    pub labels: Vec<String>,
-    pub text_height: i32,
+    pub dividers: Vec<Rect>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct OptionsTitle {
+    pub name: Label,
+    pub key: Option<Label>,
+}
+
+impl ToolbarChrome {
+    pub fn translated(&self, by: Point) -> ToolbarChrome {
+        let moved = |item: &ToolbarItem| ToolbarItem { area: item.area.translated(by), ..*item };
+
+        ToolbarChrome {
+            panel: self.panel.translated(by),
+            title: self.title.as_ref().map(|title| title.translated(by)),
+            items: self.items.iter().map(moved).collect(),
+            dividers: self.dividers.iter().map(|divider| divider.translated(by)).collect(),
+        }
+    }
+}
+
+impl OptionsTitle {
+    fn translated(&self, by: Point) -> OptionsTitle {
+        let moved = |label: &Label| Label { area: label.area.translated(by), ..label.clone() };
+
+        OptionsTitle { name: moved(&self.name), key: self.key.as_ref().map(moved) }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -75,5 +87,12 @@ pub struct ToolbarItem {
     pub is_active: bool,
     pub is_enabled: bool,
     pub is_hovered: bool,
-    pub is_primary: bool,
+    pub color: Option<Color>,
+    pub text: Option<ItemText>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ItemText {
+    pub words: &'static str,
+    pub height: i32,
 }

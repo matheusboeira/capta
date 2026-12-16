@@ -11,5 +11,6 @@ pub mod selection;
 pub mod settings;
 pub mod shapes;
 pub mod stitching;
+pub mod styles;
 pub mod texts;
 pub mod toolbar;

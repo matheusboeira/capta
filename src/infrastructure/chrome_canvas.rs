@@ -53,23 +53,6 @@ impl<'a> ChromeCanvas<'a> {
         self.fill(&path, tint);
     }
 
-    pub fn fill_rounded_except(&mut self, area: Rect, radius: f32, tint: Tint, square_part: Rect) {
-        let mut path = PathBuilder::new();
-        push_rounded(&mut path, self.local(area.origin()), self.local(Point { x: area.right, y: area.bottom }), radius);
-        let from = self.local(square_part.origin());
-        let to = self.local(Point { x: square_part.right, y: square_part.bottom });
-
-        if let Some(square) = tiny_skia::Rect::from_ltrb(from.x, from.y, to.x, to.y) {
-            path.push_rect(square);
-        }
-
-        let Some(path) = path.finish() else {
-            return;
-        };
-
-        self.fill(&path, tint);
-    }
-
     pub fn outline_dashed(&mut self, area: Rect, tint: Tint, width: f32, dash: f32) {
         let Some(path) = self.rounded(area, 0.0, width / 2.0) else {
             return;

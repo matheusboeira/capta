@@ -1,4 +1,4 @@
-use super::{Canvas, Color, Ink, Measure, Shape, Thickening, is_near_path, reach};
+use super::{Canvas, Color, Ink, Measure, Shape, Stroke, Thickening, Tool, is_near_path, reach};
 use crate::domain::geometry::{Point, Rect};
 
 const PEN_WIDTH_FACTOR: i32 = 1;
@@ -10,11 +10,17 @@ pub struct Freehand {
     points: Vec<Point>,
     ink: Ink,
     widening: i32,
+    stroke: Stroke,
 }
 
 impl Freehand {
     pub fn pen(at: Point, ink: Ink) -> Freehand {
-        Freehand { points: vec![at, at], ink, widening: PEN_WIDTH_FACTOR }
+        Freehand {
+            points: vec![at, at],
+            ink,
+            widening: PEN_WIDTH_FACTOR,
+            stroke: Stroke::Pen,
+        }
     }
 
     pub fn marker(at: Point, ink: Ink) -> Freehand {
@@ -24,7 +30,12 @@ impl Freehand {
             ..ink
         };
 
-        Freehand { points: vec![at, at], ink, widening: MARKER_WIDTH_FACTOR }
+        Freehand {
+            points: vec![at, at],
+            ink,
+            widening: MARKER_WIDTH_FACTOR,
+            stroke: Stroke::Marker,
+        }
     }
 
     fn last_point(&self) -> Point {
@@ -65,6 +76,10 @@ impl Shape for Freehand {
 
     fn color(&self) -> Option<Color> {
         Some(self.ink.color)
+    }
+
+    fn tool(&self) -> Tool {
+        Tool::Stroke(self.stroke)
     }
 
     fn thickened(&self, by: Thickening, _measure: Measure<'_>) -> Box<dyn Shape> {
