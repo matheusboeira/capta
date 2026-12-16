@@ -145,7 +145,13 @@ pub struct Place {
 
 pub trait Placement {
     fn endings(&self) -> &'static [&'static [Button]];
+    fn shared_out(&self, spare: i32) -> Spare;
     fn spot(&self, width: i32, place: &Place, metrics: &Metrics) -> Spot;
+}
+
+pub struct Spare {
+    pub before_the_tools: i32,
+    pub before_the_endings: i32,
 }
 
 pub struct Floating;
@@ -258,6 +264,10 @@ impl Placement for Floating {
         SCREEN_ENDINGS
     }
 
+    fn shared_out(&self, spare: i32) -> Spare {
+        Spare { before_the_tools: 0, before_the_endings: spare }
+    }
+
     fn spot(&self, width: i32, place: &Place, metrics: &Metrics) -> Spot {
         let Place { selection, bounds } = place;
         let x = (selection.right - width).min(bounds.right - width).max(bounds.left);
@@ -278,6 +288,10 @@ impl Placement for AtTheFloor {
         PICTURE_ENDINGS
     }
 
+    fn shared_out(&self, spare: i32) -> Spare {
+        Spare { before_the_tools: spare / 2, before_the_endings: 0 }
+    }
+
     fn spot(&self, width: i32, place: &Place, metrics: &Metrics) -> Spot {
         let room = place.bounds;
 
@@ -293,6 +307,10 @@ impl Placement for AtTheFloor {
 impl Placement for UnderThePin {
     fn endings(&self) -> &'static [&'static [Button]] {
         PIN_ENDINGS
+    }
+
+    fn shared_out(&self, spare: i32) -> Spare {
+        AtTheFloor.shared_out(spare)
     }
 
     fn spot(&self, width: i32, place: &Place, metrics: &Metrics) -> Spot {
@@ -374,11 +392,15 @@ pub fn option_slots(subject: Subject) -> Slots {
 }
 
 pub fn width_of(contents: &Contents, metrics: &Metrics) -> i32 {
-    let first_row = [contents.tools.as_slice(), &contents.endings].concat();
-    let main = row_width(&first_row, metrics.group_gap, metrics) + 2 * metrics.padding;
     let options = contents.options.as_ref().map_or(0, |options| options.width(metrics));
 
-    main.max(options).max(metrics.least_width)
+    main_width(contents, metrics).max(options).max(metrics.least_width)
+}
+
+fn main_width(contents: &Contents, metrics: &Metrics) -> i32 {
+    let first_row = [contents.tools.as_slice(), &contents.endings].concat();
+
+    row_width(&first_row, metrics.group_gap, metrics) + 2 * metrics.padding
 }
 
 pub fn reach(contents: &Contents, placement: &dyn Placement, place: &Place, metrics: &Metrics) -> Rect {
@@ -395,10 +417,11 @@ pub fn layout(contents: &Contents, placement: &dyn Placement, place: &Place, met
         metrics,
     };
 
-    let start = spot.main.left + metrics.padding;
+    let spare = placement.shared_out(spot.main.width() - main_width(contents, metrics));
+    let start = spot.main.left + metrics.padding + spare.before_the_tools;
     let tools_end = start + row_width(&contents.tools, main.gap, metrics);
-    let endings_start = spot.main.right - metrics.padding - row_width(&contents.endings, main.gap, metrics);
-    let between = contents.endings.first().map(|_| main.divider_between(tools_end, endings_start));
+    let endings_start = tools_end + main.gap + spare.before_the_endings;
+    let between = contents.endings.first().map(|_| main.divider_between(endings_start - main.gap, endings_start));
 
     let panel = Layout {
         panel: contents.options.as_ref().map_or(spot.main, |_| spot.rows()),
@@ -620,6 +643,13 @@ mod tests {
     }
 
     #[test]
+    fn in_a_bar_wider_than_its_buttons_the_divider_stays_by_the_endings() {
+        let distance = |layout: &Layout| area_of(layout, Button::Scroll).left - layout.dividers[0].left;
+
+        assert_eq!(distance(&as_wide_as_the_widest(None)), distance(&floating(SELECTION, None)));
+    }
+
+    #[test]
     fn a_text_offers_its_background_in_hand_and_picked() {
         let backings = BACKINGS.map(Button::Backing);
         let slots = |is_picked| option_slots(Subject { tool: Tool::Text, is_picked });
@@ -647,15 +677,33 @@ mod tests {
     }
 
     #[test]
-    fn a_bar_wider_than_its_buttons_keeps_the_endings_at_its_right_edge() {
-        let place = Place { selection: SELECTION, bounds: SCREEN };
-        let wide = Metrics { least_width: 600, ..METRICS };
-        let layout = layout(&contents(&AtTheFloor, None), &AtTheFloor, &place, &wide);
-        let copy = area_of(&layout, Button::Copy);
+    fn an_area_bar_wider_than_its_buttons_keeps_the_endings_at_its_right_edge() {
+        let layout = wide(&Floating);
 
         assert_eq!(layout.panel.width(), 600);
-        assert_eq!(copy.right, layout.panel.right - 3);
+        assert_eq!(area_of(&layout, Button::Close).right, layout.panel.right - 3);
         assert_eq!(area_of(&layout, Button::Tool(PEN)).left, layout.panel.left + 3);
+    }
+
+    #[test]
+    fn a_bar_at_the_floor_wider_than_its_buttons_keeps_them_together_in_the_middle() {
+        for placement in [&AtTheFloor as &dyn Placement, &UnderThePin] {
+            let layout = wide(placement);
+            let (first, last) = (area_of(&layout, Button::Tool(PEN)), area_of(&layout, Button::Copy));
+            let (redo, copy_text) = (area_of(&layout, Button::Redo), area_of(&layout, Button::CopyText));
+            let [before, after] = [first.left - layout.panel.left, layout.panel.right - last.right];
+
+            assert_eq!(layout.panel.width(), 600);
+            assert!((before - after).abs() <= 1);
+            assert_eq!(copy_text.left - redo.right, METRICS.group_gap);
+        }
+    }
+
+    fn wide(placement: &dyn Placement) -> Layout {
+        let place = Place { selection: SELECTION, bounds: SCREEN };
+        let wide = Metrics { least_width: 600, ..METRICS };
+
+        layout(&contents(placement, None), placement, &place, &wide)
     }
 
     #[test]
