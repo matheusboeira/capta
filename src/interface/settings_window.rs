@@ -80,6 +80,7 @@ const AUTO_SCROLL_SIDEWAYS: u32 = 0x0080;
 const SET_TEXT_LIMIT: u32 = 0x00C5;
 const SELECT_TEXT: u32 = 0x00B1;
 const REPLACE_SELECTION: u32 = 0x00C2;
+const READ_SELECTION: u32 = 0x00B0;
 const TEXT_CHANGED: u32 = 0x0300;
 const FILE_NAME_LIMIT: usize = 120;
 const EDIT_TEXT_SIZE: i32 = 13;
@@ -284,6 +285,17 @@ fn caret_to_the_end(edit: HWND) {
     unsafe { SendMessageW(edit, SELECT_TEXT, Some(WPARAM(end)), Some(LPARAM(end as isize))) };
 }
 
+fn scroll_to_the_caret_from_the_start(edit: HWND) {
+    let (mut start, mut end) = (0_u32, 0_u32);
+    let places = (WPARAM(&raw mut start as usize), LPARAM(&raw mut end as isize));
+
+    unsafe {
+        SendMessageW(edit, READ_SELECTION, Some(places.0), Some(places.1));
+        SendMessageW(edit, SELECT_TEXT, Some(WPARAM(0)), Some(LPARAM(0)));
+        SendMessageW(edit, SELECT_TEXT, Some(WPARAM(start as usize)), Some(LPARAM(end as isize)));
+    }
+}
+
 fn paint_title_bar(window: HWND, theme: Theme) {
     let is_dark = BOOL::from(theme == Theme::Dark);
     let size = size_of::<BOOL>() as u32;
@@ -415,6 +427,7 @@ impl SettingsWindow {
         let inset = view.scale.px(EDIT_INSET);
         let top = field.top + (field.height() - line) / 2;
         let _ = unsafe { MoveWindow(self.edit, field.left + inset, top, field.width() - 2 * inset, line, true) };
+        scroll_to_the_caret_from_the_start(self.edit);
     }
 
     fn invalidate(window: HWND) {
@@ -895,6 +908,7 @@ mod tests {
     };
 
     const MESSAGE_LIMIT: usize = 1000;
+    const POSITION_OF_LETTER: u32 = 0x00D6;
 
     struct DefaultSettings;
 
@@ -989,6 +1003,21 @@ mod tests {
         }
 
         dispatched
+    }
+
+    #[test]
+    fn the_file_name_shows_from_its_first_letter_once_the_field_is_placed() {
+        let _ = register_class();
+        let kit = kit();
+        let texts = kit.texts();
+        let window = create_window(texts).unwrap();
+        attach(window, HWND::default(), Rc::new(kit), texts).unwrap();
+        let state = window_state::state_of::<SettingsWindow>(window).unwrap();
+        state.choose_tab(window, Tab::Saving);
+        let first_letter = unsafe { SendMessageW(state.edit, POSITION_OF_LETTER, Some(WPARAM(0)), None) };
+        unsafe { DestroyWindow(window).unwrap() };
+
+        assert!(point_from(LPARAM(first_letter.0)).x >= 0);
     }
 
     #[test]
