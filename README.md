@@ -107,8 +107,8 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 | Shift+wheel           | Scroll that zoomed picture sideways                      |
 | Double click a text   | Edit it                                                  |
 | Ctrl+drag with a tool | Draw on top of a shape instead of picking it             |
-| Esc                   | Drop the tool, then cancel (asks if you drew)            |
-| Right click           | Clear the area, then cancel (asks if you drew)           |
+| Esc                   | Drop the shape or tool, then cancel (asks if you drew)   |
+| Right click           | Same as Esc, but clears the area before it cancels       |
 
 The three capture hotkeys can be changed in the settings, PrtSc included. On Windows 11, PrtSc opens the Snipping Tool by default: turn off Settings > Accessibility > Keyboard > "Use the Print screen key to open screen capture" to let capta take it.
 

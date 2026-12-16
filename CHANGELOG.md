@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### App
+
+- **A right click lets go of one thing at a time**: first the picked drawing or the tool in hand, then the area. It used to clear the area and its toolbar at once.
+
 ## 0.9.1 — 2026-12-16
 
 ### App

@@ -427,10 +427,7 @@ impl CaptureSession {
         }
 
         match (key, modifiers.is_control, modifiers.is_shift) {
-            (Key::Escape, _, _) if self.picking.picked().is_some() => self.clear_picking(),
-            (Key::Escape, _, _) if self.tool.is_some() => self.put_tool_down(),
-            (Key::Escape, _, _) if self.is_on_a_pin => self.finish(Ending::Pin),
-            (Key::Escape, _, _) => self.close(),
+            (Key::Escape, _, _) => self.escape(),
             (Key::Delete, _, _) => self.delete_picked(),
             (Key::Enter, _, _) => self.push(Button::Copy),
             (Key::C, true, false) => self.push(Button::Copy),
@@ -447,8 +444,25 @@ impl CaptureSession {
         }
     }
 
+    fn escape(&mut self) -> Reaction {
+        if self.let_go() {
+            return Reaction::Continue;
+        }
+
+        if self.is_on_a_pin {
+            return self.finish(Ending::Pin);
+        }
+
+        self.close()
+    }
+
     pub fn step_back(&mut self) -> Reaction {
         if self.drag.is_some() || self.stroke.is_some() {
+            return Reaction::Continue;
+        }
+
+        if self.let_go() {
+            self.show_notice(None);
             return Reaction::Continue;
         }
 
@@ -457,12 +471,26 @@ impl CaptureSession {
         }
 
         self.show_notice(None);
-        self.finish_editing();
-        self.clear_picking();
-        self.put_tool_down();
         self.select(None);
 
         Reaction::Continue
+    }
+
+    fn let_go(&mut self) -> bool {
+        if self.editing.is_some() {
+            self.finish_editing();
+            return true;
+        }
+
+        if self.picking.picked().is_some() {
+            self.clear_picking();
+            return true;
+        }
+
+        let had_tool = self.tool.is_some();
+        self.put_tool_down();
+
+        had_tool
     }
 
     pub fn close(&mut self) -> Reaction {
@@ -2640,6 +2668,7 @@ mod tests {
         session.keep_recent_areas(vec![AREA]);
         click(&mut session, PEN);
         drag(&mut session, point(500, 200), point(600, 300));
+        session.step_back();
 
         assert_eq!(session.step_back(), Reaction::Continue);
         assert_eq!(session.selection(), None);
@@ -2655,6 +2684,31 @@ mod tests {
         assert_eq!(session.step_back(), Reaction::Continue);
         assert_eq!(notice_text(&session), Some(ONE_DISCARDED));
         assert_eq!(session.step_back(), Reaction::Finish(Ending::Cancel));
+    }
+
+    #[test]
+    fn stepping_back_lets_go_of_the_text_the_picked_drawing_and_the_tool_before_the_area() {
+        let mut session = selected();
+        click(&mut session, TEXT);
+        drag(&mut session, point(500, 200), point(500, 200));
+        session.type_unit(u16::from(b'a'));
+
+        assert_eq!(session.step_back(), Reaction::Continue);
+        assert_eq!((session.editing.is_some(), session.shapes().count()), (false, 1));
+        assert!(session.tool.is_some());
+
+        session.step_back();
+        let drawn = session.shapes().next().unwrap().bounds().center();
+        drag(&mut session, drawn, drawn);
+
+        assert_eq!((session.tool, session.picking.picked().is_some()), (None, true));
+        assert_eq!(session.step_back(), Reaction::Continue);
+        assert_eq!((session.picking.picked().is_some(), session.shapes().count()), (false, 1));
+        assert_eq!(session.selection(), Some(AREA));
+
+        session.step_back();
+
+        assert_eq!(session.selection(), None);
     }
 
     #[test]
