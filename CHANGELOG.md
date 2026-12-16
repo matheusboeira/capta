@@ -6,6 +6,7 @@
 
 - **The tray menu stays open while it looks for an update**, and the answer shows in the same entry.
 - **See all captures from the settings**: a button in the Capture tab opens the window with the last 50.
+- **Closing a pin no longer clicks what is under it**: with the pointer over another capture in the Captures window, the X closed the pin and opened that capture.
 - **A narrower toolbar**: the text's background is one button with an icon instead of two with words, which had made the whole bar wider and left empty space around the tools.
 
 ## 0.9.0 — 2026-12-16

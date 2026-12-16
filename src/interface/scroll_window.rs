@@ -12,8 +12,8 @@ use windows::{
             Input::KeyboardAndMouse::{MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_ESCAPE},
             WindowsAndMessaging::{
                 CS_DROPSHADOW, DestroyWindow, GW_OWNER, GetWindow, SET_WINDOW_POS_FLAGS, SW_SHOWNOACTIVATE,
-                SWP_NOACTIVATE, SWP_NOZORDER, SetTimer, SetWindowPos, ShowWindow, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP,
-                WM_PAINT, WM_TIMER, WNDCLASS_STYLES,
+                SWP_NOACTIVATE, SWP_NOZORDER, SetTimer, SetWindowPos, ShowWindow, WM_DESTROY, WM_HOTKEY,
+                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_PAINT, WM_TIMER, WNDCLASS_STYLES,
             },
         },
     },
@@ -30,6 +30,7 @@ use super::{
 use crate::{
     application::{
         ports::{AreaCamera, DeliveryFailure, Destination, Receipt, SettingsStore, Wheel},
+        press::Press,
         scroll_panel::{PanelControl, PanelLayout, ScrollPanel, panel_place, result_place, ring_width},
         scrolling::{Phase, ScrollingCapture, Tick},
     },
@@ -84,6 +85,7 @@ pub fn register_classes() -> Result<()> {
 struct LiveScroll {
     kit: Rc<ScrollKit>,
     capture: RefCell<ScrollingCapture>,
+    press: Press<PanelControl>,
     layout: PanelLayout,
     painter: ChromePainter,
     screen: Rect,
@@ -120,6 +122,7 @@ fn live_scroll(kit: Rc<ScrollKit>, area: Rect, scale: Scale, ring: HWND) -> Live
 
     LiveScroll {
         capture: RefCell::new(capture),
+        press: Press::default(),
         layout: PanelLayout { scale, measure: kit.fonts.clone(), texts },
         painter: ChromePainter::new(Rc::clone(&kit.fonts), scale, Theme::Dark),
         screen: screen_areas::work_area_around(area).unwrap_or(area),
@@ -175,7 +178,8 @@ impl LiveScroll {
 
         match message.id {
             WM_PAINT => self.paint(window),
-            WM_LBUTTONUP => self.press(window, point_from(message.lparam)),
+            WM_LBUTTONDOWN => self.hold(point_from(message.lparam)),
+            WM_LBUTTONUP => self.click(window, point_from(message.lparam)),
             WM_TIMER => self.tick(window),
             WM_HOTKEY => self.escape(window),
             WM_DESTROY => forget_escape(window),
@@ -195,8 +199,14 @@ impl LiveScroll {
         (capture.phase(), capture.captured())
     }
 
-    fn press(&self, window: HWND, at: Point) -> Option<LRESULT> {
-        match self.panel().control_at(at)? {
+    fn hold(&self, at: Point) -> Option<LRESULT> {
+        self.press.start(self.panel().control_at(at));
+
+        HANDLED
+    }
+
+    fn click(&self, window: HWND, at: Point) -> Option<LRESULT> {
+        match self.press.finish(self.panel().control_at(at))? {
             PanelControl::Start => self.start(window),
             PanelControl::Stop => self.finish(window),
             PanelControl::Cancel => close(window),

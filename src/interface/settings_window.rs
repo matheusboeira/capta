@@ -33,6 +33,7 @@ use crate::{
     application::{
         hotkey_recording::{HotkeyChange, HotkeyRecording, Keystroke, Recorded},
         page::{Control, Piece, Tab, area_of, control_at, controls},
+        press::Press,
         settings_input::{Pointer, PointerChange, next_focus},
         settings_page::{About, PageState, Refusal, client_size, pieces, quality_at},
         update::UpdateFailure,
@@ -64,6 +65,7 @@ struct SettingsWindow {
     field: TextField,
     kit: Rc<CaptureKit>,
     heading_fonts: Fonts,
+    press: Press<Control>,
     view: RefCell<View>,
 }
 
@@ -142,6 +144,7 @@ fn attach(window: HWND, app_window: HWND, kit: Rc<CaptureKit>, texts: &'static T
         field,
         kit,
         heading_fonts: Fonts::new(HEADING_FACE)?,
+        press: Press::default(),
         view: RefCell::new(view),
     };
 
@@ -265,8 +268,10 @@ impl SettingsWindow {
 
     fn press(&self, window: HWND, at: Point) {
         self.view.borrow_mut().focused = None;
+        let pressed = control_at(&self.pieces(), at);
+        self.press.start(pressed);
 
-        if control_at(&self.pieces(), at) != Some(Control::JpegQuality) {
+        if pressed != Some(Control::JpegQuality) {
             return;
         }
 
@@ -320,6 +325,7 @@ impl SettingsWindow {
     }
 
     fn leave(&self, window: HWND) {
+        self.press.cancel();
         let change = self.view.borrow_mut().pointer.left();
         self.follow_pointer(window, change);
     }
@@ -336,7 +342,8 @@ impl SettingsWindow {
 
     fn click(&self, window: HWND, at: Point) {
         self.stop_recording(window);
-        let Some(control) = control_at(&self.pieces(), at) else {
+
+        let Some(control) = self.press.finish(control_at(&self.pieces(), at)) else {
             return;
         };
 
@@ -796,6 +803,28 @@ pub mod tests {
         unsafe { DestroyWindow(window).unwrap() };
 
         assert!(point_from(LPARAM(first_letter.0)).x >= 0);
+    }
+
+    #[test]
+    fn only_a_press_that_starts_in_the_window_chooses_a_tab() {
+        let _ = register_class();
+        let kit = kit();
+        let texts = kit.texts();
+        let window = dialog::create_window(CLASS_NAME, texts.settings_title).unwrap();
+        attach(window, HWND::default(), Rc::new(kit), texts).unwrap();
+        let state = window_state::state_of::<SettingsWindow>(window).unwrap();
+        let saving = area_of(&state.pieces(), Control::Tab(Tab::Saving)).unwrap().center();
+        let at = LPARAM((saving.y << 16 | saving.x) as isize);
+        let send = |id: u32| unsafe { SendMessageW(window, id, None, Some(at)) };
+
+        send(WM_LBUTTONUP);
+        let after_the_release = state.view.borrow().tab;
+        send(WM_LBUTTONDOWN);
+        send(WM_LBUTTONUP);
+        let after_the_click = state.view.borrow().tab;
+        unsafe { DestroyWindow(window).unwrap() };
+
+        assert_eq!([after_the_release, after_the_click], [Tab::General, Tab::Saving]);
     }
 
     #[test]

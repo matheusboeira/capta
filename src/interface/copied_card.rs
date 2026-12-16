@@ -32,6 +32,7 @@ use crate::{
     application::{
         copied_card::{CardAction, CopiedCard},
         ports::Destination,
+        press::Press,
     },
     domain::{
         geometry::{Point, Rect, Size},
@@ -60,6 +61,7 @@ struct CardWindow {
     preview: Image,
     painter: ChromePainter,
     card: RefCell<CopiedCard>,
+    press: Press<CardAction>,
     counted_at: Cell<u64>,
 }
 
@@ -100,6 +102,7 @@ fn open(app_window: HWND, kit: Rc<CaptureKit>, image: Image, place: Rect) -> Res
         place,
         painter,
         card: RefCell::new(card),
+        press: Press::default(),
         counted_at: Cell::new(0),
     };
 
@@ -138,11 +141,18 @@ unsafe extern "system" fn card_proc(window: HWND, id: u32, wparam: WPARAM, lpara
     let message = Message { window, id, wparam, lparam };
 
     if id == WM_LBUTTONDOWN {
+        hold(window, point_from(lparam));
         drag_out(window, point_from(lparam));
         return LRESULT(0);
     }
 
     window_state::dispatch::<CardWindow>(message, |card| card.handle(message))
+}
+
+fn hold(window: HWND, at: Point) {
+    if let Some(card) = window_state::state_of::<CardWindow>(window) {
+        card.press.start(card.card.borrow().action_at(at));
+    }
 }
 
 fn drag_out(window: HWND, at: Point) {
@@ -178,8 +188,8 @@ impl CardWindow {
             WM_PAINT => self.paint(window),
             WM_TIMER => self.tick(window),
             WM_MOUSEMOVE => self.point_at(window, Some(point_from(message.lparam))),
-            WM_MOUSELEAVE => self.point_at(window, None),
-            WM_LBUTTONUP => self.press(window, point_from(message.lparam)),
+            WM_MOUSELEAVE => self.leave(window),
+            WM_LBUTTONUP => self.click(window, point_from(message.lparam)),
             WM_SETCURSOR => self.set_cursor(window),
             _ => None,
         }
@@ -212,6 +222,12 @@ impl CardWindow {
         HANDLED
     }
 
+    fn leave(&self, window: HWND) -> Option<LRESULT> {
+        self.press.cancel();
+
+        self.point_at(window, None)
+    }
+
     fn set_cursor(&self, window: HWND) -> Option<LRESULT> {
         let cursor = self.card.borrow().cursor_at(cursor_position(window));
 
@@ -222,8 +238,8 @@ impl CardWindow {
         CURSOR_WAS_SET
     }
 
-    fn press(&self, window: HWND, at: Point) -> Option<LRESULT> {
-        let action = self.card.borrow().action_at(at)?;
+    fn click(&self, window: HWND, at: Point) -> Option<LRESULT> {
+        let action = self.press.finish(self.card.borrow().action_at(at))?;
         let (app_window, kit, image, place) =
             (self.app_window, Rc::clone(&self.kit), Rc::clone(&self.image), self.place);
         window_state::close(window);

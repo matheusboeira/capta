@@ -14,9 +14,9 @@ use windows::{
             WindowsAndMessaging::{
                 CreateWindowExW, DestroyWindow, FindWindowW, GWL_STYLE, GetWindowLongPtrW, IDC_ARROW, LoadCursorW,
                 RegisterClassExW, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
-                ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONUP,
-                WM_MOUSEMOVE, WM_PAINT, WM_SETTINGCHANGE, WNDCLASSEXW, WS_CAPTION, WS_CLIPCHILDREN, WS_MINIMIZEBOX,
-                WS_OVERLAPPED, WS_SYSMENU,
+                ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
+                WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETTINGCHANGE, WNDCLASSEXW, WS_CAPTION, WS_CLIPCHILDREN,
+                WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
             },
         },
     },
@@ -32,6 +32,7 @@ use crate::{
     application::{
         page::{Control, Piece, control_at, controls},
         ports::TextMeasure,
+        press::Press,
         settings_input::{Pointer, PointerChange, next_focus},
     },
     domain::{
@@ -78,6 +79,7 @@ struct Dialog<C> {
     content: C,
     fonts: Rc<Fonts>,
     heading_fonts: Fonts,
+    press: Press<Control>,
     view: RefCell<View>,
 }
 
@@ -130,6 +132,7 @@ pub fn create<C: Content + 'static>(name: PCWSTR, title: &str, content: C, fonts
         content,
         fonts,
         heading_fonts: Fonts::new(HEADING_FACE)?,
+        press: Press::default(),
         view: RefCell::new(view),
     };
 
@@ -294,6 +297,7 @@ impl<C: Content> Dialog<C> {
             WM_ERASEBKGND => return Some(LRESULT(1)),
             WM_MOUSEMOVE => self.hover(window, point_from(lparam)),
             WM_MOUSELEAVE => self.leave(window),
+            WM_LBUTTONDOWN => self.press.start(control_at(&self.pieces(), point_from(lparam))),
             WM_LBUTTONUP => self.click(window, point_from(lparam)),
             WM_KEYDOWN => self.key(window, VIRTUAL_KEY(wparam.0 as u16)),
             WM_DPICHANGED => self.rescale(window, low_word(wparam.0), lparam),
@@ -336,6 +340,7 @@ impl<C: Content> Dialog<C> {
     }
 
     fn leave(&self, window: HWND) {
+        self.press.cancel();
         let change = self.view.borrow_mut().pointer.left();
         self.follow_pointer(window, change);
     }
@@ -353,7 +358,7 @@ impl<C: Content> Dialog<C> {
     fn click(&self, window: HWND, at: Point) {
         self.view.borrow_mut().focused = None;
 
-        if let Some(control) = control_at(&self.pieces(), at) {
+        if let Some(control) = self.press.finish(control_at(&self.pieces(), at)) {
             self.content.activate(window, control);
         }
     }
@@ -461,6 +466,7 @@ mod tests {
         let at = LPARAM((startup.y << 16 | startup.x) as isize);
         let key = |key: VIRTUAL_KEY| unsafe { SendMessageW(window, WM_KEYDOWN, Some(WPARAM(key.0 as usize)), None) };
 
+        unsafe { SendMessageW(window, WM_LBUTTONDOWN, None, Some(at)) };
         unsafe { SendMessageW(window, WM_LBUTTONUP, None, Some(at)) };
 
         for pressed in [VK_TAB, VK_TAB, VK_TAB, VK_RETURN, VK_ESCAPE] {
@@ -471,5 +477,22 @@ mod tests {
 
         assert_eq!(*pressed.borrow(), [Control::Startup, Control::Language(Default::default())]);
         assert!(!is_open);
+    }
+
+    #[test]
+    fn the_release_of_a_press_that_closed_another_window_presses_nothing() {
+        const CLASS: PCWSTR = w!("capta.test-release");
+        let pressed = Rc::new(RefCell::new(Vec::new()));
+        let fonts = Rc::new(Fonts::new(CHROME_FACE).unwrap());
+        register_class::<Recording>(CLASS).unwrap();
+        let window = create(CLASS, "capta", Recording(Rc::clone(&pressed)), fonts).unwrap();
+        let dialog = window_state::state_of::<Dialog<Recording>>(window).unwrap();
+        let startup = area_of(&dialog.pieces(), Control::Startup).unwrap().center();
+        let at = LPARAM((startup.y << 16 | startup.x) as isize);
+
+        unsafe { SendMessageW(window, WM_LBUTTONUP, None, Some(at)) };
+        unsafe { DestroyWindow(window).unwrap() };
+
+        assert_eq!(*pressed.borrow(), []);
     }
 }
