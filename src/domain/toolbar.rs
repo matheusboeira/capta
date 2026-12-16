@@ -2,14 +2,15 @@ use std::slice;
 
 use super::{
     geometry::{Point, Rect, Size},
-    shapes::{PALETTE, Stroke, Tool},
-    styles::{Style, StyleChange, TOOL_ORDER, ToolStyles},
+    shapes::{Backing, PALETTE, Stroke, Tool},
+    styles::{BACKINGS, Style, StyleChange, TOOL_ORDER, ToolStyles},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
     Tool(Tool),
     Variant(Tool),
+    Backing(Backing),
     Color(usize),
     Size(usize),
     Delete,
@@ -60,6 +61,7 @@ pub struct Metrics {
     pub color: i32,
     pub size: i32,
     pub effects: [i32; EFFECTS.len()],
+    pub backings: [i32; BACKINGS.len()],
     pub group_gap: i32,
     pub option_gap: i32,
     pub title_gap: i32,
@@ -85,6 +87,7 @@ impl Metrics {
             Button::Variant(tool) => self.variant_width(tool),
             Button::Color(_) => self.color,
             Button::Size(_) => self.size,
+            Button::Backing(backing) => self.backings[backing as usize],
             Button::Delete => self.option,
             _ => self.button,
         }
@@ -357,13 +360,14 @@ pub fn tool_groups(choices: LastChoices) -> Groups {
 pub fn option_slots(subject: Subject) -> Slots {
     let Subject { tool, is_picked } = subject;
     let family = FAMILIES_WITH_VARIANTS.iter().find(|family| family.contains(&tool));
-    let variants =
+    let variants: Vec<Button> =
         family.into_iter().flat_map(|family| family.iter().map(|variant| Button::Variant(*variant))).collect();
+    let backings: Vec<Button> = BACKINGS.into_iter().filter(|_| tool == Tool::Text).map(Button::Backing).collect();
     let sizes = SIZES.into_iter().filter(|_| tool != SPOTLIGHT).collect();
 
     match (EFFECTS.contains(&tool), is_picked) {
-        (false, false) => [COLORS.to_vec(), sizes, variants],
-        (false, true) => [COLORS.to_vec(), sizes, vec![Button::Delete]],
+        (false, false) => [COLORS.to_vec(), sizes, [variants, backings].concat()],
+        (false, true) => [COLORS.to_vec(), sizes, [backings, vec![Button::Delete]].concat()],
         (true, false) => [variants, sizes, Vec::new()],
         (true, true) => [Vec::new(), sizes, vec![Button::Delete]],
     }
@@ -494,6 +498,7 @@ mod tests {
         color: 26,
         size: 25,
         effects: [60, 70],
+        backings: [80, 85],
         group_gap: 9,
         option_gap: 15,
         title_gap: 8,
@@ -606,14 +611,31 @@ mod tests {
         assert_eq!(offered(SPOTLIGHT), EFFECTS.map(Button::Variant));
     }
 
+    fn as_wide_as_the_widest(subject: Option<Subject>) -> Layout {
+        let place = Place { selection: SELECTION, bounds: SCREEN };
+        let text = contents(&Floating, Some(Subject { tool: Tool::Text, is_picked: true }));
+        let settled = Metrics { least_width: width_of(&text, &METRICS), ..METRICS };
+
+        layout(&contents(&Floating, subject), &Floating, &place, &settled)
+    }
+
+    #[test]
+    fn a_text_offers_its_background_in_hand_and_picked() {
+        let backings = BACKINGS.map(Button::Backing);
+        let slots = |is_picked| option_slots(Subject { tool: Tool::Text, is_picked });
+
+        assert_eq!(slots(false)[2], backings);
+        assert_eq!(slots(true)[2], [backings.as_slice(), &[Button::Delete]].concat());
+    }
+
     #[test]
     fn changing_tools_moves_no_color_no_size_and_no_end_of_the_title() {
         let layouts: Vec<Layout> = TOOL_ORDER
             .into_iter()
             .flat_map(|tool| [false, true].map(|is_picked| Subject { tool, is_picked }))
-            .map(|subject| floating(SELECTION, Some(subject)))
+            .map(|subject| as_wide_as_the_widest(Some(subject)))
             .collect();
-        let pen = floating(SELECTION, in_hand(PEN));
+        let pen = as_wide_as_the_widest(in_hand(PEN));
         let is_fixed = |button: &Button| matches!(button, Button::Color(_) | Button::Size(_));
 
         for layout in &layouts {

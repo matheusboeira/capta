@@ -17,7 +17,7 @@ use crate::domain::{
     input::{Cursor, Key, Modifiers},
     layers::{Layer, Layers, is_same},
     selection::{Adjustable, Drag, Fixed, Handle, Selecting, handle_at, handle_squares, label_origin, square_around},
-    shapes::{Badge, Color, FULL_OPACITY, Font, Ink, PALETTE, Shape, Sizes, Stroke, Text, Thickening, Tool},
+    shapes::{Backing, Badge, Color, FULL_OPACITY, Font, Ink, PALETTE, Shape, Sizes, Stroke, Text, Thickening, Tool},
     styles::{MAXIMUM_THICKNESS, MINIMUM_THICKNESS, Style, StyleChange},
     texts::Texts,
     toolbar::{self, Button, EFFECTS, LastChoices, Layout, Place, Subject, UnderThePin},
@@ -776,7 +776,7 @@ impl CaptureSession {
     }
 
     fn start_text(&mut self, at: Point) {
-        let mut text = Text::new(at, self.font());
+        let mut text = Text::new(at, self.font()).on(self.style().backing);
         text.set_extent(measured(self.text_measure.as_ref(), &text));
         self.dirty.push(text.editing_box());
         self.editing = Some(text);
@@ -867,6 +867,7 @@ impl CaptureSession {
         match button {
             Button::Tool(tool) => self.choose_tool(tool),
             Button::Variant(tool) => self.choose_variant(tool),
+            Button::Backing(backing) => self.choose_backing(backing),
             Button::Color(index) => self.choose_color(index),
             Button::Size(index) => self.choose_size(index),
             Button::Delete => self.delete_picked(),
@@ -936,6 +937,20 @@ impl CaptureSession {
     fn choose_color(&mut self, index: usize) -> Reaction {
         self.restyle(StyleChange { color: PALETTE.get(index).copied(), ..StyleChange::default() });
         self.recolor_picked();
+        self.refresh_toolbar();
+
+        Reaction::Continue
+    }
+
+    fn choose_backing(&mut self, backing: Backing) -> Reaction {
+        self.restyle(StyleChange { backing: Some(backing), ..StyleChange::default() });
+
+        self.change_picked(|layer| {
+            let backed = layer.editable_text().map(|text| Rc::new(text.on(backing)) as Layer);
+
+            backed.unwrap_or_else(|| Rc::clone(layer))
+        });
+
         self.refresh_toolbar();
 
         Reaction::Continue
@@ -1403,6 +1418,7 @@ impl CaptureSession {
         match button {
             Button::Tool(tool) | Button::Variant(tool) => self.tool == Some(tool),
             Button::Color(index) => PALETTE.get(index) == Some(&self.shown_color()),
+            Button::Backing(backing) => self.shown_backing() == backing,
             Button::Size(index) => self.shown_size() == Some(index),
             _ => false,
         }
@@ -1417,6 +1433,12 @@ impl CaptureSession {
 
     fn shown_color(&self) -> Color {
         self.picking.picked().and_then(|layer| layer.color()).unwrap_or(self.style().color)
+    }
+
+    fn shown_backing(&self) -> Backing {
+        let picked = self.picking.picked().and_then(|layer| layer.editable_text());
+
+        picked.map_or(self.style().backing, |text| text.backing())
     }
 
     fn is_enabled(&self, button: Button) -> bool {
@@ -1905,6 +1927,47 @@ mod tests {
                 .iter()
                 .all(|ending| ending.shows_drawings())
         );
+    }
+
+    const PLATE: Button = Button::Backing(Backing::Plate);
+    const BARE: Button = Button::Backing(Backing::Bare);
+
+    fn backings(session: &CaptureSession) -> Vec<Backing> {
+        session.layers.shapes().iter().filter_map(|layer| layer.editable_text()).map(|text| text.backing()).collect()
+    }
+
+    #[test]
+    fn a_background_chosen_for_the_text_tool_goes_under_the_next_texts() {
+        let mut session = selected();
+        click(&mut session, TEXT);
+        assert!(is_active(&session, BARE));
+
+        click(&mut session, PLATE);
+        session.press(point(500, 200), NO_MODIFIERS);
+        type_text(&mut session, "oi");
+        session.finish_editing();
+
+        assert!(is_active(&session, PLATE));
+        assert_eq!(backings(&session), [Backing::Plate]);
+        assert_eq!(session.choices().style_of(Tool::Text).backing, Backing::Plate);
+    }
+
+    #[test]
+    fn a_picked_text_gains_and_loses_its_background_and_one_undo_brings_it_back() {
+        let mut session = selected();
+        click(&mut session, TEXT);
+        session.press(point(500, 200), NO_MODIFIERS);
+        type_text(&mut session, "oi");
+        session.finish_editing();
+        session.press(point(505, 205), NO_MODIFIERS);
+        session.release();
+        click(&mut session, PLATE);
+
+        assert!(is_active(&session, PLATE));
+        assert_eq!(backings(&session), [Backing::Plate]);
+
+        session.key(Key::Z, CONTROL);
+        assert_eq!(backings(&session), [Backing::Bare]);
     }
 
     #[test]

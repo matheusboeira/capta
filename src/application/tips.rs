@@ -7,6 +7,7 @@ use crate::domain::{
 pub fn tip_text(button: Button, texts: &Texts) -> &'static str {
     match button {
         Button::Tool(tool) | Button::Variant(tool) => tool_tip(tool, texts),
+        Button::Backing(backing) => texts.backings[backing as usize],
         Button::Color(index) => texts.colors.get(index).copied().unwrap_or_default(),
         Button::Size(index) => texts.sizes.get(index).copied().unwrap_or_default(),
         Button::Delete => texts.delete,

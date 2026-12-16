@@ -10,7 +10,7 @@ mod spotlight;
 mod text;
 
 pub use badge::Badge;
-pub use text::Text;
+pub use text::{Backing, Text};
 
 use self::{
     arrow::Arrow, ellipse::Ellipse, freehand::Freehand, line::Line, pixelation::Pixelation, rectangle::Rectangle,
@@ -33,6 +33,13 @@ impl Color {
         let [blue, green, red, _] = pixel.to_le_bytes();
 
         Color { red, green, blue }
+    }
+
+    pub fn contrasting(self) -> Color {
+        let channels = [self.red, self.green, self.blue].map(u32::from);
+        let luma: u32 = channels.into_iter().zip(LUMA_WEIGHTS).map(|(channel, weight)| channel * weight).sum();
+
+        CONTRASTS[usize::from(luma > BRIGHT_LUMA)]
     }
 
     pub fn hex(self) -> String {
@@ -82,6 +89,10 @@ fn percent(fraction: f32) -> u32 {
     (fraction * 100.0).round() as u32
 }
 
+const CONTRASTS: [Color; 2] =
+    [Color { red: 0xFF, green: 0xFF, blue: 0xFF }, Color { red: 0x11, green: 0x11, blue: 0x11 }];
+const LUMA_WEIGHTS: [u32; 3] = [299, 587, 114];
+const BRIGHT_LUMA: u32 = 160_000;
 const CHANNEL_MAX: f32 = 255.0;
 const SIXTH_OF_A_TURN: f32 = 60.0;
 const FULL_TURN: u32 = 360;
@@ -144,6 +155,7 @@ pub trait Canvas {
     fn stroke_ellipse(&mut self, area: Rect, ink: Ink);
     fn fill_triangle(&mut self, corners: [Vector; 3], color: Color);
     fn fill_circle(&mut self, area: Rect, color: Color, opacity: u8);
+    fn fill_rounded(&mut self, area: Rect, radius: i32, color: Color);
     fn write(&mut self, at: Point, text: &str, font: Font);
     fn write_centered(&mut self, area: Rect, text: &str, font: Font);
     fn pixelate(&mut self, area: Rect, block: i32);
@@ -257,6 +269,13 @@ pub mod tests {
     }
 
     #[test]
+    fn words_over_a_color_are_dark_only_on_the_bright_ones() {
+        let [white, dark] = CONTRASTS;
+
+        assert_eq!(PALETTE.map(Color::contrasting), [white, dark, white, white, white, dark, white]);
+    }
+
+    #[test]
     fn a_color_is_written_as_css_rgb_and_hsl() {
         let orange = Color::from_bgra(0xFFF9_7316);
 
@@ -278,6 +297,7 @@ pub mod tests {
         Ellipse(Rect, Ink),
         Triangle([Vector; 3], Color),
         Circle(Rect, Color, u8),
+        Rounded(Rect, i32, Color),
         Text(Point, String, Font),
         CenteredText(Rect, String, Font),
         Pixelated(Rect, i32),
@@ -309,6 +329,10 @@ pub mod tests {
             self.drawn.push(Drawn::Circle(area, color, opacity));
         }
 
+        fn fill_rounded(&mut self, area: Rect, radius: i32, color: Color) {
+            self.drawn.push(Drawn::Rounded(area, radius, color));
+        }
+
         fn write(&mut self, at: Point, text: &str, font: Font) {
             self.drawn.push(Drawn::Text(at, text.to_owned(), font));
         }
@@ -333,7 +357,7 @@ pub mod tests {
     pub fn colors_of(shape: &(dyn Shape + 'static)) -> Vec<Color> {
         let colors = drawing_of(shape).into_iter().filter_map(|drawn| match drawn {
             Drawn::Stroke(_, ink) | Drawn::Rectangle(_, ink) | Drawn::Ellipse(_, ink) => Some(ink.color),
-            Drawn::Triangle(_, color) | Drawn::Circle(_, color, _) => Some(color),
+            Drawn::Triangle(_, color) | Drawn::Circle(_, color, _) | Drawn::Rounded(_, _, color) => Some(color),
             Drawn::Text(_, _, font) | Drawn::CenteredText(_, _, font) => Some(font.color),
             Drawn::Pixelated(_, _) => None,
         });

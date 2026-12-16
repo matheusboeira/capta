@@ -7,7 +7,7 @@ use super::{
 };
 use crate::domain::{
     geometry::{Rect, Scale, Size},
-    styles::TOOL_ORDER,
+    styles::{BACKINGS, TOOL_ORDER},
     texts::Texts,
     toolbar::{
         self, Button, Contents, EFFECTS, Floating, LastChoices, Layout, Metrics, Options, Place, Placement, Subject,
@@ -55,6 +55,7 @@ impl Bar {
             color: scale.px(SWATCH),
             size: scale.px(SWATCH),
             effects: EFFECTS.map(|effect| words(Button::Variant(effect)) + 2 * scale.px(WORD_PADDING)),
+            backings: BACKINGS.map(|backing| words(Button::Backing(backing)) + 2 * scale.px(WORD_PADDING)),
             group_gap: scale.px(GROUP_GAP),
             option_gap: scale.px(OPTION_GAP),
             title_gap: scale.px(TITLE_GAP),
@@ -134,7 +135,11 @@ impl Bar {
     }
 
     pub fn text_on(&self, button: Button) -> Option<ItemText> {
-        let has_words = matches!(button, Button::Variant(tool) if EFFECTS.contains(&tool));
+        let has_words = match button {
+            Button::Variant(tool) => EFFECTS.contains(&tool),
+            Button::Backing(_) => true,
+            _ => false,
+        };
 
         has_words.then(|| ItemText {
             words: name_and_key(tip_text(button, self.texts)).0,

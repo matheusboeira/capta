@@ -15,7 +15,7 @@ use crate::{
             COLOR_FORMATS, DEFAULT_HOTKEYS, Hotkey, IMAGE_FORMATS, Language, PRINT_SCREEN_HOTKEYS, Settings,
             jpeg_quality,
         },
-        styles::ToolStyles,
+        styles::{StyleNumbers, ToolStyles},
         toolbar::LastChoices,
     },
 };
@@ -262,17 +262,25 @@ impl ChoiceMemory for RegistrySettings {
 }
 
 fn written_styles(styles: ToolStyles) -> String {
-    styles.numbers().map(|(color, thickness)| format!("{color}{NUMBER_SEPARATOR}{thickness}")).join(STYLE_SEPARATOR)
+    let written = |StyleNumbers { color, thickness, backing }| {
+        format!("{color}{NUMBER_SEPARATOR}{thickness}{NUMBER_SEPARATOR}{backing}")
+    };
+
+    styles.numbers().map(written).join(STYLE_SEPARATOR)
 }
 
 fn parsed_styles(text: &str) -> Option<ToolStyles> {
     let parsed_style = |style: &str| {
-        let (color, thickness) = style.split_once(NUMBER_SEPARATOR)?;
+        let mut numbers = style.split(NUMBER_SEPARATOR);
 
-        Some((color.parse().ok()?, thickness.parse().ok()?))
+        Some(StyleNumbers {
+            color: numbers.next()?.parse().ok()?,
+            thickness: numbers.next()?.parse().ok()?,
+            backing: numbers.next().and_then(|number| number.parse().ok()).unwrap_or_default(),
+        })
     };
 
-    let numbers: Vec<(usize, i32)> = text.split(STYLE_SEPARATOR).map(parsed_style).collect::<Option<_>>()?;
+    let numbers: Vec<StyleNumbers> = text.split(STYLE_SEPARATOR).map(parsed_style).collect::<Option<_>>()?;
 
     Some(ToolStyles::from_numbers(&numbers))
 }
@@ -283,7 +291,7 @@ mod tests {
     use crate::{
         domain::{
             settings::{ColorFormat, ImageFormat},
-            shapes::{PALETTE, Tool},
+            shapes::{Backing, PALETTE, Tool},
             styles::StyleChange,
         },
         infrastructure::registry::tests::clean_up,
@@ -393,7 +401,11 @@ mod tests {
         let key = w!("Software\\capta-tests\\last-choices");
         let store = RegistrySettings { key, windows_language: Language::Portuguese };
         let nothing = store.recall_choices();
-        let thick_blue = StyleChange { color: Some(PALETTE[3]), thickness: Some(8) };
+        let thick_blue = StyleChange {
+            color: Some(PALETTE[3]),
+            thickness: Some(8),
+            backing: Some(Backing::Plate),
+        };
         let chosen = LastChoices::from_positions([1, 0, 1]).with_tool_at(8).styling(Tool::Text, thick_blue);
         store.remember_choices(chosen);
         let recalled = store.recall_choices();

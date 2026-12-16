@@ -5,18 +5,55 @@ const BACKSPACE: u16 = 0x08;
 const CARRIAGE_RETURN: u16 = 0x0D;
 const EDITING_BOX_MARGIN: i32 = 3;
 const MINIMUM_HEIGHT: i32 = 4;
+const PLATE_SIDE_SHARE: i32 = 3;
+const PLATE_EDGE_SHARE: i32 = 6;
+const PLATE_RADIUS_SHARE: i32 = 4;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Backing {
+    #[default]
+    Bare,
+    Plate,
+}
+
+impl Backing {
+    fn margin(self, height: i32) -> Size {
+        match self {
+            Backing::Bare => Size::default(),
+            Backing::Plate => Size {
+                width: height / PLATE_SIDE_SHARE,
+                height: height / PLATE_EDGE_SHARE,
+            },
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct Text {
     at: Point,
     content: String,
     font: Font,
+    backing: Backing,
     extent: Size,
 }
 
 impl Text {
     pub fn new(at: Point, font: Font) -> Text {
-        Text { at, content: String::new(), font, extent: Size::default() }
+        Text {
+            at,
+            content: String::new(),
+            font,
+            backing: Backing::default(),
+            extent: Size::default(),
+        }
+    }
+
+    pub fn on(self, backing: Backing) -> Text {
+        Text { backing, ..self }
+    }
+
+    pub fn backing(&self) -> Backing {
+        self.backing
     }
 
     pub fn content(&self) -> &str {
@@ -51,7 +88,20 @@ impl Text {
             height: self.extent.height.max(self.font.height),
         };
 
-        Rect::sized(self.at, size).inflated(EDITING_BOX_MARGIN)
+        self.backed(size).inflated(EDITING_BOX_MARGIN)
+    }
+
+    fn backed(&self, size: Size) -> Rect {
+        let margin = self.backing.margin(self.font.height);
+        let origin = Point { x: self.at.x - margin.width, y: self.at.y - margin.height };
+
+        Rect::sized(
+            origin,
+            Size {
+                width: size.width + 2 * margin.width,
+                height: size.height + 2 * margin.height,
+            },
+        )
     }
 }
 
@@ -61,7 +111,7 @@ impl Shape for Text {
     }
 
     fn bounds(&self) -> Rect {
-        Rect::sized(self.at, self.extent)
+        self.backed(self.extent)
     }
 
     fn is_visible(&self) -> bool {
@@ -73,7 +123,14 @@ impl Shape for Text {
             return;
         }
 
-        canvas.write(self.at, &self.content, self.font);
+        match self.backing {
+            Backing::Bare => canvas.write(self.at, &self.content, self.font),
+            Backing::Plate => {
+                let words = Font { color: self.font.color.contrasting(), ..self.font };
+                canvas.fill_rounded(self.bounds(), self.font.height / PLATE_RADIUS_SHARE, self.font.color);
+                canvas.write(self.at, &self.content, words);
+            }
+        }
     }
 
     fn is_hit(&self, at: Point, slop: i32) -> bool {
@@ -104,11 +161,15 @@ impl Shape for Text {
     }
 
     fn reshaped(&self, to: Rect, measure: Measure<'_>) -> Box<dyn Shape> {
-        let height = (self.font.height * to.height() / self.extent.height.max(1)).max(MINIMUM_HEIGHT);
-        let font = Font { height, ..self.font };
-        let extent = measure(&self.content, height);
+        let height = (self.font.height * to.height() / self.bounds().height().max(1)).max(MINIMUM_HEIGHT);
+        let margin = self.backing.margin(height);
 
-        Box::new(Text { at: to.origin(), content: self.content.clone(), font, extent })
+        Box::new(Text {
+            at: Point { x: to.left + margin.width, y: to.top + margin.height },
+            font: Font { height, ..self.font },
+            extent: measure(&self.content, height),
+            ..self.clone()
+        })
     }
 }
 
@@ -175,6 +236,30 @@ mod tests {
 
         assert_eq!(drawing_of(grown.as_ref()), vec![Drawn::Text(point(10, 10), "hi".to_owned(), taller)]);
         assert_eq!(grown.bounds(), Rect { left: 10, top: 10, right: 50, bottom: 50 });
+    }
+
+    #[test]
+    fn a_plate_takes_the_color_and_turns_the_words_readable_over_it() {
+        let mut text = typed("hi".encode_utf16()).on(Backing::Plate);
+        text.set_extent(Size { width: 20, height: 20 });
+        let plate = Rect { left: 4, top: 7, right: 36, bottom: 33 };
+        let words = Font { color: RED.contrasting(), ..FONT };
+
+        assert_eq!(text.bounds(), plate);
+        assert_eq!(
+            drawing_of(&text),
+            vec![Drawn::Rounded(plate, 5, RED), Drawn::Text(point(10, 10), "hi".to_owned(), words)]
+        );
+    }
+
+    #[test]
+    fn a_text_on_a_plate_moves_without_changing_size_and_is_hit_on_the_plate() {
+        let mut text = typed("hi".encode_utf16()).on(Backing::Plate);
+        text.set_extent(half_height_per_character("hi", 20));
+        let moved = text.reshaped(text.bounds().translated(point(5, 7)), &half_height_per_character);
+
+        assert_eq!(moved.bounds(), text.bounds().translated(point(5, 7)));
+        assert!(text.is_hit(point(5, 8), 0));
     }
 
     #[test]

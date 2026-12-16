@@ -102,6 +102,18 @@ impl Canvas for FrameCanvas<'_> {
         self.fill_path(&path, color, opacity);
     }
 
+    fn fill_rounded(&mut self, area: Rect, radius: i32, color: Color) {
+        let [from, _, to, _] = area.corners().map(Vector::from);
+        let mut builder = PathBuilder::new();
+        push_rounded(&mut builder, from, to, radius as f32);
+
+        let Some(path) = builder.finish() else {
+            return;
+        };
+
+        self.fill_path(&path, color, FULL_OPACITY);
+    }
+
     fn write(&mut self, at: Point, text: &str, font: Font) {
         let corner = Point { x: at.x - self.origin.x, y: at.y - self.origin.y };
         self.fonts.write(self.frame.dc(), corner, text, font);

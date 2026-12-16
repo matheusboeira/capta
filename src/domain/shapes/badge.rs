@@ -13,9 +13,6 @@ const PERCENT: i32 = 100;
 const SMALLEST_DIAMETER: i32 = 8;
 const HALO: Color = Color { red: 0x00, green: 0x00, blue: 0x00 };
 const RING: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
-const NUMBER_COLORS: [Color; 2] = [RING, Color { red: 0x11, green: 0x11, blue: 0x11 }];
-const LUMA_WEIGHTS: [u32; 3] = [299, 587, 114];
-const BRIGHT_LUMA: u32 = 160_000;
 
 #[derive(Clone)]
 pub struct Badge {
@@ -36,7 +33,7 @@ impl Badge {
 
     fn number_font(&self, disc: Rect) -> Font {
         Font {
-            color: number_color(self.color),
+            color: self.color.contrasting(),
             height: disc.height() * NUMBER_PERCENT / PERCENT,
         }
     }
@@ -115,13 +112,6 @@ fn edge(diameter: i32, share: i32) -> i32 {
     (diameter / share).max(THINNEST_EDGE)
 }
 
-fn number_color(color: Color) -> Color {
-    let channels = [color.red, color.green, color.blue].map(u32::from);
-    let luma: u32 = channels.into_iter().zip(LUMA_WEIGHTS).map(|(channel, weight)| channel * weight).sum();
-
-    NUMBER_COLORS[usize::from(luma > BRIGHT_LUMA)]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,14 +151,12 @@ mod tests {
     fn recoloring_paints_the_disc_and_darkens_the_number_on_bright_colors() {
         let recolored = badge(7, RED).recolored(YELLOW);
         let disc = Rect { left: 90, top: 90, right: 110, bottom: 110 };
-        let dark = Font { color: NUMBER_COLORS[1], height: 13 };
+        let dark = Font { color: YELLOW.contrasting(), height: 13 };
 
         assert_eq!(
             disc_and_number(recolored.as_ref()),
             vec![Drawn::Circle(disc, YELLOW, FULL_OPACITY), Drawn::CenteredText(disc, "7".to_owned(), dark)]
         );
-
-        assert_eq!(PALETTE.map(number_color), [RING, NUMBER_COLORS[1], RING, RING, RING, NUMBER_COLORS[1], RING]);
     }
 
     #[test]
