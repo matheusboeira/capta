@@ -9,8 +9,16 @@ const SMALLEST_BAR: i32 = 24;
 pub const ACTUAL_SIZE: i32 = 1000;
 const ONLY_ACTUAL_SIZE: [i32; 1] = [ACTUAL_SIZE];
 const ZOOMS: [i32; 10] = [200, 330, 500, 670, 750, 1000, 1500, 2000, 3000, 4000];
+pub const PIN_ZOOMS: [i32; 13] = [250, 330, 500, 670, 750, 900, 1000, 1100, 1250, 1500, 2000, 3000, 4000];
+const AT_THE_CORNER: Centering = Centering { across: 0, down: 0 };
+const ACROSS: Centering = Centering { across: 1, down: 0 };
+const IN_THE_MIDDLE: Centering = Centering { across: 1, down: 1 };
 const SMALLEST_ZOOM: i32 = 1;
+pub const SCROLL_AXES: [ScrollAxis; 2] =
+    [(Viewport::can_scroll, Viewport::scrolled), (Viewport::can_scroll_across, Viewport::scrolled_across)];
 const PER_PERCENT: i32 = 10;
+
+type ScrollAxis = (fn(Viewport) -> bool, fn(Viewport, i32) -> Viewport);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Margins {
@@ -20,14 +28,22 @@ struct Margins {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Centering {
+    across: i32,
+    down: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Viewport {
     picture: Size,
     stage: Rect,
+    footer: i32,
     scale: Scale,
     zooms: &'static [i32],
     zoom: i32,
     scroll: Point,
     margins: Margins,
+    centering: Centering,
 }
 
 impl Viewport {
@@ -35,11 +51,13 @@ impl Viewport {
         Viewport {
             picture,
             stage,
+            footer: 0,
             scale,
             zooms: &ONLY_ACTUAL_SIZE,
             zoom: ACTUAL_SIZE,
             scroll: Point::default(),
             margins: NO_MARGINS,
+            centering: AT_THE_CORNER,
         }
     }
 
@@ -47,12 +65,17 @@ impl Viewport {
         Viewport {
             zooms: &ZOOMS,
             margins: PAGE_MARGINS,
+            centering: ACROSS,
             ..Viewport::new(picture, stage, scale)
         }
     }
 
     pub fn of_a_pin(picture: Size, stage: Rect, scale: Scale) -> Viewport {
-        Viewport { zooms: &ZOOMS, ..Viewport::new(picture, stage, scale) }
+        Viewport {
+            zooms: &PIN_ZOOMS,
+            centering: IN_THE_MIDDLE,
+            ..Viewport::new(picture, stage, scale)
+        }
     }
 
     pub fn at(self, zoom: i32, row: i32) -> Viewport {
@@ -69,12 +92,24 @@ impl Viewport {
         Viewport { stage, ..self }.clamped()
     }
 
+    pub fn framed_on(self, stage: Rect) -> Viewport {
+        Viewport { stage, footer: 0, margins: PAGE_MARGINS, ..self }.clamped()
+    }
+
+    pub fn bare_on(self, stage: Rect, footer: i32) -> Viewport {
+        Viewport { stage, footer, margins: NO_MARGINS, ..self }.clamped()
+    }
+
     pub fn scale(self) -> Scale {
         self.scale
     }
 
     pub fn stage(self) -> Rect {
         self.stage
+    }
+
+    pub fn stage_and_footer(self) -> Rect {
+        Rect { bottom: self.stage.bottom + self.footer, ..self.stage }
     }
 
     pub fn zoom(self) -> i32 {
@@ -155,6 +190,12 @@ impl Viewport {
         self.scrolled_to(self.corner().translated(shown).translated(middle.opposite()))
     }
 
+    pub fn magnified(self, zoom: i32) -> Viewport {
+        let (smallest, largest) = (self.zooms[0], self.zooms[self.zooms.len() - 1]);
+
+        self.zoomed_to(zoom.clamp(smallest, largest), self.stage.origin())
+    }
+
     pub fn zoomed(self, steps: i32, at: Point) -> Viewport {
         let count = steps.unsigned_abs() as usize;
 
@@ -177,6 +218,18 @@ impl Viewport {
         let zoom = share(room.width, self.picture.width).min(share(room.height, self.picture.height));
 
         self.at(zoom.clamp(SMALLEST_ZOOM, ACTUAL_SIZE), 0)
+    }
+
+    pub fn scrolled_down(self) -> i32 {
+        self.scroll.y
+    }
+
+    pub fn farthest_down(self) -> i32 {
+        self.farthest().y
+    }
+
+    pub fn scrolled_down_to(self, y: i32) -> Viewport {
+        self.scrolled_to(Point { y, ..self.scroll })
     }
 
     pub fn scroll_bars(self) -> Vec<Rect> {
@@ -229,7 +282,7 @@ impl Viewport {
         (length * self.zoom).div_euclid(ACTUAL_SIZE)
     }
 
-    fn shown(self) -> Size {
+    pub fn shown(self) -> Size {
         Size {
             width: self.zoomed_length(self.picture.width),
             height: self.zoomed_length(self.picture.height),
@@ -251,10 +304,14 @@ impl Viewport {
     }
 
     fn origin(self) -> Point {
-        let spare = (self.room().width - self.shown().width).max(0);
-        let centering = [0, spare / 2][usize::from(self.margins != NO_MARGINS)];
+        let (room, shown) = (self.room(), self.shown());
 
-        self.corner().translated(Point { x: centering, y: 0 }).translated(self.scroll.opposite())
+        let middle = Point {
+            x: self.centering.across * (room.width - shown.width).max(0) / 2,
+            y: self.centering.down * (room.height - shown.height).max(0) / 2,
+        };
+
+        self.corner().translated(middle).translated(self.scroll.opposite())
     }
 
     fn farthest(self) -> Point {
@@ -281,7 +338,7 @@ impl Viewport {
     }
 }
 
-fn share(length: i32, part: i32, whole: i32) -> i32 {
+pub fn share(length: i32, part: i32, whole: i32) -> i32 {
     (i64::from(length) * i64::from(part) / i64::from(whole.max(1))) as i32
 }
 
@@ -466,14 +523,40 @@ mod tests {
     }
 
     #[test]
-    fn a_small_picture_shown_in_place_sits_at_the_top_left_corner_instead_of_the_middle() {
-        let stage = Rect::sized(point(1, 33), Size { width: 600, height: 136 });
-        let shown = Viewport::of_a_pin(Size { width: 511, height: 125 }, stage, Scale::from_dpi(96));
+    fn a_pin_smaller_than_its_window_sits_in_the_middle_of_it() {
+        let stage = Rect::sized(point(0, 32), Size { width: 240, height: 130 });
+        let shown = Viewport::of_a_pin(Size { width: 100, height: 60 }, stage, Scale::from_dpi(96));
 
-        assert_eq!(
-            shown.area_on_window(Rect::sized(Point::default(), Size { width: 511, height: 125 })),
-            Rect::sized(point(1, 33), Size { width: 511, height: 125 })
-        );
+        assert_eq!(shown.point_on_window(point(0, 0)), point(70, 67));
         assert!(shown.scroll_bars().is_empty());
+    }
+
+    #[test]
+    fn a_pin_steps_through_its_own_zooms_and_a_pulled_corner_stops_at_both_ends() {
+        let stage = Rect::sized(point(0, 32), Size { width: 960, height: 600 });
+        let pin = Viewport::of_a_pin(Size { width: 960, height: 600 }, stage, Scale::from_dpi(96));
+
+        assert_eq!((pin.zoomed(1, point(0, 32)).percent(), pin.zoomed(-1, point(0, 32)).percent()), (110, 90));
+        assert_eq!((pin.magnified(1).percent(), pin.magnified(99_999).percent()), (25, 400));
+        assert_eq!(pin.magnified(1083).percent(), 108);
+    }
+
+    #[test]
+    fn a_maximized_pin_keeps_room_for_the_toolbar_so_that_drawing_does_not_move_it() {
+        let small = Viewport::of_a_pin(Size { width: 400, height: 200 }, Rect::default(), Scale::from_dpi(96));
+        let framed = small.framed_on(Rect { left: 0, top: 32, right: 1536, bottom: 816 });
+
+        assert_eq!(framed.point_on_window(point(0, 0)), point(568, 32 + 20 + (784 - 116 - 200) / 2));
+        assert_eq!(framed.stage_and_footer(), framed.stage());
+    }
+
+    #[test]
+    fn the_footer_of_a_pin_being_drawn_on_is_outside_the_picture_and_inside_the_window() {
+        let stage = Rect { left: 0, top: 32, right: 960, bottom: 432 };
+        let shown = Viewport::of_a_pin(PAGE, stage, Scale::from_dpi(96)).bare_on(stage, 98);
+
+        assert_eq!(shown.stage_and_footer(), Rect { bottom: 530, ..stage });
+        assert_eq!(shown.scrolled(100 * SCROLL_DOWN).shown_picture().map(|shown| shown.bottom), Some(PAGE.height));
+        assert_eq!((shown.scrolled_down_to(700).scrolled_down(), shown.farthest_down()), (700, 2200));
     }
 }

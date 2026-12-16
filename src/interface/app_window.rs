@@ -31,8 +31,7 @@ use windows::{
 use super::{
     AREA_HOTKEY, CaptureKit, PLACEHOLDER,
     messages::{is_theme_change, low_word},
-    overlay::{self, EditedPin},
-    settings_window,
+    overlay, settings_window,
     window_state::{self, Message},
 };
 use crate::{
@@ -249,10 +248,8 @@ pub fn copy_again(window: HWND, kit: &CaptureKit, file: &Path) {
     });
 }
 
-pub fn edit(window: HWND, picture: &Image, pin: EditedPin) -> Result<()> {
-    let app = window_state::state_of::<App>(window).ok_or_else(Error::empty)?;
-
-    overlay::edit(window, Rc::clone(&app.kit), picture, pin)
+pub fn capture_kit(window: HWND) -> Option<Rc<CaptureKit>> {
+    window_state::state_of::<App>(window).map(|app| Rc::clone(&app.kit))
 }
 
 pub fn preview(window: HWND, kit: &CaptureKit, file: &Path, area: Rect) {

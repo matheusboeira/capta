@@ -17,7 +17,7 @@ pub struct Destinations {
 impl Destinations {
     pub fn for_ending(&self, ending: Ending) -> Option<Rc<dyn Destination>> {
         match ending {
-            Ending::Cancel | Ending::Leave => None,
+            Ending::Cancel => None,
             Ending::Copy => Some(Rc::clone(&self.clipboard)),
             Ending::CopyText => Some(Rc::clone(&self.text)),
             Ending::Save => Some(Rc::clone(&self.file)),

@@ -1,9 +1,12 @@
 use windows::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, WPARAM},
     UI::WindowsAndMessaging::{
-        DefWindowProcW, GWLP_USERDATA, GetWindowLongPtrW, PostMessageW, SetWindowLongPtrW, WM_CLOSE, WM_NCDESTROY,
+        DefWindowProcW, GWLP_USERDATA, GWLP_WNDPROC, GetWindowLongPtrW, PostMessageW, SetWindowLongPtrW, WM_CLOSE,
+        WM_NCDESTROY,
     },
 };
+
+pub type Procedure = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
 
 #[derive(Clone, Copy)]
 pub struct Message {
@@ -17,6 +20,17 @@ pub fn attach<T>(window: HWND, state: T) {
     unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, Box::into_raw(Box::new(state)) as isize) };
 }
 
+pub fn detach<T>(window: HWND) -> Option<T> {
+    let state = unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, 0) } as *mut T;
+
+    (!state.is_null()).then(|| *unsafe { Box::from_raw(state) })
+}
+
+pub fn become_window_of<T>(window: HWND, state: T, procedure: Procedure) {
+    unsafe { SetWindowLongPtrW(window, GWLP_WNDPROC, procedure as usize as isize) };
+    attach(window, state);
+}
+
 pub fn state_of<'a, T>(window: HWND) -> Option<&'a T> {
     let state = unsafe { GetWindowLongPtrW(window, GWLP_USERDATA) } as *const T;
 
@@ -24,15 +38,8 @@ pub fn state_of<'a, T>(window: HWND) -> Option<&'a T> {
 }
 
 pub fn release_on_destroy<T>(message: Message) {
-    if message.id != WM_NCDESTROY {
-        return;
-    }
-
-    let state = unsafe { GetWindowLongPtrW(message.window, GWLP_USERDATA) } as *mut T;
-
-    unsafe {
-        SetWindowLongPtrW(message.window, GWLP_USERDATA, 0);
-        drop((!state.is_null()).then(|| Box::from_raw(state)));
+    if message.id == WM_NCDESTROY {
+        drop(detach::<T>(message.window));
     }
 }
 

@@ -10,29 +10,23 @@ use crate::domain::{
     styles::TOOL_ORDER,
     texts::Texts,
     toolbar::{
-        self, Button, Contents, Docked, EFFECTS, Floating, LastChoices, Layout, Metrics, Options, Place, Placement,
-        Subject,
+        self, Button, Contents, EFFECTS, Floating, LastChoices, Layout, Metrics, Options, Place, Placement, Subject,
     },
 };
 
 const BUTTON: i32 = 30;
 const OPTION: i32 = 28;
 const SWATCH: i32 = 28;
-const DOCKED_SWATCH: i32 = 24;
-const DOCKED_SIZE: i32 = 21;
 const GROUP_GAP: i32 = 9;
 const OPTION_GAP: i32 = 15;
-const DOCKED_OPTION_GAP: i32 = 9;
 const TITLE_GAP: i32 = 8;
 const PADDING: i32 = 3;
-const DOCKED_PADDING: i32 = 8;
 const OPTIONS_HEIGHT: i32 = 34;
 const OPTIONS_LEFT: i32 = 5;
 const OPTIONS_RIGHT: i32 = 7;
 const DIVIDER: Size = Size { width: 1, height: 18 };
 const DISTANCE: i32 = 10;
 const FLOOR: i32 = 14;
-const DOCK_ROW: i32 = 40;
 const TEXT_HEIGHT: i32 = 12;
 const WORD_PADDING: i32 = 9;
 const KEY_GAP: i32 = 6;
@@ -75,7 +69,6 @@ impl Bar {
             },
             distance: scale.px(DISTANCE),
             floor: scale.px(FLOOR),
-            dock_row: scale.px(DOCK_ROW),
         };
 
         let bar = Bar {
@@ -91,22 +84,6 @@ impl Bar {
 
     pub fn at(self, placement: Box<dyn Placement>) -> Bar {
         Bar { placement, ..self }.settled()
-    }
-
-    pub fn docked(self, strip: Rect) -> Bar {
-        let padding = self.scale.px(DOCKED_PADDING);
-
-        let metrics = Metrics {
-            color: self.scale.px(DOCKED_SWATCH),
-            size: self.scale.px(DOCKED_SIZE),
-            option_gap: self.scale.px(DOCKED_OPTION_GAP),
-            padding,
-            options_left: padding,
-            options_right: padding,
-            ..self.metrics
-        };
-
-        Bar { metrics, ..self }.at(Box::new(Docked { strip }))
     }
 
     pub fn narrowest(&self) -> i32 {
@@ -194,10 +171,4 @@ impl Bar {
     fn width_of(&self, text: &str) -> i32 {
         self.measure.measure(text, self.scale.px(TEXT_HEIGHT)).width
     }
-}
-
-pub fn docked_toolbar(below: Rect, scale: Scale) -> Rect {
-    let height = scale.px(DOCK_ROW) + scale.px(OPTIONS_HEIGHT);
-
-    Rect::sized(below.origin(), Size { width: below.width(), height })
 }

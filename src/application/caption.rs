@@ -19,8 +19,6 @@ pub enum CaptionAction {
     ActualSize,
     ZoomIn,
     Fit,
-    Copy,
-    Save,
     Draw,
     Minimize,
     Maximize,
@@ -28,17 +26,28 @@ pub enum CaptionAction {
     Close,
 }
 
-pub const PIN_ACTIONS: [CaptionAction; 4] =
-    [CaptionAction::Copy, CaptionAction::Save, CaptionAction::Draw, CaptionAction::Close];
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowState {
+    Restored,
+    Maximized,
+}
+
+pub type StateActions = [&'static [CaptionAction]; 2];
 
 pub const PAGE_TOOLS: [CaptionAction; 4] =
     [CaptionAction::ZoomOut, CaptionAction::ActualSize, CaptionAction::ZoomIn, CaptionAction::Fit];
 
-pub const RESTORED_ACTIONS: [CaptionAction; 3] =
-    [CaptionAction::Minimize, CaptionAction::Maximize, CaptionAction::Close];
+pub const PIN_TOOLS: [CaptionAction; 3] = [CaptionAction::ZoomOut, CaptionAction::ActualSize, CaptionAction::ZoomIn];
 
-pub const MAXIMIZED_ACTIONS: [CaptionAction; 3] =
-    [CaptionAction::Minimize, CaptionAction::Restore, CaptionAction::Close];
+pub const PAGE_ACTIONS: StateActions = [
+    &[CaptionAction::Minimize, CaptionAction::Maximize, CaptionAction::Close],
+    &[CaptionAction::Minimize, CaptionAction::Restore, CaptionAction::Close],
+];
+
+pub const PIN_ACTIONS: StateActions = [
+    &[CaptionAction::Draw, CaptionAction::Minimize, CaptionAction::Maximize, CaptionAction::Close],
+    &[CaptionAction::Draw, CaptionAction::Minimize, CaptionAction::Restore, CaptionAction::Close],
+];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CaptionButton {
@@ -71,7 +80,7 @@ pub struct TitleRow<'a> {
     pub scale: Scale,
     pub measure: &'a dyn TextMeasure,
     pub title: Option<&'a str>,
-    pub info: String,
+    pub info: Option<String>,
     pub tools: &'static [CaptionAction],
     pub actions: &'static [CaptionAction],
 }
@@ -88,7 +97,17 @@ impl CaptionAction {
     }
 }
 
-impl TitleRow<'_> {
+impl<'a> TitleRow<'a> {
+    pub fn fitted(self) -> TitleRow<'a> {
+        let drops: [fn(TitleRow<'a>) -> TitleRow<'a>; 3] = [
+            |row| TitleRow { title: None, ..row },
+            |row| TitleRow { tools: &[], ..row },
+            |row| TitleRow { info: None, ..row },
+        ];
+
+        drops.into_iter().fold(self, |row, drop| if row.fits() { row } else { drop(row) })
+    }
+
     pub fn action_at(&self, at: Point) -> Option<CaptionAction> {
         self.places().into_iter().find(|(_, area)| area.contains(at)).map(|(action, _)| action)
     }
@@ -121,8 +140,9 @@ impl TitleRow<'_> {
     pub fn labels(&self) -> (Option<Label>, Option<Label>) {
         let title = self.title.and_then(|title| self.label(title, self.icon().right));
         let after_title = title.as_ref().map_or(self.icon().right, |label| label.area.right);
+        let info = self.info.as_ref().and_then(|info| self.label(info, after_title));
 
-        (title, self.label(&self.info, after_title))
+        (title, info)
     }
 
     pub fn divider(&self) -> Option<Rect> {
@@ -137,6 +157,12 @@ impl TitleRow<'_> {
         };
 
         (!self.tools.is_empty()).then(|| Rect::sized(origin, size))
+    }
+
+    fn fits(&self) -> bool {
+        let (title, info) = self.labels();
+
+        title.is_some() == self.title.is_some() && info.is_some() == self.info.is_some()
     }
 
     fn places(&self) -> Vec<(CaptionAction, Rect)> {

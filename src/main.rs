@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use windows::{Win32::Foundation::HWND, core::Result};
 
-use application::{delivery::Destinations, pin::PinKind, ports::Destination, update::Updates};
+use application::{delivery::Destinations, ports::Destination, update::Updates};
 use domain::release::Version;
 use infrastructure::{
     blueprint::Blueprint,
@@ -30,7 +30,8 @@ use infrastructure::{
 };
 use interface::{
     CaptureKit, app_window, editor_window, overlay,
-    pin_window::{self, PinEditor, PinKit, ScreenPins},
+    page_editor::PageEditor,
+    pin_window::{PinKit, ScreenPins},
     scroll_window::{self, ScrollKit, ScrollingCaptures},
     settings_window,
 };
@@ -53,7 +54,6 @@ fn run() -> Result<()> {
     theme::use_for_menus(theme::system_theme());
     overlay::register_class()?;
     editor_window::register_class()?;
-    pin_window::register_class()?;
     scroll_window::register_classes()?;
     settings_window::register_class()?;
     let window = app_window::create()?;
@@ -92,7 +92,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         fonts: chrome_fonts.clone(),
     });
 
-    let pins = Rc::new(ScreenPins::new(pin_kit.clone(), PinKind::Capture));
+    let pins = Rc::new(ScreenPins::new(pin_kit.clone()));
 
     let saved_as_is = Rc::new(PinKit {
         app_window: window,
@@ -108,7 +108,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         settings: settings.clone(),
         camera: Rc::new(ScreenCamera),
         wheel: Rc::new(PostedWheel),
-        pins: Rc::new(PinEditor::new(pin_kit, PinKind::Scrolling)),
+        pins: Rc::new(PageEditor::new(pin_kit)),
         fonts: chrome_fonts.clone(),
     });
 

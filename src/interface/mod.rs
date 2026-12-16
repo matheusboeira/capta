@@ -4,6 +4,8 @@ pub mod editor_window;
 mod map_rail;
 mod messages;
 pub mod overlay;
+pub mod page_editor;
+mod picture_scene;
 pub mod pin_window;
 pub mod scroll_window;
 mod settings_painter;

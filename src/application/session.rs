@@ -5,6 +5,7 @@ use super::{
     chrome::{Chrome, ChromeText, Label, Loupe, ToolbarChrome, ToolbarItem},
     element_search::ElementSearch,
     loupe::loupe_at,
+    notice::discard_notice,
     picking::{Grab, Picking},
     picture_map::Mark,
     ports::{ElementFinder, TextMeasure},
@@ -18,8 +19,8 @@ use crate::domain::{
     selection::{Adjustable, Drag, Fixed, Handle, Selecting, handle_at, handle_squares, label_origin, square_around},
     shapes::{Badge, Color, FULL_OPACITY, Font, Ink, PALETTE, Shape, Sizes, Stroke, Text, Thickening, Tool},
     styles::{MAXIMUM_THICKNESS, MINIMUM_THICKNESS, Style, StyleChange},
-    texts::{PLACEHOLDER, Texts},
-    toolbar::{self, Button, EFFECTS, LastChoices, Layout, Place, Subject},
+    texts::Texts,
+    toolbar::{self, Button, EFFECTS, LastChoices, Layout, Place, Subject, UnderThePin},
 };
 
 type DraggedArea = fn(Drag, Point, Rect) -> Rect;
@@ -34,9 +35,7 @@ const LABEL_PADDING_X: i32 = 7;
 const LABEL_PADDING_Y: i32 = 4;
 const LABEL_TEXT_HEIGHT: i32 = 12;
 const TIP_GAP: i32 = 6;
-const NOTICE_PADDING_X: i32 = 12;
-const NOTICE_PADDING_Y: i32 = 7;
-const NOTICE_TEXT_HEIGHT: i32 = 13;
+const FIXED_LINE: i32 = 1;
 const HIT_SLOP: i32 = 4;
 const OUTLINE_GAP: i32 = 4;
 const SIZE_PRESETS: [i32; 3] = [2, 4, 8];
@@ -78,7 +77,6 @@ impl Growth {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ending {
     Cancel,
-    Leave,
     Copy,
     CopyText,
     Save,
@@ -131,7 +129,7 @@ pub struct CaptureSession {
     choices: LastChoices,
     is_tip_shown: bool,
     notice: Option<Label>,
-    returns_drawings: bool,
+    is_on_a_pin: bool,
     is_whole_size_told: bool,
     bar: Bar,
     dirty: Vec<Rect>,
@@ -174,7 +172,7 @@ impl CaptureSession {
             choices: LastChoices::default(),
             is_tip_shown: false,
             notice: None,
-            returns_drawings: false,
+            is_on_a_pin: false,
             is_whole_size_told: false,
             bar,
             dirty: Vec::new(),
@@ -186,7 +184,9 @@ impl CaptureSession {
         self.select(self.on_screen(area));
     }
 
-    pub fn fix_area(&mut self) {
+    pub fn draw_on_a_pin(&mut self) {
+        self.is_on_a_pin = true;
+        self.place_toolbar(|bar| bar.at(Box::new(UnderThePin)));
         self.selecting = Box::new(Fixed);
         self.choose_tool(self.choices.tool());
     }
@@ -223,10 +223,6 @@ impl CaptureSession {
 
     pub fn leave_the_whole_size_to_the_title(&mut self) {
         self.is_whole_size_told = true;
-    }
-
-    pub fn return_drawings_on_closing(&mut self) {
-        self.returns_drawings = true;
     }
 
     pub fn place_toolbar(&mut self, arrange: impl FnOnce(Bar) -> Bar) {
@@ -295,7 +291,7 @@ impl CaptureSession {
             return self.push(button);
         }
 
-        if self.is_on_toolbar(at) {
+        if self.is_off_the_picture(at) {
             return Reaction::Continue;
         }
 
@@ -312,7 +308,7 @@ impl CaptureSession {
 
     pub fn double_press(&mut self, at: Point, modifiers: Modifiers) -> Reaction {
         let reaction = self.press(at, modifiers);
-        let layer = self.shape_at(self.on_picture(at), modifiers).filter(|_| self.button_at(at).is_none());
+        let layer = self.shape_at(self.on_picture(at), modifiers).filter(|_| !self.is_off_the_picture(at));
 
         if let Some((layer, text)) = layer.and_then(|layer| layer.editable_text().map(|text| (layer, text))) {
             self.reopen(layer, text);
@@ -379,6 +375,7 @@ impl CaptureSession {
         match (key, modifiers.is_control, modifiers.is_shift) {
             (Key::Escape, _, _) if self.picking.picked().is_some() => self.clear_picking(),
             (Key::Escape, _, _) if self.tool.is_some() => self.put_tool_down(),
+            (Key::Escape, _, _) if self.is_on_a_pin => self.finish(Ending::Pin),
             (Key::Escape, _, _) => self.close(),
             (Key::Delete, _, _) => self.delete_picked(),
             (Key::Enter, _, _) => self.push(Button::Copy),
@@ -418,12 +415,12 @@ impl CaptureSession {
         self.finish_editing();
         let discarded = self.layers.shapes().len();
 
-        if self.returns_drawings || discarded == 0 || self.notice.is_some() {
+        if discarded == 0 || self.notice.is_some() {
             return Reaction::Finish(Ending::Cancel);
         }
 
         self.hide_tip();
-        let notice = self.discard_notice(discarded);
+        let notice = self.placed_notice(discarded);
         self.show_notice(Some(notice));
 
         Reaction::Continue
@@ -488,7 +485,7 @@ impl CaptureSession {
     pub fn exported_area(&self, ending: Ending) -> Option<Rect> {
         match ending {
             Ending::CopyColor => self.loupe().map(|loupe| Rect::sized(loupe.pixel, ONE_PIXEL)),
-            Ending::Cancel | Ending::Leave => Some(self.bounds),
+            Ending::Cancel => None,
             Ending::Copy | Ending::CopyText | Ending::Save | Ending::Pin | Ending::Scroll => self.selection,
         }
     }
@@ -566,7 +563,7 @@ impl CaptureSession {
         let area = self.chosen_area()?;
 
         Some(Chrome {
-            outlined: Some(self.shown(area)),
+            outlined: Some(self.outlined(area)),
             grips: self.selecting.handles(area).map(|area| self.shown(area)),
             label: self.labeled(area).map(|area| self.label(area)),
             toolbar: Some(self.toolbar_chrome(area)),
@@ -577,6 +574,13 @@ impl CaptureSession {
             editing_box: self.editing.as_ref().map(|text| self.shown(text.editing_box())),
             window_outline: self.hovered_window.map(|window| self.shown(window)),
         })
+    }
+
+    fn outlined(&self, area: Rect) -> Rect {
+        let on_stage = self.shown(area).intersection(self.viewport.stage()).unwrap_or_default();
+        let inside = on_stage.deflated(FIXED_LINE);
+
+        self.selecting.handles(area).map_or(inside, |area| self.shown(area))
     }
 
     fn labeled(&self, area: Rect) -> Option<Rect> {
@@ -1093,20 +1097,13 @@ impl CaptureSession {
         self.notice = notice;
     }
 
-    fn discard_notice(&self, discarded: usize) -> Label {
-        let text = self.texts.discards[usize::from(discarded > 1)].replace(PLACEHOLDER, &discarded.to_string());
-        let text_height = self.scale.px(NOTICE_TEXT_HEIGHT);
-        let measured = self.chrome_measure.measure(&text, text_height);
-
-        let size = Size {
-            width: measured.width + 2 * self.scale.px(NOTICE_PADDING_X),
-            height: measured.height + 2 * self.scale.px(NOTICE_PADDING_Y),
-        };
-
-        let beside = self.notice_anchor();
+    fn placed_notice(&self, discarded: usize) -> Label {
+        let words = [self.texts.discards, self.texts.pin_discards][usize::from(self.is_on_a_pin)];
+        let notice = discard_notice(discarded, words, self.chrome_measure.as_ref(), self.scale);
+        let (beside, size) = (self.notice_anchor(), notice.area.size());
         let origin = toolbar::tip_origin(beside, beside, size, self.scale.px(TIP_GAP), self.stage());
 
-        Label { text, area: Rect::sized(origin, size), text_height }
+        Label { area: Rect::sized(origin, size), ..notice }
     }
 
     fn notice_anchor(&self) -> Rect {
@@ -1228,6 +1225,10 @@ impl CaptureSession {
         let is_outside = self.handle_under(area, pixel).is_none() && !self.is_on_toolbar(at);
 
         self.tool.is_none() && is_outside && self.shape_at(pixel, modifiers).is_none()
+    }
+
+    fn is_off_the_picture(&self, at: Point) -> bool {
+        self.is_on_toolbar(at) || !self.viewport.stage().contains(at)
     }
 
     fn is_on_toolbar(&self, at: Point) -> bool {
@@ -1444,7 +1445,7 @@ impl CaptureSession {
     }
 
     fn stage(&self) -> Rect {
-        self.viewport.stage()
+        self.viewport.stage_and_footer()
     }
 
     fn shown(&self, area: Rect) -> Rect {
@@ -1539,7 +1540,6 @@ mod tests {
     use super::*;
     use crate::{
         application::{
-            bar::docked_toolbar,
             ports::FoundElement,
             viewport::{ACTUAL_SIZE, Viewport},
         },
@@ -1844,16 +1844,24 @@ mod tests {
     }
 
     #[test]
-    fn closing_without_drawings_or_with_drawings_that_go_back_to_their_pin_does_not_ask() {
+    fn closing_without_drawings_does_not_ask() {
         let mut session = selected();
 
         assert_eq!(click(&mut session, Button::Close), Reaction::Finish(Ending::Cancel));
-
-        let mut session = with_line();
-        session.return_drawings_on_closing();
-
-        assert_eq!(click(&mut session, Button::Close), Reaction::Finish(Ending::Cancel));
         assert_eq!(session.notice(), None);
+    }
+
+    #[test]
+    fn escape_puts_the_tool_of_a_pin_down_then_goes_back_to_it_and_only_the_cross_asks() {
+        let mut session = editing(actual_size());
+        session.draw_on_a_pin();
+        drag(&mut session, point(300, 200), point(380, 260));
+
+        assert_eq!(session.key(Key::Escape, NO_MODIFIERS), Reaction::Continue);
+        assert_eq!(session.key(Key::Escape, NO_MODIFIERS), Reaction::Finish(Ending::Pin));
+        assert_eq!(session.close(), Reaction::Continue);
+        assert_eq!(session.notice().map(|notice| notice.text.as_str()), Some("Fechar de novo descarta o desenho"));
+        assert_eq!(session.close(), Reaction::Finish(Ending::Cancel));
     }
 
     fn type_text(session: &mut CaptureSession, text: &str) {
@@ -2559,11 +2567,8 @@ mod tests {
     }
 
     #[test]
-    fn canceling_hands_over_the_whole_picture_with_its_drawings() {
-        let session = selected();
-
-        assert_eq!(session.exported_area(Ending::Cancel), Some(SCREEN));
-        assert!(Ending::Cancel.shows_drawings());
+    fn canceling_hands_over_nothing() {
+        assert_eq!(selected().exported_area(Ending::Cancel), None);
     }
 
     #[test]
@@ -2626,20 +2631,18 @@ mod tests {
     }
 
     #[test]
-    fn a_toolbar_docked_under_a_pin_sits_on_its_strip_with_only_the_tools_and_undo() {
-        let below = Rect { top: 600, ..EDITOR_WINDOW };
-        let strip = docked_toolbar(below, Scale::from_dpi(96));
-        let mut session = editing(actual_size());
-        session.place_toolbar(|bar| bar.docked(strip));
-        click(&mut session, PEN);
-        let buttons = toolbar_buttons(&session);
-        let is_on_the_strip = |area: Rect| area.intersection(strip) == Some(area);
+    fn the_toolbar_of_a_pin_floats_in_the_room_below_it_where_nothing_is_drawn() {
+        let stage = Rect { left: 0, top: 32, right: 960, bottom: 432 };
+        let below = Viewport::of_a_pin(SHORT_PICTURE.size(), stage, Scale::from_dpi(96)).bare_on(stage, 98);
+        let mut session = editing(below);
+        session.draw_on_a_pin();
+        let panel = bar_of(&session).panel;
+        drag(&mut session, point(40, 500), point(90, 400));
 
-        assert!(bar_of(&session).items.iter().all(|item| is_on_the_strip(item.area)));
-        assert!(buttons.contains(&Button::Color(3)) && buttons.contains(&Button::Undo));
-        assert!(!buttons.contains(&Button::Copy) && !buttons.contains(&Button::Close));
-        assert_eq!(click(&mut session, Button::Tool(Tool::Stroke(Stroke::Ellipse))), Reaction::Continue);
-        assert_eq!(session.tool, Some(Tool::Stroke(Stroke::Ellipse)));
+        assert!(panel.top >= stage.bottom && panel.bottom == 516, "{panel:?}");
+        assert!(!toolbar_buttons(&session).contains(&Button::Pin));
+        assert_eq!(session.shapes().count(), 0);
+        assert_eq!(session.chrome().and_then(|chrome| chrome.outlined), Some(stage.deflated(FIXED_LINE)));
     }
 
     #[test]
@@ -2678,7 +2681,7 @@ mod tests {
         let arrow = Tool::Stroke(Stroke::Arrow);
         let mut session = editing(actual_size());
         session.keep_choices(LastChoices::default().using(arrow));
-        session.fix_area();
+        session.draw_on_a_pin();
         let chrome = session.chrome().unwrap();
 
         assert_eq!((chrome.outlined.is_some(), chrome.grips, chrome.label.is_some()), (true, None, false));
@@ -2688,7 +2691,7 @@ mod tests {
     #[test]
     fn a_fixed_area_stays_put_under_drags_arrows_and_right_clicks_while_tools_still_draw_from_its_edge() {
         let mut session = editing(actual_size());
-        session.fix_area();
+        session.draw_on_a_pin();
         let shown = session.chrome().and_then(|chrome| chrome.outlined).unwrap();
         drag(&mut session, shown.origin(), point(shown.left + 80, shown.top + 40));
         let drawn = session.shapes().count();
@@ -2706,7 +2709,7 @@ mod tests {
     #[test]
     fn a_zoomed_picture_keeps_its_toolbar_at_screen_size_and_draws_on_the_pixel_under_the_pointer() {
         let toolbar = bar_of(&editing(actual_size())).panel;
-        let twice = actual_size().zoomed(2, point(0, 0));
+        let twice = actual_size().zoomed(4, point(0, 0));
         let mut session = editing(twice);
         let chrome = session.chrome().unwrap();
 

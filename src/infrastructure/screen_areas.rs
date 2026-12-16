@@ -17,7 +17,7 @@ use windows::{
 };
 
 use super::gdi::{from_win_rect, win_rect};
-use crate::domain::geometry::Rect;
+use crate::domain::geometry::{Point, Rect};
 
 const DESKTOP_CLASSES: [&str; 2] = ["Progman", "WorkerW"];
 const CLASS_NAME_LENGTH: usize = 64;
@@ -38,6 +38,13 @@ pub fn work_area_around(area: Rect) -> Option<Rect> {
 
 pub fn work_area_of(window: HWND) -> Option<Rect> {
     monitor_info(unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) }).map(|info| from_win_rect(info.rcWork))
+}
+
+pub fn work_area_shift(window: HWND) -> Point {
+    let info = monitor_info(unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) });
+    let [work, whole] = info.map_or([Rect::default(); 2], |info| [info.rcWork, info.rcMonitor].map(from_win_rect));
+
+    work.origin().translated(whole.origin().opposite())
 }
 
 fn monitor_info_under_cursor() -> Option<MONITORINFO> {

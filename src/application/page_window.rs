@@ -1,4 +1,8 @@
-use super::picture_map::{PictureMap, rail_beside, rail_width};
+use super::{
+    caption::WindowState,
+    picture_map::{PictureMap, rail_beside, rail_width},
+    viewport::Viewport,
+};
 use crate::domain::geometry::{Point, Rect, Scale, Size};
 
 const ROOM_AROUND_THE_PAGE: Size = Size { width: 40, height: 116 };
@@ -7,12 +11,27 @@ const WIDEST_SHARE: i32 = 94;
 const TALLEST_SHARE: i32 = 85;
 const PERCENT: i32 = 100;
 
+pub trait Room {
+    fn settled(&self, viewport: Viewport, window: Size, state: WindowState) -> Viewport;
+    fn map(&self, window: Size) -> Option<PictureMap>;
+}
+
 #[derive(Clone, Copy)]
 pub struct PageWindow {
     pub picture: Size,
     pub scale: Scale,
     pub title_bar: i32,
     pub narrowest_toolbar: i32,
+}
+
+impl Room for PageWindow {
+    fn settled(&self, viewport: Viewport, window: Size, _state: WindowState) -> Viewport {
+        viewport.on_stage(self.stage(window))
+    }
+
+    fn map(&self, window: Size) -> Option<PictureMap> {
+        Some(PictureMap::new(self.picture, self.rail(window), self.scale))
+    }
 }
 
 impl PageWindow {
@@ -30,15 +49,11 @@ impl PageWindow {
         Rect::sized(origin, size)
     }
 
-    pub fn stage(&self, window: Size) -> Rect {
+    fn stage(&self, window: Size) -> Rect {
         Rect {
             right: self.rail(window).left,
             ..self.under_the_title(window)
         }
-    }
-
-    pub fn map(&self, window: Size) -> PictureMap {
-        PictureMap::new(self.picture, self.rail(window), self.scale)
     }
 
     fn width_in(&self, room: i32) -> i32 {
@@ -108,6 +123,6 @@ mod tests {
         let maximized = Size { width: 1536, height: 816 };
 
         assert_eq!(page.stage(maximized), Rect { left: 0, top: 32, right: 1440, bottom: 816 });
-        assert_eq!(page.map(maximized).rail(), Rect { left: 1440, top: 32, right: 1536, bottom: 816 });
+        assert_eq!(page.map(maximized).unwrap().rail(), Rect { left: 1440, top: 32, right: 1536, bottom: 816 });
     }
 }

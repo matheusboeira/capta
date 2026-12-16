@@ -60,7 +60,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 
 - Copy it, or save a PNG or a JPEG to `Pictures\Screenshots`
 - Copy the text in the area, read by Windows' own text recognition
-- Pin it on top of every window, then move, resize or zoom it, copy or save it from its title bar, or click its pencil to draw on it where it is
+- Pin it on top of every window in a window of its own, the size of the picture: move, zoom or minimize it, copy or save it with a right click, click its pencil to draw on it where it is, or maximize it to draw with more room
 - The last 5 captures copied or saved, one click away in the tray menu. Copies are kept as PNG files in `%LOCALAPPDATA%\capta\copies` (it can be turned off)
 
 **The app**
@@ -95,7 +95,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 | U / Shift+U           | Older / newer of the last 10 areas copied, saved, pinned |
 | C while picking       | Copy the color under the pointer (HEX, RGB or HSL)       |
 | Mouse wheel           | Picked shape's thickness; on a lit element, its parent   |
-| Ctrl+wheel            | Zoom a pin or scrolling capture you draw on, 20–400%     |
+| Ctrl+wheel            | Zoom a pin or a scrolling capture, up to 400%            |
 | Shift+wheel           | Scroll that zoomed picture sideways                      |
 | Double click a text   | Edit it                                                  |
 | Ctrl+drag with a tool | Draw on top of a shape instead of picking it             |

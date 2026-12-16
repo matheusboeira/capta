@@ -39,6 +39,7 @@ const COLORS: [Button; PALETTE.len()] =
 const SIZES: [Button; 3] = [Button::Size(0), Button::Size(1), Button::Size(2)];
 const HISTORY: [Button; 2] = [Button::Undo, Button::Redo];
 const PICTURE_ENDINGS: &[&[Button]] = &[&[Button::CopyText, Button::Pin, Button::Save, Button::Copy]];
+const PIN_ENDINGS: &[&[Button]] = &[&[Button::CopyText, Button::Save, Button::Copy]];
 const SCREEN_ENDINGS: &[&[Button]] =
     &[&[Button::Scroll], &[Button::CopyText, Button::Pin, Button::Save, Button::Copy, Button::Close]];
 
@@ -63,7 +64,6 @@ pub struct Metrics {
     pub divider: Size,
     pub distance: i32,
     pub floor: i32,
-    pub dock_row: i32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,19 +136,13 @@ pub struct Place {
 pub trait Placement {
     fn endings(&self) -> &'static [&'static [Button]];
     fn spot(&self, width: i32, place: &Place, metrics: &Metrics) -> Spot;
-
-    fn panel(&self, rows: Rect) -> Rect {
-        rows
-    }
 }
 
 pub struct Floating;
 
 pub struct AtTheFloor;
 
-pub struct Docked {
-    pub strip: Rect,
-}
+pub struct UnderThePin;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LastChoices {
@@ -286,26 +280,13 @@ impl Placement for AtTheFloor {
     }
 }
 
-impl Placement for Docked {
+impl Placement for UnderThePin {
     fn endings(&self) -> &'static [&'static [Button]] {
-        &[]
+        PIN_ENDINGS
     }
 
-    fn spot(&self, _width: i32, _place: &Place, metrics: &Metrics) -> Spot {
-        let main = Rect { bottom: self.strip.top + metrics.dock_row, ..self.strip };
-
-        Spot { main, options: Rect { top: main.bottom, ..self.strip } }
-    }
-
-    fn panel(&self, _rows: Rect) -> Rect {
-        let reach = self.strip.height();
-
-        Rect {
-            left: self.strip.left - reach,
-            right: self.strip.right + reach,
-            bottom: self.strip.bottom + reach,
-            ..self.strip
-        }
+    fn spot(&self, width: i32, place: &Place, metrics: &Metrics) -> Spot {
+        AtTheFloor.spot(width, place, metrics)
     }
 }
 
@@ -390,7 +371,7 @@ pub fn width_of(contents: &Contents, metrics: &Metrics) -> i32 {
 }
 
 pub fn reach(contents: &Contents, placement: &dyn Placement, place: &Place, metrics: &Metrics) -> Rect {
-    placement.panel(placement.spot(width_of(contents, metrics), place, metrics).rows())
+    placement.spot(width_of(contents, metrics), place, metrics).rows()
 }
 
 pub fn layout(contents: &Contents, placement: &dyn Placement, place: &Place, metrics: &Metrics) -> Layout {
@@ -409,7 +390,7 @@ pub fn layout(contents: &Contents, placement: &dyn Placement, place: &Place, met
     let between = contents.endings.first().map(|_| main.divider_between(tools_end, endings_start));
 
     let panel = Layout {
-        panel: placement.panel(contents.options.as_ref().map_or(spot.main, |_| spot.rows())),
+        panel: contents.options.as_ref().map_or(spot.main, |_| spot.rows()),
         dividers: between.into_iter().collect(),
         ..Layout::default()
     };
@@ -517,7 +498,6 @@ mod tests {
         divider: Size { width: 1, height: 18 },
         distance: 10,
         floor: 14,
-        dock_row: 40,
     };
 
     const MAIN_WIDTH: i32 = 15 * 30 + 3 * 9 + 2 * 3;
@@ -694,20 +674,6 @@ mod tests {
         assert!((layout.panel.left + layout.panel.right - 1824).abs() <= 1);
         assert!(area_of(&layout, Button::Color(0)).bottom < area_of(&layout, Button::Undo).top);
         assert!(!layout.buttons.iter().any(|(button, _)| *button == Button::Close));
-    }
-
-    #[test]
-    fn docked_under_a_pin_it_spans_the_window_and_leaves_the_endings_to_the_title_bar() {
-        let strip = Rect { left: 0, top: 400, right: 389, bottom: 474 };
-        let place = Place { selection: SELECTION, bounds: SCREEN };
-        let layout = layout(&contents(&Docked { strip }, in_hand(PEN)), &Docked { strip }, &place, &METRICS);
-
-        assert_eq!(layout.panel.top, strip.top);
-        assert!(
-            layout.panel.left < strip.left && layout.panel.right > strip.right && layout.panel.bottom > strip.bottom
-        );
-        assert_eq!(area_of(&layout, Button::Tool(PEN)), Rect { left: 3, top: 405, right: 33, bottom: 435 });
-        assert!(layout.buttons.iter().all(|(button, _)| !SCREEN_ENDINGS.concat().contains(button)));
     }
 
     #[test]
