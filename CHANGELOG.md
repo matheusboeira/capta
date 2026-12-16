@@ -19,6 +19,7 @@
 
 ### Fixes
 
+- **Opening an older copy no longer brings the old version back**: an update only replaced the `capta.exe` that was running, so another one, such as a second download, stayed behind. From this version on, an older copy switches to the updated one when it is opened, after checking its signature.
 - **Memory goes back to Windows after each capture**: with Detect elements on, it grew with every capture, from 1.7 to 10.5 MB after 26 of them.
 
 ## 0.8.3 — 2026-12-14

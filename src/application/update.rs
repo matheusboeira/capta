@@ -1,4 +1,4 @@
-use super::ports::{ExecutableSwap, ReleaseFeed, SignatureCheck};
+use super::ports::{ExecutableSwap, ReleaseFeed, SignatureCheck, UpdateMemory};
 use crate::domain::release::{Release, Version};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,6 +19,7 @@ pub struct Updates {
     feed: Box<dyn ReleaseFeed>,
     signature: Box<dyn SignatureCheck>,
     swap: Box<dyn ExecutableSwap>,
+    memory: Box<dyn UpdateMemory>,
     current: Version,
 }
 
@@ -27,9 +28,10 @@ impl Updates {
         feed: Box<dyn ReleaseFeed>,
         signature: Box<dyn SignatureCheck>,
         swap: Box<dyn ExecutableSwap>,
+        memory: Box<dyn UpdateMemory>,
         current: Version,
     ) -> Updates {
-        Updates { feed, signature, swap, current }
+        Updates { feed, signature, swap, memory, current }
     }
 
     pub fn check(&self) -> Lookup {
@@ -44,6 +46,20 @@ impl Updates {
     }
 
     pub fn install(&self, release: &Release) -> Result<(), UpdateFailure> {
+        self.replace_with(release)?;
+        self.memory.remember_update(release);
+
+        Ok(())
+    }
+
+    pub fn catch_up(&self) -> bool {
+        match self.check() {
+            Lookup::Newer(release) => self.replace_with(&release).is_ok(),
+            Lookup::Current | Lookup::Unreachable => false,
+        }
+    }
+
+    fn replace_with(&self, release: &Release) -> Result<(), UpdateFailure> {
         let executable = self.feed.download(&release.url).ok_or(UpdateFailure::Download)?;
 
         if !self.signature.is_authentic(&release.signed_content(&executable), &release.signature) {
@@ -89,8 +105,10 @@ mod tests {
         [format!("version={version}\n").as_bytes(), EXECUTABLE].concat()
     }
 
+    type Recorded<T> = Arc<Mutex<Vec<T>>>;
+
     struct RecordingSwap {
-        swapped: Arc<Mutex<Vec<Vec<u8>>>>,
+        swapped: Recorded<Vec<u8>>,
         succeeds: bool,
     }
 
@@ -102,18 +120,36 @@ mod tests {
         }
     }
 
+    #[derive(Clone, Default)]
+    struct RecordingMemory(Recorded<Version>);
+
+    impl UpdateMemory for RecordingMemory {
+        fn remember_update(&self, release: &Release) {
+            self.0.lock().unwrap().push(release.version);
+        }
+    }
+
     fn manifest(version: &str, signature: &[u8]) -> String {
         let hex: String = signature.iter().map(|byte| format!("{byte:02x}")).collect();
 
         format!("version={version}\nurl=https://example.com/capta.exe\nrelease_signature={hex}\n")
     }
 
-    fn updates(feed: FixedFeed, succeeds: bool) -> (Updates, Arc<Mutex<Vec<Vec<u8>>>>) {
+    fn updates(feed: FixedFeed, succeeds: bool) -> (Updates, Recorded<Vec<u8>>) {
+        let (updates, swapped, _) = remembering_updates(feed, succeeds);
+
+        (updates, swapped)
+    }
+
+    fn remembering_updates(feed: FixedFeed, succeeds: bool) -> (Updates, Recorded<Vec<u8>>, Recorded<Version>) {
         let swapped = Arc::new(Mutex::new(Vec::new()));
         let swap = RecordingSwap { swapped: swapped.clone(), succeeds };
+        let memory = RecordingMemory::default();
+        let remembered = memory.0.clone();
         let current = Version::parse("0.7.0").unwrap();
+        let updates = Updates::new(Box::new(feed), Box::new(KnownSignature), Box::new(swap), Box::new(memory), current);
 
-        (Updates::new(Box::new(feed), Box::new(KnownSignature), Box::new(swap), current), swapped)
+        (updates, swapped, remembered)
     }
 
     fn published(version: &str, signature: &[u8]) -> FixedFeed {
@@ -172,6 +208,30 @@ mod tests {
 
         assert_eq!(updates.install(&release), Err(UpdateFailure::Signature));
         assert!(swapped.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn only_an_update_that_went_in_is_remembered() {
+        let (updates, _, remembered) = remembering_updates(published("0.8.0", &signed_for("0.8.0")), true);
+        let (locked, _, forgotten) = remembering_updates(published("0.8.0", &signed_for("0.8.0")), false);
+        let release = newer(&updates);
+
+        assert!(updates.install(&release).is_ok() && locked.install(&release).is_err());
+        assert_eq!(*remembered.lock().unwrap(), [release.version]);
+        assert!(forgotten.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_older_copy_catches_up_with_the_last_update_only_when_it_is_newer_and_authentic() {
+        let (older, swapped) = updates(published("0.8.0", &signed_for("0.8.0")), true);
+        let (current, untouched) = updates(published("0.7.0", &signed_for("0.7.0")), true);
+        let (forged, refused) = updates(published("0.8.0", b"forged"), true);
+        let (missing, _) = updates(FixedFeed { manifest: None, executable: None }, true);
+
+        assert!(older.catch_up());
+        assert!(!current.catch_up() && !forged.catch_up() && !missing.catch_up());
+        assert_eq!(*swapped.lock().unwrap(), [EXECUTABLE.to_vec()]);
+        assert!(untouched.lock().unwrap().is_empty() && refused.lock().unwrap().is_empty());
     }
 
     #[test]

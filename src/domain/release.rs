@@ -57,6 +57,13 @@ impl Release {
         })
     }
 
+    pub fn manifest(&self) -> String {
+        let signature: String = self.signature.iter().map(|byte| format!("{byte:02x}")).collect();
+        let lines = [(VERSION_KEY, self.version.to_string()), (URL_KEY, self.url.clone()), (SIGNATURE_KEY, signature)];
+
+        lines.map(|(key, value)| format!("{key}{KEY_SEPARATOR}{value}\n")).concat()
+    }
+
     pub fn signed_content(&self, executable: &[u8]) -> Vec<u8> {
         [format!("{VERSION_KEY}{KEY_SEPARATOR}{}\n", self.version).as_bytes(), executable].concat()
     }
@@ -118,6 +125,16 @@ mod tests {
     #[test]
     fn a_manifest_signed_only_the_old_way_is_refused() {
         assert_eq!(Release::parse("version=0.7.0\nurl=https://example.com/capta.exe\nsignature=00ff7a\n"), None);
+    }
+
+    #[test]
+    fn a_release_written_as_a_manifest_reads_back_the_same() {
+        let release = Release {
+            url: "C:\\Meus apps\\a=b\\capta (1).exe".into(),
+            ..Release::parse(MANIFEST).unwrap()
+        };
+
+        assert_eq!(Release::parse(&release.manifest()), Some(release));
     }
 
     #[test]

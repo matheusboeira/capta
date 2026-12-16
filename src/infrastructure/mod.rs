@@ -12,6 +12,7 @@ pub mod gdi;
 pub mod icons;
 pub mod kept_copies;
 pub mod keys;
+pub mod last_update;
 pub mod logical_size;
 pub mod popup_menu;
 pub mod process;

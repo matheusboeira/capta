@@ -70,6 +70,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 - About 1.8 MB of memory while it waits in the tray
 - Light and dark, following Windows, in English and Brazilian Portuguese
 - Updates itself and checks each download's signature first (it can be turned off). The tray menu and the settings can also check right away
+- Keeps its copies in step: an older `capta.exe` left in another folder switches to the updated one when you open it
 
 ## Shortcuts
 

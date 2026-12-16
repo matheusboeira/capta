@@ -43,14 +43,18 @@ fn replace(current: &Path, executable: &[u8]) -> io::Result<()> {
     })
 }
 
-pub fn finish_replacing() {
-    if let Some(replaced) = replaced_process(env::args().skip(1)) {
+pub fn finish_replacing() -> bool {
+    let replaced = replaced_process(env::args().skip(1));
+
+    if let Some(replaced) = replaced {
         wait_for_exit(replaced);
     }
 
     if let Ok(current) = env::current_exe() {
         let _ = fs::remove_file(old_copy_of(&current));
     }
+
+    replaced.is_some()
 }
 
 fn replaced_process(mut arguments: impl Iterator<Item = String>) -> Option<u32> {

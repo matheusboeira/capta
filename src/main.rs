@@ -9,7 +9,11 @@ use std::rc::Rc;
 
 use windows::{Win32::Foundation::HWND, core::Result};
 
-use application::{delivery::Destinations, ports::Destination, update::Updates};
+use application::{
+    delivery::Destinations,
+    ports::{Destination, ReleaseFeed},
+    update::Updates,
+};
 use domain::release::Version;
 use infrastructure::{
     blueprint::Blueprint,
@@ -17,6 +21,7 @@ use infrastructure::{
     executable_swap::{self, RunningExecutable},
     fonts::{CHROME_FACE, Fonts, TEXT_FACE},
     kept_copies::{KeepingCopy, KeptCopies},
+    last_update::LastUpdate,
     logical_size::LogicalSize,
     process::{self, SingleInstance},
     release_feed::PublishedReleases,
@@ -43,7 +48,11 @@ fn main() {
 }
 
 fn run() -> Result<()> {
-    executable_swap::finish_replacing();
+    let has_just_been_replaced = executable_swap::finish_replacing();
+
+    if app_window::CHECKS_UPDATES_IN_THIS_BUILD && !has_just_been_replaced && updates_from(LastUpdate).catch_up() {
+        return Ok(());
+    }
 
     let Some(_instance) = SingleInstance::claim()? else {
         app_window::ask_running_to_capture();
@@ -57,17 +66,18 @@ fn run() -> Result<()> {
     scroll_window::register_classes()?;
     settings_window::register_class()?;
     let window = app_window::create()?;
-    app_window::start(window, capture_kit(window)?, updates());
+    app_window::start(window, capture_kit(window)?, updates_from(PublishedReleases));
     app_window::pump_messages();
 
     Ok(())
 }
 
-fn updates() -> Updates {
+fn updates_from(feed: impl ReleaseFeed + 'static) -> Updates {
     Updates::new(
-        Box::new(PublishedReleases),
+        Box::new(feed),
         Box::new(PublishedKey),
         Box::new(RunningExecutable),
+        Box::new(LastUpdate),
         Version::of_this_build(),
     )
 }

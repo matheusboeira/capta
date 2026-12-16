@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use crate::domain::{
     geometry::{Point, Rect, Size},
     image::Image,
+    release::Release,
     settings::Settings,
     toolbar::LastChoices,
 };
@@ -96,6 +97,10 @@ pub trait SignatureCheck: Send + Sync {
 
 pub trait ExecutableSwap: Send + Sync {
     fn replace_and_restart(&self, executable: &[u8]) -> bool;
+}
+
+pub trait UpdateMemory: Send + Sync {
+    fn remember_update(&self, release: &Release);
 }
 
 pub trait Destination {

@@ -75,7 +75,7 @@ const COUNTDOWN_STEP_MS: u32 = 1000;
 const UPDATE_TIMER: usize = 3;
 const FIRST_UPDATE_CHECK_MS: u32 = 60 * 1000;
 const UPDATE_CHECK_INTERVAL_MS: u32 = 24 * 60 * 60 * 1000;
-const CHECKS_UPDATES_IN_THIS_BUILD: bool = !cfg!(debug_assertions);
+pub const CHECKS_UPDATES_IN_THIS_BUILD: bool = !cfg!(debug_assertions);
 
 type Delivery = std::result::Result<Receipt, DeliveryFailure>;
 
