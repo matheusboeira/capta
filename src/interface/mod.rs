@@ -54,8 +54,8 @@ impl CaptureKit {
         keys::label(self.settings.load().hotkeys[AREA_HOTKEY])
     }
 
-    pub fn compact_capture_shortcut(&self) -> String {
-        keys::compact_label(self.settings.load().hotkeys[AREA_HOTKEY])
+    pub fn compact_shortcuts(&self) -> [String; 3] {
+        self.settings.load().hotkeys.map(keys::compact_label)
     }
 
     pub fn saved_captures(&self) -> Vec<(PathBuf, SavedCapture)> {

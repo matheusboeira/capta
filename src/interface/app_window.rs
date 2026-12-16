@@ -372,13 +372,15 @@ impl App {
         let (files, entries): (Vec<PathBuf>, Vec<tray::RecentEntry>) = self.recent_captures().into_iter().unzip();
 
         let state = tray::TrayMenu {
-            shortcut: &self.kit.compact_capture_shortcut(),
+            shortcuts: &self.kit.compact_shortcuts(),
             recent: &entries,
             update: self.update_status.get(),
         };
 
         match tray::show_menu(window, self.kit.texts(), &state) {
             Ok(tray::CAPTURE_COMMAND) => self.capture(window, None),
+            Ok(tray::SCREEN_COMMAND) => self.capture(window, screen_areas::monitor_under_cursor()),
+            Ok(tray::WINDOW_COMMAND) => self.capture(window, screen_areas::last_active_window()),
             Ok(tray::SETTINGS_COMMAND) => self.open_settings(window),
             Ok(tray::UPDATE_COMMAND) => self.install_update(window),
             Ok(tray::CHECK_UPDATES_COMMAND) => self.ask_for_update(window, Asker::Tray),

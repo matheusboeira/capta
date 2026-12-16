@@ -10,7 +10,7 @@ use windows::{
         },
         UI::WindowsAndMessaging::{
             EnumWindows, GWL_EXSTYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, IsIconic,
-            IsWindowVisible, WS_EX_TRANSPARENT,
+            IsWindowVisible, WINDOW_EX_STYLE, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
         },
     },
     core::BOOL,
@@ -68,6 +68,10 @@ pub fn active_window() -> Option<Rect> {
     frame_of(unsafe { GetForegroundWindow() })
 }
 
+pub fn last_active_window() -> Option<Rect> {
+    top_level_windows().into_iter().filter(|window| !stays_on_top(*window)).find_map(pickable_area)
+}
+
 pub fn visible_windows() -> Vec<Rect> {
     top_level_windows().into_iter().filter_map(pickable_area).collect()
 }
@@ -118,9 +122,17 @@ fn is_cloaked(window: HWND) -> bool {
 }
 
 fn ignores_pointer(window: HWND) -> bool {
+    has_style(window, WS_EX_TRANSPARENT)
+}
+
+fn stays_on_top(window: HWND) -> bool {
+    has_style(window, WS_EX_TOPMOST)
+}
+
+fn has_style(window: HWND, wanted: WINDOW_EX_STYLE) -> bool {
     let style = unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) } as u32;
 
-    style & WS_EX_TRANSPARENT.0 != 0
+    style & wanted.0 != 0
 }
 
 fn is_desktop(window: HWND) -> bool {

@@ -1,5 +1,3 @@
-use std::iter;
-
 use windows::{
     Win32::{
         Foundation::HWND,
@@ -32,11 +30,15 @@ use crate::{
 pub const TRAY_MESSAGE: u32 = WM_APP + 1;
 pub const BALLOON_CLICK: u32 = NIN_BALLOONUSERCLICK;
 pub const CAPTURE_COMMAND: i32 = 1;
-pub const SETTINGS_COMMAND: i32 = 2;
-pub const EXIT_COMMAND: i32 = 3;
-pub const UPDATE_COMMAND: i32 = 4;
-pub const CHECK_UPDATES_COMMAND: i32 = 5;
-const FIRST_DELAYED_COMMAND: i32 = 6;
+pub const SCREEN_COMMAND: i32 = 2;
+pub const WINDOW_COMMAND: i32 = 3;
+pub const SETTINGS_COMMAND: i32 = 4;
+pub const EXIT_COMMAND: i32 = 5;
+pub const UPDATE_COMMAND: i32 = 6;
+pub const CHECK_UPDATES_COMMAND: i32 = 7;
+const FIRST_DELAYED_COMMAND: i32 = 8;
+const CAPTURES: [(i32, Icon); 3] =
+    [(CAPTURE_COMMAND, icons::VIEWFINDER), (SCREEN_COMMAND, icons::MONITOR), (WINDOW_COMMAND, icons::WINDOW)];
 const DELAYS: [usize; 2] = [3, 5];
 const FIRST_RECENT_COMMAND: i32 = FIRST_DELAYED_COMMAND + DELAYS.len() as i32;
 const ICON_ID: u32 = 1;
@@ -44,7 +46,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const RECENT_ICONS: [Icon; 2] = [icons::SAVE, icons::COPY];
 
 pub struct TrayMenu<'a> {
-    pub shortcut: &'a str,
+    pub shortcuts: &'a [String; 3],
     pub recent: &'a [RecentEntry],
     pub update: UpdateStatus,
 }
@@ -198,7 +200,7 @@ pub fn show_menu(window: HWND, texts: &Texts, state: &TrayMenu) -> Result<i32> {
 
 fn menu(texts: &Texts, state: &TrayMenu) -> [Vec<Entry>; 4] {
     [
-        captures(texts, state.shortcut),
+        captures(texts, state.shortcuts),
         recent_captures(texts, state.recent),
         app_entries(texts, state.update),
         vec![Entry::command(EXIT_COMMAND, texts.exit_menu, icons::POWER)],
@@ -224,14 +226,15 @@ fn update_entry(texts: &Texts, update: UpdateStatus) -> Entry {
     }
 }
 
-fn captures(texts: &Texts, shortcut: &str) -> Vec<Entry> {
-    let now = Entry::command(CAPTURE_COMMAND, &format!("{}\t{shortcut}", texts.capture_menu), icons::VIEWFINDER);
+fn captures(texts: &Texts, shortcuts: &[String; 3]) -> Vec<Entry> {
+    let named = CAPTURES.into_iter().zip(texts.hotkeys.into_iter().zip(shortcuts));
+    let now = named.map(|((id, icon), (name, shortcut))| Entry::command(id, &format!("{name}\t{shortcut}"), icon));
 
     let delayed = (FIRST_DELAYED_COMMAND..).zip(DELAYS).map(|(id, seconds)| {
         Entry::command(id, &texts.capture_in_menu.replace(PLACEHOLDER, &seconds.to_string()), icons::TIMER)
     });
 
-    iter::once(now).chain(delayed).collect()
+    now.chain(delayed).collect()
 }
 
 fn recent_captures(texts: &Texts, recent: &[RecentEntry]) -> Vec<Entry> {
@@ -371,7 +374,16 @@ mod tests {
         let recent = [saved("1920 × 1080\t14:32")];
         let [captures, recent, app, leaving] = menu_with(&recent, UpdateStatus::Unknown);
 
-        assert_eq!(labels(&captures), ["Capturar tela\tPrtSc", "Capturar em 3 s", "Capturar em 5 s"]);
+        assert_eq!(
+            labels(&captures),
+            [
+                "Capturar uma área\tPrtSc",
+                "Capturar a tela inteira\tShift+PrtSc",
+                "Capturar a janela ativa\tAlt+PrtSc",
+                "Capturar em 3 s",
+                "Capturar em 5 s"
+            ]
+        );
         assert_eq!(labels(&recent), ["Capturas recentes"]);
         let version = format!("Versão {}", env!("CARGO_PKG_VERSION"));
         assert_eq!(labels(&app), [version, "Procurar atualizações".into(), "Configurações".into()]);
@@ -434,7 +446,9 @@ mod tests {
     }
 
     fn menu_with(recent: &[RecentEntry], update: UpdateStatus) -> [Vec<Entry>; 4] {
-        menu(&PORTUGUESE, &TrayMenu { shortcut: "PrtSc", recent, update })
+        let shortcuts = ["PrtSc", "Shift+PrtSc", "Alt+PrtSc"].map(String::from);
+
+        menu(&PORTUGUESE, &TrayMenu { shortcuts: &shortcuts, recent, update })
     }
 
     fn update_entry_for(update: UpdateStatus) -> Entry {
@@ -465,7 +479,15 @@ mod tests {
 
     #[test]
     fn each_command_has_its_own_number() {
-        let fixed = [CAPTURE_COMMAND, SETTINGS_COMMAND, EXIT_COMMAND, UPDATE_COMMAND, CHECK_UPDATES_COMMAND];
+        let fixed = [
+            CAPTURE_COMMAND,
+            SCREEN_COMMAND,
+            WINDOW_COMMAND,
+            SETTINGS_COMMAND,
+            EXIT_COMMAND,
+            UPDATE_COMMAND,
+            CHECK_UPDATES_COMMAND,
+        ];
 
         assert!(fixed.iter().all(|command| delay_of(*command).is_none() && recent_of(*command).is_none()));
     }
