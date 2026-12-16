@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.2 — 2026-12-16
 
 ### App
 
@@ -10,7 +10,7 @@
 
 - **Dragging from the margin around a long capture no longer closes capta**: an area started between the title and the page took every open window with it, and so could C with the magnifier on and the pointer off the page.
 - **Color, size and background work on the text being typed**, also when an old text is opened again. The click used to end the typing first and then change the tool in hand, or even drop the chosen area.
-- **Hidden data can no longer be read back**: each detail is covered by one flat block of a single color. The mosaic kept enough of small text to work out a CPF number from its blocks. A mosaic you draw yourself is still a mosaic: don't count on it over small text.
+- **Hidden data can no longer be read back**: each detail is covered by one flat block of a single color. The mosaic kept enough of small text to work out a CPF number from its blocks. A mosaic you draw yourself is still a mosaic: don't count on it over small text. Pictures already sent keep the old mosaic.
 - **A card number right after a year is hidden whole**. Its last four digits used to stay out.
 - **A long capture goes on over blank parts of the page**. It ended early, or asked for the mouse wheel, when a gap filled most of the area.
 - **"Delete all" asks before it deletes**: a double click, or Enter held down, answered the question before anyone could read it. It also asks again when the captures in view change in between.
