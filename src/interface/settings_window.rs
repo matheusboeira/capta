@@ -901,6 +901,10 @@ mod tests {
         fn found(&self) -> Option<FoundElement> {
             None
         }
+
+        fn touching(&self, _area: Rect) -> Vec<Rect> {
+            Vec::new()
+        }
     }
 
     struct Nowhere;

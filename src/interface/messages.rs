@@ -5,8 +5,8 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::{
                 GetKeyState, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_A, VK_C, VK_CONTROL,
-                VK_DELETE, VK_DOWN, VK_E, VK_ESCAPE, VK_F, VK_L, VK_LEFT, VK_M, VK_N, VK_P, VK_R, VK_RETURN, VK_RIGHT,
-                VK_S, VK_SHIFT, VK_T, VK_U, VK_UP, VK_X, VK_Y, VK_Z,
+                VK_DELETE, VK_DOWN, VK_E, VK_ESCAPE, VK_F, VK_L, VK_LEFT, VK_M, VK_MENU, VK_N, VK_P, VK_R, VK_RETURN,
+                VK_RIGHT, VK_S, VK_SHIFT, VK_T, VK_U, VK_UP, VK_X, VK_Y, VK_Z,
             },
             WindowsAndMessaging::{
                 GetCursorPos, IDC_ARROW, IDC_CROSS, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE,
@@ -107,6 +107,14 @@ pub fn pointer_modifiers(wparam: WPARAM) -> Modifiers {
 
 pub fn held_modifiers() -> Modifiers {
     Modifiers { is_control: is_held(VK_CONTROL), is_shift: is_held(VK_SHIFT) }
+}
+
+pub fn is_alt_key(wparam: WPARAM) -> bool {
+    VIRTUAL_KEY(wparam.0 as u16) == VK_MENU
+}
+
+pub fn is_alt_held() -> bool {
+    is_held(VK_MENU)
 }
 
 fn is_held(key: VIRTUAL_KEY) -> bool {

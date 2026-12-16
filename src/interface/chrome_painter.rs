@@ -403,7 +403,7 @@ impl ChromePainter {
             canvas.outline_rounded(area, radius, HOVERED_OUTLINE, self.scale.exact_px(HOVERED_OUTLINE_WIDTH));
         }
 
-        if let Some(area) = chrome.picked_outline {
+        for area in [chrome.picked_outline, chrome.measured_outline].into_iter().flatten() {
             canvas.outline_rounded(area, radius, Tint::opaque(ACCENT), self.scale.exact_px(PICKED_OUTLINE_WIDTH));
         }
 
@@ -650,6 +650,7 @@ fn tool_icon(tool: Tool) -> Icon {
         Tool::Stroke(Stroke::Spotlight) => icons::SPOTLIGHT,
         Tool::Text => icons::TEXT,
         Tool::Badge => icons::BADGE,
+        Tool::Measure => icons::LINE,
     }
 }
 
@@ -843,6 +844,7 @@ mod tests {
             hovered_outline: None,
             editing_box: None,
             window_outline: None,
+            measured_outline: None,
         }
     }
 

@@ -43,7 +43,7 @@ const NEWS_PADDING: i32 = 8;
 const MARK_GAP: i32 = 10;
 const HOTKEY_ROWS: i32 = 3;
 const KEY_GROUPS: i32 = 2;
-const KEY_ROWS: i32 = 7;
+const KEY_ROWS: i32 = 8;
 const PANEL_HEIGHT: i32 = HOTKEY_ROWS * HOTKEY_ROW_HEIGHT
     + KEY_GROUPS * (GROUP_GAP + GROUP_LABEL_HEIGHT + GROUP_LABEL_GAP + 2 * KEY_CARD_PADDING)
     + KEY_ROWS * KEY_ROW_HEIGHT;
@@ -548,6 +548,7 @@ impl Page<'_> {
             KeyHint::of(texts.pin),
             KeyHint { name: texts.last_area, keys: vec![LAST_AREA_KEY] },
             KeyHint::of(texts.undo),
+            KeyHint::of(texts.measure),
         ];
 
         self.key_hints(self.next_group_top(card), texts.capture_keys_group, &capturing);
@@ -909,7 +910,7 @@ mod tests {
 
     const STANDARD_DPI: i32 = 96;
     const NEWS_VERSION: &str = "0.9.0";
-    const KEYS_OF_THE_HINTS: usize = DRAWING_TOOLS.len() + 5;
+    const KEYS_OF_THE_HINTS: usize = DRAWING_TOOLS.len() + 6;
 
     fn scale() -> Scale {
         Scale::from_dpi(STANDARD_DPI)
@@ -1245,7 +1246,7 @@ mod tests {
     fn each_key_is_its_own_keycap_and_the_hotkey_being_recorded_asks_for_keys() {
         let page = hotkeys_page(Some(1), None);
         let keycaps = page.iter().filter(|piece| matches!(piece.look, Look::Key(_))).count();
-        let alt = last_area_of(&page, Look::Key("Alt".into()));
+        let alt = areas_of(&page, &Look::Key("Alt".into()))[0];
         let print_screen = last_area_of(&page, Look::Key("PrtSc".into()));
 
         assert_eq!(keycaps, 3 + KEYS_OF_THE_HINTS);
@@ -1270,6 +1271,7 @@ mod tests {
         assert!(is_beside(name("Área anterior"), key("U")) && is_beside(name("Desfazer"), key("Ctrl")));
         assert_eq!(key("Ctrl").right + scale().px(KEY_GAP), key("Z").left);
         assert_eq!(cards[2].right - key("Z").right, scale().px(CARD_PADDING));
+        assert!(is_beside(name("Medir distâncias"), key("Alt")));
     }
 
     #[test]

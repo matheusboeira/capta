@@ -16,7 +16,7 @@ use windows::{
                 SW_MINIMIZE, SW_RESTORE, SetCursor, SetTimer, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP,
                 WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
                 WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE,
-                WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -30,7 +30,8 @@ use super::{
     map_rail::MapRail,
     messages::{
         WM_MOUSELEAVE, ask_for_leave_notice, client_origin, cursor_position, cursor_resource, held_modifiers,
-        is_held_down, is_modifier_key, key_from, low_word, point_from, pointer_modifiers, wheel_delta, whole_notches,
+        is_alt_held, is_alt_key, is_held_down, is_modifier_key, key_from, low_word, point_from, pointer_modifiers,
+        wheel_delta, whole_notches,
     },
     picture_scene::{PictureScene, WINDOW_BACKDROP, show},
     pin_window::{PinKit, PinnedPicture},
@@ -562,6 +563,7 @@ impl Overlay {
             WM_TIMER => self.show_tip(window),
             WM_LBUTTONUP => self.release(window),
             WM_CAPTURECHANGED => self.lose_capture(),
+            WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP if is_alt_key(wparam) => self.follow_alt(window),
             WM_KEYDOWN | WM_KEYUP if is_modifier_key(wparam) => self.follow_modifiers(window),
             WM_KEYDOWN if self.is_warning() && is_held_down(lparam) => Outcome::Handled,
             WM_KEYDOWN => self.react(window, |session| session.key(key_from(wparam), held_modifiers())),
@@ -704,6 +706,12 @@ impl Overlay {
         self.set_cursor(window);
 
         outcome
+    }
+
+    fn follow_alt(&self, window: HWND) -> Outcome {
+        let turn = [CaptureSession::stop_measuring, CaptureSession::start_measuring];
+
+        self.change(window, turn[usize::from(is_alt_held())])
     }
 
     fn move_pointer(&self, window: HWND, lparam: LPARAM, modifiers: Modifiers) -> Outcome {
@@ -911,6 +919,8 @@ impl Overlay {
         for band in bands {
             part.copy_area(&self.screen, band, area.origin(), dim);
         }
+
+        self.draw_shapes(&mut part, area.origin(), area, session.measures());
 
         Ok(part)
     }

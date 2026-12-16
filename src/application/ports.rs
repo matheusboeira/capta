@@ -80,6 +80,7 @@ pub trait ElementFinder {
     fn start(&self, screen: &[u32], area: Rect);
     fn look_for(&self, at: Point, window: Rect);
     fn found(&self) -> Option<FoundElement>;
+    fn touching(&self, area: Rect) -> Vec<Rect>;
 }
 
 pub trait Wheel {

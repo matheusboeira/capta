@@ -3,6 +3,7 @@ mod badge;
 mod ellipse;
 mod freehand;
 mod line;
+mod measures;
 mod pixelation;
 mod rectangle;
 mod span;
@@ -10,6 +11,7 @@ mod spotlight;
 mod text;
 
 pub use badge::Badge;
+pub use measures::Measures;
 pub use text::{Backing, Text};
 
 use self::{
@@ -213,6 +215,7 @@ pub enum Tool {
     Stroke(Stroke),
     Text,
     Badge,
+    Measure,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

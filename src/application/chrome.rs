@@ -24,6 +24,7 @@ pub struct Chrome {
     pub hovered_outline: Option<Rect>,
     pub editing_box: Option<Rect>,
     pub window_outline: Option<Rect>,
+    pub measured_outline: Option<Rect>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -44,6 +44,13 @@ impl ElementSearch {
         self.asked.is_some()
     }
 
+    pub fn elements_touching(&self, area: Rect) -> Vec<Rect> {
+        let to_overlay = self.to_screen.opposite();
+        let touching = self.finder.touching(area.translated(self.to_screen));
+
+        touching.into_iter().map(|element| element.translated(to_overlay)).collect()
+    }
+
     pub fn elements_at(&self, at: Point, window: Rect) -> Vec<Rect> {
         let in_window = self.known.iter().filter(|(known_window, _)| *known_window == window);
         let is_inside = |element: &Rect| element.contains(at) && *element != window;
@@ -75,6 +82,10 @@ mod tests {
 
         fn found(&self) -> Option<FoundElement> {
             self.0.borrow_mut().pop()
+        }
+
+        fn touching(&self, _area: Rect) -> Vec<Rect> {
+            Vec::new()
         }
     }
 

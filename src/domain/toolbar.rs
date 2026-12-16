@@ -377,6 +377,11 @@ pub fn tool_groups(choices: LastChoices) -> Groups {
 
 pub fn option_slots(subject: Subject) -> Slots {
     let Subject { tool, is_picked } = subject;
+
+    if tool == Tool::Measure {
+        return [Vec::new(), Vec::new(), vec![Button::Delete]];
+    }
+
     let family = FAMILIES_WITH_VARIANTS.iter().find(|family| family.contains(&tool));
     let variants: Vec<Button> =
         family.into_iter().flat_map(|family| family.iter().map(|variant| Button::Variant(*variant))).collect();

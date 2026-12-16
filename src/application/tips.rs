@@ -41,6 +41,7 @@ pub fn tool_tip(tool: Tool, texts: &Texts) -> &'static str {
         Tool::Stroke(Stroke::Spotlight) => texts.spotlight,
         Tool::Text => texts.text,
         Tool::Badge => texts.badge,
+        Tool::Measure => texts.measures,
     }
 }
 

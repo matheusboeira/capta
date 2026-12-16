@@ -54,6 +54,13 @@ impl ElementFinder for Blueprint {
 
         Some(FoundElement { at, window, elements: seen.under(at, window) })
     }
+
+    fn touching(&self, area: Rect) -> Vec<Rect> {
+        let mut seen = self.seen.borrow_mut();
+        seen.receive();
+
+        seen.elements.iter().copied().filter(|element| element.intersection(area).is_some()).collect()
+    }
 }
 
 impl Seen {
@@ -120,6 +127,20 @@ mod tests {
         blueprint.look_for(at, SCREEN);
 
         assert!(answer(&blueprint).elements.contains(&button));
+    }
+
+    #[test]
+    fn once_the_screen_is_read_every_element_touching_an_area_is_handed_over_whole() {
+        let blueprint = Blueprint::default();
+        blueprint.start(&screen_with_a_button(), SCREEN);
+        let button = BUTTON_IN_FRAME.translated(SCREEN.origin());
+        blueprint.look_for(button.center(), SCREEN);
+        answer(&blueprint);
+        let corner = Rect { right: button.left + 5, bottom: button.top + 5, ..SCREEN };
+        let away = Rect { right: button.left - 5, ..SCREEN };
+
+        assert!(blueprint.touching(corner).contains(&button));
+        assert!(!blueprint.touching(away).contains(&button));
     }
 
     #[test]

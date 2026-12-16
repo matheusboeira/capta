@@ -13,11 +13,14 @@ use super::{
     viewport::Viewport,
 };
 use crate::domain::{
+    gaps::gaps,
     geometry::{Point, Rect, Scale, Size},
     input::{Cursor, Key, Modifiers},
     layers::{Layer, Layers, is_same},
     selection::{Adjustable, Drag, Fixed, Handle, Selecting, handle_at, handle_squares, label_origin, square_around},
-    shapes::{Backing, Badge, Color, FULL_OPACITY, Font, Ink, PALETTE, Shape, Sizes, Stroke, Text, Thickening, Tool},
+    shapes::{
+        Backing, Badge, Color, FULL_OPACITY, Font, Ink, Measures, PALETTE, Shape, Sizes, Stroke, Text, Thickening, Tool,
+    },
     styles::{MAXIMUM_THICKNESS, MINIMUM_THICKNESS, Style, StyleChange},
     texts::Texts,
     toolbar::{self, Button, EFFECTS, LastChoices, Layout, Place, Subject, UnderThePin},
@@ -117,6 +120,8 @@ pub struct CaptureSession {
     pointer: Option<Point>,
     shows_loupe: bool,
     shown_loupe: Option<Loupe>,
+    is_measuring: bool,
+    measures: Option<Measures>,
     is_veiled: bool,
     drag: Option<Drag>,
     tool: Option<Tool>,
@@ -160,6 +165,8 @@ impl CaptureSession {
             pointer: None,
             shows_loupe: true,
             shown_loupe: None,
+            is_measuring: false,
+            measures: None,
             is_veiled: false,
             drag: None,
             tool: None,
@@ -211,6 +218,18 @@ impl CaptureSession {
 
     pub fn is_looking_for_element(&self) -> bool {
         self.elements.as_ref().is_some_and(ElementSearch::is_waiting)
+    }
+
+    pub fn start_measuring(&mut self) {
+        self.is_measuring = true;
+    }
+
+    pub fn stop_measuring(&mut self) {
+        self.is_measuring = false;
+    }
+
+    pub fn measures(&self) -> impl Iterator<Item = &(dyn Shape + 'static)> {
+        self.measures.iter().map(|measures| measures as &(dyn Shape + 'static))
     }
 
     pub fn lit_area(&self) -> Option<Rect> {
@@ -295,6 +314,11 @@ impl CaptureSession {
             return Reaction::Continue;
         }
 
+        if let Some(measures) = self.measures.take().filter(|_| self.chosen_area().is_some()) {
+            self.keep(Box::new(measures));
+            return Reaction::Continue;
+        }
+
         let pixel = self.on_picture(at);
 
         match (self.tool, self.chosen_area()) {
@@ -307,6 +331,10 @@ impl CaptureSession {
     }
 
     pub fn double_press(&mut self, at: Point, modifiers: Modifiers) -> Reaction {
+        if self.measures.is_some() {
+            return Reaction::Continue;
+        }
+
         let reaction = self.press(at, modifiers);
         let layer = self.shape_at(self.on_picture(at), modifiers).filter(|_| !self.is_off_the_picture(at));
 
@@ -467,6 +495,7 @@ impl CaptureSession {
     }
 
     pub fn take_dirty(&mut self) -> Vec<Rect> {
+        self.refresh_measures();
         self.refresh_loupe();
         self.refresh_veil();
         let on_window = std::mem::take(&mut self.dirty_on_window);
@@ -477,7 +506,7 @@ impl CaptureSession {
 
     pub fn loupe(&self) -> Option<Loupe> {
         let is_sizing = self.drag.map_or(self.chosen_area().is_none(), Drag::is_sizing);
-        let at = self.pointer.filter(|_| self.shows_loupe && is_sizing)?;
+        let at = self.pointer.filter(|_| self.shows_loupe && is_sizing && self.measures.is_none())?;
 
         Some(loupe_at(at, self.scale, self.stage(), self.chrome_measure.as_ref()).showing(self.on_picture(at)))
     }
@@ -573,6 +602,7 @@ impl CaptureSession {
             hovered_outline: self.picking.hovered_bounds().map(|bounds| self.shown(self.outline(bounds))),
             editing_box: self.editing.as_ref().map(|text| self.shown(text.editing_box())),
             window_outline: self.hovered_window.map(|window| self.shown(window)),
+            measured_outline: self.measured_element(),
         })
     }
 
@@ -591,14 +621,15 @@ impl CaptureSession {
         Chrome {
             outlined: None,
             grips: None,
-            label: Some(self.label(window)),
+            label: self.measures.is_none().then(|| self.label(window)),
             toolbar: None,
             tip: None,
             picked_outline: None,
             picked_handles: Vec::new(),
             hovered_outline: None,
             editing_box: None,
-            window_outline: Some(self.shown(window)),
+            window_outline: self.measures.is_none().then_some(self.shown(window)),
+            measured_outline: self.measured_element(),
         }
     }
 
@@ -622,6 +653,7 @@ impl CaptureSession {
             Tool::Text => self.start_text(at),
             Tool::Stroke(stroke) => self.start_stroke(stroke, at),
             Tool::Badge => self.start_badge(at),
+            Tool::Measure => {}
         }
     }
 
@@ -1274,6 +1306,47 @@ impl CaptureSession {
         window.inflated(reach).around_hole(window.inflated(-reach))
     }
 
+    fn refresh_measures(&mut self) {
+        let measures = self.is_measuring.then(|| self.measured()).flatten();
+
+        if measures == self.measures {
+            return;
+        }
+
+        let reach = self.picture_px(HANDLE_SIZE);
+        let shown = [&self.measures, &measures].into_iter().flatten();
+        let changed: Vec<Rect> =
+            shown.map(|measures| measures.bounds().union(measures.element()).inflated(reach)).collect();
+        let label = self.lit_window().map(|window| self.label(window).area);
+        self.dirty.extend(changed);
+        self.dirty_on_window.extend(label);
+        self.measures = measures;
+    }
+
+    fn measured(&self) -> Option<Measures> {
+        let elements = self.elements.as_ref()?;
+        let within = self.lit_window().and(self.pointer_window).or(self.chosen_area())?;
+        let mut others = elements.elements_touching(within);
+        let element = self.lit_window().or_else(|| self.innermost_of(&others, within))?;
+        others.extend(self.pointer_window);
+        let measure = |text: &str, height: i32| self.text_measure.measure(text, height);
+
+        Some(Measures::new(element, &gaps(element, &others, within), within, self.scale, &measure))
+    }
+
+    fn innermost_of(&self, elements: &[Rect], area: Rect) -> Option<Rect> {
+        let is_busy = self.drag.is_some() || self.stroke.is_some() || self.editing.is_some();
+        let pointer = self.pointer.filter(|at| !is_busy && !self.is_on_toolbar(*at))?;
+        let at = self.on_picture(pointer);
+        let inside = elements.iter().filter(|element| element.contains(at) && element.union(area) == area);
+
+        inside.copied().min_by_key(|element| element.pixel_count())
+    }
+
+    fn measured_element(&self) -> Option<Rect> {
+        self.measures.as_ref().map(|measures| self.shown(measures.element()))
+    }
+
     fn refresh_loupe(&mut self) {
         let loupe = self.loupe();
 
@@ -1548,7 +1621,7 @@ fn refit(layer: &Layer, bounds: Rect, text_measure: &dyn TextMeasure) -> Layer {
 }
 
 fn is_same_text(before: &Text, after: &Text) -> bool {
-    before.content() == after.content() && before.font() == after.font()
+    before.content() == after.content() && before.font() == after.font() && before.backing() == after.backing()
 }
 
 fn measured(text_measure: &dyn TextMeasure, text: &Text) -> Size {
@@ -1565,7 +1638,11 @@ mod tests {
             ports::FoundElement,
             viewport::{ACTUAL_SIZE, Viewport},
         },
-        domain::{shapes::tests::colors_of, texts::PORTUGUESE, toolbar::AtTheFloor},
+        domain::{
+            shapes::tests::{Drawn, colors_of, drawing_of},
+            texts::PORTUGUESE,
+            toolbar::AtTheFloor,
+        },
     };
 
     const SCREEN: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
@@ -1992,6 +2069,20 @@ mod tests {
     }
 
     #[test]
+    fn reopening_a_text_to_change_only_its_background_keeps_the_change() {
+        let mut session = selected();
+        click(&mut session, TEXT);
+        session.press(point(500, 200), NO_MODIFIERS);
+        type_text(&mut session, "hi");
+        session.finish_editing();
+        let bare = session.layers.shapes()[0].editable_text().unwrap();
+        let plated = bare.clone().on(Backing::Plate);
+
+        assert!(is_same_text(&bare, &bare.clone()));
+        assert!(!is_same_text(&bare, &plated));
+    }
+
+    #[test]
     fn a_size_brings_a_text_stretched_by_its_corner_back_to_that_size() {
         let mut session = selected();
         click(&mut session, TEXT);
@@ -2120,6 +2211,10 @@ mod tests {
         fn found(&self) -> Option<FoundElement> {
             self.is_due.replace(true).then(|| self.answer.take()).flatten()
         }
+
+        fn touching(&self, _area: Rect) -> Vec<Rect> {
+            vec![BUTTON_ON_SCREEN]
+        }
     }
 
     fn with_one_button() -> CaptureSession {
@@ -2148,6 +2243,10 @@ mod tests {
         fn found(&self) -> Option<FoundElement> {
             self.answer.borrow_mut().take()
         }
+
+        fn touching(&self, _area: Rect) -> Vec<Rect> {
+            vec![BUTTON_ON_SCREEN, PANEL_ON_SCREEN]
+        }
     }
 
     fn with_a_nested_button() -> CaptureSession {
@@ -2155,6 +2254,68 @@ mod tests {
         session.find_elements_with(Rc::new(NestedButton::default()), SCREEN_OFFSET);
 
         session
+    }
+
+    fn measured_words(session: &CaptureSession) -> Vec<String> {
+        let drawn: Vec<Drawn> = session.measures.iter().flat_map(|measures| drawing_of(measures)).collect();
+
+        let words = drawn.into_iter().filter_map(|drawn| match drawn {
+            Drawn::CenteredText(_, words, _) => Some(words),
+            _ => None,
+        });
+
+        words.collect()
+    }
+
+    #[test]
+    fn alt_measures_the_lit_element_up_to_its_neighbors_and_releasing_it_goes_back_to_capturing() {
+        let mut session = with_a_nested_button();
+        move_and_receive(&mut session, BUTTON.center());
+        session.take_dirty();
+        session.start_measuring();
+        let changed = session.take_dirty();
+
+        assert_eq!(measured_words(&session), ["30", "20", "10", "40", "60 × 30"]);
+        assert!(changed.iter().any(|area| area.union(BUTTON) == *area));
+        assert!(session.chrome().unwrap().label.is_none() && session.loupe().is_none());
+
+        session.stop_measuring();
+        session.take_dirty();
+
+        assert!(session.measures().next().is_none());
+        assert!(session.chrome().unwrap().label.is_some() && session.loupe().is_some());
+    }
+
+    #[test]
+    fn with_an_area_chosen_a_click_keeps_the_measures_as_a_drawing() {
+        let mut session = with_a_nested_button();
+        drag(&mut session, point(PANEL.left - 5, PANEL.top - 5), point(PANEL.right + 5, PANEL.bottom + 5));
+        session.start_measuring();
+        session.move_to(BUTTON.center(), NO_MODIFIERS);
+        session.take_dirty();
+
+        assert_eq!(measured_words(&session), ["30", "20", "10", "40", "60 × 30"]);
+        assert_eq!(session.chrome().unwrap().measured_outline, Some(BUTTON));
+
+        session.press(BUTTON.center(), NO_MODIFIERS);
+        session.release();
+        session.stop_measuring();
+        session.take_dirty();
+        let kept: Vec<Tool> = session.shapes().map(Shape::tool).collect();
+        session.key(Key::Z, CONTROL);
+
+        assert_eq!(kept, [Tool::Measure]);
+        assert_eq!(session.shapes().count(), 0);
+    }
+
+    #[test]
+    fn without_elements_alt_measures_nothing() {
+        let mut session = with_windows();
+        session.move_to(BUTTON.center(), NO_MODIFIERS);
+        session.start_measuring();
+        session.take_dirty();
+
+        assert!(session.measures().next().is_none());
     }
 
     #[test]
