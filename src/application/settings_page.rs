@@ -399,6 +399,21 @@ impl Page<'_> {
         if settings.shows_loupe {
             self.loupe_color(self.row_at(card, LOUPE_ROW), settings.color_format, texts);
         }
+
+        self.all_captures(self.next_group_top(card), texts);
+    }
+
+    fn all_captures(&mut self, top: i32, texts: &Texts) {
+        let card = self.rows(top, 1);
+        let lines = [(texts.recent_menu, TextStyle::Title), (texts.recent_hint, TextStyle::Hint)];
+
+        let button = RowButton {
+            glyph: None,
+            label: texts.all_captures_menu,
+            control: Some(Control::AllCaptures),
+        };
+
+        self.row_with_button(card, lines, &button);
     }
 
     fn about(&mut self, state: &PageState, texts: &Texts) {
@@ -828,8 +843,19 @@ mod tests {
             ]
         );
 
-        assert_eq!(areas_of(&page, &Look::Card).len(), 1);
         assert_eq!(card.height(), CAPTURE_ROWS * scale().px(ROW_HEIGHT));
+    }
+
+    #[test]
+    fn the_capture_tab_opens_every_capture_from_a_card_of_its_own() {
+        let page = page_of(Tab::Capturing, &Settings::default());
+        let cards = areas_of(&page, &Look::Card);
+        let button = page.iter().find(|piece| piece.control == Some(Control::AllCaptures)).unwrap();
+
+        assert_eq!(button.look, Look::Button("Ver todas".into()));
+        assert_eq!(cards.len(), 2);
+        assert!(cards[1].top > cards[0].bottom);
+        assert!(cards[1].contains(Point { x: button.area.left, y: button.area.top }));
     }
 
     fn switches(pieces: &[Piece]) -> Vec<(Control, bool)> {

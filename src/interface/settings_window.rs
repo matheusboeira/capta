@@ -399,6 +399,7 @@ impl SettingsWindow {
             Control::DetectsElements => {
                 self.change(window, |settings| settings.detects_elements = !settings.detects_elements)
             }
+            Control::AllCaptures => app_window::open_captures(self.app_window),
             Control::KeepsCopies => self.toggle_keeping_copies(window),
             Control::AsksWhereToSave => {
                 self.change(window, |settings| settings.asks_where_to_save = !settings.asks_where_to_save)

@@ -247,6 +247,12 @@ pub fn last_check(window: HWND) -> Option<Moment> {
     window_state::state_of::<App>(window).and_then(|app| app.last_check.get())
 }
 
+pub fn open_captures(window: HWND) {
+    if let Some(app) = window_state::state_of::<App>(window) {
+        app.open_captures(window);
+    }
+}
+
 pub fn check_updates_now(window: HWND) {
     if let Some(app) = window_state::state_of::<App>(window) {
         app.ask_for_update(window, Asker::Settings);

@@ -78,6 +78,7 @@ pub enum Control {
     ShowsLoupe,
     CapturesCursor,
     DetectsElements,
+    AllCaptures,
     KeepsCopies,
     AsksWhereToSave,
     Folder,
