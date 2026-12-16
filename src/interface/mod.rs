@@ -1,5 +1,6 @@
 pub mod app_window;
 mod chrome_painter;
+pub mod dialog;
 pub mod editor_window;
 mod map_rail;
 mod messages;
@@ -10,6 +11,7 @@ pub mod pin_window;
 pub mod scroll_window;
 mod settings_painter;
 pub mod settings_window;
+pub mod welcome_window;
 mod window_state;
 
 use std::{path::PathBuf, rc::Rc};

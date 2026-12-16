@@ -116,9 +116,15 @@ impl RegistrySettings {
     }
 
     fn first_hotkeys(&self) -> [Hotkey; 3] {
-        let has_captured = LAST_CHOICES.into_iter().any(|name| registry::read_number(self.key, name).is_some());
+        [DEFAULT_HOTKEYS, PRINT_SCREEN_HOTKEYS][usize::from(self.has_captured())]
+    }
 
-        [DEFAULT_HOTKEYS, PRINT_SCREEN_HOTKEYS][usize::from(has_captured)]
+    fn has_captured(&self) -> bool {
+        LAST_CHOICES.into_iter().any(|name| registry::read_number(self.key, name).is_some())
+    }
+
+    pub fn is_first_run(&self) -> bool {
+        !self.has_captured() && HOTKEYS.into_iter().all(|name| registry::read_number(self.key, name).is_none())
     }
 }
 
@@ -354,6 +360,24 @@ mod tests {
         assert_eq!(kept, PRINT_SCREEN_HOTKEYS);
         assert_eq!(first, DEFAULT_HOTKEYS);
         assert_eq!(after_a_capture, DEFAULT_HOTKEYS);
+    }
+
+    #[test]
+    fn only_the_first_start_of_a_copy_that_never_captured_is_the_first_run() {
+        let fresh = w!("Software\\capta-tests\\first-run");
+        let used = w!("Software\\capta-tests\\not-first-run");
+        let fresh_store = RegistrySettings { key: fresh, windows_language: Language::Portuguese };
+        let used_store = RegistrySettings { key: used, windows_language: Language::Portuguese };
+        used_store.remember_choices(LastChoices::default());
+        let first = fresh_store.is_first_run();
+        fresh_store.load();
+        let second = fresh_store.is_first_run();
+        let after_capturing = used_store.is_first_run();
+        clean_up(fresh);
+        clean_up(used);
+
+        assert!(first);
+        assert!(!second && !after_capturing);
     }
 
     #[test]

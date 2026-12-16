@@ -8,11 +8,13 @@ use windows::Win32::{
 
 use crate::{
     application::{
-        ports::TextMeasure,
-        settings_page::{
+        page::{
             CaptureAction, Control, GLYPH_GAP, GLYPH_SIZE, Glyph, Look, Piece, SMALL_TEXT, SideTab, TITLE_TEXT,
-            TextStyle, slider_knob, slider_track,
+            TextStyle,
         },
+        ports::TextMeasure,
+        settings_page::{slider_knob, slider_track},
+        welcome_page::BIG_KEY_TEXT,
     },
     domain::{
         geometry::{Point, Rect, Scale, Size},
@@ -154,7 +156,7 @@ const LIGHT: Palette = Palette {
 const PALETTES: [Palette; 2] = [DARK, LIGHT];
 const TAB_ICONS: [Icon; 6] =
     [icons::SLIDERS, icons::VIEWFINDER, icons::KEYBOARD, icons::SAVE, icons::RECENT, icons::INFO];
-const GLYPHS: [Icon; 3] = [icons::REFRESH, icons::FOLDER, icons::CHECK];
+const GLYPHS: [Icon; 4] = [icons::REFRESH, icons::FOLDER, icons::CHECK, icons::VIEWFINDER];
 const ACTION_ICONS: [Icon; 2] = [icons::COPY, icons::FOLDER];
 const ACTION_ICON_SIZE: i32 = 16;
 const THUMBNAIL_RADIUS: f32 = 4.0;
@@ -180,6 +182,11 @@ const KNOB_INSET: i32 = 4;
 const SLIDER_DOT_INSETS: [i32; 2] = [4, 3];
 const HEADING_TEXT: i32 = 20;
 const GROUP_TEXT: i32 = 13;
+const GREETING_TEXT: i32 = 26;
+const BIG_KEY_RADIUS: f32 = 8.0;
+const BIG_KEY_DEPTH: i32 = 3;
+const PRIMARY: Color = Color { red: 0x25, green: 0x63, blue: 0xEB };
+const PRIMARY_EDGE: Color = Color { red: 0x3B, green: 0x82, blue: 0xF6 };
 
 pub struct Highlight {
     pub hovered: Option<Control>,
@@ -254,8 +261,10 @@ impl SettingsPainter<'_> {
             Look::Slider(quality) => self.paint_slider(frame, area, *quality, is_hovered),
             Look::Button(label) => self.paint_button(frame, area, label, is_hovered),
             Look::GlyphButton(glyph, label) => self.paint_glyph_button(frame, area, (*glyph, label), is_hovered),
+            Look::PrimaryButton(glyph, label) => self.paint_primary_button(frame, area, (*glyph, label), is_hovered),
             Look::Mark(glyph) => self.paint_glyph(frame, area, *glyph, palette.accent),
             Look::Key(label) => self.paint_key(frame, area, label),
+            Look::BigKey(label) => self.paint_big_key(frame, area, label),
             Look::Prompt(label) => self.paint_prompt(frame, area, label),
             Look::Badge(label) => self.paint_badge(frame, area, label),
             Look::Reset => self.paint_reset(frame, area, is_hovered),
@@ -291,6 +300,10 @@ impl SettingsPainter<'_> {
     fn paint_text(&self, frame: &Frame, area: Rect, text: &str, style: TextStyle) {
         let palette = self.palette;
         let (font, color, format) = match style {
+            TextStyle::Greeting => {
+                (self.heading_fonts.font(self.scale.px(GREETING_TEXT)), palette.text, DT_END_ELLIPSIS)
+            }
+            TextStyle::Lead => (self.fonts.font(self.scale.px(TITLE_TEXT)), palette.label, DT_END_ELLIPSIS),
             TextStyle::Heading => (self.heading_fonts.font(self.scale.px(HEADING_TEXT)), palette.text, DT_END_ELLIPSIS),
             TextStyle::Group => (self.heading_fonts.font(self.scale.px(GROUP_TEXT)), palette.label, DT_END_ELLIPSIS),
             TextStyle::Title => (self.fonts.font(self.scale.px(TITLE_TEXT)), palette.text, DT_END_ELLIPSIS),
@@ -419,15 +432,25 @@ impl SettingsPainter<'_> {
     }
 
     fn paint_glyph_button(&self, frame: &mut Frame, area: Rect, face: (Glyph, &str), is_hovered: bool) {
+        self.paint_button_face(frame, area, is_hovered);
+        self.paint_glyph_and_words(frame, area, face, self.palette.text);
+    }
+
+    fn paint_primary_button(&self, frame: &mut Frame, area: Rect, face: (Glyph, &str), is_hovered: bool) {
+        self.fill(frame, area, CONTROL_RADIUS, Tint::opaque([PRIMARY, PRIMARY_EDGE][usize::from(is_hovered)]));
+        self.outline(frame, area, CONTROL_RADIUS, Tint::opaque(PRIMARY_EDGE));
+        self.paint_glyph_and_words(frame, area, face, WHITE);
+    }
+
+    fn paint_glyph_and_words(&self, frame: &mut Frame, area: Rect, face: (Glyph, &str), color: Color) {
         let (glyph, label) = face;
         let (side, gap) = (self.scale.px(GLYPH_SIZE), self.scale.px(GLYPH_GAP));
         let words = self.fonts.measure(label, self.scale.px(SMALL_TEXT)).width;
         let content = centered(area, Size { width: side + gap + words, height: side });
         let square = Rect { right: content.left + side, ..content };
         let words_area = Rect { left: square.right + gap, right: content.right, ..area };
-        self.paint_button_face(frame, area, is_hovered);
-        self.paint_glyph(frame, square, glyph, self.palette.text);
-        self.small_centered(frame, words_area, label, self.palette.text);
+        self.paint_glyph(frame, square, glyph, color);
+        self.small_centered(frame, words_area, label, color);
     }
 
     fn paint_glyph(&self, frame: &mut Frame, area: Rect, glyph: Glyph, color: Color) {
@@ -450,6 +473,17 @@ impl SettingsPainter<'_> {
         self.fill(frame, face, KEY_RADIUS, Tint::opaque(self.palette.button));
         self.outline(frame, area, KEY_RADIUS, self.palette.key_edge);
         self.small_centered(frame, face, label, self.palette.text);
+    }
+
+    fn paint_big_key(&self, frame: &mut Frame, area: Rect, label: &str) {
+        let palette = self.palette;
+        let face = Rect { bottom: area.bottom - self.scale.px(BIG_KEY_DEPTH), ..area };
+        self.fill(frame, area, BIG_KEY_RADIUS, Tint::opaque(palette.key_side));
+        self.fill(frame, face, BIG_KEY_RADIUS, Tint::opaque(palette.button));
+        self.outline(frame, area, BIG_KEY_RADIUS, palette.key_edge);
+        let font = self.heading_fonts.font(self.scale.px(BIG_KEY_TEXT));
+        let color = colorref(palette.text);
+        write(frame, Written { text: label, area: face, font, color, format: DT_CENTER });
     }
 
     fn paint_prompt(&self, frame: &mut Frame, area: Rect, label: &str) {
@@ -559,7 +593,10 @@ fn write(frame: &Frame, written: Written) {
 pub mod tests {
     use super::*;
     use crate::{
-        application::settings_page::{About, PageState, RecentCapture, Tab, client_size, pieces},
+        application::{
+            page::Tab,
+            settings_page::{About, PageState, RecentCapture, client_size, pieces},
+        },
         domain::{
             release::UpdateStatus,
             settings::{DEFAULT_JPEG_QUALITY, Settings},

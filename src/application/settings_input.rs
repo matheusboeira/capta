@@ -1,4 +1,4 @@
-use super::settings_page::Control;
+use super::page::Control;
 
 const BEFORE_FIRST: [isize; 2] = [-1, 0];
 
@@ -57,7 +57,7 @@ pub fn next_focus(order: &[Control], current: Option<Control>, step: isize) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::application::settings_page::Tab;
+    use crate::application::page::Tab;
 
     const ORDER: [Control; 3] = [Control::Tab(Tab::General), Control::Startup, Control::Notifies];
 

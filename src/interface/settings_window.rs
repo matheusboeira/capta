@@ -7,39 +7,31 @@ use std::{
 
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
-        Graphics::{
-            Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
-            Gdi::{
-                BeginPaint, BitBlt, DC_BRUSH, EndPaint, GetStockObject, HDC, InvalidateRect, PAINTSTRUCT, SRCCOPY,
-                SetBkColor, SetDCBrushColor, SetTextColor,
-            },
-        },
+        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+        Graphics::Gdi::{DC_BRUSH, GetStockObject, HDC, InvalidateRect, SetBkColor, SetDCBrushColor, SetTextColor},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
-            HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow},
             Input::KeyboardAndMouse::{
-                GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, VIRTUAL_KEY, VK_DOWN, VK_ESCAPE, VK_LEFT,
-                VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+                GetFocus, ReleaseCapture, SetCapture, SetFocus, VIRTUAL_KEY, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN,
+                VK_RIGHT, VK_SPACE, VK_TAB, VK_UP,
             },
             WindowsAndMessaging::{
                 CreateWindowExW, DestroyWindow, FindWindowW, GetParent, GetWindowTextLengthW, GetWindowTextW,
-                IDC_ARROW, LoadCursorW, MB_ICONERROR, MSG, MessageBoxW, MoveWindow, RegisterClassExW, SW_HIDE,
-                SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowPos,
-                SetWindowTextW, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_CAPTURECHANGED,
-                WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP,
-                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETFONT, WM_SETTINGCHANGE, WM_SYSKEYDOWN,
-                WM_SYSKEYUP, WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_MINIMIZEBOX, WS_OVERLAPPED,
-                WS_SYSMENU, WS_TABSTOP,
+                MB_ICONERROR, MSG, MessageBoxW, MoveWindow, SW_HIDE, SW_SHOW, SendMessageW, SetWindowTextW, ShowWindow,
+                WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_COMMAND,
+                WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
+                WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETFONT, WM_SETTINGCHANGE, WM_SYSKEYDOWN, WM_SYSKEYUP,
+                WS_CHILD, WS_TABSTOP,
             },
         },
     },
-    core::{BOOL, Error, HSTRING, PCWSTR, Result, w},
+    core::{Error, HSTRING, PCWSTR, Result, w},
 };
 
 use super::{
     CaptureKit,
     app_window::{self, PAUSE_HOTKEYS, RESUME_HOTKEYS},
+    dialog,
     messages::{WM_MOUSELEAVE, ask_for_leave_notice, is_theme_change, low_word, point_from},
     settings_painter::{Highlight, SettingsPainter, palette_for},
     window_state::{self, Message},
@@ -47,12 +39,10 @@ use super::{
 use crate::{
     application::{
         hotkey_recording::{HotkeyChange, HotkeyRecording, Keystroke, Recorded},
+        page::{CaptureAction, Control, Piece, Tab, area_of, control_at, controls},
         ports::TextMeasure,
         settings_input::{Pointer, PointerChange, next_focus},
-        settings_page::{
-            About, CaptureAction, Control, PageState, Piece, RecentCapture, Refusal, Tab, area_of, client_size,
-            control_at, controls, pieces, quality_at, thumbnail_size,
-        },
+        settings_page::{About, PageState, RecentCapture, Refusal, client_size, pieces, quality_at, thumbnail_size},
         update::UpdateFailure,
     },
     domain::{
@@ -63,10 +53,8 @@ use crate::{
         texts::{Texts, texts},
     },
     infrastructure::{
-        app_icon::executable_icon,
         explorer, folder_picker,
         fonts::{Fonts, HEADING_FACE},
-        frame::Frame,
         gdi::colorref,
         keys, other_copies,
         saved_captures::{self, SavedCapture},
@@ -79,8 +67,6 @@ use crate::{
 };
 
 const CLASS_NAME: PCWSTR = w!("capta.settings");
-const STYLE: WINDOW_STYLE =
-    WINDOW_STYLE(WS_OVERLAPPED.0 | WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_CLIPCHILDREN.0);
 const EDIT_STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_CHILD.0 | WS_TABSTOP.0 | AUTO_SCROLL_SIDEWAYS);
 const AUTO_SCROLL_SIDEWAYS: u32 = 0x0080;
 const SET_TEXT_LIMIT: u32 = 0x00C5;
@@ -92,7 +78,6 @@ const FILE_NAME_LIMIT: usize = 120;
 const EDIT_TEXT_SIZE: i32 = 13;
 const EDIT_INSET: i32 = 10;
 const LEAVING_KEYS: [VIRTUAL_KEY; 3] = [VK_TAB, VK_ESCAPE, VK_RETURN];
-const FOCUS_STEPS: [isize; 2] = [1, -1];
 const STEP_DOWN: i32 = -1;
 const STEP_UP: i32 = 1;
 
@@ -129,34 +114,16 @@ struct RecentShelf {
 }
 
 pub fn register_class() -> Result<()> {
-    let class = WNDCLASSEXW {
-        cbSize: size_of::<WNDCLASSEXW>() as u32,
-        lpfnWndProc: Some(settings_proc),
-        hInstance: unsafe { GetModuleHandleW(None)?.into() },
-        hCursor: unsafe { LoadCursorW(None, IDC_ARROW)? },
-        hIcon: executable_icon().unwrap_or_default(),
-        lpszClassName: CLASS_NAME,
-        ..Default::default()
-    };
-
-    match unsafe { RegisterClassExW(&class) } {
-        0 => Err(Error::from_thread()),
-        _ => Ok(()),
-    }
+    dialog::register_procedure(CLASS_NAME, settings_proc)
 }
 
 pub fn open(app_window: HWND, kit: Rc<CaptureKit>) -> Result<()> {
-    if let Ok(existing) = unsafe { FindWindowW(CLASS_NAME, PCWSTR::null()) } {
-        unsafe {
-            let _ = ShowWindow(existing, SW_RESTORE);
-            let _ = SetForegroundWindow(existing);
-        }
-
+    if dialog::bring_forward(CLASS_NAME) {
         return Ok(());
     }
 
     let texts = kit.texts();
-    let window = create_window(texts)?;
+    let window = dialog::create_window(CLASS_NAME, texts.settings_title)?;
     let attached = attach(window, app_window, kit, texts);
 
     if attached.is_err() {
@@ -164,14 +131,14 @@ pub fn open(app_window: HWND, kit: Rc<CaptureKit>) -> Result<()> {
         return attached;
     }
 
-    show(window);
+    dialog::show(window);
 
     Ok(())
 }
 
 pub fn refresh() {
     if let Ok(window) = unsafe { FindWindowW(CLASS_NAME, PCWSTR::null()) } {
-        SettingsWindow::invalidate(window);
+        dialog::invalidate(window);
     }
 }
 
@@ -195,31 +162,6 @@ pub fn forward_key(message: &MSG) -> bool {
     true
 }
 
-fn create_window(texts: &Texts) -> Result<HWND> {
-    let work = screen_areas::work_area_under_cursor().unwrap_or_default();
-    let center = Point {
-        x: (work.left + work.right) / 2,
-        y: (work.top + work.bottom) / 2,
-    };
-
-    unsafe {
-        CreateWindowExW(
-            WINDOW_EX_STYLE::default(),
-            CLASS_NAME,
-            &HSTRING::from(texts.settings_title),
-            STYLE,
-            center.x,
-            center.y,
-            0,
-            0,
-            None,
-            None,
-            Some(GetModuleHandleW(None)?.into()),
-            None,
-        )
-    }
-}
-
 fn attach(window: HWND, app_window: HWND, kit: Rc<CaptureKit>, texts: &'static Texts) -> Result<()> {
     let edit = create_edit(window)?;
     let settings = kit.settings.load();
@@ -227,7 +169,7 @@ fn attach(window: HWND, app_window: HWND, kit: Rc<CaptureKit>, texts: &'static T
 
     let view = View {
         texts,
-        scale: Scale::from_dpi(unsafe { GetDpiForWindow(window) } as i32),
+        scale: dialog::scale_of(window),
         theme: theme::system_theme(),
         tab: Tab::General,
         settings,
@@ -264,7 +206,7 @@ fn attach(window: HWND, app_window: HWND, kit: Rc<CaptureKit>, texts: &'static T
     };
 
     state.fit(window);
-    paint_title_bar(window, state.view.borrow().theme);
+    dialog::paint_title_bar(window, state.view.borrow().theme);
 
     Ok(())
 }
@@ -301,19 +243,6 @@ fn scroll_to_the_caret_from_the_start(edit: HWND) {
         SendMessageW(edit, READ_SELECTION, Some(places.0), Some(places.1));
         SendMessageW(edit, SELECT_TEXT, Some(WPARAM(0)), Some(LPARAM(0)));
         SendMessageW(edit, SELECT_TEXT, Some(WPARAM(start as usize)), Some(LPARAM(end as isize)));
-    }
-}
-
-fn paint_title_bar(window: HWND, theme: Theme) {
-    let is_dark = BOOL::from(theme == Theme::Dark);
-    let size = size_of::<BOOL>() as u32;
-    let _ = unsafe { DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const is_dark).cast(), size) };
-}
-
-fn show(window: HWND) {
-    unsafe {
-        let _ = ShowWindow(window, SW_SHOW);
-        let _ = SetForegroundWindow(window);
     }
 }
 
@@ -383,11 +312,9 @@ impl SettingsWindow {
     }
 
     fn paint(&self, window: HWND) {
-        let mut paint = PAINTSTRUCT::default();
-        let dc = unsafe { BeginPaint(window, &mut paint) };
         let pieces = self.pieces();
         let view = self.view.borrow();
-        let size = client_size(view.scale);
+
         let painter = SettingsPainter {
             fonts: &self.kit.chrome_fonts,
             heading_fonts: &self.heading_fonts,
@@ -395,30 +322,13 @@ impl SettingsWindow {
             thumbnails: &view.recent.thumbnails,
             palette: palette_for(view.theme),
         };
+
         let highlight = Highlight { hovered: view.pointer.hovered(), focused: view.focused };
-
-        if let Ok(mut frame) = Frame::blank(size) {
-            painter.paint(&mut frame, &pieces, &highlight);
-            let _ = unsafe { BitBlt(dc, 0, 0, size.width, size.height, Some(frame.dc()), 0, 0, SRCCOPY) };
-        }
-
-        let _ = unsafe { EndPaint(window, &paint) };
+        dialog::paint(window, &painter, &pieces, &highlight, client_size(view.scale));
     }
 
     fn fit(&self, window: HWND) {
-        let scale = self.view.borrow().scale;
-        let client = client_size(scale);
-        let mut outer = RECT { left: 0, top: 0, right: client.width, bottom: client.height };
-        let dpi = unsafe { GetDpiForWindow(window) };
-        let _ = unsafe { AdjustWindowRectExForDpi(&mut outer, STYLE, false, WINDOW_EX_STYLE::default(), dpi) };
-        let (width, height) = (outer.right - outer.left, outer.bottom - outer.top);
-        let work = screen_areas::work_area_under_cursor().unwrap_or_default();
-        let corner = Point {
-            x: work.left + (work.width() - width) / 2,
-            y: work.top + (work.height() - height) / 2,
-        };
-        let flags = SWP_NOZORDER | SWP_NOACTIVATE;
-        let _ = unsafe { SetWindowPos(window, None, corner.x, corner.y, width, height, flags) };
+        dialog::fit(window, client_size(self.view.borrow().scale));
         self.place_edit();
     }
 
@@ -442,10 +352,6 @@ impl SettingsWindow {
         let top = field.top + (field.height() - line) / 2;
         let _ = unsafe { MoveWindow(self.edit, field.left + inset, top, field.width() - 2 * inset, line, true) };
         scroll_to_the_caret_from_the_start(self.edit);
-    }
-
-    fn invalidate(window: HWND) {
-        let _ = unsafe { InvalidateRect(Some(window), None, false) };
     }
 
     fn pointer_moved(&self, window: HWND, at: Point) {
@@ -476,7 +382,7 @@ impl SettingsWindow {
 
         let quality = quality_at(slider, x, self.view.borrow().scale);
         self.view.borrow_mut().settings.jpeg_quality = quality;
-        Self::invalidate(window);
+        dialog::invalidate(window);
     }
 
     fn release(&self, window: HWND, at: Point) {
@@ -524,7 +430,7 @@ impl SettingsWindow {
         }
 
         if change.repaints {
-            Self::invalidate(window);
+            dialog::invalidate(window);
         }
     }
 
@@ -542,7 +448,7 @@ impl SettingsWindow {
             VK_ESCAPE => {
                 let _ = unsafe { DestroyWindow(window) };
             }
-            VK_TAB => self.move_focus(window, FOCUS_STEPS[usize::from(is_shift_held())]),
+            VK_TAB => self.move_focus(window, dialog::focus_step()),
             VK_RETURN | VK_SPACE => self.activate_focused(window),
             VK_LEFT | VK_DOWN => self.nudge(window, STEP_DOWN),
             VK_RIGHT | VK_UP => self.nudge(window, STEP_UP),
@@ -569,7 +475,7 @@ impl SettingsWindow {
         self.view.borrow_mut().focused = Some(control);
         let target = [window, self.edit][usize::from(control == Control::FileName)];
         let _ = unsafe { SetFocus(Some(target)) };
-        Self::invalidate(window);
+        dialog::invalidate(window);
     }
 
     fn activate(&self, window: HWND, control: Control) {
@@ -611,6 +517,7 @@ impl SettingsWindow {
             Control::ChangeHotkey(index) => self.start_recording(window, index),
             Control::Reset(field) => self.reset(control, || self.restore(window, field)),
             Control::ResetStartup => self.reset(control, || self.toggle_startup(window)),
+            Control::PrintScreen | Control::CloseWindow | Control::CaptureNow => {}
             Control::ShowThisCopy => {
                 let _ = explorer::select_in_folder(Path::new(&self.view.borrow().about.this_copy));
             }
@@ -680,7 +587,7 @@ impl SettingsWindow {
 
         let about = self.about_for(Tab::About);
         self.view.borrow_mut().about = about;
-        Self::invalidate(window);
+        dialog::invalidate(window);
     }
 
     fn load_shelf(&self) -> RecentShelf {
@@ -714,7 +621,7 @@ impl SettingsWindow {
             let _ = SetFocus(Some(window));
         }
 
-        Self::invalidate(window);
+        dialog::invalidate(window);
     }
 
     fn stop_recording(&self, window: HWND) {
@@ -725,7 +632,7 @@ impl SettingsWindow {
 
     fn recording_stopped(&self, window: HWND) {
         self.resume_hotkeys();
-        Self::invalidate(window);
+        dialog::invalidate(window);
     }
 
     fn resume_hotkeys(&self) -> usize {
@@ -774,7 +681,7 @@ impl SettingsWindow {
         }
 
         self.place_edit();
-        Self::invalidate(window);
+        dialog::invalidate(window);
     }
 
     fn reset(&self, reset: Control, restore: impl FnOnce()) {
@@ -831,7 +738,7 @@ impl SettingsWindow {
         };
 
         self.retitle(window, texts);
-        Self::invalidate(window);
+        dialog::invalidate(window);
 
         if saved.is_err() {
             let message = HSTRING::from(texts.settings_not_saved);
@@ -851,7 +758,7 @@ impl SettingsWindow {
         }
 
         self.view.borrow_mut().starts_with_windows = startup::is_on();
-        Self::invalidate(window);
+        dialog::invalidate(window);
     }
 
     fn pick_folder(&self, window: HWND) {
@@ -889,8 +796,8 @@ impl SettingsWindow {
     fn follow_theme(&self, window: HWND) {
         let theme = theme::system_theme();
         self.view.borrow_mut().theme = theme;
-        paint_title_bar(window, theme);
-        Self::invalidate(window);
+        dialog::paint_title_bar(window, theme);
+        dialog::invalidate(window);
         let _ = unsafe { InvalidateRect(Some(self.edit), None, true) };
     }
 
@@ -898,15 +805,9 @@ impl SettingsWindow {
         self.view.borrow_mut().scale = Scale::from_dpi(dpi as i32);
         let recent = self.shelf_for(self.view.borrow().tab);
         self.view.borrow_mut().recent = recent;
-        let Some(suggested) = (unsafe { (lparam.0 as *const RECT).as_ref() }) else {
-            return;
-        };
-
-        let (width, height) = (suggested.right - suggested.left, suggested.bottom - suggested.top);
-        let flags = SWP_NOZORDER | SWP_NOACTIVATE;
-        let _ = unsafe { SetWindowPos(window, None, suggested.left, suggested.top, width, height, flags) };
+        dialog::take_suggested_place(window, lparam);
         self.place_edit();
-        Self::invalidate(window);
+        dialog::invalidate(window);
     }
 }
 
@@ -924,10 +825,6 @@ fn released(key: VIRTUAL_KEY) -> Keystroke {
 
 fn key_of(wparam: WPARAM) -> VIRTUAL_KEY {
     VIRTUAL_KEY(wparam.0 as u16)
-}
-
-fn is_shift_held() -> bool {
-    unsafe { GetKeyState(VK_SHIFT.0.into()) < 0 }
 }
 
 #[cfg(test)]
@@ -1056,7 +953,7 @@ mod tests {
         let _ = register_class();
         let kit = kit();
         let texts = kit.texts();
-        let window = create_window(texts).unwrap();
+        let window = dialog::create_window(CLASS_NAME, texts.settings_title).unwrap();
         attach(window, HWND::default(), Rc::new(kit), texts).unwrap();
         let state = window_state::state_of::<SettingsWindow>(window).unwrap();
         state.choose_tab(window, Tab::Saving);
@@ -1072,7 +969,7 @@ mod tests {
         register_class().unwrap();
         let kit = kit();
         let texts = kit.texts();
-        let window = create_window(texts).unwrap();
+        let window = dialog::create_window(CLASS_NAME, texts.settings_title).unwrap();
         attach(window, HWND::default(), Rc::new(kit), texts).unwrap();
         dispatch_pending();
 

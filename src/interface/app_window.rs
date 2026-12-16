@@ -31,7 +31,7 @@ use windows::{
 use super::{
     AREA_HOTKEY, CaptureKit, PLACEHOLDER,
     messages::{is_theme_change, low_word},
-    overlay, settings_window,
+    overlay, settings_window, welcome_window,
     window_state::{self, Message},
 };
 use crate::{
@@ -189,6 +189,16 @@ pub fn start(window: HWND, kit: CaptureKit, updates: Updates) {
         };
 
         unsafe { MessageBoxW(None, &HSTRING::from(warning), TITLE, MB_ICONWARNING) };
+    }
+}
+
+pub fn welcome(window: HWND) {
+    let Some(kit) = capture_kit(window) else {
+        return;
+    };
+
+    if let Err(error) = welcome_window::open(window, kit) {
+        show_error(&error);
     }
 }
 

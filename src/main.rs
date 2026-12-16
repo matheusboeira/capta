@@ -39,7 +39,7 @@ use interface::{
     page_editor::PageEditor,
     pin_window::{PinKit, ScreenPins},
     scroll_window::{self, ScrollKit, ScrollingCaptures},
-    settings_window,
+    settings_window, welcome_window,
 };
 
 fn main() {
@@ -67,8 +67,15 @@ fn run() -> Result<()> {
     editor_window::register_class()?;
     scroll_window::register_classes()?;
     settings_window::register_class()?;
+    welcome_window::register_class()?;
     let window = app_window::create()?;
+    let is_first_run = RegistrySettings::new().is_first_run();
     app_window::start(window, capture_kit(window)?, updates_from(PublishedReleases));
+
+    if is_first_run {
+        app_window::welcome(window);
+    }
+
     app_window::pump_messages();
 
     Ok(())
