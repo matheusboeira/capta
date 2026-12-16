@@ -7,8 +7,12 @@ use windows::Win32::{
 };
 
 use crate::{
-    application::settings_page::{
-        CaptureAction, Control, Look, Piece, SMALL_TEXT, SideTab, TITLE_TEXT, TextStyle, slider_knob, slider_track,
+    application::{
+        ports::TextMeasure,
+        settings_page::{
+            CaptureAction, Control, GLYPH_GAP, GLYPH_SIZE, Glyph, Look, Piece, SMALL_TEXT, SideTab, TITLE_TEXT,
+            TextStyle, slider_knob, slider_track,
+        },
     },
     domain::{
         geometry::{Point, Rect, Scale, Size},
@@ -148,7 +152,9 @@ const LIGHT: Palette = Palette {
 };
 
 const PALETTES: [Palette; 2] = [DARK, LIGHT];
-const TAB_ICONS: [Icon; 4] = [icons::SLIDERS, icons::KEYBOARD, icons::SAVE, icons::RECENT];
+const TAB_ICONS: [Icon; 6] =
+    [icons::SLIDERS, icons::VIEWFINDER, icons::KEYBOARD, icons::SAVE, icons::RECENT, icons::INFO];
+const GLYPHS: [Icon; 3] = [icons::REFRESH, icons::FOLDER, icons::CHECK];
 const ACTION_ICONS: [Icon; 2] = [icons::COPY, icons::FOLDER];
 const ACTION_ICON_SIZE: i32 = 16;
 const THUMBNAIL_RADIUS: f32 = 4.0;
@@ -247,6 +253,8 @@ impl SettingsPainter<'_> {
             Look::Switch(is_on) => self.paint_switch(frame, area, *is_on),
             Look::Slider(quality) => self.paint_slider(frame, area, *quality, is_hovered),
             Look::Button(label) => self.paint_button(frame, area, label, is_hovered),
+            Look::GlyphButton(glyph, label) => self.paint_glyph_button(frame, area, (*glyph, label), is_hovered),
+            Look::Mark(glyph) => self.paint_glyph(frame, area, *glyph, palette.accent),
             Look::Key(label) => self.paint_key(frame, area, label),
             Look::Prompt(label) => self.paint_prompt(frame, area, label),
             Look::Badge(label) => self.paint_badge(frame, area, label),
@@ -406,6 +414,27 @@ impl SettingsPainter<'_> {
     }
 
     fn paint_button(&self, frame: &mut Frame, area: Rect, label: &str, is_hovered: bool) {
+        self.paint_button_face(frame, area, is_hovered);
+        self.small_centered(frame, area, label, self.palette.text);
+    }
+
+    fn paint_glyph_button(&self, frame: &mut Frame, area: Rect, face: (Glyph, &str), is_hovered: bool) {
+        let (glyph, label) = face;
+        let (side, gap) = (self.scale.px(GLYPH_SIZE), self.scale.px(GLYPH_GAP));
+        let words = self.fonts.measure(label, self.scale.px(SMALL_TEXT)).width;
+        let content = centered(area, Size { width: side + gap + words, height: side });
+        let square = Rect { right: content.left + side, ..content };
+        let words_area = Rect { left: square.right + gap, right: content.right, ..area };
+        self.paint_button_face(frame, area, is_hovered);
+        self.paint_glyph(frame, square, glyph, self.palette.text);
+        self.small_centered(frame, words_area, label, self.palette.text);
+    }
+
+    fn paint_glyph(&self, frame: &mut Frame, area: Rect, glyph: Glyph, color: Color) {
+        ChromeCanvas::new(frame, Point::default()).icon(GLYPHS[glyph as usize], area, Tint::opaque(color));
+    }
+
+    fn paint_button_face(&self, frame: &mut Frame, area: Rect, is_hovered: bool) {
         self.fill(frame, area, CONTROL_RADIUS, Tint::opaque(self.palette.button));
 
         if is_hovered {
@@ -413,7 +442,6 @@ impl SettingsPainter<'_> {
         }
 
         self.outline(frame, area, CONTROL_RADIUS, self.palette.edge);
-        self.small_centered(frame, area, label, self.palette.text);
     }
 
     fn paint_key(&self, frame: &mut Frame, area: Rect, label: &str) {
@@ -531,7 +559,7 @@ fn write(frame: &Frame, written: Written) {
 pub mod tests {
     use super::*;
     use crate::{
-        application::settings_page::{PageState, RecentCapture, Tab, client_size, pieces},
+        application::settings_page::{About, PageState, RecentCapture, Tab, client_size, pieces},
         domain::{
             release::UpdateStatus,
             settings::{DEFAULT_JPEG_QUALITY, Settings},
@@ -575,6 +603,7 @@ pub mod tests {
             refusal: None,
             captures,
             update: UpdateStatus::Unknown,
+            about: &About::default(),
         };
 
         pieces(&state, &PORTUGUESE, scale, fonts)

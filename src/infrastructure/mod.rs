@@ -14,6 +14,7 @@ pub mod kept_copies;
 pub mod keys;
 pub mod last_update;
 pub mod logical_size;
+pub mod other_copies;
 pub mod popup_menu;
 pub mod process;
 pub mod registry;

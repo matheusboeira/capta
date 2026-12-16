@@ -46,7 +46,7 @@ use crate::{
         image::Image,
         recent::capture_label,
         release::{Release, UpdateStatus},
-        settings::{Hotkey, PRINT_SCREEN_HOTKEYS},
+        settings::{Hotkey, Moment, PRINT_SCREEN_HOTKEYS},
         texts::Texts,
     },
     infrastructure::{
@@ -110,6 +110,7 @@ struct App {
     update_inbox: Receiver<UpdateEvent>,
     available: RefCell<Option<Release>>,
     update_status: Cell<UpdateStatus>,
+    last_check: Cell<Option<Moment>>,
     is_installing: Cell<bool>,
 }
 
@@ -164,6 +165,7 @@ pub fn start(window: HWND, kit: CaptureKit, updates: Updates) {
         update_inbox,
         available: RefCell::new(None),
         update_status: Cell::new(UpdateStatus::Unknown),
+        last_check: Cell::new(None),
         is_installing: Cell::new(false),
     };
 
@@ -226,6 +228,10 @@ pub fn announce_failure(window: HWND, title: &'static str, texts: &'static Texts
 
 pub fn update_status(window: HWND) -> UpdateStatus {
     window_state::state_of::<App>(window).map(|app| app.update_status.get()).unwrap_or_default()
+}
+
+pub fn last_check(window: HWND) -> Option<Moment> {
+    window_state::state_of::<App>(window).and_then(|app| app.last_check.get())
 }
 
 pub fn check_updates_now(window: HWND) {
@@ -541,10 +547,7 @@ impl App {
     }
 
     fn settle(&self, window: HWND, asker: Asker, status: UpdateStatus, announce: fn(HWND, &'static Texts)) {
-        if asker == Asker::Schedule {
-            return;
-        }
-
+        self.last_check.set(Some(screenshots::now()));
         self.show_update_status(status);
 
         if asker == Asker::Tray {

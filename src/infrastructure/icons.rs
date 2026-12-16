@@ -34,6 +34,8 @@ pub const RESTORE: Icon = Icon(restore);
 pub const CLOSE: Icon = Icon(close);
 pub const VIEWFINDER: Icon = Icon(viewfinder);
 pub const MONITOR: Icon = Icon(monitor);
+pub const CHECK: Icon = Icon(check);
+pub const INFO: Icon = Icon(info);
 pub const WINDOW: Icon = Icon(window);
 pub const SUBMENU: Icon = Icon(submenu);
 pub const TIMER: Icon = Icon(timer);
@@ -227,6 +229,16 @@ fn viewfinder(path: &mut PathBuilder) {
     path.push_circle(12.0, 12.0, 1.0);
 }
 
+fn check(path: &mut PathBuilder) {
+    lines(path, &[at(5.0, 12.5), at(10.0, 17.5), at(19.0, 7.5)]);
+}
+
+fn info(path: &mut PathBuilder) {
+    path.push_circle(12.0, 12.0, 8.0);
+    lines(path, &[at(12.0, 11.5), at(12.0, 16.0)]);
+    lines(path, &[at(12.0, 8.2), at(12.0, 8.2 + DOT_LENGTH)]);
+}
+
 fn monitor(path: &mut PathBuilder) {
     push_rounded(path, at(4.0, 5.0), at(20.0, 16.0), 1.5);
     lines(path, &[at(12.0, 16.0), at(12.0, 19.5)]);
@@ -384,10 +396,10 @@ fn handle(center: Vector, radius: f32, degrees: f32, reach: f32) -> Vector {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 36] = [
-        MONITOR, WINDOW, PIN, PEN, LINE, ARROW, RECTANGLE, ELLIPSE, MARKER, PIXELATE, SPOTLIGHT, TEXT, BADGE, UNDO,
-        REDO, COPY, COPY_TEXT, SAVE, CLOSE, VIEWFINDER, TRASH, MINUS, PLUS, SUBMENU, TIMER, RECENT, GEAR, POWER,
-        SLIDERS, KEYBOARD, FOLDER, DIGITS[0], DIGITS[1], DIGITS[2], DIGITS[3], DIGITS[4],
+    const ALL: [Icon; 38] = [
+        CHECK, INFO, MONITOR, WINDOW, PIN, PEN, LINE, ARROW, RECTANGLE, ELLIPSE, MARKER, PIXELATE, SPOTLIGHT, TEXT,
+        BADGE, UNDO, REDO, COPY, COPY_TEXT, SAVE, CLOSE, VIEWFINDER, TRASH, MINUS, PLUS, SUBMENU, TIMER, RECENT, GEAR,
+        POWER, SLIDERS, KEYBOARD, FOLDER, DIGITS[0], DIGITS[1], DIGITS[2], DIGITS[3], DIGITS[4],
     ];
 
     #[test]

@@ -42,6 +42,13 @@ pub enum UpdateStatus {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OlderCopy {
+    pub path: String,
+    pub version: Option<Version>,
+    pub updates_itself: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
     pub version: Version,
     pub url: String,

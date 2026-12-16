@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use windows::core::{PCWSTR, Result, w};
 
 use super::registry;
@@ -14,6 +16,12 @@ pub fn toggle() -> Result<()> {
         true => registry::delete(RUN_KEY, VALUE_NAME),
         false => turn_on_at(RUN_KEY),
     }
+}
+
+pub fn started_copy() -> Option<PathBuf> {
+    let command = registry::read_text(RUN_KEY, VALUE_NAME)?;
+
+    Some(PathBuf::from(command.trim_matches('"')))
 }
 
 fn is_on_at(key: PCWSTR) -> bool {

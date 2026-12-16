@@ -24,9 +24,7 @@ pub fn size_label(size: Size) -> String {
 }
 
 pub fn moment_label(saved_at: Moment, now: Moment, texts: &Texts) -> String {
-    let is_today = (saved_at.year, saved_at.month, saved_at.day) == (now.year, now.month, now.day);
-
-    if is_today {
+    if saved_at.is_same_day(now) {
         return format!("{:02}:{:02}", saved_at.hour, saved_at.minute);
     }
 

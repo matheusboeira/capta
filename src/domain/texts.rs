@@ -3,6 +3,8 @@ use super::settings::Language;
 pub const PLACEHOLDER: &str = "{}";
 pub const DAY: &str = "{day}";
 pub const MONTH: &str = "{month}";
+pub const VERSION: &str = "{version}";
+pub const PATH: &str = "{path}";
 
 pub struct Texts {
     pub pen: &'static str,
@@ -84,7 +86,7 @@ pub struct Texts {
     pub startup_failed: &'static str,
     pub hotkey_taken: &'static str,
     pub settings_title: &'static str,
-    pub tabs: [&'static str; 4],
+    pub tabs: [&'static str; 6],
     pub recent_hint: &'static str,
     pub recent_copies_hint: &'static str,
     pub keeps_copies: &'static str,
@@ -100,6 +102,19 @@ pub struct Texts {
     pub startup_hint: &'static str,
     pub checks_updates: &'static str,
     pub checks_updates_hint: &'static str,
+    pub not_checked: &'static str,
+    pub checked_today: &'static str,
+    pub checked_before: &'static str,
+    pub news: [&'static str; 3],
+    pub news_group: &'static str,
+    pub computer_group: &'static str,
+    pub this_copy: &'static str,
+    pub show_in_folder: &'static str,
+    pub older_copy: &'static str,
+    pub copy_at: &'static str,
+    pub unversioned_copy_at: &'static str,
+    pub copy_updates_itself: &'static str,
+    pub update_copy: &'static str,
     pub notifies: &'static str,
     pub notifies_hint: &'static str,
     pub remembers_area: &'static str,
@@ -111,7 +126,7 @@ pub struct Texts {
     pub detects_elements: &'static str,
     pub detects_elements_hint: &'static str,
     pub app_group: &'static str,
-    pub capture_group: &'static str,
+    pub after_group: &'static str,
     pub where_group: &'static str,
     pub file_group: &'static str,
     pub drawing_keys_group: &'static str,
@@ -219,7 +234,7 @@ pub const PORTUGUESE: Texts = Texts {
     startup_failed: "Não foi possível mudar o início com o Windows",
     hotkey_taken: "A tecla Print Screen já está em uso por outro programa.\n\nNo Windows, desligue Configurações > Acessibilidade > Teclado > \"Usar a tecla Print Screen para abrir a captura de tela\" e abra o capta de novo.\n\nAté lá, clique no ícone dele na bandeja para capturar.",
     settings_title: "capta: Configurações",
-    tabs: ["Geral", "Atalhos", "Salvar", "Recentes"],
+    tabs: ["Geral", "Captura", "Atalhos", "Salvar", "Recentes", "Sobre"],
     recent_hint: "Guarda as {} últimas salvas",
     recent_copies_hint: "Guarda as {} últimas copiadas ou salvas",
     keeps_copies: "Guardar as cópias",
@@ -234,7 +249,24 @@ pub const PORTUGUESE: Texts = Texts {
     startup: "Iniciar com o Windows",
     startup_hint: "Fica na bandeja depois de ligar o PC",
     checks_updates: "Procurar atualizações",
-    checks_updates_hint: "Avisa quando sair uma versão nova do capta",
+    checks_updates_hint: "Avisa quando sair uma versão nova",
+    not_checked: "Nenhuma procura desde que o capta abriu",
+    checked_today: "Em dia. Última procura hoje às {}",
+    checked_before: "Em dia. Última procura em {}",
+    news: [
+        "Uma cor nova, o roxo",
+        "Cada ferramenta lembra sua cor e espessura",
+        "As capturas fixadas podem ser desenhadas e maximizadas",
+    ],
+    news_group: "Novidades da {}",
+    computer_group: "Neste computador",
+    this_copy: "Este capta",
+    show_in_folder: "Mostrar na pasta",
+    older_copy: "Outra cópia mais antiga",
+    copy_at: "{version} em {path}",
+    unversioned_copy_at: "Anterior à 0.9.0, em {path}",
+    copy_updates_itself: ". Ela se atualiza sozinha ao abrir",
+    update_copy: "Atualizar já",
     notifies: "Avisar ao salvar",
     notifies_hint: "Um aviso curto perto da bandeja com o nome do arquivo",
     remembers_area: "Começar na última área",
@@ -246,7 +278,7 @@ pub const PORTUGUESE: Texts = Texts {
     detects_elements: "Detectar elementos",
     detects_elements_hint: "Destaca botões, links e imagens de sites e apps sob o mouse",
     app_group: "Aplicativo",
-    capture_group: "Ao capturar",
+    after_group: "Depois de capturar",
     where_group: "Onde salvar",
     file_group: "Arquivo",
     drawing_keys_group: "Para desenhar",
@@ -354,7 +386,7 @@ pub const ENGLISH: Texts = Texts {
     startup_failed: "Could not change starting with Windows",
     hotkey_taken: "The Print Screen key is already taken by another program.\n\nIn Windows, turn off Settings > Accessibility > Keyboard > \"Use the Print screen key to open screen capture\" and open capta again.\n\nUntil then, click its icon in the tray to capture.",
     settings_title: "capta: Settings",
-    tabs: ["General", "Hotkeys", "Saving", "Recent"],
+    tabs: ["General", "Capture", "Hotkeys", "Saving", "Recent", "About"],
     recent_hint: "Keeps the last {} saved",
     recent_copies_hint: "Keeps the last {} copied or saved",
     keeps_copies: "Keep copies",
@@ -369,7 +401,24 @@ pub const ENGLISH: Texts = Texts {
     startup: "Start with Windows",
     startup_hint: "Waits in the tray once the PC is on",
     checks_updates: "Check for updates",
-    checks_updates_hint: "Tells you when a new capta version is out",
+    checks_updates_hint: "Tells you when a new version is out",
+    not_checked: "No check since capta opened",
+    checked_today: "Up to date. Last checked today at {}",
+    checked_before: "Up to date. Last checked on {}",
+    news: [
+        "A new color, purple",
+        "Each tool remembers its color and thickness",
+        "Pinned captures can be drawn on and maximized",
+    ],
+    news_group: "New in {}",
+    computer_group: "On this computer",
+    this_copy: "This capta",
+    show_in_folder: "Show in folder",
+    older_copy: "Another, older copy",
+    copy_at: "{version} at {path}",
+    unversioned_copy_at: "Older than 0.9.0, at {path}",
+    copy_updates_itself: ". It updates itself when opened",
+    update_copy: "Update it now",
     notifies: "Notify when saving",
     notifies_hint: "A short notice near the tray with the file name",
     remembers_area: "Start on the last area",
@@ -381,7 +430,7 @@ pub const ENGLISH: Texts = Texts {
     detects_elements: "Detect elements",
     detects_elements_hint: "Highlights buttons, links and images of sites and apps under the mouse",
     app_group: "App",
-    capture_group: "When capturing",
+    after_group: "After capturing",
     where_group: "Where to save",
     file_group: "File",
     drawing_keys_group: "For drawing",
@@ -421,7 +470,7 @@ mod tests {
 
     #[test]
     fn each_language_has_its_own_texts() {
-        assert_eq!(texts(Language::Portuguese).tabs, ["Geral", "Atalhos", "Salvar", "Recentes"]);
-        assert_eq!(texts(Language::English).tabs, ["General", "Hotkeys", "Saving", "Recent"]);
+        assert_eq!(texts(Language::Portuguese).tabs, ["Geral", "Captura", "Atalhos", "Salvar", "Recentes", "Sobre"]);
+        assert_eq!(texts(Language::English).tabs, ["General", "Capture", "Hotkeys", "Saving", "Recent", "About"]);
     }
 }

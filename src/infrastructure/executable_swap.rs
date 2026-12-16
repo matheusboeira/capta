@@ -32,7 +32,7 @@ fn replace_and_restart(executable: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn replace(current: &Path, executable: &[u8]) -> io::Result<()> {
+pub fn replace(current: &Path, executable: &[u8]) -> io::Result<()> {
     let (fresh, old) = (current.with_extension(FRESH_EXTENSION), old_copy_of(current));
     fs::write(&fresh, executable)?;
     let _ = fs::remove_file(&old);

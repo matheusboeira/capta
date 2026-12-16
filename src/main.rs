@@ -23,6 +23,7 @@ use infrastructure::{
     kept_copies::{KeepingCopy, KeptCopies},
     last_update::LastUpdate,
     logical_size::LogicalSize,
+    other_copies,
     process::{self, SingleInstance},
     release_feed::PublishedReleases,
     screen_camera::ScreenCamera,
@@ -59,6 +60,7 @@ fn run() -> Result<()> {
         return Ok(());
     };
 
+    other_copies::remember_this_copy();
     process::use_physical_pixels_and_com()?;
     theme::use_for_menus(theme::system_theme());
     overlay::register_class()?;

@@ -244,6 +244,12 @@ pub struct Moment {
     pub second: u16,
 }
 
+impl Moment {
+    pub fn is_same_day(self, other: Moment) -> bool {
+        (self.year, self.month, self.day) == (other.year, other.month, other.day)
+    }
+}
+
 pub fn file_name(pattern: &str, at: Moment) -> String {
     let date = format!("{:04}-{:02}-{:02}", at.year, at.month, at.day);
     let time = format!("{:02}-{:02}-{:02}", at.hour, at.minute, at.second);

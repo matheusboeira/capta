@@ -1,4 +1,9 @@
-use std::{cell::RefCell, path::PathBuf, rc::Rc};
+use std::{
+    cell::RefCell,
+    env::current_exe,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use windows::{
     Win32::{
@@ -45,9 +50,10 @@ use crate::{
         ports::TextMeasure,
         settings_input::{Pointer, PointerChange, next_focus},
         settings_page::{
-            CaptureAction, Control, PageState, Piece, RecentCapture, Refusal, Tab, area_of, client_size, control_at,
-            controls, pieces, quality_at, thumbnail_size,
+            About, CaptureAction, Control, PageState, Piece, RecentCapture, Refusal, Tab, area_of, client_size,
+            control_at, controls, pieces, quality_at, thumbnail_size,
         },
+        update::UpdateFailure,
     },
     domain::{
         geometry::{Point, Scale},
@@ -62,7 +68,7 @@ use crate::{
         fonts::{Fonts, HEADING_FACE},
         frame::Frame,
         gdi::colorref,
-        keys,
+        keys, other_copies,
         saved_captures::{self, SavedCapture},
         screen_areas,
         screenshots::{default_folder, now},
@@ -112,6 +118,7 @@ struct View {
     example_moment: Moment,
     default_folder: String,
     recent: RecentShelf,
+    about: About,
 }
 
 #[derive(Default)]
@@ -232,6 +239,7 @@ fn attach(window: HWND, app_window: HWND, kit: Rc<CaptureKit>, texts: &'static T
         example_moment: now(),
         default_folder: default_folder().map(|path| path.display().to_string()).unwrap_or_default(),
         recent: RecentShelf::default(),
+        about: About::default(),
     };
 
     let state = SettingsWindow {
@@ -352,6 +360,11 @@ impl SettingsWindow {
         let refused = view.recording.refused();
         let refusal = refused.map(|change| Refusal { index: change.index, hotkey: keys::label(change.to) });
 
+        let about = About {
+            last_check: app_window::last_check(self.app_window),
+            ..view.about.clone()
+        };
+
         let state = PageState {
             tab: view.tab,
             settings: &view.settings,
@@ -363,6 +376,7 @@ impl SettingsWindow {
             refusal,
             captures: &view.recent.captures,
             update: app_window::update_status(self.app_window),
+            about: &about,
         };
 
         pieces(&state, view.texts, view.scale, self.kit.chrome_fonts.as_ref())
@@ -597,6 +611,10 @@ impl SettingsWindow {
             Control::ChangeHotkey(index) => self.start_recording(window, index),
             Control::Reset(field) => self.reset(control, || self.restore(window, field)),
             Control::ResetStartup => self.reset(control, || self.toggle_startup(window)),
+            Control::ShowThisCopy => {
+                let _ = explorer::select_in_folder(Path::new(&self.view.borrow().about.this_copy));
+            }
+            Control::UpdateOlderCopy => self.update_older_copy(window),
             Control::Capture(index) => self.preview_capture(window, index),
             Control::CaptureAction(index, CaptureAction::Copy) => self.copy_capture(index),
             Control::CaptureAction(index, CaptureAction::Reveal) => self.reveal_capture(index),
@@ -634,8 +652,35 @@ impl SettingsWindow {
     fn shelf_for(&self, tab: Tab) -> RecentShelf {
         match tab {
             Tab::Recent => self.load_shelf(),
-            Tab::General | Tab::Hotkeys | Tab::Saving => RecentShelf::default(),
+            _ => RecentShelf::default(),
         }
+    }
+
+    fn about_for(&self, tab: Tab) -> About {
+        if tab != Tab::About {
+            return About::default();
+        }
+
+        About {
+            last_check: None,
+            now: now(),
+            this_copy: current_exe().map(|path| path.display().to_string()).unwrap_or_default(),
+            older_copy: other_copies::older_copy(),
+        }
+    }
+
+    fn update_older_copy(&self, window: HWND) {
+        let Some(older) = self.view.borrow().about.older_copy.clone() else {
+            return;
+        };
+
+        if other_copies::update(Path::new(&older.path)).is_err() {
+            tray::announce_update_failure(self.app_window, UpdateFailure::Replacement, self.view.borrow().texts);
+        }
+
+        let about = self.about_for(Tab::About);
+        self.view.borrow_mut().about = about;
+        Self::invalidate(window);
     }
 
     fn load_shelf(&self) -> RecentShelf {
@@ -719,9 +764,10 @@ impl SettingsWindow {
 
     fn choose_tab(&self, window: HWND, tab: Tab) {
         self.stop_recording(window);
-        let recent = self.shelf_for(tab);
+        let (recent, about) = (self.shelf_for(tab), self.about_for(tab));
         self.view.borrow_mut().tab = tab;
         self.view.borrow_mut().recent = recent;
+        self.view.borrow_mut().about = about;
 
         if unsafe { GetFocus() } == self.edit {
             let _ = unsafe { SetFocus(Some(window)) };

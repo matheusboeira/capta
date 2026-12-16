@@ -4,14 +4,14 @@ use super::{
 };
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
-    recent::KEPT_CAPTURES,
-    release::{UpdateStatus, Version},
+    recent::{KEPT_CAPTURES, moment_label},
+    release::{OlderCopy, UpdateStatus, Version},
     settings::{
-        COLOR_FORMATS, ColorFormat, Field, IMAGE_FORMATS, ImageFormat, JPEG_QUALITIES, Language, Settings, TOKENS,
-        Token,
+        COLOR_FORMATS, ColorFormat, Field, IMAGE_FORMATS, ImageFormat, JPEG_QUALITIES, Language, Moment, Settings,
+        TOKENS, Token,
     },
     shapes::{Color, Stroke, Tool},
-    texts::{PLACEHOLDER, Texts},
+    texts::{PATH, PLACEHOLDER, Texts, VERSION},
 };
 
 const SIDEBAR_WIDTH: i32 = 168;
@@ -23,21 +23,26 @@ const SIDE_TABS_TOP: i32 = 12;
 const SIDE_TAB_INSET: i32 = 8;
 const SIDE_TAB_HEIGHT: i32 = 36;
 const SIDE_TAB_GAP: i32 = 2;
-const SIDE_TEXT_INSET: i32 = 10;
-const VERSION_BOTTOM: i32 = 16;
 const HEADING_TOP: i32 = 16;
 const HEADING_HEIGHT: i32 = 28;
 const HAIRLINE: i32 = 1;
 const PANEL_TOP: i32 = 60;
-const APP_ROWS: i32 = 4;
+const APP_ROWS: i32 = 2;
+const AFTER_ROWS: i32 = 1;
 const CAPTURE_ROWS: i32 = 4;
 const LOUPE_ROW: i32 = 1;
 const WHERE_ROWS: i32 = 2;
 const FILE_ROWS: i32 = 3;
-const GENERAL_GROUPS: i32 = 2;
-const PANEL_HEIGHT: i32 = GENERAL_GROUPS * (GROUP_LABEL_HEIGHT + GROUP_LABEL_GAP)
-    + (APP_ROWS + CAPTURE_ROWS) * ROW_HEIGHT
-    + (GENERAL_GROUPS - 1) * GROUP_GAP;
+const UPDATE_ROWS: i32 = 2;
+const NEWS_ROW_HEIGHT: i32 = 27;
+const NEWS_PADDING: i32 = 8;
+const MARK_GAP: i32 = 10;
+const HOTKEY_ROWS: i32 = 3;
+const KEY_GROUPS: i32 = 2;
+const KEY_ROWS: i32 = 7;
+const PANEL_HEIGHT: i32 = HOTKEY_ROWS * HOTKEY_ROW_HEIGHT
+    + KEY_GROUPS * (GROUP_GAP + GROUP_LABEL_HEIGHT + GROUP_LABEL_GAP + 2 * KEY_CARD_PADDING)
+    + KEY_ROWS * KEY_ROW_HEIGHT;
 const GROUP_LABEL_HEIGHT: i32 = 18;
 const GROUP_LABEL_GAP: i32 = 8;
 const GROUP_GAP: i32 = 16;
@@ -52,6 +57,8 @@ const SWATCH_GAP: i32 = 6;
 const SWITCH: Size = Size { width: 40, height: 20 };
 const BUTTON_HEIGHT: i32 = 30;
 const BUTTON_PADDING: i32 = 14;
+pub const GLYPH_SIZE: i32 = 16;
+pub const GLYPH_GAP: i32 = 8;
 const WELL_PADDING: i32 = 2;
 const SEGMENT_HEIGHT: i32 = 28;
 const SEGMENT_PADDING: i32 = 12;
@@ -70,6 +77,7 @@ const KEY_COLUMN_GAP: i32 = 32;
 const KEY_ROW_HEIGHT: i32 = 30;
 const KEY_CARD_PADDING: i32 = 7;
 const COPY_KEY: &str = "Enter";
+const APP_NAME: &str = "capta";
 const LAST_AREA_KEY: &str = "U";
 const STACKED_TEXT_TOP: i32 = (HOTKEY_ROW_HEIGHT - TITLE_HEIGHT - HINT_HEIGHT) / 2;
 const TRAILING_GAP: i32 = 12;
@@ -119,12 +127,14 @@ const EXAMPLE_COLOR: Color = Color { red: 0xF9, green: 0x73, blue: 0x16 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     General,
+    Capturing,
     Hotkeys,
     Saving,
     Recent,
+    About,
 }
 
-pub const TABS: [Tab; 4] = [Tab::General, Tab::Hotkeys, Tab::Saving, Tab::Recent];
+pub const TABS: [Tab; 6] = [Tab::General, Tab::Capturing, Tab::Hotkeys, Tab::Saving, Tab::Recent, Tab::About];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureAction {
@@ -159,8 +169,17 @@ pub enum Control {
     ChangeHotkey(usize),
     Reset(Field),
     ResetStartup,
+    ShowThisCopy,
+    UpdateOlderCopy,
     Capture(usize),
     CaptureAction(usize, CaptureAction),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Glyph {
+    Refresh,
+    Folder,
+    Check,
 }
 
 impl Control {
@@ -194,6 +213,8 @@ pub enum Look {
     Switch(bool),
     Slider(u8),
     Button(String),
+    GlyphButton(Glyph, String),
+    Mark(Glyph),
     Key(String),
     Prompt(String),
     Badge(String),
@@ -239,6 +260,15 @@ pub struct PageState<'a> {
     pub refusal: Option<Refusal>,
     pub captures: &'a [RecentCapture],
     pub update: UpdateStatus,
+    pub about: &'a About,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct About {
+    pub last_check: Option<Moment>,
+    pub now: Moment,
+    pub this_copy: String,
+    pub older_copy: Option<OlderCopy>,
 }
 
 pub struct Refusal {
@@ -260,9 +290,11 @@ pub fn pieces(state: &PageState, texts: &Texts, scale: Scale, measure: &dyn Text
 
     match state.tab {
         Tab::General => page.general(state, texts),
+        Tab::Capturing => page.capturing(state.settings, texts),
         Tab::Hotkeys => page.hotkeys(state, texts),
         Tab::Saving => page.saving(state, texts),
         Tab::Recent => page.recent(state, texts),
+        Tab::About => page.about(state, texts),
     }
 
     page.pieces
@@ -271,6 +303,7 @@ pub fn pieces(state: &PageState, texts: &Texts, scale: Scale, measure: &dyn Text
 fn toggled_field(control: Control) -> Option<Field> {
     match control {
         Control::Notifies => Some(Field::Notifies),
+        Control::ChecksUpdates => Some(Field::ChecksUpdates),
         Control::RemembersArea => Some(Field::RemembersArea),
         Control::ShowsLoupe => Some(Field::ShowsLoupe),
         Control::CapturesCursor => Some(Field::CapturesCursor),
@@ -289,7 +322,7 @@ struct UpdateLine {
     control: Option<Control>,
 }
 
-fn update_line(status: UpdateStatus, texts: &Texts) -> UpdateLine {
+fn update_line(status: UpdateStatus, about: &About, texts: &Texts) -> UpdateLine {
     let check = |hint: String, style: TextStyle, button: &str| UpdateLine {
         hint,
         style,
@@ -298,18 +331,14 @@ fn update_line(status: UpdateStatus, texts: &Texts) -> UpdateLine {
     };
 
     match status {
-        UpdateStatus::Unknown => check(texts.checks_updates_hint.into(), TextStyle::Hint, texts.check_now),
+        UpdateStatus::Unknown => check(texts.not_checked.into(), TextStyle::Hint, texts.check_now),
         UpdateStatus::Checking => UpdateLine {
             hint: texts.checking_updates.into(),
             style: TextStyle::Hint,
             button: texts.checking.into(),
             control: None,
         },
-        UpdateStatus::Current => {
-            let hint = texts.up_to_date.replace(PLACEHOLDER, &Version::of_this_build().to_string());
-
-            check(hint, TextStyle::Hint, texts.check_now)
-        }
+        UpdateStatus::Current => check(checked_label(about, texts), TextStyle::Hint, texts.check_now),
         UpdateStatus::Available(version) => UpdateLine {
             hint: texts.update_ready.replace(PLACEHOLDER, &version.to_string()),
             style: TextStyle::Hint,
@@ -318,6 +347,22 @@ fn update_line(status: UpdateStatus, texts: &Texts) -> UpdateLine {
         },
         UpdateStatus::Unreachable => check(texts.check_failed.into(), TextStyle::Warning, texts.retry_check),
     }
+}
+
+fn checked_label(about: &About, texts: &Texts) -> String {
+    let checked = about.last_check.unwrap_or(about.now);
+    let sentence = [texts.checked_before, texts.checked_today][usize::from(checked.is_same_day(about.now))];
+
+    sentence.replace(PLACEHOLDER, &moment_label(checked, about.now, texts))
+}
+
+fn older_copy_label(copy: &OlderCopy, texts: &Texts) -> String {
+    let place = match copy.version {
+        Some(version) => texts.copy_at.replace(VERSION, &version.to_string()),
+        None => texts.unversioned_copy_at.into(),
+    };
+
+    place.replace(PATH, &copy.path) + ["", texts.copy_updates_itself][usize::from(copy.updates_itself)]
 }
 
 pub fn thumbnail_size(scale: Scale) -> Size {
@@ -405,6 +450,12 @@ impl KeyHint {
     }
 }
 
+struct RowButton<'a> {
+    glyph: Option<Glyph>,
+    label: &'a str,
+    control: Option<Control>,
+}
+
 type Toggle<'a> = (&'a str, &'a str, Control, bool);
 
 struct HotkeyRow<'a> {
@@ -461,17 +512,6 @@ impl Page<'_> {
             let look = Look::SideTab(SideTab { tab, label: label.into(), is_chosen: tab == chosen });
             self.add(Rect::sized(corner, size), look, Some(Control::Tab(tab)));
         }
-
-        let version = texts.version_menu.replace(PLACEHOLDER, &Version::of_this_build().to_string());
-
-        let foot = Rect {
-            left: self.px(SIDE_TAB_INSET + SIDE_TEXT_INSET),
-            top: height - self.px(VERSION_BOTTOM + HINT_HEIGHT),
-            right: self.px(SIDEBAR_WIDTH - SIDE_TAB_INSET),
-            bottom: height - self.px(VERSION_BOTTOM),
-        };
-
-        self.text(foot, &version, TextStyle::Hint);
     }
 
     fn heading_row(&self) -> Rect {
@@ -514,7 +554,12 @@ impl Page<'_> {
 
     fn group(&mut self, top: i32, label: &str, rows: i32) -> Rect {
         let card_top = self.group_label(top, label);
-        let card = self.card(card_top, rows * self.px(ROW_HEIGHT));
+
+        self.rows(card_top, rows)
+    }
+
+    fn rows(&mut self, top: i32, rows: i32) -> Rect {
+        let card = self.card(top, rows * self.px(ROW_HEIGHT));
 
         for index in 1..rows {
             let row = self.row_at(card, index);
@@ -629,24 +674,115 @@ impl Page<'_> {
         self.languages(language, settings.language);
 
         self.startup_row(self.row_at(app, 1), state.starts_with_windows, texts);
-        self.update_row(self.row_at(app, 2), state, texts);
-        self.toggle(self.row_at(app, 3), &(texts.notifies, texts.notifies_hint, Control::Notifies, settings.notifies));
-        let capturing = self.group(self.next_group_top(app), texts.capture_group, CAPTURE_ROWS);
+        let after = self.group(self.next_group_top(app), texts.after_group, AFTER_ROWS);
+        self.toggles(after, 0, &[(texts.notifies, texts.notifies_hint, Control::Notifies, settings.notifies)]);
+    }
 
+    fn capturing(&mut self, settings: &Settings, texts: &Texts) {
+        let card = self.rows(self.px(PANEL_TOP), CAPTURE_ROWS);
         let loupe_hint = [texts.shows_loupe_hint, ""][usize::from(settings.shows_loupe)];
 
-        let capture_toggles = [
+        let toggles = [
             (texts.remembers_area, texts.remembers_area_hint, Control::RemembersArea, settings.remembers_area),
             (texts.shows_loupe, loupe_hint, Control::ShowsLoupe, settings.shows_loupe),
             (texts.captures_cursor, texts.captures_cursor_hint, Control::CapturesCursor, settings.captures_cursor),
             (texts.detects_elements, texts.detects_elements_hint, Control::DetectsElements, settings.detects_elements),
         ];
 
-        self.toggles(capturing, 0, &capture_toggles);
+        self.toggles(card, 0, &toggles);
 
         if settings.shows_loupe {
-            self.loupe_color(self.row_at(capturing, LOUPE_ROW), settings.color_format, texts);
+            self.loupe_color(self.row_at(card, LOUPE_ROW), settings.color_format, texts);
         }
+    }
+
+    fn about(&mut self, state: &PageState, texts: &Texts) {
+        let updates = self.rows(self.px(PANEL_TOP), UPDATE_ROWS);
+        self.version_row(self.row_at(updates, 0), state, texts);
+        let checks = state.settings.checks_updates;
+        let toggle = (texts.checks_updates, texts.checks_updates_hint, Control::ChecksUpdates, checks);
+        self.toggle(self.row_at(updates, 1), &toggle);
+        let news = self.news(self.next_group_top(updates), texts);
+        self.copies(self.next_group_top(news), state.about, texts);
+    }
+
+    fn version_row(&mut self, row: Rect, state: &PageState, texts: &Texts) {
+        let line = update_line(state.update, state.about, texts);
+
+        let button = RowButton {
+            glyph: Some(Glyph::Refresh),
+            label: &line.button,
+            control: line.control,
+        };
+
+        let title = format!("{APP_NAME} {}", Version::of_this_build());
+        self.row_with_button(row, [(&title, TextStyle::Title), (&line.hint, line.style)], &button);
+    }
+
+    fn news(&mut self, top: i32, texts: &Texts) -> Rect {
+        let title = texts.news_group.replace(PLACEHOLDER, &Version::of_this_build().to_string());
+        let card_top = self.group_label(top, &title);
+        let height = texts.news.len() as i32 * NEWS_ROW_HEIGHT + 2 * NEWS_PADDING;
+        let card = self.card(card_top, self.px(height));
+
+        for (index, news) in (0..).zip(texts.news) {
+            let line = self.card_line(card, NEWS_PADDING + index * NEWS_ROW_HEIGHT, NEWS_ROW_HEIGHT);
+            let side = self.px(GLYPH_SIZE);
+            let corner = Point { x: line.left, y: line.top + (line.height() - side) / 2 };
+            let mark = Rect::sized(corner, Size { width: side, height: side });
+            self.add(mark, Look::Mark(Glyph::Check), None);
+            self.text(Rect { left: mark.right + self.px(MARK_GAP), ..line }, news, TextStyle::Title);
+        }
+
+        card
+    }
+
+    fn copies(&mut self, top: i32, about: &About, texts: &Texts) {
+        let card = self.group(top, texts.computer_group, 1 + i32::from(about.older_copy.is_some()));
+
+        let show = RowButton {
+            glyph: Some(Glyph::Folder),
+            label: texts.show_in_folder,
+            control: Some(Control::ShowThisCopy),
+        };
+
+        let this = [(texts.this_copy, TextStyle::Title), (&about.this_copy, TextStyle::Path)];
+        self.row_with_button(self.row_at(card, 0), this, &show);
+
+        let Some(older) = &about.older_copy else {
+            return;
+        };
+
+        let update = RowButton {
+            glyph: None,
+            label: texts.update_copy,
+            control: Some(Control::UpdateOlderCopy),
+        };
+
+        let place = older_copy_label(older, texts);
+        let older = [(texts.older_copy, TextStyle::Title), (place.as_str(), TextStyle::Path)];
+        self.row_with_button(self.row_at(card, 1), older, &update);
+    }
+
+    fn row_with_button(&mut self, row: Rect, lines: [(&str, TextStyle); 2], button: &RowButton) {
+        let glyph_width = button.glyph.map_or(0, |_| self.px(GLYPH_SIZE + GLYPH_GAP));
+        let width = self.button_width(button.label) + glyph_width;
+        let area = self.trailing(row, Size { width, height: self.px(BUTTON_HEIGHT) });
+        let places = [(TITLE_TOP, TITLE_HEIGHT), (HINT_TOP, HINT_HEIGHT)];
+
+        for ((top, height), (text, style)) in places.into_iter().zip(lines) {
+            let line = self.card_line(row, top, height);
+            self.text(Rect { right: area.left - self.px(TRAILING_GAP), ..line }, text, style);
+        }
+
+        let label = button.label.to_string();
+
+        let look = match button.glyph {
+            Some(glyph) => Look::GlyphButton(glyph, label),
+            None => Look::Button(label),
+        };
+
+        self.add(area, look, button.control);
     }
 
     fn loupe_color(&mut self, row: Rect, chosen: ColorFormat, texts: &Texts) {
@@ -661,27 +797,6 @@ impl Page<'_> {
         let label = |format: ColorFormat| COLOR_FORMAT_LABELS[format as usize];
         let option = |format: ColorFormat| (Control::ColorFormat(format), label(format), format == chosen);
         self.segments(before_switch, &COLOR_FORMATS.map(option));
-    }
-
-    fn update_row(&mut self, row: Rect, state: &PageState, texts: &Texts) {
-        let line = update_line(state.update, texts);
-        let switch = self.trailing(row, self.size(SWITCH.width, SWITCH.height));
-        let button = self.button_before(switch, &line.button);
-        let texts_right = button.left - self.px(TRAILING_GAP);
-        let (title, hint) = (self.card_line(row, TITLE_TOP, TITLE_HEIGHT), self.card_line(row, HINT_TOP, HINT_HEIGHT));
-        self.text(Rect { right: texts_right, ..title }, texts.checks_updates, TextStyle::Title);
-        self.reset_after_title(row, texts.checks_updates, Some(Field::ChecksUpdates));
-        self.text(Rect { right: texts_right, ..hint }, &line.hint, line.style);
-        self.add(button, Look::Button(line.button), line.control);
-        self.add(switch, Look::Switch(state.settings.checks_updates), Some(Control::ChecksUpdates));
-    }
-
-    fn button_before(&self, neighbor: Rect, label: &str) -> Rect {
-        let (width, height) = (self.button_width(label), self.px(BUTTON_HEIGHT));
-        let left = neighbor.left - self.px(TRAILING_GAP) - width;
-        let top = (neighbor.top + neighbor.bottom - height) / 2;
-
-        Rect::sized(Point { x: left, y: top }, Size { width, height })
     }
 
     fn button_width(&self, label: &str) -> i32 {
@@ -1109,6 +1224,7 @@ mod tests {
     }
 
     const STANDARD_DPI: i32 = 96;
+    const NEWS_VERSION: &str = "0.9.0";
     const KEYS_OF_THE_HINTS: usize = DRAWING_TOOLS.len() + 5;
 
     fn scale() -> Scale {
@@ -1130,18 +1246,28 @@ mod tests {
             recording,
             refusal,
             captures: &captures,
-            update: UpdateStatus::Unknown,
+            ..bare_bench(UpdateStatus::Unknown)
         };
 
         recent_page(tab, settings, bench)
     }
 
     fn update_page(update: UpdateStatus) -> Vec<Piece> {
-        recent_page(Tab::General, &Settings::default(), bare_bench(update))
+        about_page(update, About::default())
+    }
+
+    fn about_page(update: UpdateStatus, about: About) -> Vec<Piece> {
+        recent_page(Tab::About, &Settings::default(), Bench { about, ..bare_bench(update) })
     }
 
     fn bare_bench(update: UpdateStatus) -> Bench<'static> {
-        Bench { recording: None, refusal: None, captures: &[], update }
+        Bench {
+            recording: None,
+            refusal: None,
+            captures: &[],
+            update,
+            about: About::default(),
+        }
     }
 
     struct Bench<'a> {
@@ -1149,6 +1275,7 @@ mod tests {
         refusal: Option<Refusal>,
         captures: &'a [RecentCapture],
         update: UpdateStatus,
+        about: About,
     }
 
     fn captures(count: usize) -> Vec<RecentCapture> {
@@ -1176,6 +1303,7 @@ mod tests {
             refusal: bench.refusal,
             captures: bench.captures,
             update: bench.update,
+            about: &bench.about,
         };
 
         pieces(&state, &PORTUGUESE, scale(), &TenPixelsPerCharacter)
@@ -1186,47 +1314,63 @@ mod tests {
     }
 
     #[test]
+    fn the_capture_tab_turns_on_and_off_what_happens_while_capturing() {
+        let page = page_of(Tab::Capturing, &Settings { remembers_area: true, ..Settings::default() });
+        let card = areas_of(&page, &Look::Card)[0];
+
+        assert_eq!(
+            switches(&page),
+            [
+                (Control::RemembersArea, true),
+                (Control::ShowsLoupe, false),
+                (Control::CapturesCursor, false),
+                (Control::DetectsElements, true)
+            ]
+        );
+
+        assert_eq!(areas_of(&page, &Look::Card).len(), 1);
+        assert_eq!(card.height(), CAPTURE_ROWS * scale().px(ROW_HEIGHT));
+    }
+
+    fn switches(pieces: &[Piece]) -> Vec<(Control, bool)> {
+        let switch = |piece: &Piece| match piece.look {
+            Look::Switch(is_on) => piece.control.map(|control| (control, is_on)),
+            _ => None,
+        };
+
+        pieces.iter().filter_map(switch).collect()
+    }
+
+    #[test]
     fn the_general_tab_marks_the_chosen_language_and_shows_every_switch() {
         let settings = Settings {
             language: Language::English,
             notifies: false,
-            remembers_area: true,
-            shows_loupe: false,
             ..Settings::default()
         };
         let page = page_of(Tab::General, &settings);
 
         assert!(looks(&page).contains(&&Look::Segment("English".into(), true)));
         assert!(looks(&page).contains(&&Look::Segment("Português".into(), false)));
-        assert_eq!(page.iter().filter(|piece| piece.look == Look::Switch(true)).count(), 4);
-        assert_eq!(page.iter().filter(|piece| piece.look == Look::Switch(false)).count(), 3);
+        assert_eq!(switches(&page), [(Control::Startup, true), (Control::Notifies, false)]);
     }
 
     #[test]
     fn only_a_changed_field_shows_the_reset_right_after_its_title() {
-        let settings = Settings {
-            notifies: false,
-            detects_elements: false,
-            ..Settings::default()
-        };
-
-        let page = page_of(Tab::General, &settings);
+        let page = page_of(Tab::Capturing, &Settings { detects_elements: false, ..Settings::default() });
 
         let resets: Vec<Control> =
             controls(&page).into_iter().filter(|control| matches!(control, Control::Reset(_))).collect();
 
-        let reset = area_of(&page, Control::Reset(Field::Notifies)).unwrap();
-        let title = last_area_of(&page, Look::Text(PORTUGUESE.notifies.into(), TextStyle::Title));
-        let title_end = title.left + 10 * PORTUGUESE.notifies.chars().count() as i32;
-        let elements_title = last_area_of(&page, Look::Text(PORTUGUESE.detects_elements.into(), TextStyle::Title));
-        let elements_reset = area_of(&page, Control::Reset(Field::DetectsElements)).unwrap();
-        let elements_title_end = elements_title.left + 10 * PORTUGUESE.detects_elements.chars().count() as i32;
+        let reset = area_of(&page, Control::Reset(Field::DetectsElements)).unwrap();
+        let title = last_area_of(&page, Look::Text(PORTUGUESE.detects_elements.into(), TextStyle::Title));
+        let title_end = title.left + 10 * PORTUGUESE.detects_elements.chars().count() as i32;
+        let pair = [Control::Reset(Field::DetectsElements), Control::DetectsElements];
 
-        assert_eq!(resets, [Control::Reset(Field::Notifies), Control::Reset(Field::DetectsElements)]);
+        assert_eq!(resets, [Control::Reset(Field::DetectsElements)]);
         assert_eq!(reset.left - title_end, scale().px(RESET_GAP));
         assert_eq!(reset.top + reset.bottom, title.top + title.bottom);
-        assert_eq!(elements_reset.left - elements_title_end, scale().px(RESET_GAP));
-        assert!(controls(&page).windows(2).any(|pair| pair == [Control::Reset(Field::Notifies), Control::Notifies]));
+        assert!(controls(&page).windows(2).any(|neighbors| neighbors == pair));
     }
 
     #[test]
@@ -1244,6 +1388,7 @@ mod tests {
             refusal: None,
             captures: &[],
             update: UpdateStatus::Unknown,
+            about: &About::default(),
         };
 
         let page = pieces(&state, &PORTUGUESE, scale(), &TenPixelsPerCharacter);
@@ -1292,7 +1437,7 @@ mod tests {
         let page = page_of(Tab::General, &Settings::default());
         let cards = areas_of(&page, &Look::Card);
         let label = |text: &str| last_area_of(&page, Look::Text(text.into(), TextStyle::Group));
-        let labels = [label(PORTUGUESE.app_group), label(PORTUGUESE.capture_group)];
+        let labels = [label(PORTUGUESE.app_group), label(PORTUGUESE.after_group)];
 
         let inside = |card: &Rect, look: fn(&Look) -> bool| {
             page.iter().filter(|piece| look(&piece.look) && card.contains(piece.area.origin())).count()
@@ -1306,19 +1451,8 @@ mod tests {
         assert_eq!(cards.len(), 2);
         assert!(labels.iter().zip(&cards).all(|(label, card)| label.left == card.left && label.bottom < card.top));
         assert!(labels[1].top > cards[0].bottom);
-        assert_eq!(switches, [3, 4]);
-        assert_eq!(dividers, [3, 3]);
-    }
-
-    #[test]
-    fn the_sidebar_ends_with_the_version_of_this_build() {
-        let page = page_of(Tab::General, &Settings::default());
-        let version = format!("Versão {}", env!("CARGO_PKG_VERSION"));
-        let foot = last_area_of(&page, Look::Text(version, TextStyle::Hint));
-        let last_tab = side_tabs(&page)[TABS.len() - 1].0;
-
-        assert!(foot.right <= scale().px(SIDEBAR_WIDTH) && foot.top > last_tab.bottom);
-        assert_eq!(client_size(scale()).height - foot.bottom, scale().px(VERSION_BOTTOM));
+        assert_eq!(switches, [1, 1]);
+        assert_eq!(dividers, [1, 0]);
     }
 
     fn side_tabs(pieces: &[Piece]) -> Vec<(Rect, &SideTab)> {
@@ -1375,13 +1509,7 @@ mod tests {
                 Control::Language(Language::Portuguese),
                 Control::Language(Language::English),
                 Control::Startup,
-                Control::CheckUpdates,
-                Control::ChecksUpdates,
                 Control::Notifies,
-                Control::RemembersArea,
-                Control::ShowsLoupe,
-                Control::CapturesCursor,
-                Control::DetectsElements,
             ]
         );
     }
@@ -1605,11 +1733,11 @@ mod tests {
             shows_loupe: true,
             ..Settings::default()
         };
-        let page = page_of(Tab::General, &settings);
+        let page = page_of(Tab::Capturing, &settings);
         let example = last_area_of(&page, Look::Text("C copia a cor: rgb(249, 115, 22)".into(), TextStyle::Hint));
         let switch = area_of(&page, Control::ShowsLoupe).unwrap();
         let last_segment = area_of(&page, Control::ColorFormat(ColorFormat::Hsl)).unwrap();
-        let without_loupe = page_of(Tab::General, &Settings::default());
+        let without_loupe = page_of(Tab::Capturing, &Settings::default());
         let swatch = last_area_of(&page, Look::Swatch(EXAMPLE_COLOR));
 
         assert!(swatch.right < example.left);
@@ -1651,23 +1779,23 @@ mod tests {
     }
 
     fn update_button(pieces: &[Piece]) -> (&Piece, String) {
-        let button = pieces.iter().find(|piece| matches!(piece.look, Look::Button(_))).unwrap();
-        let Look::Button(label) = &button.look else {
+        let button = pieces.iter().find(|piece| matches!(piece.look, Look::GlyphButton(Glyph::Refresh, _))).unwrap();
+        let Look::GlyphButton(_, label) = &button.look else {
             unreachable!();
         };
 
         (button, label.clone())
     }
 
-    fn update_title(pieces: &[Piece]) -> usize {
-        let title = Look::Text("Procurar atualizações".into(), TextStyle::Title);
+    fn version_title(pieces: &[Piece]) -> usize {
+        let title = Look::Text(format!("capta {}", env!("CARGO_PKG_VERSION")), TextStyle::Title);
 
         pieces.iter().position(|piece| piece.look == title).unwrap()
     }
 
-    fn update_hint(pieces: &[Piece]) -> (String, TextStyle) {
-        let Look::Text(hint, style) = &pieces[update_title(pieces) + 1].look else {
-            panic!("no hint under the update title");
+    fn hint_after(pieces: &[Piece], title: usize) -> (String, TextStyle) {
+        let Look::Text(hint, style) = &pieces[title + 1].look else {
+            panic!("no hint under the title");
         };
 
         (hint.clone(), *style)
@@ -1675,13 +1803,12 @@ mod tests {
 
     #[test]
     fn each_update_answer_shows_its_own_hint_and_button() {
-        let current = format!("Você já tem a versão mais recente ({})", env!("CARGO_PKG_VERSION"));
         let newer = Version::parse("9.1.0").unwrap();
 
         let cases = [
-            (UpdateStatus::Unknown, "Avisa quando sair uma versão nova do capta", TextStyle::Hint, "Procurar agora"),
+            (UpdateStatus::Unknown, "Nenhuma procura desde que o capta abriu", TextStyle::Hint, "Procurar agora"),
             (UpdateStatus::Checking, "Procurando atualizações…", TextStyle::Hint, "Procurando…"),
-            (UpdateStatus::Current, &current, TextStyle::Hint, "Procurar agora"),
+            (UpdateStatus::Current, "Em dia. Última procura hoje às 14:02", TextStyle::Hint, "Procurar agora"),
             (
                 UpdateStatus::Available(newer),
                 "A versão 9.1.0 está disponível",
@@ -1697,11 +1824,31 @@ mod tests {
         ];
 
         for (status, hint, style, label) in cases {
-            let pieces = update_page(status);
+            let pieces = about_page(status, checked_at(CHECKED));
 
-            assert_eq!(update_hint(&pieces), (hint.to_string(), style), "{status:?}");
+            assert_eq!(hint_after(&pieces, version_title(&pieces)), (hint.to_string(), style), "{status:?}");
             assert_eq!(update_button(&pieces).1, label, "{status:?}");
         }
+    }
+
+    const CHECKED: Moment = Moment {
+        year: 2026,
+        month: 12,
+        day: 16,
+        hour: 14,
+        minute: 2,
+        second: 9,
+    };
+
+    fn checked_at(now: Moment) -> About {
+        About { last_check: Some(CHECKED), now, ..About::default() }
+    }
+
+    #[test]
+    fn a_check_made_on_another_day_shows_its_date() {
+        let pieces = about_page(UpdateStatus::Current, checked_at(Moment { day: 17, ..CHECKED }));
+
+        assert_eq!(hint_after(&pieces, version_title(&pieces)).0, "Em dia. Última procura em 16/12");
     }
 
     #[test]
@@ -1716,15 +1863,71 @@ mod tests {
     }
 
     #[test]
-    fn the_update_button_sits_before_the_switch_and_its_texts_stop_short_of_it() {
+    fn a_button_ends_its_row_and_the_texts_stop_short_of_it() {
         let pieces = update_page(UpdateStatus::Unreachable);
-        let switch = pieces.iter().find(|piece| piece.control == Some(Control::ChecksUpdates)).unwrap().area;
         let button = update_button(&pieces).0.area;
-        let title = update_title(&pieces);
+        let card = areas_of(&pieces, &Look::Card)[0];
+        let title = version_title(&pieces);
         let texts = [&pieces[title], &pieces[title + 1]];
 
-        assert_eq!(button.right + TRAILING_GAP, switch.left);
-        assert_eq!(button.top + button.bottom, switch.top + switch.bottom);
+        assert_eq!(card.right - button.right, scale().px(CARD_PADDING));
+        assert_eq!(button.top + button.bottom, 2 * card.top + scale().px(ROW_HEIGHT));
         assert!(texts.iter().all(|text| text.area.right + TRAILING_GAP == button.left));
+    }
+
+    #[test]
+    fn the_about_tab_lists_what_is_new_in_this_version_each_with_its_mark() {
+        let pieces = update_page(UpdateStatus::Unknown);
+        let marks = areas_of(&pieces, &Look::Mark(Glyph::Check));
+        let title = format!("Novidades da {}", env!("CARGO_PKG_VERSION"));
+        let news = PORTUGUESE.news.map(|news| last_area_of(&pieces, Look::Text(news.into(), TextStyle::Title)));
+
+        assert!(looks(&pieces).contains(&&Look::Text(title, TextStyle::Group)));
+        assert_eq!(marks.len(), news.len());
+
+        assert!(marks.iter().zip(news).all(|(mark, text)| {
+            mark.right < text.left && (mark.top + mark.bottom - text.top - text.bottom).abs() <= 1
+        }));
+    }
+
+    #[test]
+    fn the_news_are_rewritten_for_every_release() {
+        assert_eq!(env!("CARGO_PKG_VERSION"), NEWS_VERSION);
+    }
+
+    fn older(version: Option<&str>, updates_itself: bool) -> About {
+        let older_copy = OlderCopy {
+            path: "D:\\capta.exe".into(),
+            version: version.and_then(Version::parse),
+            updates_itself,
+        };
+
+        About {
+            this_copy: "C:\\capta.exe".into(),
+            older_copy: Some(older_copy),
+            ..About::default()
+        }
+    }
+
+    #[test]
+    fn this_copy_and_an_older_one_show_where_they_are_and_what_to_do_with_them() {
+        let alone = about_page(UpdateStatus::Unknown, About { older_copy: None, ..older(None, false) });
+        let both = about_page(UpdateStatus::Unknown, older(Some("0.8.3"), false));
+        let place = |text: &str| Look::Text(text.into(), TextStyle::Path);
+        let show = Look::GlyphButton(Glyph::Folder, "Mostrar na pasta".into());
+
+        assert!(looks(&alone).contains(&&place("C:\\capta.exe")) && looks(&alone).contains(&&show));
+        assert_eq!(area_of(&alone, Control::UpdateOlderCopy), None);
+        assert!(looks(&both).contains(&&place("0.8.3 em D:\\capta.exe")));
+        assert_eq!(controls(&both)[TABS.len() + 2..], [Control::ShowThisCopy, Control::UpdateOlderCopy]);
+    }
+
+    #[test]
+    fn an_older_copy_says_whether_it_updates_itself_and_one_with_no_version_is_from_before_0_9() {
+        let hint = |about: &About| older_copy_label(about.older_copy.as_ref().unwrap(), &PORTUGUESE);
+        let itself = "0.9.0 em D:\\capta.exe. Ela se atualiza sozinha ao abrir";
+
+        assert_eq!(hint(&older(Some("0.9.0"), true)), itself);
+        assert_eq!(hint(&older(None, false)), "Anterior à 0.9.0, em D:\\capta.exe");
     }
 }
