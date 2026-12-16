@@ -63,7 +63,11 @@ impl Strip {
         let rows = row_hashes(&frame);
         let band = self.moving_band(&rows);
 
-        let Some(shift) = band.as_ref().map_or(Some(0), |band| self.best_shift(&rows, band)) else {
+        let shift_of = |band: &Band| {
+            self.best_shift(&rows, band).or_else(|| self.best_shift(&rows, &self.with_the_blank_around(band)))
+        };
+
+        let Some(shift) = band.as_ref().map_or(Some(0), shift_of) else {
             return Progress::Lost;
         };
 
@@ -108,6 +112,13 @@ impl Strip {
         (bottom - top >= SMALLEST_BAND).then_some(Band { top, bottom })
     }
 
+    fn with_the_blank_around(&self, band: &Band) -> Band {
+        Band {
+            top: band.top - alike_at_the_start(self.last_rows[..band.top].iter().rev()),
+            bottom: band.bottom + alike_at_the_start(self.last_rows[band.bottom..].iter()),
+        }
+    }
+
     fn best_shift(&self, rows: &[u64], band: &Band) -> Option<usize> {
         let height = band.bottom - band.top;
         let largest = (height - height / SMALLEST_OVERLAP_SHARE).min(self.taken_to);
@@ -134,6 +145,14 @@ impl Strip {
         let width = self.width as usize;
         self.pixels.extend_from_slice(&pixels[from * width..to * width]);
     }
+}
+
+fn alike_at_the_start<'a>(mut rows: impl Iterator<Item = &'a u64>) -> usize {
+    let Some(first) = rows.next() else {
+        return 0;
+    };
+
+    1 + rows.take_while(|row| *row == first).count()
 }
 
 fn row_hashes(image: &Image) -> Vec<u64> {
@@ -205,6 +224,27 @@ mod tests {
         assert_eq!(progress[..3], [Progress::Moved, Progress::Moved, Progress::Still]);
         assert_eq!(image.height, 64 + VIEW);
         assert_eq!(image.bgra_pixels, rows_of(&page, 0, 64 + VIEW));
+    }
+
+    #[test]
+    fn a_blank_gap_taller_than_the_area_does_not_end_the_capture() {
+        const STEP: i32 = 20;
+        const GAP: i32 = VIEW + 4;
+
+        for above in VIEW..VIEW + STEP {
+            let mut page = page(above + GAP + 3 * VIEW);
+            page[(above * WIDTH) as usize..((above + GAP) * WIDTH) as usize].fill(WHITE);
+            let mut strip = Strip::new(view_of(&page, 0), NO_LIMIT);
+            let last_top = (above + GAP + 2 * VIEW) / STEP * STEP;
+
+            for top in (STEP..=last_top).step_by(STEP as usize) {
+                assert_ne!(strip.add(view_of(&page, top)), Progress::Lost, "{above} rows above, at {top}");
+            }
+
+            let written = |pixels: &[u32]| pixels.iter().copied().filter(|pixel| *pixel != WHITE).collect::<Vec<u32>>();
+
+            assert_eq!(written(&strip.into_image().bgra_pixels), written(&rows_of(&page, 0, last_top + VIEW)));
+        }
     }
 
     #[test]
