@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **Hiding data on the whole screen finds the CPF numbers it was missing**. In a wide area Windows often reads the dash of a CPF as a space, and capta passed over the number: with small text, sometimes every CPF on the screen. A CPF or phone number that Windows splits in two is found too.
+
 ## 0.9.2 — 2026-12-16
 
 ### App

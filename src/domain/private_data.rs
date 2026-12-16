@@ -27,13 +27,15 @@ const PHONE: &[char] = &['(', '-', '+'];
 const AT: char = '@';
 const SPACE: char = ' ';
 const WALL: char = '\n';
+const CPF: &[usize] = &[3, 3, 3, 2];
+const DASH_READ_AS_SPACE: &str = " ";
 const LONGEST_JOINT: usize = 3;
 const LOOKALIKES: [(char, char); 5] = [('O', '0'), ('o', '0'), ('I', '1'), ('l', '1'), ('|', '1')];
 
 const PATTERNS: [Pattern; 19] = [
     Pattern { digits: &[2, 2, 5, 4], marks: ANY },
     Pattern { digits: &[2, 2, 4, 4], marks: PHONE },
-    Pattern { digits: &[3, 3, 3, 2], marks: DASH },
+    Pattern { digits: CPF, marks: DASH },
     Pattern { digits: &[1, 3, 3, 4], marks: PHONE },
     Pattern { digits: &[4, 4, 4, 4, 4], marks: ANY },
     Pattern { digits: &[4, 4, 4, 4], marks: ANY },
@@ -58,13 +60,17 @@ impl Pattern {
             return false;
         };
 
-        let is_marked = |mark: &char| {
+        groups.iter().map(|group| group.digits).eq(self.digits.iter().copied())
+            && groups[1..].iter().all(Group::is_joined)
+            && (self.is_marked(groups) || self.digits == CPF && has_dots_but_lost_its_dash(groups))
+    }
+
+    fn is_marked(&self, groups: &[Group]) -> bool {
+        let has = |mark: &char| {
             groups[0].before.ends_with(*mark) || groups[1..].iter().any(|group| group.before.contains(*mark))
         };
 
-        groups.iter().map(|group| group.digits).eq(self.digits.iter().copied())
-            && groups[1..].iter().all(Group::is_joined)
-            && (self.marks.is_empty() || self.marks.iter().any(is_marked))
+        self.marks.is_empty() || self.marks.iter().any(has)
     }
 }
 
@@ -76,8 +82,39 @@ impl Group {
     }
 }
 
+fn has_dots_but_lost_its_dash(groups: &[Group]) -> bool {
+    let [_, dotted @ .., last] = groups else {
+        return false;
+    };
+
+    dotted.iter().all(|group| group.before.contains(DOT)) && last.before == DASH_READ_AS_SPACE
+}
+
 pub fn private_data(lines: &[Vec<Word>]) -> Vec<Rect> {
-    lines.iter().flat_map(|line| found_in(line)).collect()
+    rows_of(lines).iter().flat_map(|row| found_in(row)).collect()
+}
+
+fn rows_of(lines: &[Vec<Word>]) -> Vec<Vec<Word>> {
+    let mut rows: Vec<Vec<Word>> = Vec::new();
+
+    for line in lines {
+        match rows.iter_mut().find(|row| goes_on_with(row, line)) {
+            Some(row) => row.extend_from_slice(line),
+            None => rows.push(line.clone()),
+        }
+    }
+
+    rows
+}
+
+fn goes_on_with(row: &[Word], line: &[Word]) -> bool {
+    let (Some(Word { area: last, .. }), Some(Word { area: next, .. })) = (row.last(), line.first()) else {
+        return false;
+    };
+
+    let is_on_the_row = (last.top..last.bottom).contains(&next.center().y);
+
+    is_on_the_row && next.left >= last.right && gap_between(*last, *next) == SPACE
 }
 
 fn found_in(line: &[Word]) -> Vec<Rect> {
@@ -165,6 +202,7 @@ fn with_lookalikes_as_digits(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::geometry::Point;
 
     const HEIGHT: i32 = 16;
     const CHARACTER: i32 = 8;
@@ -213,6 +251,36 @@ mod tests {
     }
 
     #[test]
+    fn a_cpf_is_found_even_when_its_dash_was_read_as_a_space() {
+        assert_eq!(hidden("276.112.565 17"), ["276.112.565 17"]);
+        assert_eq!(hidden("CPF 592.551 .732 oo de Ana"), ["592.551 .732 oo"]);
+    }
+
+    #[test]
+    fn a_number_read_as_two_lines_on_the_same_row_is_found_whole() {
+        let start = line("860.443.668");
+        let end = start[0].area.right;
+        let found_with_the_rest_at = |left: i32, top: i32| {
+            let moved = |word: Word| Word {
+                area: word.area.translated(Point { x: left, y: top }),
+                ..word
+            };
+            let other = vec![Word {
+                text: "Ana".into(),
+                area: start[0].area.translated(Point { x: 0, y: -HEIGHT }),
+            }];
+
+            private_data(&[start.clone(), other, line("-44 ativo").into_iter().map(moved).collect()])
+        };
+
+        let whole = Rect { right: end + 2 + 3 * CHARACTER, ..start[0].area };
+
+        assert_eq!(found_with_the_rest_at(end + 2, 0), [whole]);
+        assert_eq!(found_with_the_rest_at(end + 2, 2 * HEIGHT), []);
+        assert_eq!(found_with_the_rest_at(end + 2 * HEIGHT, 0), []);
+    }
+
+    #[test]
     fn only_the_data_is_taken_from_a_longer_line() {
         assert_eq!(hidden("CPF 123.456.789-00 de Ana"), ["123.456.789-00"]);
         assert_eq!(hidden("Fale com ana@exemplo.com ou (51) 99999-0000"), ["ana@exemplo.com", "(51) 99999-0000"]);
@@ -237,6 +305,9 @@ mod tests {
             "2026-12-16 14:02:33",
             "R$ 1.234.567,89",
             "192.168.100.10",
+            "192. 168.100.10",
+            "276 112 565 17",
+            "R$ 1.234.567 2026",
             "CEP 01310-100",
             "@anaexemplo no chat",
             "Pedido 4521 de 2026",
