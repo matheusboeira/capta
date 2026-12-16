@@ -10,7 +10,7 @@ use windows::{
             },
             WindowsAndMessaging::{
                 GetCursorPos, IDC_ARROW, IDC_CROSS, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE,
-                IDC_SIZEWE,
+                IDC_SIZEWE, LoadCursorW, SetCursor,
             },
         },
     },
@@ -157,7 +157,13 @@ pub fn cursor_position(window: HWND) -> Point {
     Point { x: point.x, y: point.y }
 }
 
-pub fn cursor_resource(cursor: Cursor) -> PCWSTR {
+pub fn show_cursor(cursor: Cursor) {
+    if let Ok(loaded) = unsafe { LoadCursorW(None, cursor_resource(cursor)) } {
+        unsafe { SetCursor(Some(loaded)) };
+    }
+}
+
+fn cursor_resource(cursor: Cursor) -> PCWSTR {
     match cursor {
         Cursor::Arrow => IDC_ARROW,
         Cursor::Crosshair => IDC_CROSS,

@@ -7,15 +7,15 @@ use windows::{
             HiDpi::GetDpiForWindow,
             WindowsAndMessaging::{
                 CS_DBLCLKS, CreateWindowExW, GetClientRect, GetWindowPlacement, GetWindowRect, HWND_NOTOPMOST,
-                HWND_TOPMOST, IDC_CROSS, IsIconic, IsZoomed, LoadCursorW, RegisterClassExW, SET_WINDOW_POS_FLAGS,
-                SHOW_WINDOW_CMD, SW_RESTORE, SW_SHOW, SW_SHOWMAXIMIZED, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE,
-                SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPlacement, SetWindowPos, ShowWindow,
-                WINDOW_STYLE, WINDOWPLACEMENT, WM_NCCALCSIZE, WNDCLASSEXW, WS_CAPTION, WS_EX_TOPMOST, WS_MAXIMIZEBOX,
-                WS_MINIMIZEBOX, WS_SYSMENU,
+                HWND_TOPMOST, IDC_CROSS, IsIconic, IsZoomed, LoadCursorW, SET_WINDOW_POS_FLAGS, SHOW_WINDOW_CMD,
+                SW_RESTORE, SW_SHOW, SW_SHOWMAXIMIZED, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                SWP_NOZORDER, SetForegroundWindow, SetWindowPlacement, SetWindowPos, ShowWindow, WINDOW_STYLE,
+                WINDOWPLACEMENT, WM_NCCALCSIZE, WNDCLASSEXW, WS_CAPTION, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+                WS_SYSMENU,
             },
         },
     },
-    core::{Error, HSTRING, PCWSTR, Result, w},
+    core::{HSTRING, PCWSTR, Result, w},
 };
 
 use super::{
@@ -39,21 +39,14 @@ const ORDER_ONLY: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(SWP_NOMOVE.0 | SWP
 const MOVE_AND_RESIZE: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(SWP_NOZORDER.0 | SWP_NOACTIVATE.0);
 
 pub fn register_class() -> Result<()> {
-    let class = WNDCLASSEXW {
-        cbSize: size_of::<WNDCLASSEXW>() as u32,
+    window_state::register_class(WNDCLASSEXW {
         style: CS_DBLCLKS,
         lpfnWndProc: Some(empty_proc),
-        hInstance: unsafe { GetModuleHandleW(None)?.into() },
         hCursor: unsafe { LoadCursorW(None, IDC_CROSS)? },
         hIcon: executable_icon().unwrap_or_default(),
         lpszClassName: CLASS_NAME,
         ..Default::default()
-    };
-
-    match unsafe { RegisterClassExW(&class) } {
-        0 => Err(Error::from_thread()),
-        _ => Ok(()),
-    }
+    })
 }
 
 pub fn create(area: Rect, title: &str) -> Result<HWND> {

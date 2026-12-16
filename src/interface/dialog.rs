@@ -16,14 +16,14 @@ use windows::{
             },
             WindowsAndMessaging::{
                 CS_DBLCLKS, CreateWindowExW, DestroyWindow, FindWindowW, GWL_STYLE, GetWindowLongPtrW, IDC_ARROW,
-                IsIconic, LoadCursorW, RegisterClassExW, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER,
-                SetForegroundWindow, SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_DPICHANGED,
-                WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETTINGCHANGE,
-                WNDCLASSEXW, WS_CAPTION, WS_CLIPCHILDREN, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+                IsIconic, LoadCursorW, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow,
+                SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN,
+                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETTINGCHANGE, WNDCLASSEXW, WS_CAPTION,
+                WS_CLIPCHILDREN, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
             },
         },
     },
-    core::{BOOL, Error, HSTRING, PCWSTR, Result},
+    core::{BOOL, HSTRING, PCWSTR, Result},
 };
 
 use super::{
@@ -98,21 +98,14 @@ struct View {
 }
 
 pub fn register_class<C: Content + 'static>(name: PCWSTR) -> Result<()> {
-    let class = WNDCLASSEXW {
-        cbSize: size_of::<WNDCLASSEXW>() as u32,
+    window_state::register_class(WNDCLASSEXW {
         style: CS_DBLCLKS,
         lpfnWndProc: Some(dialog_proc::<C>),
-        hInstance: unsafe { GetModuleHandleW(None)?.into() },
         hCursor: unsafe { LoadCursorW(None, IDC_ARROW)? },
         hIcon: executable_icon().unwrap_or_default(),
         lpszClassName: name,
         ..Default::default()
-    };
-
-    match unsafe { RegisterClassExW(&class) } {
-        0 => Err(Error::from_thread()),
-        _ => Ok(()),
-    }
+    })
 }
 
 pub fn open<C: Content + 'static>(name: PCWSTR, title: &str, content: C, fonts: Rc<Fonts>) -> Result<()> {

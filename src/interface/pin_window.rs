@@ -10,10 +10,10 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
             WindowsAndMessaging::{
-                HTCAPTION, LoadCursorW, PostMessageW, SHOW_WINDOW_CMD, SIZE_MINIMIZED, SW_MAXIMIZE, SW_MINIMIZE,
-                SW_RESTORE, SetCursor, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CLOSE,
-                WM_DRAWITEM, WM_ENTERIDLE, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MEASUREITEM,
-                WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE,
+                HTCAPTION, PostMessageW, SHOW_WINDOW_CMD, SIZE_MINIMIZED, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
+                ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_DRAWITEM, WM_ENTERIDLE,
+                WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MEASUREITEM, WM_MOUSEMOVE,
+                WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE,
             },
         },
     },
@@ -25,8 +25,8 @@ use super::{
     chrome_painter::ChromePainter,
     editor_window,
     messages::{
-        WM_MOUSELEAVE, ask_for_leave_notice, client_origin, cursor_position, cursor_resource, held_modifiers,
-        is_held_down, is_modifier_key, key_from, low_word, point_from, wheel_delta, whole_notches,
+        WM_MOUSELEAVE, ask_for_leave_notice, client_origin, cursor_position, held_modifiers, is_held_down,
+        is_modifier_key, key_from, low_word, point_from, show_cursor, wheel_delta, whole_notches,
     },
     overlay::{self, Editing},
     picture_scene::{PictureScene, WINDOW_BACKDROP, part_of, show},
@@ -304,10 +304,7 @@ impl PinnedCapture {
 
     fn set_cursor(&self, window: HWND) -> Option<LRESULT> {
         let cursor = self.pin.borrow().cursor_at(cursor_position(window));
-
-        if let Ok(loaded) = unsafe { LoadCursorW(None, cursor_resource(cursor)) } {
-            unsafe { SetCursor(Some(loaded)) };
-        }
+        show_cursor(cursor);
 
         CURSOR_WAS_SET
     }

@@ -11,9 +11,8 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::DragDetect,
             WindowsAndMessaging::{
-                CS_DROPSHADOW, FindWindowW, KillTimer, LoadCursorW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER,
-                SetCursor, SetTimer, SetWindowPos, ShowWindow, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
-                WM_SETCURSOR, WM_TIMER,
+                CS_DROPSHADOW, FindWindowW, KillTimer, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SetTimer,
+                SetWindowPos, ShowWindow, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_TIMER,
             },
         },
     },
@@ -25,7 +24,7 @@ use super::{
     chrome_painter::ChromePainter,
     dialog::{scale_of, vanish},
     floating_window::{create_window, register},
-    messages::{WM_MOUSELEAVE, ask_for_leave_notice, client_origin, cursor_position, cursor_resource, point_from},
+    messages::{WM_MOUSELEAVE, ask_for_leave_notice, client_origin, cursor_position, point_from, show_cursor},
     window_state::{self, Message},
 };
 use crate::{
@@ -230,10 +229,7 @@ impl CardWindow {
 
     fn set_cursor(&self, window: HWND) -> Option<LRESULT> {
         let cursor = self.card.borrow().cursor_at(cursor_position(window));
-
-        if let Ok(loaded) = unsafe { LoadCursorW(None, cursor_resource(cursor)) } {
-            unsafe { SetCursor(Some(loaded)) };
-        }
+        show_cursor(cursor);
 
         CURSOR_WAS_SET
     }

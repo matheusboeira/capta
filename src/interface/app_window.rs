@@ -19,9 +19,9 @@ use windows::{
             WindowsAndMessaging::{
                 ASFW_ANY, AllowSetForegroundWindow, CreateWindowExW, DestroyWindow, DispatchMessageW, FindWindowW,
                 GetMessageW, KillTimer, MB_ICONERROR, MB_ICONWARNING, MSG, MessageBoxW, PostMessageW, PostQuitMessage,
-                RegisterClassExW, RegisterWindowMessageW, SetTimer, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE,
-                WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DRAWITEM, WM_ENTERIDLE,
-                WM_HOTKEY, WM_LBUTTONUP, WM_MEASUREITEM, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW,
+                RegisterWindowMessageW, SetTimer, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE,
+                WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DRAWITEM, WM_ENTERIDLE, WM_HOTKEY,
+                WM_LBUTTONUP, WM_MEASUREITEM, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW,
             },
         },
     },
@@ -119,17 +119,11 @@ struct App {
 pub fn create() -> Result<HWND> {
     let instance = unsafe { GetModuleHandleW(None)?.into() };
 
-    let class = WNDCLASSEXW {
-        cbSize: size_of::<WNDCLASSEXW>() as u32,
+    window_state::register_class(WNDCLASSEXW {
         lpfnWndProc: Some(app_proc),
-        hInstance: instance,
         lpszClassName: CLASS_NAME,
         ..Default::default()
-    };
-
-    if unsafe { RegisterClassExW(&class) } == 0 {
-        return Err(Error::from_thread());
-    }
+    })?;
 
     unsafe {
         CreateWindowExW(

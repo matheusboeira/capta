@@ -31,6 +31,7 @@ const READ_SELECTION: u32 = 0x00B0;
 const TEXT_SIZE: i32 = 13;
 const LEAVING_KEYS: [VIRTUAL_KEY; 3] = [VK_TAB, VK_ESCAPE, VK_RETURN];
 pub const TEXT_CHANGED: usize = 0x0300;
+pub const FOCUS_TAKEN: usize = 0x0100;
 pub const FOCUS_LOST: usize = 0x0200;
 
 #[derive(Clone, Copy)]

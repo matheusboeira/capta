@@ -27,7 +27,7 @@ use super::{
     app_window::{self, PAUSE_HOTKEYS, RESUME_HOTKEYS},
     dialog::{self, Content},
     messages::{is_theme_change, low_word, point_from},
-    text_field::{self, TEXT_CHANGED, TextField},
+    text_field::{self, FOCUS_LOST, FOCUS_TAKEN, TEXT_CHANGED, TextField},
     window_state::Message,
 };
 use crate::{
@@ -211,6 +211,7 @@ impl Content for SettingsWindow {
             WM_ACTIVATE if low_word(wparam.0) == WA_INACTIVE => self.stop_recording(window),
             WM_DESTROY => self.stop_recording(window),
             WM_COMMAND if wparam.0 >> 16 == TEXT_CHANGED => self.file_name_changed(window),
+            WM_COMMAND if [FOCUS_TAKEN, FOCUS_LOST].contains(&(wparam.0 >> 16)) => dialog::invalidate(window),
             WM_CTLCOLOREDIT => return Some(text_field::color_for(HDC(wparam.0 as _), theme::system_theme())),
             WM_DPICHANGED => self.place_the_field(Scale::from_dpi(low_word(wparam.0) as i32)),
             WM_SETTINGCHANGE if is_theme_change(lparam) => self.with_field(TextField::repaint),

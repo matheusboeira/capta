@@ -1,9 +1,13 @@
-use windows::Win32::{
-    Foundation::{HWND, LPARAM, LRESULT, WPARAM},
-    UI::WindowsAndMessaging::{
-        DefWindowProcW, GWLP_USERDATA, GWLP_WNDPROC, GetWindowLongPtrW, PostMessageW, SetWindowLongPtrW, WM_CLOSE,
-        WM_NCDESTROY,
+use windows::{
+    Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+        System::LibraryLoader::GetModuleHandleW,
+        UI::WindowsAndMessaging::{
+            DefWindowProcW, GWLP_USERDATA, GWLP_WNDPROC, GetWindowLongPtrW, PostMessageW, RegisterClassExW,
+            SetWindowLongPtrW, WM_CLOSE, WM_NCDESTROY, WNDCLASSEXW,
+        },
     },
+    core::{Error, Result},
 };
 
 pub type Procedure = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
@@ -14,6 +18,19 @@ pub struct Message {
     pub id: u32,
     pub wparam: WPARAM,
     pub lparam: LPARAM,
+}
+
+pub fn register_class(class: WNDCLASSEXW) -> Result<()> {
+    let class = WNDCLASSEXW {
+        cbSize: size_of::<WNDCLASSEXW>() as u32,
+        hInstance: unsafe { GetModuleHandleW(None)?.into() },
+        ..class
+    };
+
+    match unsafe { RegisterClassExW(&class) } {
+        0 => Err(Error::from_thread()),
+        _ => Ok(()),
+    }
 }
 
 pub fn attach<T>(window: HWND, state: T) {

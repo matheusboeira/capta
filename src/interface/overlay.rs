@@ -13,11 +13,11 @@ use windows::{
             Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
             WindowsAndMessaging::{
                 CS_DBLCLKS, CreateWindowExW, DestroyWindow, FindWindowW, GW_OWNER, GetWindow, HTCAPTION, IDC_CROSS,
-                KillTimer, LoadCursorW, PostMessageW, RegisterClassExW, SHOW_WINDOW_CMD, SIZE_MINIMIZED, SW_MAXIMIZE,
-                SW_MINIMIZE, SW_RESTORE, SetCursor, SetTimer, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP,
-                WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-                WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE,
-                WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                KillTimer, LoadCursorW, PostMessageW, SHOW_WINDOW_CMD, SIZE_MINIMIZED, SW_MAXIMIZE, SW_MINIMIZE,
+                SW_RESTORE, SetTimer, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR,
+                WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+                WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP,
+                WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -30,9 +30,9 @@ use super::{
     copied_card, editor_window,
     map_rail::MapRail,
     messages::{
-        WM_MOUSELEAVE, ask_for_leave_notice, client_origin, cursor_position, cursor_resource, held_modifiers,
-        is_alt_held, is_alt_key, is_held_down, is_modifier_key, key_from, low_word, point_from, pointer_modifiers,
-        wheel_delta, whole_notches,
+        WM_MOUSELEAVE, ask_for_leave_notice, client_origin, cursor_position, held_modifiers, is_alt_held, is_alt_key,
+        is_held_down, is_modifier_key, key_from, low_word, point_from, pointer_modifiers, show_cursor, wheel_delta,
+        whole_notches,
     },
     picture_scene::{PictureScene, WINDOW_BACKDROP, show},
     pin_window::{PinKit, PinnedPicture},
@@ -92,20 +92,13 @@ fn stop_polling_element(window: HWND) {
 }
 
 pub fn register_class() -> Result<()> {
-    let class = WNDCLASSEXW {
-        cbSize: size_of::<WNDCLASSEXW>() as u32,
+    window_state::register_class(WNDCLASSEXW {
         style: CS_DBLCLKS,
         lpfnWndProc: Some(overlay_proc),
-        hInstance: unsafe { GetModuleHandleW(None)?.into() },
         hCursor: unsafe { LoadCursorW(None, IDC_CROSS)? },
         lpszClassName: CLASS_NAME,
         ..Default::default()
-    };
-
-    match unsafe { RegisterClassExW(&class) } {
-        0 => Err(Error::from_thread()),
-        _ => Ok(()),
-    }
+    })
 }
 
 pub fn open(app_window: HWND, kit: Rc<CaptureKit>, preset: Option<Rect>) -> Result<()> {
@@ -876,10 +869,7 @@ impl Overlay {
         let session_cursor = || self.session.borrow().cursor_at(on_window, held_modifiers());
         let rail_cursor = self.on_map(|rail| rail.contains(on_window).then_some(Cursor::Arrow));
         let cursor = self.header.cursor_at(on_window).or(rail_cursor).unwrap_or_else(session_cursor);
-
-        if let Ok(loaded) = unsafe { LoadCursorW(None, cursor_resource(cursor)) } {
-            unsafe { SetCursor(Some(loaded)) };
-        }
+        show_cursor(cursor);
 
         Outcome::Value(CURSOR_WAS_SET)
     }
