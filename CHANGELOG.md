@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.4 — 2026-12-17
+
+### App
+
+- **Undo brings back the area**: Ctrl+Z and Ctrl+Y walk through the areas chosen as well as the drawings, in the order they were made. An area moved, resized, taken away with the right button or brought back with U returns on undo.
+- **Arrow keys and wheel turns in a row are undone in one step**. Moving a drawing or the area with the arrows used to take one Ctrl+Z per press, and changing a drawing's thickness with the wheel one per notch.
+
+### Fixes
+
+- **A long capture no longer stops near the top of a page with repeated lines**, such as a chat with the same message many times. It now reads the page on every turn of the wheel, and scrolls about 25% faster.
+- **Save on the card shown after copying no longer closes capta**.
+- **Every Ctrl+Z undoes something**: a click on a drawing or one of its ends that did not move it, or an arrow key against the edge, left a step that changed nothing.
+
 ## 0.9.3 — 2026-12-17
 
 ### App
