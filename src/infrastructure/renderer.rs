@@ -132,7 +132,11 @@ impl Canvas for FrameCanvas<'_> {
     }
 
     fn pixelate(&mut self, area: Rect, block: i32) {
-        let visible = Rect::sized(self.origin, self.frame.size());
+        let painted = Rect::sized(self.origin, self.frame.size());
+
+        let Some(visible) = painted.intersection(self.screen.bounds()) else {
+            return;
+        };
 
         for tile in area.blocks(block, visible) {
             let color = self.screen.average(tile);

@@ -77,7 +77,7 @@ fn pinned_over(place: Rect, kit: &Rc<PinKit>, look: PinLook) -> Pinning {
 
     Box::new(move |window, picture, _viewport| {
         let pin = Pin::new(picture.original.size(), look, editor_window::scale_of(window), kit.fonts.clone());
-        let pin = pin_window::over_place(pin, place);
+        let pin = pin_window::over_place(pin.around(picture.paper()), place);
         editor_window::restore_to(window, pin.window());
         pin_window::show_in(window, kit, pin, picture);
     })

@@ -1,17 +1,18 @@
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Gdi::{InvalidateRect, UpdateWindow},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             HiDpi::GetDpiForWindow,
             WindowsAndMessaging::{
-                CS_DBLCLKS, CreateWindowExW, GetClientRect, GetWindowPlacement, GetWindowRect, HWND_NOTOPMOST,
-                HWND_TOPMOST, IDC_CROSS, IsIconic, IsZoomed, LoadCursorW, SET_WINDOW_POS_FLAGS, SHOW_WINDOW_CMD,
+                CS_DBLCLKS, CreateWindowExW, GetClientRect, GetWindowPlacement, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT,
+                HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST,
+                IDC_CROSS, IsIconic, IsZoomed, LoadCursorW, MINMAXINFO, SC_SIZE, SET_WINDOW_POS_FLAGS, SHOW_WINDOW_CMD,
                 SW_RESTORE, SW_SHOW, SW_SHOWMAXIMIZED, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
                 SWP_NOZORDER, SetForegroundWindow, SetWindowPlacement, SetWindowPos, ShowWindow, WINDOW_STYLE,
-                WINDOWPLACEMENT, WM_NCCALCSIZE, WNDCLASSEXW, WS_CAPTION, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
-                WS_SYSMENU,
+                WINDOWPLACEMENT, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_SETCURSOR, WM_SYSCOMMAND, WMSZ_LEFT,
+                WNDCLASSEXW, WS_CAPTION, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WVR_REDRAW,
             },
         },
     },
@@ -20,11 +21,16 @@ use windows::{
 
 use super::{
     chrome_painter::window_edge,
+    messages::{client_origin, low_word, point_from, show_cursor},
     window_state::{self, Message},
 };
 use crate::{
-    application::{caption::WindowState, pin::Standing},
-    domain::geometry::{Rect, Scale, Size},
+    application::{caption::WindowState, pin::Standing, window_edges::edge_at},
+    domain::{
+        geometry::{Rect, Scale, Size},
+        input::Cursor,
+        selection::{Handle, Side},
+    },
     infrastructure::{
         app_icon::executable_icon,
         gdi::{from_win_rect, win_rect},
@@ -164,7 +170,21 @@ pub fn restore_to(window: HWND, area: Rect) {
 }
 
 pub fn handle_frame(message: Message) -> Option<LRESULT> {
-    (message.id == WM_NCCALCSIZE).then(|| paint_over_the_whole_frame(message.window, message.lparam))
+    match message.id {
+        WM_NCCALCSIZE => Some(paint_over_the_whole_frame(message)),
+        WM_NCHITTEST => edge_under(message).map(|edge| LRESULT(hit_code(edge) as isize)),
+        WM_SETCURSOR => cursor_over(low_word(message.lparam.0 as usize)).map(show_edge_cursor),
+        WM_NCLBUTTONDOWN => sizing_from(message.wparam.0 as u32).map(|sizing| start_sizing(message, sizing)),
+        _ => None,
+    }
+}
+
+pub fn limit_size(lparam: LPARAM, smallest: Size) -> LRESULT {
+    if let Some(limits) = unsafe { (lparam.0 as *mut MINMAXINFO).as_mut() } {
+        limits.ptMinTrackSize = POINT { x: smallest.width, y: smallest.height };
+    }
+
+    LRESULT(0)
 }
 
 unsafe extern "system" fn empty_proc(window: HWND, id: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -173,12 +193,63 @@ unsafe extern "system" fn empty_proc(window: HWND, id: u32, wparam: WPARAM, lpar
     handle_frame(message).unwrap_or_else(|| window_state::default_handling(message))
 }
 
-fn paint_over_the_whole_frame(window: HWND, lparam: LPARAM) -> LRESULT {
+fn paint_over_the_whole_frame(message: Message) -> LRESULT {
+    let Message { window, wparam, lparam, .. } = message;
+
     if let Some(area) = unsafe { (lparam.0 as *mut RECT).as_mut() }.filter(|_| is_maximized(window)) {
         *area = work_area_around(from_win_rect(*area)).map_or(*area, win_rect);
     }
 
-    LRESULT(0)
+    LRESULT([0, WVR_REDRAW as isize][usize::from(wparam.0 != 0)])
+}
+
+fn edge_under(message: Message) -> Option<Handle> {
+    let Message { window, lparam, .. } = message;
+    let at = point_from(lparam).translated(client_origin(window).opposite());
+
+    edge_at(size_of_client(window), at, scale_of(window)).filter(|_| !is_maximized(window))
+}
+
+fn cursor_over(hit: u32) -> Option<Cursor> {
+    match hit {
+        HTLEFT | HTRIGHT => Some(Cursor::ResizeHorizontal),
+        HTTOP | HTBOTTOM => Some(Cursor::ResizeVertical),
+        HTTOPLEFT | HTBOTTOMRIGHT => Some(Cursor::ResizeDiagonal),
+        HTTOPRIGHT | HTBOTTOMLEFT => Some(Cursor::ResizeAntiDiagonal),
+        _ => None,
+    }
+}
+
+fn show_edge_cursor(cursor: Cursor) -> LRESULT {
+    show_cursor(cursor);
+
+    LRESULT(1)
+}
+
+fn sizing_from(hit: u32) -> Option<u32> {
+    (HTLEFT..=HTBOTTOMRIGHT).contains(&hit).then(|| SC_SIZE + WMSZ_LEFT + hit - HTLEFT)
+}
+
+fn start_sizing(message: Message, sizing: u32) -> LRESULT {
+    window_state::default_handling(Message {
+        id: WM_SYSCOMMAND,
+        wparam: WPARAM(sizing as usize),
+        ..message
+    })
+}
+
+fn hit_code(edge: Handle) -> u32 {
+    match (edge.horizontal, edge.vertical) {
+        (Some(Side::Start), Some(Side::Start)) => HTTOPLEFT,
+        (Some(Side::End), Some(Side::Start)) => HTTOPRIGHT,
+        (Some(Side::Start), Some(Side::End)) => HTBOTTOMLEFT,
+        (Some(Side::End), Some(Side::End)) => HTBOTTOMRIGHT,
+        (Some(Side::Start), None) => HTLEFT,
+        (Some(Side::End), None) => HTRIGHT,
+        (None, Some(Side::Start)) => HTTOP,
+        (None, Some(Side::End)) => HTBOTTOM,
+        (None, None) => HTCLIENT,
+    }
 }
 
 fn is_maximized(window: HWND) -> bool {
@@ -217,4 +288,32 @@ fn placement_of(window: HWND) -> Option<WINDOWPLACEMENT> {
     unsafe { GetWindowPlacement(window, &mut placement) }.ok()?;
 
     Some(placement)
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::UI::WindowsAndMessaging::{HTCAPTION, WMSZ_BOTTOMRIGHT, WMSZ_TOP};
+
+    use super::*;
+
+    #[test]
+    fn a_press_on_an_edge_asks_windows_to_pull_that_edge_and_the_title_does_not() {
+        assert_eq!(sizing_from(HTLEFT), Some(SC_SIZE + WMSZ_LEFT));
+        assert_eq!(sizing_from(HTTOP), Some(SC_SIZE + WMSZ_TOP));
+        assert_eq!(sizing_from(HTBOTTOMRIGHT), Some(SC_SIZE + WMSZ_BOTTOMRIGHT));
+        assert_eq!(sizing_from(HTCAPTION), None);
+        assert_eq!(sizing_from(HTCLIENT), None);
+    }
+
+    #[test]
+    fn each_edge_shows_the_arrows_of_the_way_it_moves() {
+        let edge = |horizontal, vertical| Handle { horizontal, vertical };
+        let sides = [None, Some(Side::Start), Some(Side::End)];
+
+        for edge in sides.into_iter().flat_map(|across| sides.map(|down| edge(across, down))) {
+            let expected = (edge != Handle::BODY).then(|| edge.cursor());
+
+            assert_eq!(cursor_over(hit_code(edge)), expected);
+        }
+    }
 }

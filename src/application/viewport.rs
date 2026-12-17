@@ -3,9 +3,6 @@ use crate::domain::geometry::{Point, Rect, Scale, Size};
 const PAGE_MARGINS: Margins = Margins { side: 12, top: 20, bottom: 96 };
 const NO_MARGINS: Margins = Margins { side: 0, top: 0, bottom: 0 };
 const SCROLL_STEP: i32 = 120;
-const BAR_WIDTH: i32 = 6;
-const BAR_INSET: i32 = 8;
-const SMALLEST_BAR: i32 = 24;
 pub const ACTUAL_SIZE: i32 = 1000;
 const ONLY_ACTUAL_SIZE: [i32; 1] = [ACTUAL_SIZE];
 const ZOOMS: [i32; 10] = [200, 330, 500, 670, 750, 1000, 1500, 2000, 3000, 4000];
@@ -36,12 +33,14 @@ struct Centering {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Viewport {
     picture: Size,
+    paper: Rect,
     stage: Rect,
     footer: i32,
     scale: Scale,
     zooms: &'static [i32],
     zoom: i32,
     scroll: Point,
+    aside: Point,
     margins: Margins,
     centering: Centering,
 }
@@ -50,12 +49,14 @@ impl Viewport {
     pub fn new(picture: Size, stage: Rect, scale: Scale) -> Viewport {
         Viewport {
             picture,
+            paper: Rect::sized(Point::default(), picture),
             stage,
             footer: 0,
             scale,
             zooms: &ONLY_ACTUAL_SIZE,
             zoom: ACTUAL_SIZE,
             scroll: Point::default(),
+            aside: Point::default(),
             margins: NO_MARGINS,
             centering: AT_THE_CORNER,
         }
@@ -79,13 +80,31 @@ impl Viewport {
     }
 
     pub fn at(self, zoom: i32, row: i32) -> Viewport {
-        let zoomed = Viewport { zoom, ..self };
+        let zoomed = Viewport { zoom, ..self }.in_the_middle();
 
         Viewport {
-            scroll: Point { x: 0, y: zoomed.zoomed_length(row) },
+            scroll: Point {
+                x: 0,
+                y: zoomed.zoomed_length(row) - zoomed.zoomed_length(self.paper.top),
+            },
             ..zoomed
         }
         .clamped()
+    }
+
+    pub fn around(self, paper: Rect) -> Viewport {
+        let laid = Viewport { paper, ..self }.in_the_middle();
+        let aside = self.origin().translated(laid.origin().opposite());
+
+        Viewport { aside, ..laid }.clamped()
+    }
+
+    pub fn in_the_middle(self) -> Viewport {
+        Viewport { aside: Point::default(), ..self }
+    }
+
+    pub fn paper(self) -> Rect {
+        self.paper
     }
 
     pub fn on_stage(self, stage: Rect) -> Viewport {
@@ -187,13 +206,7 @@ impl Viewport {
         let middle = self.stage.center();
         let shown = Point { x: self.zoomed_length(at.x), y: self.zoomed_length(at.y) };
 
-        self.scrolled_to(self.corner().translated(shown).translated(middle.opposite()))
-    }
-
-    pub fn magnified(self, zoom: i32) -> Viewport {
-        let (smallest, largest) = (self.zooms[0], self.zooms[self.zooms.len() - 1]);
-
-        self.zoomed_to(zoom.clamp(smallest, largest), self.stage.origin())
+        self.scrolled_to(self.start().translated(shown).translated(middle.opposite()))
     }
 
     pub fn zoomed(self, steps: i32, at: Point) -> Viewport {
@@ -215,59 +228,26 @@ impl Viewport {
     pub fn fitted(self) -> Viewport {
         let room = self.room();
         let share = |room: i32, length: i32| room * ACTUAL_SIZE / length.max(1);
-        let zoom = share(room.width, self.picture.width).min(share(room.height, self.picture.height));
+        let zoom = share(room.width, self.paper.width()).min(share(room.height, self.paper.height()));
 
-        self.at(zoom.clamp(SMALLEST_ZOOM, ACTUAL_SIZE), 0)
+        self.at(zoom.clamp(SMALLEST_ZOOM, ACTUAL_SIZE), self.paper.top)
     }
 
-    pub fn scrolled_down(self) -> i32 {
-        self.scroll.y
+    pub fn scroll(self) -> Point {
+        self.scroll
     }
 
-    pub fn farthest_down(self) -> i32 {
-        self.farthest().y
-    }
-
-    pub fn scrolled_down_to(self, y: i32) -> Viewport {
-        self.scrolled_to(Point { y, ..self.scroll })
-    }
-
-    pub fn scroll_bars(self) -> Vec<Rect> {
-        [self.bar_down(), self.bar_across()].into_iter().flatten().collect()
-    }
-
-    fn bar_down(self) -> Option<Rect> {
-        let (start, length) = self.bar(self.stage.height(), self.scroll.y, self.farthest().y)?;
-        let width = self.scale.px(BAR_WIDTH);
-        let x = self.stage.right - self.scale.px(BAR_INSET) - width;
-
-        Some(Rect::sized(Point { x, y: self.stage.top + start }, Size { width, height: length }))
-    }
-
-    pub fn bar_across(self) -> Option<Rect> {
-        let (start, length) = self.bar(self.stage.width(), self.scroll.x, self.farthest().x)?;
-        let height = self.scale.px(BAR_WIDTH);
-        let y = self.stage.bottom - self.scale.px(BAR_INSET) - height;
-
-        Some(Rect::sized(Point { x: self.stage.left + start, y }, Size { width: length, height }))
-    }
-
-    fn bar(self, room: i32, scroll: i32, farthest: i32) -> Option<(i32, i32)> {
-        let farthest = Some(farthest).filter(|farthest| *farthest > 0)?;
-        let inset = self.scale.px(BAR_INSET);
-        let track = room - 2 * inset;
-        let length = share(track, room, farthest + room).max(self.scale.px(SMALLEST_BAR)).min(track);
-
-        Some((inset + share(track - length, scroll, farthest), length))
+    pub fn scrolled_to(self, scroll: Point) -> Viewport {
+        Viewport { scroll, ..self }.clamped()
     }
 
     fn zoomed_to(self, zoom: i32, at: Point) -> Viewport {
-        let zoomed = Viewport { zoom, ..self };
+        let zoomed = Viewport { zoom, ..self }.in_the_middle();
         let origin = self.origin();
         let kept = |at: i32, origin: i32| at - share(at - origin, zoom, self.zoom);
         let wanted = Point { x: kept(at.x, origin.x), y: kept(at.y, origin.y) };
 
-        zoomed.scrolled_to(self.corner().translated(wanted.opposite()))
+        zoomed.scrolled_to(zoomed.start().translated(wanted.opposite()))
     }
 
     fn first_pixel(self, length: i32) -> i32 {
@@ -284,8 +264,8 @@ impl Viewport {
 
     pub fn shown(self) -> Size {
         Size {
-            width: self.zoomed_length(self.picture.width),
-            height: self.zoomed_length(self.picture.height),
+            width: self.zoomed_length(self.paper.right) - self.zoomed_length(self.paper.left),
+            height: self.zoomed_length(self.paper.bottom) - self.zoomed_length(self.paper.top),
         }
     }
 
@@ -304,38 +284,55 @@ impl Viewport {
     }
 
     fn origin(self) -> Point {
-        let (room, shown) = (self.room(), self.shown());
-
-        let middle = Point {
-            x: self.centering.across * (room.width - shown.width).max(0) / 2,
-            y: self.centering.down * (room.height - shown.height).max(0) / 2,
-        };
-
-        self.corner().translated(middle).translated(self.scroll.opposite())
+        self.start().translated(self.aside).translated(self.scroll.opposite())
     }
 
-    fn farthest(self) -> Point {
-        let (shown, room) = (self.shown(), self.room());
+    fn start(self) -> Point {
+        let (spare, corner) = (self.spare(), self.corner());
 
         Point {
-            x: (shown.width - room.width).max(0),
-            y: (shown.height - room.height).max(0),
+            x: corner.x + before(spare.x, self.centering.across) - self.zoomed_length(self.paper.left),
+            y: corner.y + before(spare.y, self.centering.down) - self.zoomed_length(self.paper.top),
         }
     }
 
-    fn scrolled_to(self, scroll: Point) -> Viewport {
-        Viewport { scroll, ..self }.clamped()
+    fn spare(self) -> Point {
+        let (shown, room) = (self.shown(), self.room());
+
+        Point { x: room.width - shown.width, y: room.height - shown.height }
+    }
+
+    pub fn farthest(self) -> Point {
+        let spare = self.spare();
+
+        Point { x: (-spare.x).max(0), y: (-spare.y).max(0) }
     }
 
     fn clamped(self) -> Viewport {
-        let farthest = self.farthest();
-        let scroll = Point {
-            x: self.scroll.x.clamp(0, farthest.x),
-            y: self.scroll.y.clamp(0, farthest.y),
+        let (farthest, spare) = (self.farthest(), self.spare());
+
+        let kept_aside = |aside: i32, spare: i32, centering: i32| {
+            let before = before(spare, centering);
+
+            aside.clamp(-before, spare.max(0) - before)
         };
 
-        Viewport { scroll, ..self }
+        Viewport {
+            scroll: Point {
+                x: (self.scroll.x - self.aside.x).clamp(0, farthest.x),
+                y: (self.scroll.y - self.aside.y).clamp(0, farthest.y),
+            },
+            aside: Point {
+                x: kept_aside(self.aside.x, spare.x, self.centering.across),
+                y: kept_aside(self.aside.y, spare.y, self.centering.down),
+            },
+            ..self
+        }
     }
+}
+
+fn before(spare: i32, centering: i32) -> i32 {
+    centering * spare.max(0) / 2
 }
 
 pub fn share(length: i32, part: i32, whole: i32) -> i32 {
@@ -372,7 +369,6 @@ mod tests {
         assert_eq!(screen.on_picture(point(700, 300)), point(700, 300));
         assert!(!screen.can_scroll());
         assert_eq!(screen.scrolled(SCROLL_DOWN), screen);
-        assert_eq!(screen.scroll_bars(), Vec::new());
         assert!(!screen.can_zoom());
         assert_eq!(screen.zoomed(1, point(700, 300)), screen);
     }
@@ -426,17 +422,6 @@ mod tests {
     }
 
     #[test]
-    fn the_scroll_bar_shows_how_far_the_picture_has_scrolled() {
-        let stage = Rect::sized(Point::default(), WINDOW);
-        let pin = Viewport::of_a_pin(PAGE, stage, Scale::from_dpi(96));
-        let end = pin.scrolled(100 * SCROLL_DOWN);
-
-        assert_eq!(pin.scroll_bars(), vec![Rect { left: 1426, top: 8, right: 1432, bottom: 314 }]);
-        assert_eq!(end.scroll_bars()[0].bottom, 892);
-        assert_eq!(pin.bar_across(), None);
-    }
-
-    #[test]
     fn zooming_in_keeps_the_pixel_under_the_pointer_where_it_was() {
         let tall = page(PAGE).scrolled(3 * SCROLL_DOWN);
         let pointer = point(700, 450);
@@ -481,14 +466,13 @@ mod tests {
     }
 
     #[test]
-    fn a_zoomed_page_wider_than_the_window_scrolls_across_with_its_own_bar() {
+    fn a_zoomed_page_wider_than_the_window_scrolls_across() {
         let twice = page(Size { width: 960, height: 600 }).zoomed(2, point(240, 20));
 
         assert!(twice.can_scroll() && twice.can_scroll_across());
         assert_eq!(twice.on_picture(point(12, 20)), point(0, 0));
         assert_eq!(twice.scrolled_across(SCROLL_DOWN).on_picture(point(12, 20)), point(60, 0));
         assert_eq!(twice.scrolled_across(100 * SCROLL_DOWN).on_picture(point(1428, 20)).x, 960);
-        assert_eq!(twice.bar_across().map(|bar| (bar.left, bar.bottom)), Some((8, 892)));
     }
 
     #[test]
@@ -528,17 +512,15 @@ mod tests {
         let shown = Viewport::of_a_pin(Size { width: 100, height: 60 }, stage, Scale::from_dpi(96));
 
         assert_eq!(shown.point_on_window(point(0, 0)), point(70, 67));
-        assert!(shown.scroll_bars().is_empty());
+        assert!(!shown.can_scroll() && !shown.can_scroll_across());
     }
 
     #[test]
-    fn a_pin_steps_through_its_own_zooms_and_a_pulled_corner_stops_at_both_ends() {
+    fn a_pin_steps_through_its_own_zooms() {
         let stage = Rect::sized(point(0, 32), Size { width: 960, height: 600 });
         let pin = Viewport::of_a_pin(Size { width: 960, height: 600 }, stage, Scale::from_dpi(96));
 
         assert_eq!((pin.zoomed(1, point(0, 32)).percent(), pin.zoomed(-1, point(0, 32)).percent()), (110, 90));
-        assert_eq!((pin.magnified(1).percent(), pin.magnified(99_999).percent()), (25, 400));
-        assert_eq!(pin.magnified(1083).percent(), 108);
     }
 
     #[test]
@@ -550,6 +532,41 @@ mod tests {
         assert_eq!(framed.stage_and_footer(), framed.stage());
     }
 
+    const LEFT_AND_ABOVE: Rect = Rect { left: -60, top: -40, right: 960, bottom: 600 };
+
+    #[test]
+    fn paper_around_the_picture_leaves_it_where_it_was_until_the_paper_no_longer_fits() {
+        let picture = Size { width: 960, height: 600 };
+        let pin = Viewport::of_a_pin(picture, Rect::sized(Point::default(), WINDOW), Scale::from_dpi(96));
+        let drawn = pin.around(LEFT_AND_ABOVE);
+        let tight = drawn.on_stage(Rect::sized(Point::default(), LEFT_AND_ABOVE.size()));
+
+        assert_eq!(drawn.on_picture(point(700, 300)), pin.on_picture(point(700, 300)));
+        assert!(!drawn.can_scroll() && !drawn.can_scroll_across());
+        assert_eq!(tight.point_on_window(Point::default()), point(60, 40));
+        assert_eq!(drawn.around(Rect::sized(Point::default(), picture)), pin);
+    }
+
+    #[test]
+    fn paper_above_a_page_that_scrolls_is_reached_by_scrolling_up() {
+        let tall = page(PAGE);
+        let drawn = tall.around(Rect { left: 0, top: -40, right: 960, bottom: 2600 });
+
+        assert_eq!(view(drawn), view(tall));
+        assert_eq!(drawn.scroll().y, 40);
+        assert_eq!(view(drawn.scrolled(SCROLL_UP)).top, view(tall).top - 40);
+        assert_eq!(view(drawn.scrolled(100 * SCROLL_DOWN)), view(tall.scrolled(100 * SCROLL_DOWN)));
+    }
+
+    #[test]
+    fn zooming_with_paper_around_keeps_the_pixel_under_the_pointer() {
+        let drawn = page(PAGE).around(Rect { left: -60, top: -40, right: 960, bottom: 2600 }).scrolled(SCROLL_DOWN);
+        let pointer = point(700, 450);
+
+        assert_eq!(drawn.zoomed(2, pointer).on_picture(pointer), drawn.on_picture(pointer));
+        assert_eq!(drawn.centered_on(point(480, 1300)).on_picture(point(720, 450)).y, 1300);
+    }
+
     #[test]
     fn the_footer_of_a_pin_being_drawn_on_is_outside_the_picture_and_inside_the_window() {
         let stage = Rect { left: 0, top: 32, right: 960, bottom: 432 };
@@ -557,6 +574,6 @@ mod tests {
 
         assert_eq!(shown.stage_and_footer(), Rect { bottom: 530, ..stage });
         assert_eq!(shown.scrolled(100 * SCROLL_DOWN).shown_picture().map(|shown| shown.bottom), Some(PAGE.height));
-        assert_eq!((shown.scrolled_down_to(700).scrolled_down(), shown.farthest_down()), (700, 2200));
+        assert_eq!((shown.scrolled_to(point(0, 700)).scroll().y, shown.farthest().y), (700, 2200));
     }
 }

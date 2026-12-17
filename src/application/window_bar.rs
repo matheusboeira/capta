@@ -76,6 +76,10 @@ impl WindowBar {
         self.percent = percent;
     }
 
+    pub fn resize_picture_to(&mut self, size: Size) {
+        self.picture = size;
+    }
+
     pub fn area(&self) -> Rect {
         Rect::sized(Point::default(), Size { width: self.width, height: self.scale.px(HEIGHT) })
     }

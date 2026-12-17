@@ -17,7 +17,6 @@ const ZOOMED_BAND: i32 = 64;
 
 pub struct PictureScene {
     pub viewport: Viewport,
-    pub picture: Rect,
     pub backdrop: u32,
 }
 
@@ -35,7 +34,7 @@ impl PictureScene {
         }
 
         let mut scene = Frame::blank(dirty.size())?;
-        let shown = self.viewport.area_on_window(self.picture).intersection(dirty);
+        let shown = self.viewport.area_on_window(self.viewport.paper()).intersection(dirty);
 
         for band in shown.into_iter().flat_map(bands_of) {
             self.zoom_band(&mut scene, band, dirty.origin(), &part)?;
@@ -51,7 +50,7 @@ impl PictureScene {
         origin: Point,
         part: impl Fn(Rect) -> Result<Frame>,
     ) -> Result<()> {
-        let Some(from) = self.viewport.area_on_picture(band).intersection(self.picture) else {
+        let Some(from) = self.viewport.area_on_picture(band).intersection(self.viewport.paper()) else {
             return Ok(());
         };
 
@@ -69,7 +68,7 @@ impl PictureScene {
     }
 
     fn frame_the_picture(&self, scene: &mut Frame, dirty: Rect) {
-        let shown = self.viewport.area_on_window(self.picture).intersection(self.viewport.stage());
+        let shown = self.viewport.area_on_window(self.viewport.paper()).intersection(self.viewport.stage());
         let nothing = Rect::sized(dirty.origin(), Size::default());
         let hole = shown.and_then(|shown| shown.intersection(dirty)).unwrap_or(nothing);
 

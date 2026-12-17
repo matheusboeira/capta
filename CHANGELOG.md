@@ -5,6 +5,9 @@
 ### App
 
 - **Copying the text of code or a terminal keeps how it looks on the screen**: each line number stays beside its line, each level of indentation is a tab and blank lines stay. Lone braces, `||` and `->`, which used to go missing or come out wrong, are now read most of the time. Common text is copied as before.
+- **Pins and long captures can be resized by any edge or corner**. The picture keeps its size in the middle and the window opens space around it; a window smaller than the picture scrolls. Pulling a corner of a pin used to zoom it: zoom now comes only from the buttons and the wheel, and a click on the percentage brings the window back around the picture.
+- **Draw outside the picture**: with the pencil on a pin, or on a whole long capture, an arrow can start in the space around it. The picture grows to take in what was drawn, in the color of its own edge, and goes like that to the copy, the file and the pin. Undo the drawing and it shrinks back.
+- **The scroll bars of pins and long captures can be dragged**, across too, with or without the pencil. While drawing they were only a picture, and a drag on them drew over the page. A wheel that tilts and a sideways swipe on the touchpad scroll across.
 
 ### Fixes
 

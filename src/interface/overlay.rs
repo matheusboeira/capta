@@ -15,9 +15,9 @@ use windows::{
                 CS_DBLCLKS, CreateWindowExW, DestroyWindow, FindWindowW, GW_OWNER, GetWindow, HTCAPTION, IDC_CROSS,
                 KillTimer, LoadCursorW, PostMessageW, SHOW_WINDOW_CMD, SIZE_MINIMIZED, SW_MAXIMIZE, SW_MINIMIZE,
                 SW_RESTORE, SetTimer, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR,
-                WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-                WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP,
-                WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                WM_CLOSE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+                WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR,
+                WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -35,7 +35,7 @@ use super::{
         whole_notches,
     },
     picture_scene::{PictureScene, WINDOW_BACKDROP, show},
-    pin_window::{PinKit, PinnedPicture},
+    pin_window::{DrawnPicture, PinKit, PinnedPicture},
     window_state::{self, Message, Procedure},
 };
 use crate::{
@@ -45,6 +45,7 @@ use crate::{
         chrome::{Chrome, ChromeText, Loupe},
         page_window::Room,
         ports::{DeliveryFailure, Destination, Lines, Receipt},
+        scroll_bars::{BOTH_AXES, ONLY_ACROSS, ScrollBars},
         session::{CaptureSession, Ending, Reaction},
         viewport::{SCROLL_AXES, Viewport},
         window_bar::WindowBar,
@@ -54,6 +55,7 @@ use crate::{
         image::Image,
         input::{Cursor, Modifiers},
         layers::Layer,
+        paper::paper_color,
         shapes::Shape,
         texts::Texts,
         toolbar::AtTheFloor,
@@ -124,6 +126,7 @@ pub fn open(app_window: HWND, kit: Rc<CaptureKit>, preset: Option<Rect>) -> Resu
         rail: None,
         pinning: None,
         backdrop: BLACK,
+        paper_color: BLACK,
     };
 
     let overlay = Overlay::new(app_window, kit, screen, stage);
@@ -193,6 +196,7 @@ impl Editing {
             room: Some(room),
             pinning: Some(pinning),
             backdrop: WINDOW_BACKDROP,
+            paper_color: paper_color(picture.pixels(), picture.size()).unwrap_or(WINDOW_BACKDROP),
         }
     }
 }
@@ -248,8 +252,10 @@ struct Overlay {
     header: Box<dyn Header>,
     room: Option<Box<dyn Room>>,
     rail: RefCell<Option<MapRail>>,
+    scroll_bars: RefCell<ScrollBars>,
     pinning: Option<Pinning>,
     backdrop: u32,
+    paper_color: u32,
     wheel_rest: Cell<i32>,
     is_polling_element: Cell<bool>,
     coming_words: RefCell<Option<Receiver<Lines>>>,
@@ -264,6 +270,7 @@ struct Stage {
     rail: Option<MapRail>,
     pinning: Option<Pinning>,
     backdrop: u32,
+    paper_color: u32,
 }
 
 struct FontsInUse(Rc<Fonts>);
@@ -293,6 +300,7 @@ trait Header {
     fn cursor_at(&self, at: Point) -> Option<Cursor>;
     fn moves_the_window_at(&self, at: Point) -> bool;
     fn show_zoom(&self, percent: i32);
+    fn show_size(&self, picture: Size) -> Option<Rect>;
     fn stretch(&self, width: i32, state: WindowState);
     fn light(&self, is_active: bool) -> Option<Rect>;
     fn paint(&self, painter: &ChromePainter, scene: &mut Frame, area: Rect);
@@ -462,6 +470,10 @@ impl Header for NoHeader {
 
     fn show_zoom(&self, _percent: i32) {}
 
+    fn show_size(&self, _picture: Size) -> Option<Rect> {
+        None
+    }
+
     fn stretch(&self, _width: i32, _state: WindowState) {}
 
     fn light(&self, _is_active: bool) -> Option<Rect> {
@@ -492,6 +504,13 @@ impl Header for TitledHeader {
 
     fn show_zoom(&self, percent: i32) {
         self.bar.borrow_mut().zoom_to(percent);
+    }
+
+    fn show_size(&self, picture: Size) -> Option<Rect> {
+        let mut bar = self.bar.borrow_mut();
+        bar.resize_picture_to(picture);
+
+        Some(bar.area())
     }
 
     fn stretch(&self, width: i32, state: WindowState) {
@@ -537,6 +556,7 @@ impl Overlay {
         let chrome = ChromeText { measure: kit.chrome_fonts.clone(), texts: kit.texts() };
         let mut session = CaptureSession::new(screen.bounds(), scale, kit.text_fonts.clone(), chrome);
         session.look_through(stage.viewport);
+        let axes = [BOTH_AXES, ONLY_ACROSS][usize::from(stage.rail.is_some())];
 
         Overlay {
             app_window,
@@ -550,9 +570,11 @@ impl Overlay {
             exit: stage.exit,
             header: stage.header,
             room: stage.room,
+            scroll_bars: RefCell::new(ScrollBars::new(axes, scale)),
             rail: RefCell::new(stage.rail),
             pinning: stage.pinning,
             backdrop: stage.backdrop,
+            paper_color: stage.paper_color,
             wheel_rest: Cell::new(0),
             is_polling_element: Cell::new(false),
             coming_words: RefCell::new(None),
@@ -577,10 +599,12 @@ impl Overlay {
             WM_KEYDOWN => self.react(window, |session| session.key(key_from(wparam), held_modifiers())),
             WM_CHAR => self.change(window, |session| session.type_unit(wparam.0 as u16)),
             WM_MOUSEWHEEL => self.turn_wheel(window, wparam, lparam),
+            WM_MOUSEHWHEEL => self.tilt_wheel(window, wheel_delta(wparam)),
             WM_SETCURSOR => self.set_cursor(window),
             WM_ACTIVATE => self.activate(window, wparam, lparam),
             WM_SIZE => self.resize(window, wparam),
             WM_NCHITTEST => self.hit_test(window, lparam),
+            WM_GETMINMAXINFO => self.limit_size(lparam),
             WM_MOUSELEAVE => self.lose_pointer(window),
             OTHER_WINDOW_ACTIVATED => Outcome::Finish(Ending::Cancel),
             PIN_RESTORED => self.act(window, CaptionAction::Draw),
@@ -615,6 +639,12 @@ impl Overlay {
         Outcome::Default
     }
 
+    fn limit_size(&self, lparam: LPARAM) -> Outcome {
+        let smallest = self.room.as_ref().map(|room| room.smallest_window());
+
+        smallest.map_or(Outcome::Default, |size| Outcome::Value(editor_window::limit_size(lparam, size)))
+    }
+
     fn resize(&self, window: HWND, wparam: WPARAM) -> Outcome {
         let Some(room) = &self.room else {
             return Outcome::Default;
@@ -637,7 +667,8 @@ impl Overlay {
         }
 
         self.header.stretch(size.width, state);
-        self.rail.replace(room.map(size).and_then(|map| MapRail::new(map, &self.screen).ok()));
+        let rail = self.rail.take().zip(room.map(size)).and_then(|(rail, map)| rail.fitted_to(map).ok());
+        self.rail.replace(rail);
         let _ = unsafe { InvalidateRect(Some(window), None, false) };
 
         self.change(window, |session| session.move_to_stage(viewport))
@@ -645,6 +676,7 @@ impl Overlay {
 
     fn lose_pointer(&self, window: HWND) -> Outcome {
         self.hover_title(window, OUTSIDE);
+        self.hover_scroll_bars(window, None);
 
         self.change(window, CaptureSession::lose_pointer)
     }
@@ -652,6 +684,14 @@ impl Overlay {
     fn hover_title(&self, window: HWND, at: Point) {
         if let Some(area) = self.header.hover(at) {
             repaint(window, area);
+        }
+    }
+
+    fn hover_scroll_bars(&self, window: HWND, pointer: Option<Point>) {
+        let mut bars = self.scroll_bars.borrow_mut();
+
+        if bars.hover(self.viewport.get(), pointer) {
+            bars.tracks(self.viewport.get()).into_iter().for_each(|track| repaint(window, track));
         }
     }
 
@@ -681,8 +721,10 @@ impl Overlay {
             return self.act(window, action);
         }
 
-        match self.on_map(|rail| rail.press(at)) {
-            Some(wanted) => self.scroll_to(window, self.viewport.get().centered_on(wanted)),
+        let on_map = self.on_map(|rail| rail.press(at)).map(|wanted| self.viewport.get().centered_on(wanted));
+
+        match on_map.or_else(|| self.scroll_bars.borrow_mut().press(self.viewport.get(), at)) {
+            Some(scrolled) => self.scroll_to(window, scrolled),
             None => press(at),
         }
     }
@@ -731,11 +773,15 @@ impl Overlay {
 
         let at = point_from(lparam);
 
-        if let Some(wanted) = self.on_map(|rail| rail.drag(at)) {
-            return self.scroll_to(window, self.viewport.get().centered_on(wanted));
+        let viewport = self.viewport.get();
+        let on_map = self.on_map(|rail| rail.drag(at)).map(|wanted| viewport.centered_on(wanted));
+
+        if let Some(scrolled) = on_map.or_else(|| self.scroll_bars.borrow().drag(viewport, at)) {
+            return self.scroll_to(window, scrolled);
         }
 
         self.hover_title(window, at);
+        self.hover_scroll_bars(window, Some(at));
 
         self.change(window, |session| session.move_to(at, modifiers))
     }
@@ -754,6 +800,7 @@ impl Overlay {
 
     fn let_go(&self) {
         self.rail.borrow().iter().for_each(MapRail::let_go);
+        self.scroll_bars.borrow_mut().let_go();
     }
 
     fn release(&self, window: HWND) -> Outcome {
@@ -789,6 +836,13 @@ impl Overlay {
         self.scroll_to(window, scrolled(viewport, steps))
     }
 
+    fn tilt_wheel(&self, window: HWND, delta: i32) -> Outcome {
+        let (steps, rest) = whole_notches(self.wheel_rest.get() - delta);
+        self.wheel_rest.set(rest);
+
+        self.scroll_to(window, self.viewport.get().scrolled_across(steps))
+    }
+
     fn scroll_to(&self, window: HWND, viewport: Viewport) -> Outcome {
         if self.viewport.replace(viewport) == viewport {
             return Outcome::Handled;
@@ -817,8 +871,9 @@ impl Overlay {
             (reaction, session.take_dirty(), session.is_looking_for_element())
         };
         let marked = self.on_map(|rail| rail.mark(self.session.borrow().marks()));
+        let retitled = self.follow_the_paper();
 
-        for area in dirty.into_iter().chain(marked) {
+        for area in dirty.into_iter().chain(marked).chain(retitled) {
             repaint(window, area);
         }
 
@@ -829,6 +884,18 @@ impl Overlay {
             Reaction::Continue => Outcome::Handled,
             Reaction::Finish(ending) => Outcome::Finish(ending),
         }
+    }
+
+    fn follow_the_paper(&self) -> Vec<Rect> {
+        let viewport = self.session.borrow().viewport();
+
+        if self.viewport.replace(viewport).paper() == viewport.paper() {
+            return Vec::new();
+        }
+
+        let tracks = self.scroll_bars.borrow().tracks(viewport);
+
+        self.header.show_size(viewport.paper().size()).into_iter().chain(tracks).collect()
     }
 
     fn look_for_private_data(&self, window: HWND) {
@@ -867,8 +934,10 @@ impl Overlay {
     fn set_cursor(&self, window: HWND) -> Outcome {
         let on_window = cursor_position(window);
         let session_cursor = || self.session.borrow().cursor_at(on_window, held_modifiers());
-        let rail_cursor = self.on_map(|rail| rail.contains(on_window).then_some(Cursor::Arrow));
-        let cursor = self.header.cursor_at(on_window).or(rail_cursor).unwrap_or_else(session_cursor);
+        let is_on_map = self.on_map(|rail| Some(rail.contains(on_window))).unwrap_or_default();
+        let scrolls = is_on_map || self.scroll_bars.borrow().contains(self.viewport.get(), on_window);
+        let scroll_cursor = scrolls.then_some(Cursor::Arrow);
+        let cursor = self.header.cursor_at(on_window).or(scroll_cursor).unwrap_or_else(session_cursor);
         show_cursor(cursor);
 
         Outcome::Value(CURSOR_WAS_SET)
@@ -915,11 +984,7 @@ impl Overlay {
         chrome: Option<&Chrome>,
         loupe: Option<&Loupe>,
     ) -> Result<Frame> {
-        let under = PictureScene {
-            viewport: self.viewport.get(),
-            picture: self.screen.bounds(),
-            backdrop: self.backdrop,
-        };
+        let under = PictureScene { viewport: self.viewport.get(), backdrop: self.backdrop };
 
         let mut scene = under.compose(dirty, |area| self.picture_part(area, session))?;
         self.paint_scroll_bars(&mut scene, dirty);
@@ -941,7 +1006,7 @@ impl Overlay {
         let mut part = Frame::blank(area.size())?;
         let nothing = Rect::sized(area.origin(), Size::default());
         let hole = session.lit_area().and_then(|lit| lit.intersection(area)).unwrap_or(nothing);
-        part.copy_area(&self.screen, hole, area.origin(), std::convert::identity);
+        self.lay(&mut part, area.origin(), hole, std::convert::identity);
         self.veil(&mut part, area.origin(), hole, session);
         self.draw_shapes(&mut part, area.origin(), hole, session.shapes());
         let bands = area.around_hole(hole).into_iter().filter_map(|band| band.intersection(self.screen.bounds()));
@@ -956,9 +1021,7 @@ impl Overlay {
     }
 
     fn paint_scroll_bars(&self, scene: &mut Frame, dirty: Rect) {
-        let viewport = self.viewport.get();
-        let only_across = self.on_map(|_| Some(viewport.bar_across().into_iter().collect()));
-        let bars = only_across.unwrap_or_else(|| viewport.scroll_bars());
+        let bars = self.scroll_bars.borrow().thumbs(self.viewport.get());
 
         for bar in bars.into_iter().filter(|bar| bar.intersection(dirty).is_some()) {
             self.painter.paint_scroll_bar(scene, dirty.origin(), bar);
@@ -967,8 +1030,19 @@ impl Overlay {
 
     fn veil(&self, frame: &mut Frame, origin: Point, area: Rect, session: &CaptureSession) {
         for band in session.veiled(area) {
-            frame.copy_area(&self.screen, band, origin, dim);
+            self.lay(frame, origin, band, dim);
         }
+    }
+
+    fn lay(&self, frame: &mut Frame, origin: Point, area: Rect, shade: impl Fn(u32) -> u32) {
+        let nothing = Rect::sized(area.origin(), Size::default());
+        let picture = area.intersection(self.screen.bounds()).unwrap_or(nothing);
+
+        for band in area.around_hole(picture) {
+            frame.fill(band, origin, shade(self.paper_color));
+        }
+
+        frame.copy_area(&self.screen, picture, origin, shade);
     }
 
     fn draw_shapes<'a>(
@@ -1025,6 +1099,7 @@ impl Overlay {
             session.turn_off_loupe();
         }
 
+        session.draw_around_the_picture();
         session.preselect(self.screen.bounds());
         selecting(&mut session);
     }
@@ -1067,26 +1142,29 @@ impl Overlay {
     }
 
     fn flattened(&self, area: Rect, session: &CaptureSession) -> Result<Frame> {
-        let mut region = self.screen.region(area)?;
+        let mut region = Frame::blank(area.size())?;
+        self.lay(&mut region, area.origin(), area, std::convert::identity);
         self.veil(&mut region, area.origin(), area, session);
         self.draw_shapes(&mut region, area.origin(), area, session.shapes());
 
         Ok(region)
     }
 
-    fn drawn_picture(&self) -> Result<Option<Frame>> {
+    fn drawn_picture(&self) -> Result<Option<DrawnPicture>> {
         let session = self.session.borrow();
         let area = session.exported_area(Ending::Pin).ok_or_else(Error::empty)?;
         let is_as_it_came = area == self.screen.bounds() && session.shapes().next().is_none();
 
-        (!is_as_it_came).then(|| self.flattened(area, &session)).transpose()
+        let drawn = (!is_as_it_came).then(|| self.flattened(area, &session)).transpose()?;
+
+        Ok(drawn.map(|frame| DrawnPicture { frame, corner: area.origin() }))
     }
 
-    fn pin_in(self, window: HWND, drawn: Option<Frame>) {
-        let whole = self.screen.size();
+    fn pin_in(self, window: HWND, drawn: Option<DrawnPicture>) {
+        let whole = self.screen.bounds();
 
         let picture = match drawn {
-            Some(part) if part.size() != whole => PinnedPicture::without_drawings(part),
+            Some(part) if part.area().union(whole) != part.area() => PinnedPicture::without_drawings(part.frame),
             drawn => PinnedPicture {
                 original: self.screen,
                 layers: self.session.into_inner().finished_drawings(),
@@ -1187,7 +1265,11 @@ mod tests {
             let mut pin = Pin::new(place.size(), look, scale, text.measure.clone()).over(place, WORK);
             let standing = Standing { window: pin.window(), work: WORK };
             let window = pin.window_for_drawing(standing, narrowest_toolbar(&text, scale));
-            let viewport = pin.room_for_drawing().settled(pin.viewport(), window.size(), WindowState::Restored);
+            let viewport = pin.room_for_drawing(narrowest_toolbar(&text, scale)).settled(
+                pin.viewport(),
+                window.size(),
+                WindowState::Restored,
+            );
             let panel = toolbar_on(viewport, place.size());
 
             assert_eq!(panel.intersection(viewport.stage_and_footer()), Some(panel), "{dpi}");

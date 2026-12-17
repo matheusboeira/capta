@@ -18,6 +18,7 @@ use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
     input::{Cursor, Key, Modifiers},
     layers::{Layer, Layers, is_same},
+    paper::paper_around,
     private_data::Word,
     selection::{Adjustable, Drag, Fixed, Handle, Selecting, handle_at, handle_squares, label_origin, square_around},
     shapes::{
@@ -147,6 +148,7 @@ pub struct CaptureSession {
     notice: Option<Label>,
     is_on_a_pin: bool,
     is_whole_size_told: bool,
+    has_paper: bool,
     bar: Bar,
     dirty: Vec<Rect>,
     dirty_on_window: Vec<Rect>,
@@ -194,6 +196,7 @@ impl CaptureSession {
             notice: None,
             is_on_a_pin: false,
             is_whole_size_told: false,
+            has_paper: false,
             bar,
             dirty: Vec::new(),
             dirty_on_window: Vec::new(),
@@ -256,7 +259,7 @@ impl CaptureSession {
     }
 
     pub fn lit_area(&self) -> Option<Rect> {
-        self.lit_window().or(self.chosen_area())
+        self.lit_window().or(self.taken_area())
     }
 
     pub fn turn_off_loupe(&mut self) {
@@ -265,6 +268,14 @@ impl CaptureSession {
 
     pub fn leave_the_whole_size_to_the_title(&mut self) {
         self.is_whole_size_told = true;
+    }
+
+    pub fn draw_around_the_picture(&mut self) {
+        self.has_paper = true;
+    }
+
+    pub fn viewport(&self) -> Viewport {
+        self.viewport
     }
 
     pub fn place_toolbar(&mut self, arrange: impl FnOnce(Bar) -> Bar) {
@@ -384,6 +395,7 @@ impl CaptureSession {
 
         self.drag_picked(pixel, dragged_area, PICKED_ENDS[usize::from(modifiers.is_shift)]);
         let stroke_end = STROKE_ENDS[usize::from(modifiers.is_shift)];
+        let pixel = self.kept_on_paper(pixel);
 
         let changed = self.stroke.as_mut().map(|stroke| {
             let end = stroke_end(stroke.as_ref(), pixel);
@@ -556,6 +568,7 @@ impl CaptureSession {
         self.refresh_measures();
         self.refresh_loupe();
         self.refresh_veil();
+        self.refresh_paper();
         let on_window = std::mem::take(&mut self.dirty_on_window);
         let on_picture = std::mem::take(&mut self.dirty);
 
@@ -574,7 +587,7 @@ impl CaptureSession {
         match ending {
             Ending::CopyColor => self.loupe().map(|loupe| Rect::sized(loupe.pixel, ONE_PIXEL)),
             Ending::Cancel => None,
-            Ending::Copy | Ending::CopyText | Ending::Save | Ending::Pin | Ending::Scroll => self.selection,
+            Ending::Copy | Ending::CopyText | Ending::Save | Ending::Pin | Ending::Scroll => self.taken_area(),
         }
     }
 
@@ -605,7 +618,9 @@ impl CaptureSession {
             return Cursor::Move;
         }
 
-        let handle = self.chosen_area().and_then(|area| self.handle_under(area, pixel));
+        let is_on_stage = self.viewport.stage().contains(at);
+        let under = [CaptureSession::handle_under, CaptureSession::place_under][usize::from(self.tool.is_some())];
+        let handle = self.chosen_area().filter(|_| is_on_stage).and_then(|area| under(self, area, pixel));
 
         match (self.tool, handle) {
             (None, None) => Cursor::Crosshair,
@@ -640,7 +655,9 @@ impl CaptureSession {
     }
 
     pub fn marks(&self) -> Vec<Mark> {
-        self.shapes().map(|shape| Mark { row: shape.bounds().top, color: shape.color() }).collect()
+        let row_of = |bounds: Rect| bounds.top.clamp(self.bounds.top, self.bounds.bottom);
+
+        self.shapes().map(|shape| Mark { row: row_of(shape.bounds()), color: shape.color() }).collect()
     }
 
     pub fn chrome(&self) -> Option<Chrome> {
@@ -667,7 +684,8 @@ impl CaptureSession {
     }
 
     fn outlined(&self, area: Rect) -> Rect {
-        let on_stage = self.shown(area).intersection(self.viewport.stage()).unwrap_or_default();
+        let taken = self.taken_area().unwrap_or(area);
+        let on_stage = self.shown(taken).intersection(self.viewport.stage()).unwrap_or_default();
         let inside = on_stage.deflated(FIXED_LINE);
 
         self.selecting.handles(area).map_or(inside, |area| self.shown(area))
@@ -699,7 +717,7 @@ impl CaptureSession {
             return;
         }
 
-        let Some(handle) = self.handle_under(area, at) else {
+        let Some(handle) = self.place_under(area, at) else {
             return;
         };
 
@@ -747,7 +765,8 @@ impl CaptureSession {
     }
 
     fn drag_picked(&mut self, at: Point, dragged_area: DraggedArea, picked_end: PickedEnd) {
-        let (bounds, gap, text_measure) = (self.bounds, self.picture_px(OUTLINE_GAP), Rc::clone(&self.text_measure));
+        let (bounds, gap) = (self.room_to_draw(), self.picture_px(OUTLINE_GAP));
+        let text_measure = Rc::clone(&self.text_measure);
 
         let fit = |layer: &Layer, grab: Grab| match grab {
             Grab::Frame(drag) => refit(layer, dragged_area(drag, at, bounds).deflated(gap), text_measure.as_ref()),
@@ -824,7 +843,7 @@ impl CaptureSession {
 
     fn layer_at(&self, at: Point) -> Option<Layer> {
         let area = self.chosen_area()?;
-        let is_inside = self.handle_under(area, at) == Some(Handle::BODY);
+        let is_inside = self.place_under(area, at) == Some(Handle::BODY);
 
         is_inside.then(|| self.layers.at(at, self.picture_px(HIT_SLOP))).flatten()
     }
@@ -842,6 +861,44 @@ impl CaptureSession {
 
     fn handle_under(&self, area: Rect, at: Point) -> Option<Handle> {
         self.selecting.handle_at(area, at, self.picture_px(GRIP_REACH))
+    }
+
+    fn place_under(&self, area: Rect, at: Point) -> Option<Handle> {
+        self.handle_under(area, at).or_else(|| self.draws_around().then_some(Handle::BODY))
+    }
+
+    fn draws_around(&self) -> bool {
+        self.has_paper && self.chosen_area() == Some(self.bounds)
+    }
+
+    fn room_to_draw(&self) -> Rect {
+        if !self.draws_around() {
+            return self.bounds;
+        }
+
+        self.viewport.area_on_picture(self.viewport.stage()).union(self.paper())
+    }
+
+    fn kept_on_paper(&self, at: Point) -> Point {
+        if !self.draws_around() {
+            return at;
+        }
+
+        at.clamped(self.room_to_draw())
+    }
+
+    fn paper(&self) -> Rect {
+        if !self.draws_around() {
+            return self.bounds;
+        }
+
+        paper_around(self.bounds, self.shapes(), self.scale)
+    }
+
+    fn taken_area(&self) -> Option<Rect> {
+        let area = self.chosen_area()?;
+
+        Some([area, self.paper()][usize::from(self.draws_around())])
     }
 
     fn begin_drag(&mut self, at: Point) {
@@ -1079,7 +1136,7 @@ impl CaptureSession {
     }
 
     fn nudge_picked(&mut self, by: Point) {
-        let (bounds, text_measure) = (self.bounds, Rc::clone(&self.text_measure));
+        let (bounds, text_measure) = (self.room_to_draw(), Rc::clone(&self.text_measure));
         self.change_picked(|layer| refit(layer, layer.bounds().nudged(by, bounds), text_measure.as_ref()));
     }
 
@@ -1478,8 +1535,23 @@ impl CaptureSession {
         }
 
         self.is_veiled = is_veiled;
-        let selection = self.chosen_area();
-        self.dirty.extend(selection);
+        let veiled = self.taken_area();
+        self.dirty.extend(veiled);
+    }
+
+    fn refresh_paper(&mut self) {
+        let (before, paper) = (self.viewport, self.paper());
+
+        if before.paper() == paper {
+            return;
+        }
+
+        self.viewport = before.around(paper);
+        self.dirty.extend(changed_band(before.paper(), paper, self.picture_px(2 * FIXED_LINE)));
+
+        if self.viewport.point_on_window(Point::default()) != before.point_on_window(Point::default()) {
+            self.dirty_on_window.push(self.viewport.stage_and_footer());
+        }
     }
 
     fn forget_empty_selection(&mut self) {
@@ -3119,6 +3191,64 @@ mod tests {
         session.preselect(page);
 
         session
+    }
+
+    fn page_with_paper(tool: Key) -> CaptureSession {
+        let mut session = long_page();
+        session.draw_around_the_picture();
+        session.key(tool, NO_MODIFIERS);
+
+        session
+    }
+
+    #[test]
+    fn a_drawing_around_the_page_joins_it_when_copied_until_it_is_undone() {
+        let mut session = page_with_paper(Key::L);
+        let page = session.selection().unwrap();
+        drag(&mut session, point(20, 300), point(300, 300));
+        let painted = session.take_dirty().into_iter().reduce(Rect::union).unwrap();
+        let taken = session.exported_area(Ending::Copy).unwrap();
+
+        assert!(taken.left < -70 && Rect { left: 0, ..taken } == page, "{taken:?}");
+        assert_eq!((session.exported_area(Ending::Pin), session.lit_area()), (Some(taken), Some(taken)));
+        assert_eq!(session.viewport().paper(), taken);
+        assert!(painted.contains(point(6, 600)), "{painted:?}");
+        assert_eq!(session.selection(), Some(page));
+
+        session.key(Key::Z, Modifiers { is_control: true, is_shift: false });
+        session.take_dirty();
+
+        assert_eq!((session.exported_area(Ending::Copy), session.viewport().paper()), (Some(page), page));
+    }
+
+    #[test]
+    fn a_pointer_that_leaves_the_window_draws_only_up_to_its_edge() {
+        let mut session = page_with_paper(Key::L);
+        drag(&mut session, point(300, 300), point(-5000, 300));
+
+        assert!(session.exported_area(Ending::Copy).unwrap().left > -150);
+    }
+
+    #[test]
+    fn a_drawing_is_picked_and_moved_around_the_page() {
+        let mut session = page_with_paper(Key::R);
+        drag(&mut session, point(200, 200), point(260, 240));
+        session.key(Key::Escape, NO_MODIFIERS);
+        drag(&mut session, point(200, 220), point(50, 220));
+
+        assert!(session.shapes().next().unwrap().bounds().left < -30);
+        assert_eq!(session.cursor_at(point(50, 220), NO_MODIFIERS), Cursor::Move);
+    }
+
+    #[test]
+    fn only_the_whole_page_is_drawn_around() {
+        let mut session = page_with_paper(Key::L);
+        let smaller = Rect { left: 100, top: 100, right: 500, bottom: 500 };
+        drag(&mut session, point(20, 300), point(300, 300));
+        session.preselect(smaller);
+        drag(&mut session, point(20, 400), point(300, 400));
+
+        assert_eq!((session.shapes().count(), session.exported_area(Ending::Copy)), (1, Some(smaller)));
     }
 
     #[test]

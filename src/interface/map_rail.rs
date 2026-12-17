@@ -8,12 +8,13 @@ use crate::{
         picture_map::{Mark, PictureMap},
         viewport::Viewport,
     },
-    domain::geometry::{Point, Rect},
+    domain::geometry::{Point, Rect, Size},
     infrastructure::frame::Frame,
 };
 
 pub struct MapRail {
     map: PictureMap,
+    largest: Frame,
     thumbnail: Frame,
     marks: RefCell<Vec<Mark>>,
     is_held: Cell<bool>,
@@ -21,16 +22,22 @@ pub struct MapRail {
 
 impl MapRail {
     pub fn new(map: PictureMap, picture: &Frame) -> Result<MapRail> {
-        let mut small = Frame::blank(map.thumbnail().size())?;
-        small.stretch(picture, picture.bounds(), small.bounds());
-        let mut thumbnail = Frame::blank(small.size())?;
-        thumbnail.copy_area(&small, small.bounds(), Point::default(), under_the_map);
+        let largest = shrunk(picture, map.largest_thumbnail())?;
 
         Ok(MapRail {
             map,
-            thumbnail,
+            thumbnail: shaded_thumbnail(&largest, map)?,
+            largest,
             marks: RefCell::new(Vec::new()),
             is_held: Cell::new(false),
+        })
+    }
+
+    pub fn fitted_to(self, map: PictureMap) -> Result<MapRail> {
+        Ok(MapRail {
+            map,
+            thumbnail: shaded_thumbnail(&self.largest, map)?,
+            ..self
         })
     }
 
@@ -80,4 +87,19 @@ impl MapRail {
             painter.paint_mark(scene, dirty.origin(), self.map.dot_at(mark.row), mark.color);
         }
     }
+}
+
+fn shaded_thumbnail(largest: &Frame, map: PictureMap) -> Result<Frame> {
+    let small = shrunk(largest, map.thumbnail().size())?;
+    let mut thumbnail = Frame::blank(small.size())?;
+    thumbnail.copy_area(&small, small.bounds(), Point::default(), under_the_map);
+
+    Ok(thumbnail)
+}
+
+fn shrunk(picture: &Frame, size: Size) -> Result<Frame> {
+    let mut small = Frame::blank(size)?;
+    small.stretch(picture, picture.bounds(), small.bounds());
+
+    Ok(small)
 }

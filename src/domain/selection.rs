@@ -18,6 +18,10 @@ pub struct Handle {
 impl Handle {
     pub const BODY: Handle = Handle { horizontal: None, vertical: None };
 
+    pub fn is_corner(self) -> bool {
+        self.horizontal.is_some() && self.vertical.is_some()
+    }
+
     pub fn cursor(self) -> Cursor {
         match (self.horizontal, self.vertical) {
             (None, None) => Cursor::Move,

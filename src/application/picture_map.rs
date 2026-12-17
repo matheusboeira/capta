@@ -41,14 +41,22 @@ impl PictureMap {
         self.rail
     }
 
-    pub fn thumbnail(&self) -> Rect {
-        let room = Size {
-            width: self.rail.width() - 2 * self.scale.px(SIDE),
-            height: self.rail.height() - 2 * self.scale.px(TOP),
-        };
+    pub fn largest_thumbnail(&self) -> Size {
+        let width = self.rail.width() - 2 * self.scale.px(SIDE);
 
-        let height = (self.picture.height * room.width / self.picture.width.max(1)).max(1);
-        let size = Size { width: room.width, height }.shrunk_to_fit(room);
+        Size {
+            width,
+            height: (self.picture.height * width / self.picture.width.max(1)).max(1),
+        }
+    }
+
+    pub fn thumbnail(&self) -> Rect {
+        let largest = self.largest_thumbnail();
+        let size = largest.shrunk_to_fit(Size {
+            height: self.rail.height() - 2 * self.scale.px(TOP),
+            ..largest
+        });
+
         let left = self.rail.left + (self.rail.width() - size.width) / 2;
 
         Rect::sized(Point { x: left, y: self.rail.top + self.scale.px(TOP) }, size)

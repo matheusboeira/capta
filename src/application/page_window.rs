@@ -14,6 +14,7 @@ const PERCENT: i32 = 100;
 pub trait Room {
     fn settled(&self, viewport: Viewport, window: Size, state: WindowState) -> Viewport;
     fn map(&self, window: Size) -> Option<PictureMap>;
+    fn smallest_window(&self) -> Size;
 }
 
 #[derive(Clone, Copy)]
@@ -31,6 +32,13 @@ impl Room for PageWindow {
 
     fn map(&self, window: Size) -> Option<PictureMap> {
         Some(PictureMap::new(self.picture, self.rail(window), self.scale))
+    }
+
+    fn smallest_window(&self) -> Size {
+        Size {
+            width: self.narrowest_toolbar + self.beside_the_page(),
+            height: self.scale.px(SHORTEST),
+        }
     }
 }
 
@@ -57,10 +65,13 @@ impl PageWindow {
     }
 
     fn width_in(&self, room: i32) -> i32 {
-        let beside = self.scale.px(ROOM_AROUND_THE_PAGE.width) + rail_width(self.scale);
-        let wanted = self.picture.width.max(self.narrowest_toolbar) + beside;
+        let wanted = self.picture.width.max(self.narrowest_toolbar) + self.beside_the_page();
 
         wanted.min(room * WIDEST_SHARE / PERCENT)
+    }
+
+    fn beside_the_page(&self) -> i32 {
+        self.scale.px(ROOM_AROUND_THE_PAGE.width) + rail_width(self.scale)
     }
 
     fn height_in(&self, room: i32) -> i32 {
@@ -110,6 +121,7 @@ mod tests {
         let window = page(200, 150).opened_in(WORK);
 
         assert_eq!(window.size(), Size { width: 576, height: 400 });
+        assert_eq!(page(820, 2960).smallest_window(), window.size());
     }
 
     #[test]

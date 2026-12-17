@@ -12,8 +12,9 @@ use windows::{
             WindowsAndMessaging::{
                 HTCAPTION, PostMessageW, SHOW_WINDOW_CMD, SIZE_MINIMIZED, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
                 ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_DRAWITEM, WM_ENTERIDLE,
-                WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MEASUREITEM, WM_MOUSEMOVE,
-                WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE,
+                WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MEASUREITEM,
+                WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR,
+                WM_SIZE,
             },
         },
     },
@@ -34,8 +35,8 @@ use super::{
 };
 use crate::{
     application::{
-        caption::CaptionAction,
-        pin::{BarPress, HeldCorner, PIN_MENU, Pin, PinAction, PinKind, PinLook},
+        caption::{CaptionAction, WindowState},
+        pin::{PIN_MENU, Pin, PinAction, PinKind, PinLook},
         ports::{DeliveryFailure, Destination, Receipt, SettingsStore},
         session::{CaptureSession, Ending},
     },
@@ -81,10 +82,21 @@ impl PinKit {
     }
 }
 
+pub struct DrawnPicture {
+    pub frame: Frame,
+    pub corner: Point,
+}
+
+impl DrawnPicture {
+    pub fn area(&self) -> Rect {
+        self.frame.bounds().translated(self.corner)
+    }
+}
+
 pub struct PinnedPicture {
     pub original: Frame,
     pub layers: Vec<Layer>,
-    pub drawn: Option<Frame>,
+    pub drawn: Option<DrawnPicture>,
 }
 
 impl PinnedPicture {
@@ -92,8 +104,12 @@ impl PinnedPicture {
         PinnedPicture { original, layers: Vec::new(), drawn: None }
     }
 
+    pub fn paper(&self) -> Rect {
+        self.drawn.as_ref().map_or(self.original.bounds(), DrawnPicture::area)
+    }
+
     fn shown(&self) -> &Frame {
-        self.drawn.as_ref().unwrap_or(&self.original)
+        self.drawn.as_ref().map_or(&self.original, |drawn| &drawn.frame)
     }
 }
 
@@ -151,7 +167,7 @@ pub fn show_in(window: HWND, kit: Rc<PinKit>, mut pin: Pin, picture: PinnedPictu
         kit,
         picture,
         pin: RefCell::new(pin),
-        grip: Cell::new(None),
+        grab: Cell::new(None),
         wheel_rest: Cell::new(0),
     };
 
@@ -160,19 +176,12 @@ pub fn show_in(window: HWND, kit: Rc<PinKit>, mut pin: Pin, picture: PinnedPictu
     editor_window::show_at(window, area);
 }
 
-#[derive(Clone, Copy)]
-enum Grip {
-    Move { grab: Point },
-    Resize { held: HeldCorner, grab: Point },
-    Scroll { grab: i32 },
-}
-
 struct PinnedCapture {
     kit: Rc<PinKit>,
     picture: PinnedPicture,
     painter: ChromePainter,
     pin: RefCell<Pin>,
-    grip: Cell<Option<Grip>>,
+    grab: Cell<Option<Point>>,
     wheel_rest: Cell<i32>,
 }
 
@@ -201,23 +210,29 @@ fn start_drawing(window: HWND) {
 
     let mut pin = pin.into_inner();
     let toolbar = overlay::toolbar_width(&capture_kit, pin.scale());
-    let area = pin.window_for_drawing(editor_window::standing_of(window), toolbar);
-    overlay::draw_in(window, capture_kit, picture.original, drawing_on(pin, area, kit, picture.layers));
+    pin.window_for_drawing(editor_window::standing_of(window), toolbar);
+    overlay::draw_in(window, capture_kit, picture.original, drawing_on(pin, kit, picture.layers, toolbar));
 }
 
-fn drawing_on(mut pin: Pin, area: Rect, kit: Rc<PinKit>, layers: Vec<Layer>) -> Editing {
+fn drawing_on(mut pin: Pin, kit: Rc<PinKit>, layers: Vec<Layer>, toolbar: i32) -> Editing {
     Editing {
         kit: Rc::clone(&kit),
-        area,
+        area: pin.window(),
         bar: pin.bar_for_drawing(),
-        room: Box::new(pin.room_for_drawing()),
+        room: Box::new(pin.room_for_drawing(toolbar)),
         viewport: pin.viewport(),
         layers,
         selecting: CaptureSession::draw_on_a_pin,
         stays_open_after: |ending| matches!(ending, Ending::Copy | Ending::CopyText | Ending::Save),
         pinning: Box::new(move |window, picture, viewport| {
+            let standing = editor_window::standing_of(window);
+
+            if editor_window::state_of(window) == WindowState::Restored {
+                pin.stay_where_drawn(viewport, standing.window);
+            }
+
             pin.come_back_from(viewport);
-            pin.window_for_viewing(editor_window::standing_of(window));
+            pin.window_for_viewing(standing);
             show_in(window, kit, pin, picture);
         }),
     }
@@ -237,6 +252,7 @@ impl PinnedCapture {
             WM_CAPTURECHANGED => self.let_go(),
             WM_MOUSELEAVE => self.hover(window, None),
             WM_MOUSEWHEEL => self.turn_wheel(window, wheel_delta(wparam)),
+            WM_MOUSEHWHEEL => self.tilt_wheel(window, wheel_delta(wparam)),
             WM_RBUTTONUP => self.show_menu(window),
             WM_MEASUREITEM => popup_menu::measure(lparam),
             WM_DRAWITEM => popup_menu::draw(lparam),
@@ -248,6 +264,7 @@ impl PinnedCapture {
             WM_ACTIVATE => self.light(window, low_word(wparam.0) != WA_INACTIVE),
             WM_SIZE => self.resize(window, wparam),
             WM_NCHITTEST => self.hit_test(window, lparam),
+            WM_GETMINMAXINFO => Some(editor_window::limit_size(lparam, self.pin.borrow().smallest_window())),
             WM_CLOSE => self.warn_before_closing(window),
             _ => None,
         }
@@ -321,9 +338,11 @@ impl PinnedCapture {
         }
 
         unsafe { SetCapture(window) };
-        self.grip.set(self.grip_at(window, at));
+        let is_on_a_bar = self.pin.borrow_mut().press_scroll_bar(at);
+        let is_held = !is_on_a_bar && self.pin.borrow().is_held_by_the_picture_at(at);
+        self.grab.set(is_held.then_some(at));
 
-        HANDLED
+        repaint(window)
     }
 
     fn press_caption(&self, window: HWND, action: CaptionAction) -> Option<LRESULT> {
@@ -347,46 +366,12 @@ impl PinnedCapture {
         self.press(window, at)
     }
 
-    fn grip_at(&self, window: HWND, at: Point) -> Option<Grip> {
-        let corner = self.pin.borrow().corner_at(at);
-
-        if let Some(corner) = corner {
-            let held = self.pin.borrow().hold_corner(corner, editor_window::standing_of(window));
-
-            return Some(Grip::Resize { held, grab: on_screen(window, at) });
-        }
-
-        let pressed = self.pin.borrow_mut().press_scroll_bar(at);
-        repaint(window);
-
-        match pressed {
-            Some(BarPress::Thumb { grab }) => Some(Grip::Scroll { grab }),
-            Some(BarPress::Paged) => None,
-            None => self.pin.borrow().is_held_by_the_picture_at(at).then_some(Grip::Move { grab: at }),
-        }
-    }
-
     fn move_pointer(&self, window: HWND, at: Point) -> Option<LRESULT> {
-        match self.grip.get() {
-            None => self.hover(window, Some(at)),
-            Some(Grip::Move { grab }) => drag(window, at, grab),
-            Some(Grip::Resize { held, grab }) => self.pull_corner(window, held, on_screen(window, at), grab),
-            Some(Grip::Scroll { grab }) => self.scroll(window, at, grab),
+        if self.pin.borrow_mut().drag_scroll_bar(at) {
+            return repaint(window);
         }
-    }
 
-    fn scroll(&self, window: HWND, at: Point, grab: i32) -> Option<LRESULT> {
-        self.pin.borrow_mut().drag_scroll_bar(at.y, grab);
-
-        repaint(window)
-    }
-
-    fn pull_corner(&self, window: HWND, held: HeldCorner, pointer: Point, grab: Point) -> Option<LRESULT> {
-        let work = editor_window::standing_of(window).work;
-        let area = self.pin.borrow_mut().resize(held, pointer.translated(grab.opposite()), work);
-        editor_window::place(window, area);
-
-        repaint(window)
+        self.grab.get().map_or_else(|| self.hover(window, Some(at)), |grab| drag(window, at, grab))
     }
 
     fn release(&self) -> Option<LRESULT> {
@@ -396,7 +381,8 @@ impl PinnedCapture {
     }
 
     fn let_go(&self) -> Option<LRESULT> {
-        self.grip.set(None);
+        self.grab.set(None);
+        self.pin.borrow_mut().let_go_of_the_scroll_bar();
 
         HANDLED
     }
@@ -418,6 +404,14 @@ impl PinnedCapture {
         self.wheel_rest.set(rest);
 
         self.zoom(window, |pin| pin.turn_wheel(steps, held_modifiers()))
+    }
+
+    fn tilt_wheel(&self, window: HWND, delta: i32) -> Option<LRESULT> {
+        let (steps, rest) = whole_notches(self.wheel_rest.get() - delta);
+        self.wheel_rest.set(rest);
+        self.pin.borrow_mut().tilt_wheel(steps);
+
+        repaint(window)
     }
 
     fn zoom(&self, window: HWND, change: impl FnOnce(&mut Pin)) -> Option<LRESULT> {
@@ -486,14 +480,11 @@ impl PinnedCapture {
 
     fn compose(&self, dirty: Rect) -> Result<Frame> {
         let (pin, picture) = (self.pin.borrow(), self.picture.shown());
+        let from_the_corner = self.picture.paper().origin().opposite();
 
-        let under = PictureScene {
-            viewport: pin.viewport(),
-            picture: picture.bounds(),
-            backdrop: WINDOW_BACKDROP,
-        };
+        let under = PictureScene { viewport: pin.viewport(), backdrop: WINDOW_BACKDROP };
 
-        let mut scene = under.compose(dirty, |area| part_of(picture, area))?;
+        let mut scene = under.compose(dirty, |area| part_of(picture, area.translated(from_the_corner)))?;
 
         for bar in pin.scroll_bars() {
             self.painter.paint_scroll_bar(&mut scene, dirty.origin(), bar);
@@ -536,10 +527,6 @@ fn drag(window: HWND, at: Point, grab: Point) -> Option<LRESULT> {
     editor_window::place(window, editor_window::area_of(window).translated(moved));
 
     HANDLED
-}
-
-fn on_screen(window: HWND, at: Point) -> Point {
-    client_origin(window).translated(at)
 }
 
 fn repaint(window: HWND) -> Option<LRESULT> {
