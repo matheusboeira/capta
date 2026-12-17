@@ -10,16 +10,41 @@ pub type Layer = Rc<dyn Shape>;
 
 #[derive(Default)]
 pub struct Layers {
-    history: History<Vec<Layer>>,
+    history: History<Sketch>,
+}
+
+#[derive(Default)]
+struct Sketch {
+    shapes: Vec<Layer>,
+    area: Option<Rect>,
 }
 
 impl Layers {
-    pub fn starting_with(shapes: Vec<Layer>) -> Layers {
-        Layers { history: History::starting_at(shapes) }
+    pub fn starting_with(shapes: Vec<Layer>, area: Option<Rect>) -> Layers {
+        Layers { history: History::starting_at(Sketch { shapes, area }) }
     }
 
     pub fn shapes(&self) -> &[Layer] {
-        self.history.current()
+        &self.history.current().shapes
+    }
+
+    pub fn area(&self) -> Option<Rect> {
+        self.history.current().area
+    }
+
+    pub fn choose(&mut self, area: Option<Rect>) {
+        if area == self.area() {
+            return;
+        }
+
+        let shapes = self.shapes().to_vec();
+
+        if self.is_first_area() {
+            *self = Layers::starting_with(shapes, area);
+            return;
+        }
+
+        self.history.record(Sketch { shapes, area });
     }
 
     pub fn add(&mut self, shape: Layer) {
@@ -66,16 +91,20 @@ impl Layers {
         change(&mut next);
         renumber(&mut next);
         let changed = changed_bounds(self.shapes(), &next);
-        self.history.record(next);
+        self.history.record(Sketch { shapes: next, area: self.area() });
 
         changed
     }
 
-    fn walking(&mut self, step: impl FnOnce(&mut History<Vec<Layer>>)) -> Vec<Rect> {
+    fn walking(&mut self, step: impl FnOnce(&mut History<Sketch>)) -> Vec<Rect> {
         let before = self.shapes().to_vec();
         step(&mut self.history);
 
         changed_bounds(&before, self.shapes())
+    }
+
+    fn is_first_area(&self) -> bool {
+        self.area().is_none() && !self.can_undo() && !self.can_redo()
     }
 }
 
@@ -137,9 +166,25 @@ mod tests {
     }
 
     #[test]
+    fn the_first_area_starts_the_history_and_the_next_ones_are_steps() {
+        let first = Rect { left: 0, top: 0, right: 10, bottom: 10 };
+        let second = Rect { left: 20, top: 0, right: 30, bottom: 10 };
+        let mut layers = Layers::default();
+        layers.choose(Some(first));
+
+        assert!(!layers.can_undo());
+
+        layers.choose(Some(second));
+        layers.undo();
+
+        assert_eq!(layers.area(), Some(first));
+        assert!(!layers.can_undo());
+    }
+
+    #[test]
     fn shapes_kept_from_before_stay_when_everything_since_is_undone() {
         let kept = line(point(0, 0), point(100, 0));
-        let mut layers = Layers::starting_with(vec![Rc::clone(&kept)]);
+        let mut layers = Layers::starting_with(vec![Rc::clone(&kept)], None);
         layers.add(line(point(50, -50), point(50, 50)));
         layers.undo();
         layers.undo();

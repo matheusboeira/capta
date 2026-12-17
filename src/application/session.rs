@@ -205,6 +205,7 @@ impl CaptureSession {
 
     pub fn preselect(&mut self, area: Rect) {
         self.select(self.on_screen(area));
+        self.layers = Layers::starting_with(self.layers.shapes().to_vec(), self.chosen_area());
     }
 
     pub fn draw_on_a_pin(&mut self) {
@@ -284,7 +285,7 @@ impl CaptureSession {
     }
 
     pub fn keep_drawings(&mut self, drawings: Vec<Layer>) {
-        self.layers = Layers::starting_with(drawings);
+        self.layers = Layers::starting_with(drawings, self.chosen_area());
     }
 
     pub fn finished_drawings(&mut self) -> Vec<Layer> {
@@ -408,6 +409,7 @@ impl CaptureSession {
     pub fn release(&mut self) {
         if let Some(drag) = self.drag.take() {
             self.settle_selection(drag);
+            self.keep_area();
             return;
         }
 
@@ -487,6 +489,7 @@ impl CaptureSession {
 
         self.show_notice(None);
         self.select(None);
+        self.keep_area();
 
         Reaction::Continue
     }
@@ -1156,9 +1159,24 @@ impl CaptureSession {
         self.clear_picking();
         let changed = step(&mut self.layers);
         self.dirty.extend(changed);
+        self.show_kept_area();
         self.refresh_toolbar();
 
         Reaction::Continue
+    }
+
+    fn keep_area(&mut self) {
+        self.layers.choose(self.chosen_area());
+    }
+
+    fn show_kept_area(&mut self) {
+        let area = self.layers.area();
+
+        if area == self.chosen_area() {
+            return;
+        }
+
+        self.select(area);
     }
 
     fn step(&mut self, by: Point, modifiers: Modifiers) {
@@ -1174,6 +1192,7 @@ impl CaptureSession {
 
         let stepped = if modifiers.is_shift { area.grown(by, self.bounds) } else { area.nudged(by, self.bounds) };
         self.select(Some(stepped));
+        self.keep_area();
     }
 
     fn recall_older_area(&mut self) -> Reaction {
@@ -1205,6 +1224,7 @@ impl CaptureSession {
         };
 
         self.select(Some(area));
+        self.keep_area();
         self.recalled = found;
         self.refresh_surroundings();
     }
@@ -1993,6 +2013,45 @@ mod tests {
         assert!(session.layers.shapes().is_empty());
         assert_eq!(session.key(Key::Y, CONTROL), Reaction::Continue);
         assert_eq!(session.shapes().count(), 1);
+    }
+
+    #[test]
+    fn undo_and_redo_walk_through_the_areas_chosen_and_the_drawings_between_them() {
+        let mut session = selected();
+        let other = Rect { left: 100, top: 550, right: 300, bottom: 700 };
+        drag(&mut session, other.origin(), point(other.right, other.bottom));
+        click(&mut session, PEN);
+        drag(&mut session, point(150, 600), point(250, 650));
+        session.key(Key::Escape, NO_MODIFIERS);
+        session.key(Key::Right, NO_MODIFIERS);
+        let nudged = Rect { left: 101, top: 550, right: 301, bottom: 700 };
+
+        assert_eq!(session.selection(), Some(nudged));
+
+        session.key(Key::Z, CONTROL);
+        assert_eq!((session.selection(), session.shapes().count()), (Some(other), 1));
+        session.key(Key::Z, CONTROL);
+        assert_eq!((session.selection(), session.shapes().count()), (Some(other), 0));
+        session.key(Key::Z, CONTROL);
+        assert_eq!(session.selection(), Some(AREA));
+        session.key(Key::Z, CONTROL);
+        assert_eq!(session.selection(), Some(AREA));
+
+        session.key(Key::Y, CONTROL);
+        session.key(Key::Y, CONTROL);
+        session.key(Key::Y, CONTROL);
+        assert_eq!((session.selection(), session.shapes().count()), (Some(nudged), 1));
+    }
+
+    #[test]
+    fn an_area_taken_away_with_the_right_button_comes_back_on_undo() {
+        let mut session = selected();
+        session.step_back();
+
+        assert_eq!(session.selection(), None);
+
+        session.key(Key::Z, CONTROL);
+        assert_eq!(session.selection(), Some(AREA));
     }
 
     #[test]
