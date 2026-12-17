@@ -11,8 +11,9 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::DragDetect,
             WindowsAndMessaging::{
-                CS_DROPSHADOW, FindWindowW, KillTimer, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SetTimer,
-                SetWindowPos, ShowWindow, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_TIMER,
+                CS_DROPSHADOW, FindWindowW, KillTimer, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER,
+                SetTimer, SetWindowPos, ShowWindow, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR,
+                WM_TIMER,
             },
         },
     },
@@ -238,11 +239,13 @@ impl CardWindow {
         let action = self.press.finish(self.card.borrow().action_at(at))?;
         let (app_window, kit, image, place) =
             (self.app_window, Rc::clone(&self.kit), Rc::clone(&self.image), self.place);
-        window_state::close(window);
+        put_away(window);
 
         if let Some(destination) = destination_of(action, &kit) {
             app_window::announce(app_window, &destination.deliver(&image, place), kit.texts());
         }
+
+        window_state::close(window);
 
         HANDLED
     }
@@ -261,6 +264,13 @@ impl CardWindow {
         let _ = unsafe { EndPaint(window, &paint) };
 
         HANDLED
+    }
+}
+
+fn put_away(window: HWND) {
+    unsafe {
+        let _ = KillTimer(Some(window), COUNT_TIMER);
+        let _ = ShowWindow(window, SW_HIDE);
     }
 }
 
