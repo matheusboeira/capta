@@ -773,11 +773,7 @@ impl CaptureSession {
 
         let fit = |layer: &Layer, grab: Grab| match grab {
             Grab::Frame(drag) => refit(layer, dragged_area(drag, at, bounds).deflated(gap), text_measure.as_ref()),
-            Grab::End(end) => {
-                let to = picked_end(layer.as_ref(), end, at).clamped(bounds);
-
-                layer.with_end(end, to).map_or_else(|| Rc::clone(layer), Rc::from)
-            }
+            Grab::End(end) => with_end_at(layer, end, picked_end(layer.as_ref(), end, at).clamped(bounds)),
         };
 
         let dragged = self.picking.drag_to(fit);
@@ -1836,9 +1832,23 @@ fn changed_band(before: Rect, after: Rect, reach: i32) -> Vec<Rect> {
 }
 
 fn refit(layer: &Layer, bounds: Rect, text_measure: &dyn TextMeasure) -> Layer {
+    if layer.bounds() == bounds {
+        return Rc::clone(layer);
+    }
+
     let measure = |text: &str, height: i32| text_measure.measure(text, height);
 
     Rc::from(layer.reshaped(bounds, &measure))
+}
+
+fn with_end_at(layer: &Layer, end: usize, to: Point) -> Layer {
+    let is_in_place = layer.ends().is_some_and(|ends| ends.get(end) == Some(&to));
+
+    if is_in_place {
+        return Rc::clone(layer);
+    }
+
+    layer.with_end(end, to).map_or_else(|| Rc::clone(layer), Rc::from)
 }
 
 fn is_same_text(before: &Text, after: &Text) -> bool {
@@ -4015,6 +4025,17 @@ mod tests {
 
         assert_eq!(shape_bounds(&session), vec![drawn[0].translated(point(1, 1))]);
         assert_eq!(session.selection(), Some(AREA));
+    }
+
+    #[test]
+    fn pressing_a_shape_or_its_end_without_moving_it_leaves_no_step_to_undo() {
+        let mut session = with_line();
+        session.key(Key::Escape, NO_MODIFIERS);
+        drag(&mut session, point(600, 200), point(600, 200));
+        drag(&mut session, point(700, 200), point(700, 200));
+        session.key(Key::Z, CONTROL);
+
+        assert_eq!(session.shapes().count(), 0);
     }
 
     #[test]
