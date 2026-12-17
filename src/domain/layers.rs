@@ -22,14 +22,17 @@ struct Sketch {
 
 enum Nudged {
     Area,
-    Shape(Layer),
+    Moved(Layer),
+    Thickened(Layer),
 }
 
 impl Nudged {
     fn is_continued_by(&self, next: &Nudged) -> bool {
         match (self, next) {
             (Nudged::Area, Nudged::Area) => true,
-            (Nudged::Shape(last), Nudged::Shape(next)) => Rc::ptr_eq(last, next),
+            (Nudged::Moved(last), Nudged::Moved(next)) | (Nudged::Thickened(last), Nudged::Thickened(next)) => {
+                Rc::ptr_eq(last, next)
+            }
             _ => false,
         }
     }
@@ -88,12 +91,11 @@ impl Layers {
     }
 
     pub fn nudge(&mut self, layer: &Layer, by: Layer) {
-        if Rc::ptr_eq(layer, &by) {
-            return;
-        }
+        self.adjust(layer, by, Nudged::Moved);
+    }
 
-        let (next, _) = self.edited(replacing(layer, Rc::clone(&by)));
-        self.keep_nudge(next, Nudged::Shape(Rc::clone(layer)), Nudged::Shape(by));
+    pub fn thicken(&mut self, layer: &Layer, by: Layer) {
+        self.adjust(layer, by, Nudged::Thickened);
     }
 
     pub fn next_number(&self) -> usize {
@@ -139,6 +141,15 @@ impl Layers {
     fn record(&mut self, next: Sketch) {
         self.history.record(next);
         self.nudged = None;
+    }
+
+    fn adjust(&mut self, layer: &Layer, by: Layer, kind: fn(Layer) -> Nudged) {
+        if Rc::ptr_eq(layer, &by) {
+            return;
+        }
+
+        let (next, _) = self.edited(replacing(layer, Rc::clone(&by)));
+        self.keep_nudge(next, kind(Rc::clone(layer)), kind(by));
     }
 
     fn keep_nudge(&mut self, next: Sketch, from: Nudged, to: Nudged) {

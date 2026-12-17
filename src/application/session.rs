@@ -1131,7 +1131,7 @@ impl CaptureSession {
     fn thicken_picked(&mut self, steps: i32) {
         let (by, text_measure) = (self.thickening(steps), Rc::clone(&self.text_measure));
         let measure = |text: &str, height: i32| text_measure.measure(text, height);
-        self.change_picked(|layer| Rc::from(layer.thickened(by, &measure)));
+        self.alter_picked(|layer| Rc::from(layer.thickened(by, &measure)), Layers::thicken);
     }
 
     fn nudge_picked(&mut self, by: Point) {
@@ -4056,6 +4056,24 @@ mod tests {
 
         assert_eq!(at_the_edge.top, 0);
         assert_eq!(shape_bounds(&session), vec![at_the_edge]);
+    }
+
+    #[test]
+    fn wheel_turns_in_a_row_on_the_picked_shape_are_undone_in_one_step_apart_from_arrow_keys() {
+        let mut session = with_line();
+        session.press(point(600, 200), NO_MODIFIERS);
+        session.release();
+        let drawn = shape_bounds(&session);
+        (0..3).for_each(|_| session.wheel(1));
+        let thickened = shape_bounds(&session);
+        session.key(Key::Down, NO_MODIFIERS);
+        session.key(Key::Z, CONTROL);
+
+        assert_ne!(thickened, drawn);
+        assert_eq!(shape_bounds(&session), thickened);
+
+        session.key(Key::Z, CONTROL);
+        assert_eq!(shape_bounds(&session), drawn);
     }
 
     #[test]
