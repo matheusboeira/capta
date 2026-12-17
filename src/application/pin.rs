@@ -1,25 +1,25 @@
 use std::rc::Rc;
 
 use super::{
-    caption::{CaptionAction, PAGE_TOOLS, PIN_TOOLS, TitleBar, WindowState},
+    caption::{CaptionAction, TitleBar, WindowState},
     chrome::Label,
     notice::discard_notice,
     page_window::Room,
     picture_map::{PictureMap, rail_beside, rail_width},
     ports::TextMeasure,
     scroll_bars::{BOTH_AXES, ScrollBars},
-    viewport::{ACTUAL_SIZE, PIN_ZOOMS, SCROLL_AXES, Viewport, share},
+    viewport::{ACTUAL_SIZE, PIN_ZOOMS, SCROLL_AXES, Viewport, room_around_a_framed_picture, share},
     window_bar::WindowBar,
 };
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
     input::{Cursor, Modifiers},
+    spine::{compact_height, roomy_height, spine_width},
     texts::Texts,
 };
 
 const NARROWEST_WINDOW: i32 = 240;
 const SHORTEST_VIEW: i32 = 48;
-const ROOM_FOR_THE_TOOLBAR: Size = Size { width: 48, height: 98 };
 const SMALLEST_SIDE: i32 = 1;
 const SMALLEST_WHOLE_PREVIEW: i32 = 50;
 const NOTICE_GAP: i32 = 12;
@@ -88,7 +88,9 @@ impl Mooring {
 #[derive(Clone, Copy)]
 struct Fittings {
     narrowest: i32,
-    footer: i32,
+    column: Size,
+    shortest_column: i32,
+    around: Size,
     rail: i32,
 }
 
@@ -97,20 +99,19 @@ pub struct PinRoom {
     smallest_window: Size,
     scale: Scale,
     title_bar: i32,
-    footer: i32,
+    column: i32,
+    restored: fn(Viewport, Rect) -> Viewport,
     has_map: bool,
 }
 
 impl Room for PinRoom {
     fn settled(&self, viewport: Viewport, window: Size, state: WindowState) -> Viewport {
         let right = self.map(window).map_or(window.width, |map| map.rail().left);
-        let stage = Rect { right, ..self.under_the_title(window) };
+        let room = Rect { right, ..self.under_the_title(window) };
 
         match state {
-            WindowState::Restored => {
-                viewport.bare_on(Rect { bottom: stage.bottom - self.footer, ..stage }, self.footer)
-            }
-            WindowState::Maximized => viewport.framed_on(stage),
+            WindowState::Restored => (self.restored)(viewport, Rect { left: self.column, ..room }),
+            WindowState::Maximized => viewport.framed_on(Rect { left: spine_width(self.scale), ..room }),
         }
     }
 
@@ -219,31 +220,30 @@ impl Pin {
         (self.state, state) == (WindowState::Restored, WindowState::Maximized)
     }
 
-    pub fn window_for_drawing(&mut self, standing: Standing, toolbar: i32) -> Rect {
+    pub fn window_for_drawing(&mut self, standing: Standing) -> Rect {
         if self.state == WindowState::Maximized {
             return self.window_for_viewing(standing);
         }
 
-        self.moor(self.while_drawing(toolbar), standing)
+        self.moor(self.while_drawing(), standing)
     }
 
     pub fn smallest_window(&self) -> Size {
         self.smallest_with(self.while_viewing())
     }
 
-    pub fn room_for_drawing(&self, toolbar: i32) -> PinRoom {
+    pub fn room_for_drawing(&self) -> PinRoom {
         PinRoom {
-            smallest_window: self.smallest_with(self.while_drawing(toolbar)),
-            footer: self.scale.px(ROOM_FOR_THE_TOOLBAR.height),
+            smallest_window: self.smallest_with(self.while_drawing()),
+            column: spine_width(self.scale),
+            restored: Viewport::framed_on,
             has_map: self.is_cut(),
             ..self.room()
         }
     }
 
     pub fn bar_for_drawing(&self) -> WindowBar {
-        let tools: [&'static [CaptionAction]; 2] = [&PIN_TOOLS, &PAGE_TOOLS];
-
-        self.bar.while_drawing(tools[usize::from(self.is_cut())])
+        self.bar.while_drawing()
     }
 
     pub fn stay_where_drawn(&mut self, drawn_through: Viewport, window: Rect) {
@@ -254,7 +254,7 @@ impl Pin {
             return;
         }
 
-        let stage = drawn_through.stage();
+        let stage = drawn_through.room_on_window();
         self.pulled_to = self.pulled_to.map(|_| stage.size());
         let shown = drawn_through.area_on_window(drawn_through.paper()).intersection(stage).unwrap_or(stage);
         let inside = [shown, stage][usize::from(self.pulled_to.is_some())].origin();
@@ -463,18 +463,32 @@ impl Pin {
 
     fn beside_the_picture(&self, room: Size, fittings: Fittings) -> Point {
         let window = self.window_size_in(room, fittings);
-        let view = self.view_in(room, fittings);
+        let (view, shown, around) = (self.view_in(room, fittings), self.viewport.shown(), fittings.around);
+        let corner = Point {
+            x: fittings.column.width + around.width / 2,
+            y: self.title_height() + around.height / 2,
+        };
+
+        let spare = Size {
+            width: window.width - corner.x - around.width / 2 - fittings.rail - view.width,
+            height: window.height - corner.y - around.height / 2 - view.height,
+        };
 
         Point {
-            x: (window.width - fittings.rail - view.width) / 2,
-            y: self.title_height(),
+            x: corner.x + centered(spare.width, view.width, shown.width),
+            y: corner.y + centered(spare.height, view.height, shown.height),
         }
     }
 
-    fn while_drawing(&self, toolbar: i32) -> Fittings {
+    fn while_drawing(&self) -> Fittings {
         Fittings {
-            narrowest: toolbar + self.scale.px(ROOM_FOR_THE_TOOLBAR.width),
-            footer: self.scale.px(ROOM_FOR_THE_TOOLBAR.height),
+            narrowest: self.bar.while_drawing().narrowest(),
+            column: Size {
+                width: spine_width(self.scale),
+                height: roomy_height(self.scale),
+            },
+            shortest_column: compact_height(self.scale),
+            around: room_around_a_framed_picture(self.scale),
             rail: [0, rail_width(self.scale)][usize::from(self.is_cut())],
         }
     }
@@ -482,7 +496,9 @@ impl Pin {
     fn while_viewing(&self) -> Fittings {
         Fittings {
             narrowest: self.scale.px(NARROWEST_WINDOW),
-            footer: 0,
+            column: Size::default(),
+            shortest_column: 0,
+            around: Size::default(),
             rail: 0,
         }
     }
@@ -496,11 +512,12 @@ impl Pin {
 
     fn view_in(&self, room: Size, fittings: Fittings) -> Size {
         let wanted = self.pulled_to.unwrap_or_else(|| self.as_large_as_the_picture());
-        let room_below = room.height - self.title_height() - fittings.footer;
+        let beside = fittings.column.width + fittings.around.width + fittings.rail;
+        let below = self.title_height() + fittings.around.height;
 
         Size {
-            width: wanted.width.min(room.width - fittings.rail).max(SMALLEST_SIDE),
-            height: wanted.height.min(room_below).max(SMALLEST_SIDE),
+            width: wanted.width.min(room.width - beside).max(SMALLEST_SIDE),
+            height: wanted.height.min(room.height - below).max(SMALLEST_SIDE),
         }
     }
 
@@ -518,16 +535,18 @@ impl Pin {
 
         Size {
             width: fittings.narrowest + fittings.rail,
-            height: self.title_height() + view + fittings.footer,
+            height: self.title_height() + (view + fittings.around.height).max(fittings.shortest_column),
         }
     }
 
     fn window_size_in(&self, room: Size, fittings: Fittings) -> Size {
         let view = self.view_in(room, fittings);
+        let beside = fittings.column.width + view.width + fittings.around.width;
+        let column = fittings.column.height.min(room.height - self.title_height());
 
         Size {
-            width: view.width.max(fittings.narrowest) + fittings.rail,
-            height: self.title_height() + view.height + fittings.footer,
+            width: beside.max(fittings.narrowest) + fittings.rail,
+            height: self.title_height() + (view.height + fittings.around.height).max(column),
         }
     }
 
@@ -537,7 +556,8 @@ impl Pin {
             smallest_window: self.smallest_window(),
             scale: self.scale,
             title_bar: self.title_height(),
-            footer: 0,
+            column: 0,
+            restored: Viewport::bare_on,
             has_map: false,
         }
     }
@@ -557,6 +577,10 @@ impl Pin {
     }
 }
 
+fn centered(spare: i32, view: i32, shown: i32) -> i32 {
+    [spare / 2, 0][usize::from(shown > view)]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -574,7 +598,6 @@ mod tests {
     const PLACE: Rect = Rect { left: 500, top: 300, right: 1300, bottom: 700 };
     const PAGE: Size = Size { width: 800, height: 5000 };
     const PAGE_PLACE: Rect = Rect { left: 500, top: 100, right: 1300, bottom: 616 };
-    const TOOLBAR: i32 = 440;
     const PLAIN: Modifiers = Modifiers { is_shift: false, is_control: false };
     const CONTROL: Modifiers = Modifiers { is_shift: false, is_control: true };
 
@@ -615,16 +638,16 @@ mod tests {
     }
 
     fn drawn_on(pin: &mut Pin, standing: Standing) -> (Rect, Viewport) {
-        let window = pin.window_for_drawing(standing, TOOLBAR);
+        let window = pin.window_for_drawing(standing);
 
-        (window, pin.room_for_drawing(TOOLBAR).settled(pin.viewport(), window.size(), WindowState::Restored))
+        (window, pin.room_for_drawing().settled(pin.viewport(), window.size(), WindowState::Restored))
     }
 
     #[test]
     fn the_window_is_the_size_of_the_picture_with_the_title_above_it() {
         let pin = pin_over(PLACE);
 
-        assert_eq!(pin.window(), Rect { top: 268, ..PLACE });
+        assert_eq!(pin.window(), Rect { top: 264, ..PLACE });
         assert_eq!(corner_on_screen(pin.window(), pin.viewport()), PLACE.origin());
         assert_eq!(pin.viewport().percent(), 100);
     }
@@ -633,7 +656,7 @@ mod tests {
     fn a_narrow_picture_sits_in_the_middle_of_a_window_that_still_fits_its_buttons() {
         let pin = pin_over(Rect { right: 600, bottom: 360, ..PLACE });
 
-        assert_eq!(pin.window(), Rect { left: 430, top: 268, right: 670, bottom: 360 });
+        assert_eq!(pin.window(), Rect { left: 430, top: 264, right: 670, bottom: 360 });
         assert_eq!(corner_on_screen(pin.window(), pin.viewport()), PLACE.origin());
     }
 
@@ -641,7 +664,7 @@ mod tests {
     fn a_picture_taken_at_the_edge_of_the_screen_is_pushed_in_by_the_title() {
         let pin = pin_over(Rect { left: 0, top: 0, right: 800, bottom: 400 });
 
-        assert_eq!(pin.window(), Rect { left: 0, top: 0, right: 800, bottom: 432 });
+        assert_eq!(pin.window(), Rect { left: 0, top: 0, right: 800, bottom: 436 });
     }
 
     #[test]
@@ -653,28 +676,63 @@ mod tests {
     }
 
     #[test]
-    fn drawing_adds_the_toolbar_below_and_leaves_the_picture_where_it_was() {
-        let narrow = Rect { right: 600, bottom: 360, ..PLACE };
+    fn drawing_adds_the_column_at_the_left_and_a_margin_around_and_leaves_the_picture_where_it_was() {
+        let place = Rect { bottom: 900, ..PLACE };
+        let mut pin = pin_over(place);
+        let (window, viewport) = drawn_on(&mut pin, standing(&pin_over(place)));
 
-        for place in [PLACE, narrow] {
-            let mut pin = pin_over(place);
-            let before = pin.window();
-            let (window, viewport) = drawn_on(&mut pin, Standing { window: before, work: WORK });
-
-            assert_eq!(corner_on_screen(window, viewport), place.origin(), "{place:?}");
-            assert_eq!((window.top, window.bottom), (before.top, before.bottom + 98));
-            assert_eq!(window.width(), place.width().max(TOOLBAR + 48));
-            assert_eq!(viewport.stage_and_footer().bottom, window.height());
-        }
+        assert_eq!(corner_on_screen(window, viewport), place.origin());
+        assert_eq!(
+            window,
+            Rect {
+                left: 500 - 56 - 20,
+                top: 300 - 36 - 28,
+                right: 1300 + 20,
+                bottom: 900 + 28
+            }
+        );
+        assert_eq!(
+            viewport.stage(),
+            Rect {
+                left: 56,
+                top: 36,
+                right: window.width(),
+                bottom: window.height()
+            }
+        );
     }
 
     #[test]
-    fn a_pin_low_on_the_screen_goes_up_to_fit_the_toolbar_and_comes_back_down() {
-        let mut pin = pin_over(Rect { top: 600, bottom: 1000, ..PLACE });
+    fn a_small_pin_grows_around_its_picture_until_the_whole_column_and_the_title_bar_fit() {
+        let place = Rect { right: 600, bottom: 360, ..PLACE };
+        let mut pin = pin_over(place);
+        let (window, viewport) = drawn_on(&mut pin, standing(&pin_over(place)));
+        let scale = Scale::from_dpi(96);
+        let narrowest = pin.bar_for_drawing().narrowest();
+
+        assert_eq!(corner_on_screen(window, viewport), place.origin());
+        assert_eq!(window.size(), Size { width: narrowest, height: 36 + roomy_height(scale) });
+        assert_eq!(pin.room_for_drawing().smallest_window().height, 36 + compact_height(scale));
+    }
+
+    #[test]
+    fn a_short_screen_gives_the_column_only_the_room_it_has() {
+        let work = Rect { bottom: 500, ..WORK };
+        let place = Rect { right: 600, bottom: 360, ..PLACE };
+        let mut pin = new_pin(place.size(), PinKind::Capture).over(place, work);
+        let before = Standing { window: pin.window(), work };
+        let (window, _) = drawn_on(&mut pin, before);
+
+        assert_eq!((window.top, window.bottom), (work.top, work.bottom));
+    }
+
+    #[test]
+    fn a_pin_at_the_left_of_the_screen_goes_right_to_fit_the_column_and_comes_back() {
+        let mut pin = pin_over(Rect { left: 0, right: 800, ..PLACE });
         let before = pin.window();
         let (drawing, _) = drawn_on(&mut pin, Standing { window: before, work: WORK });
 
-        assert_eq!(drawing.bottom, WORK.bottom);
+        assert_eq!(drawing.left, WORK.left);
         assert_eq!(pin.window_for_viewing(Standing { window: drawing, work: WORK }), before);
     }
 
@@ -690,22 +748,18 @@ mod tests {
     }
 
     #[test]
-    fn a_long_page_is_cut_and_only_its_drawing_mode_has_a_map_and_fits_the_page() {
+    fn a_long_page_is_cut_and_only_its_drawing_mode_has_a_map() {
         let mut pin = page_pin();
-        let has_fit = |bar: &TitleBar| bar.buttons.iter().any(|button| button.action == CaptionAction::Fit);
 
-        assert_eq!(pin.window(), Rect { top: 68, ..PAGE_PLACE });
-        assert!(pin.viewport().can_scroll() && !has_fit(&pin.title_bar()));
+        assert_eq!(pin.window(), Rect { top: 64, ..PAGE_PLACE });
+        assert!(pin.viewport().can_scroll());
 
         let (window, viewport) = drawn_on(&mut pin, standing(&page_pin()));
-        let mut bar = pin.bar_for_drawing();
-        bar.stretch(window.width(), WindowState::Restored);
 
-        assert_eq!(window.width(), 800 + 96);
+        assert_eq!(window.width(), 56 + 20 + 800 + 20 + 96);
         assert_eq!(corner_on_screen(window, viewport), PAGE_PLACE.origin());
-        assert_eq!(pin.room_for_drawing(TOOLBAR).map(window.size()).map(|map| map.rail().left), Some(800));
-        assert!(has_fit(&bar.title_bar()));
-        assert!(pin_over(PLACE).room_for_drawing(TOOLBAR).map(window.size()).is_none());
+        assert_eq!(pin.room_for_drawing().map(window.size()).map(|map| map.rail().left), Some(896));
+        assert!(pin_over(PLACE).room_for_drawing().map(window.size()).is_none());
     }
 
     #[test]
@@ -729,7 +783,7 @@ mod tests {
         let pin = viewed(pin);
 
         assert_eq!(pin.viewport().percent(), 110);
-        assert_eq!(pin.window(), Rect { top: 268, right: 1380, bottom: 740, ..PLACE });
+        assert_eq!(pin.window(), Rect { top: 264, right: 1380, bottom: 740, ..PLACE });
         assert!(!pin.viewport().can_scroll());
     }
 
@@ -760,7 +814,7 @@ mod tests {
         let (mut pin, standing) = pulled(pin_over(PLACE), wider);
 
         assert_eq!(pin.viewport().percent(), 100);
-        assert_eq!(corner_on_screen(wider, pin.viewport()), point(400, 250));
+        assert_eq!(corner_on_screen(wider, pin.viewport()), point(400, 252));
         assert_eq!(pin.window_for_viewing(standing), wider);
 
         pin.zoom_by(1);
@@ -779,17 +833,25 @@ mod tests {
 
         assert!(pin.viewport().can_scroll() && pin.viewport().can_scroll_across());
         assert_eq!(pin.viewport().percent(), 100);
-        assert!(pin.smallest_window().width <= 400 && pin.smallest_window().height == 32 + 48);
+        assert!(pin.smallest_window().width <= 400 && pin.smallest_window().height == 36 + 48);
     }
 
     #[test]
-    fn the_toolbar_goes_under_a_pulled_window_and_the_picture_stays_where_it_was() {
+    fn the_column_and_the_margin_go_around_a_pulled_window_and_the_picture_stays_where_it_was() {
         let larger = Rect { left: 300, top: 168, right: 1400, bottom: 900 };
         let (mut pin, standing) = pulled(pin_over(PLACE), larger);
         let corner = corner_on_screen(larger, pin.viewport());
         let (window, viewport) = drawn_on(&mut pin, standing);
 
-        assert_eq!(window, Rect { bottom: 998, ..larger });
+        assert_eq!(
+            window,
+            Rect {
+                left: 300 - 76,
+                top: 168 - 28,
+                right: 1400 + 20,
+                bottom: 900 + 28
+            }
+        );
         assert_eq!(corner_on_screen(window, viewport), corner);
         assert_eq!(pin.window_for_viewing(Standing { window, work: WORK }), larger);
     }
@@ -799,7 +861,7 @@ mod tests {
         let mut pin = pin_over(PLACE);
         let (window, _) = drawn_on(&mut pin, standing(&pin_over(PLACE)));
         let pulled = Rect { left: 300, right: 1500, bottom: 900, ..window };
-        let room = pin.room_for_drawing(TOOLBAR);
+        let room = pin.room_for_drawing();
         let paper = Rect { left: -80, top: -50, right: 800, bottom: 400 };
         let viewport = room.settled(pin.viewport(), pulled.size(), WindowState::Restored).around(paper);
         let picture = corner_on_screen(pulled, viewport);
@@ -808,7 +870,7 @@ mod tests {
         pin.window_for_viewing(Standing { window: pulled, work: WORK });
         let pin = shown(pin);
 
-        assert_eq!(pin.window().size(), Size { width: 880, height: 32 + 450 });
+        assert_eq!(pin.window().size(), Size { width: 880, height: 36 + 450 });
         assert_eq!(corner_on_screen(pin.window(), pin.viewport()), picture);
         assert_eq!(pin.title_bar().info.map(|info| info.text).as_deref(), Some("880 × 450 px"));
         assert!(pin.scroll_bars().is_empty());
@@ -819,7 +881,7 @@ mod tests {
         let paper = Rect { left: -80, top: -50, right: 800, bottom: 400 };
         let pin = shown(new_pin(PLACE.size(), PinKind::Scrolling).around(paper).over(PLACE, WORK));
 
-        assert_eq!(pin.window().size(), Size { width: 880, height: 32 + 450 });
+        assert_eq!(pin.window().size(), Size { width: 880, height: 36 + 450 });
         assert_eq!(corner_on_screen(pin.window(), pin.viewport()), PLACE.origin());
     }
 
@@ -850,14 +912,14 @@ mod tests {
         let standing = Standing { window: pin.window(), work: WORK };
         pin.settle(WORK.size(), WindowState::Maximized);
 
-        assert_eq!(pin.window_for_drawing(standing, TOOLBAR), standing.window);
+        assert_eq!(pin.window_for_drawing(standing), standing.window);
     }
 
     #[test]
     fn the_pencil_does_not_move_the_picture_of_a_maximized_pin() {
         let mut pin = pin_over(PLACE);
         pin.settle(WORK.size(), WindowState::Maximized);
-        let drawing = pin.room_for_drawing(TOOLBAR).settled(pin.viewport(), WORK.size(), WindowState::Maximized);
+        let drawing = pin.room_for_drawing().settled(pin.viewport(), WORK.size(), WindowState::Maximized);
 
         assert_eq!(drawing.point_on_window(Point::default()), pin.viewport().point_on_window(Point::default()));
     }
@@ -936,7 +998,7 @@ mod tests {
         let long = shown(new_pin(PAGE, PinKind::Capture).previewed_in(WORK));
 
         assert_eq!(whole.viewport().percent(), 75);
-        assert_eq!(whole.window(), Rect { left: 60, top: 50, right: 1860, bottom: 982 });
+        assert_eq!(whole.window(), Rect { left: 60, top: 48, right: 1860, bottom: 984 });
         assert_eq!((long.viewport().percent(), long.window().height()), (100, WORK.height()));
         assert!(long.viewport().can_scroll());
     }

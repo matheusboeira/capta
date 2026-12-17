@@ -1,6 +1,6 @@
 use crate::domain::geometry::{Point, Rect, Scale, Size};
 
-const PAGE_MARGINS: Margins = Margins { side: 12, top: 20, bottom: 96 };
+const PAGE_MARGINS: Margins = Margins { side: 20, top: 28, bottom: 28 };
 const NO_MARGINS: Margins = Margins { side: 0, top: 0, bottom: 0 };
 const SCROLL_STEP: i32 = 120;
 pub const ACTUAL_SIZE: i32 = 1000;
@@ -35,7 +35,6 @@ pub struct Viewport {
     picture: Size,
     paper: Rect,
     stage: Rect,
-    footer: i32,
     scale: Scale,
     zooms: &'static [i32],
     zoom: i32,
@@ -51,7 +50,6 @@ impl Viewport {
             picture,
             paper: Rect::sized(Point::default(), picture),
             stage,
-            footer: 0,
             scale,
             zooms: &ONLY_ACTUAL_SIZE,
             zoom: ACTUAL_SIZE,
@@ -112,11 +110,11 @@ impl Viewport {
     }
 
     pub fn framed_on(self, stage: Rect) -> Viewport {
-        Viewport { stage, footer: 0, margins: PAGE_MARGINS, ..self }.clamped()
+        Viewport { stage, margins: PAGE_MARGINS, ..self }.clamped()
     }
 
-    pub fn bare_on(self, stage: Rect, footer: i32) -> Viewport {
-        Viewport { stage, footer, margins: NO_MARGINS, ..self }.clamped()
+    pub fn bare_on(self, stage: Rect) -> Viewport {
+        Viewport { stage, margins: NO_MARGINS, ..self }.clamped()
     }
 
     pub fn scale(self) -> Scale {
@@ -127,8 +125,10 @@ impl Viewport {
         self.stage
     }
 
-    pub fn stage_and_footer(self) -> Rect {
-        Rect { bottom: self.stage.bottom + self.footer, ..self.stage }
+    pub fn room_on_window(self) -> Rect {
+        let (corner, room) = (self.corner(), self.room());
+
+        Rect::sized(corner, room)
     }
 
     pub fn zoom(self) -> i32 {
@@ -223,6 +223,12 @@ impl Viewport {
 
     pub fn at_actual_size(self) -> Viewport {
         self.zoomed_to(ACTUAL_SIZE, self.stage.center())
+    }
+
+    pub fn at_actual_size_or_fitted(self) -> Viewport {
+        let choices = [Viewport::at_actual_size, Viewport::fitted];
+
+        choices[usize::from(self.zoom == ACTUAL_SIZE)](self)
     }
 
     pub fn fitted(self) -> Viewport {
@@ -335,6 +341,13 @@ fn before(spare: i32, centering: i32) -> i32 {
     centering * spare.max(0) / 2
 }
 
+pub fn room_around_a_framed_picture(scale: Scale) -> Size {
+    Size {
+        width: 2 * scale.px(PAGE_MARGINS.side),
+        height: scale.px(PAGE_MARGINS.top) + scale.px(PAGE_MARGINS.bottom),
+    }
+}
+
 pub fn share(length: i32, part: i32, whole: i32) -> i32 {
     (i64::from(length) * i64::from(part) / i64::from(whole.max(1))) as i32
 }
@@ -390,25 +403,25 @@ mod tests {
         let resized = end.on_stage(taller);
 
         assert_eq!(resized, resized.scrolled(SCROLL_DOWN));
-        assert_eq!(resized.point_on_window(point(0, PAGE.height)).y, 1300 - 96);
+        assert_eq!(resized.point_on_window(point(0, PAGE.height)).y, 1300 - 28);
     }
 
     #[test]
     fn a_short_page_sits_at_the_top_centered_across() {
         let short = page(Size { width: 960, height: 600 });
 
-        assert_eq!(short.on_picture(point(240, 20)), point(0, 0));
+        assert_eq!(short.on_picture(point(240, 28)), point(0, 0));
         assert!(!short.can_scroll());
     }
 
     #[test]
-    fn a_tall_page_scrolls_until_its_end_clears_the_toolbar() {
+    fn a_tall_page_scrolls_until_its_end_shows_the_margin_below_it() {
         let tall = page(PAGE);
 
-        assert_eq!(view(tall), Rect { left: -240, top: -20, right: 1200, bottom: 880 });
-        assert_eq!(view(tall.scrolled(SCROLL_DOWN)).top, 100);
+        assert_eq!(view(tall), Rect { left: -240, top: -28, right: 1200, bottom: 872 });
+        assert_eq!(view(tall.scrolled(SCROLL_DOWN)).top, 92);
         assert_eq!(tall.scrolled(SCROLL_UP), tall);
-        assert_eq!(view(tall.scrolled(100 * SCROLL_DOWN)).bottom, 2600 + 96);
+        assert_eq!(view(tall.scrolled(100 * SCROLL_DOWN)).bottom, 2600 + 28);
     }
 
     #[test]
@@ -416,8 +429,8 @@ mod tests {
         let tall = page(PAGE).scrolled(SCROLL_DOWN);
         let corner = Rect { left: 0, top: 0, right: 10, bottom: 10 };
 
-        assert_eq!(tall.on_picture(point(240, 20)), point(0, 120));
-        assert_eq!(tall.area_on_window(corner), Rect { left: 240, top: -100, right: 250, bottom: -90 });
+        assert_eq!(tall.on_picture(point(240, 28)), point(0, 120));
+        assert_eq!(tall.area_on_window(corner), Rect { left: 240, top: -92, right: 250, bottom: -82 });
         assert_eq!(tall.area_on_picture(tall.area_on_window(corner)), corner);
     }
 
@@ -446,15 +459,24 @@ mod tests {
     }
 
     #[test]
-    fn fitting_shows_the_whole_page_above_the_toolbar() {
+    fn fitting_shows_the_whole_page_inside_its_margins() {
         let fitted = page(PAGE).scrolled(5 * SCROLL_DOWN).fitted();
         let shown = fitted.area_on_window(Rect::sized(Point::default(), PAGE));
 
-        assert_eq!((shown.top, shown.bottom), (20, 802));
-        assert_eq!(fitted.percent(), 30);
+        assert_eq!((shown.top, shown.bottom), (28, 870));
+        assert_eq!(fitted.percent(), 32);
         assert!(!fitted.can_scroll());
         assert_eq!(fitted.zoomed(1, point(700, 450)).percent(), 33);
         assert_eq!(page(Size { width: 300, height: 200 }).fitted().percent(), 100);
+    }
+
+    #[test]
+    fn the_percentage_fits_a_page_at_actual_size_and_brings_any_other_zoom_back_to_it() {
+        let fitted = page(PAGE).at_actual_size_or_fitted();
+
+        assert_eq!(fitted.percent(), 32);
+        assert_eq!(fitted.at_actual_size_or_fitted().percent(), 100);
+        assert_eq!(fitted.zoomed(1, point(700, 450)).at_actual_size_or_fitted().percent(), 100);
     }
 
     #[test]
@@ -470,9 +492,9 @@ mod tests {
         let twice = page(Size { width: 960, height: 600 }).zoomed(2, point(240, 20));
 
         assert!(twice.can_scroll() && twice.can_scroll_across());
-        assert_eq!(twice.on_picture(point(12, 20)), point(0, 0));
-        assert_eq!(twice.scrolled_across(SCROLL_DOWN).on_picture(point(12, 20)), point(60, 0));
-        assert_eq!(twice.scrolled_across(100 * SCROLL_DOWN).on_picture(point(1428, 20)).x, 960);
+        assert_eq!(twice.on_picture(point(20, 28)), point(0, 0));
+        assert_eq!(twice.scrolled_across(SCROLL_DOWN).on_picture(point(20, 28)), point(60, 0));
+        assert_eq!(twice.scrolled_across(100 * SCROLL_DOWN).on_picture(point(1420, 28)).x, 960);
     }
 
     #[test]
@@ -524,12 +546,17 @@ mod tests {
     }
 
     #[test]
-    fn a_maximized_pin_keeps_room_for_the_toolbar_so_that_drawing_does_not_move_it() {
+    fn a_framed_pin_sits_in_the_middle_of_the_room_left_inside_the_margins_of_a_page() {
         let small = Viewport::of_a_pin(Size { width: 400, height: 200 }, Rect::default(), Scale::from_dpi(96));
-        let framed = small.framed_on(Rect { left: 0, top: 32, right: 1536, bottom: 816 });
+        let framed = small.framed_on(Rect { left: 56, top: 32, right: 1536, bottom: 816 });
+        let around = room_around_a_framed_picture(Scale::from_dpi(96));
 
-        assert_eq!(framed.point_on_window(point(0, 0)), point(568, 32 + 20 + (784 - 116 - 200) / 2));
-        assert_eq!(framed.stage_and_footer(), framed.stage());
+        assert_eq!(
+            framed.point_on_window(point(0, 0)),
+            point(56 + 20 + (1480 - 40 - 400) / 2, 32 + 28 + (784 - 56 - 200) / 2)
+        );
+        assert_eq!(framed.room_on_window(), Rect { left: 76, top: 60, right: 1516, bottom: 788 });
+        assert_eq!(around, Size { width: 40, height: 56 });
     }
 
     const LEFT_AND_ABOVE: Rect = Rect { left: -60, top: -40, right: 960, bottom: 600 };
@@ -568,11 +595,11 @@ mod tests {
     }
 
     #[test]
-    fn the_footer_of_a_pin_being_drawn_on_is_outside_the_picture_and_inside_the_window() {
+    fn a_bare_pin_taller_than_its_window_scrolls_down_to_its_last_row() {
         let stage = Rect { left: 0, top: 32, right: 960, bottom: 432 };
-        let shown = Viewport::of_a_pin(PAGE, stage, Scale::from_dpi(96)).bare_on(stage, 98);
+        let shown = Viewport::of_a_pin(PAGE, stage, Scale::from_dpi(96)).bare_on(stage);
 
-        assert_eq!(shown.stage_and_footer(), Rect { bottom: 530, ..stage });
+        assert_eq!(shown.room_on_window(), stage);
         assert_eq!(shown.scrolled(100 * SCROLL_DOWN).shown_picture().map(|shown| shown.bottom), Some(PAGE.height));
         assert_eq!((shown.scrolled_to(point(0, 700)).scroll().y, shown.farthest().y), (700, 2200));
     }

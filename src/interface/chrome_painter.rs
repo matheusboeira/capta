@@ -21,11 +21,11 @@ use crate::{
         scrolling::Phase,
     },
     domain::{
-        geometry::{Point, Rect, Scale},
+        geometry::{Point, Rect, Scale, Size},
         image::Image,
         settings::ColorFormat,
         shapes::{Color, PALETTE, Stroke, Tool},
-        toolbar::Button,
+        toolbar::{BarLook, Button},
     },
     infrastructure::{
         chrome_canvas::{CIRCLE, ChromeCanvas, Dashes, Tint},
@@ -43,24 +43,21 @@ const WHITE: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
 const BLACK: Color = Color { red: 0x00, green: 0x00, blue: 0x00 };
 const PRIMARY: Color = Color { red: 0x25, green: 0x63, blue: 0xEB };
 const COPY_FILLS: [Color; 2] = [ACCENT, Color { red: 0x5B, green: 0x95, blue: 0xF7 }];
-const SIZE_DOTS: [f32; 3] = [4.0, 7.0, 10.0];
 const EDGE: Tint = Tint { color: WHITE, opacity: 0x1F };
 const HOVERED_OUTLINE: Tint = Tint { color: ACCENT, opacity: 0x99 };
-const PANEL_RADIUS: f32 = 10.0;
 const BUTTON_RADIUS: f32 = 6.0;
-const FILL_RADIUS: f32 = 5.0;
-const BUTTON_INSET: i32 = 2;
-const OPTION_INSET: i32 = 1;
 const TRACE_WIDTH: i32 = 10;
 const TRACE_HEIGHT: i32 = 2;
 const TRACE_BOTTOM: i32 = 3;
+const COLOR_MARK: i32 = 8;
+const COLOR_MARK_INSET: i32 = 5;
+const COLOR_MARK_EDGE: f32 = 1.5;
 const KEY_RADIUS: f32 = 4.0;
 const LOST_COLOR_DISTANCE: u32 = 0x60;
 const LABEL_RADIUS: f32 = 6.0;
 const NOTICE_RADIUS: f32 = 8.0;
 const NOTICE_EDGE: Tint = Tint { color: BLACK, opacity: 0x66 };
 const HAIRLINE: f32 = 1.0;
-const RING_WIDTH: f32 = 1.5;
 const HANDLE_EDGE: f32 = 1.5;
 const GRIP_DOT: i32 = 8;
 const GRIP_PILL_LENGTH: i32 = 16;
@@ -82,8 +79,6 @@ const ICON_SIZE: i32 = 18;
 const CARD_TEXT: i32 = 12;
 const COUNTDOWN: Color = Color { red: 0x60, green: 0xA5, blue: 0xFA };
 const CARD_ICONS: [Icon; 4] = [icons::PEN, icons::PIN, icons::SAVE, icons::CLOSE];
-const SWATCH_SIZE: f32 = 14.0;
-const RING_GAP: f32 = 3.5;
 const PICKED_CELL_RING: i32 = 1;
 const WINDOW_EDGE: Color = Color { red: 0x4A, green: 0x4A, blue: 0x4A };
 const CLOSE_HOVER: Color = Color { red: 0xC4, green: 0x2B, blue: 0x1C };
@@ -229,6 +224,72 @@ pub struct ChromePainter {
     color_format: ColorFormat,
 }
 
+struct BarPainter<'a> {
+    scale: Scale,
+    fonts: &'a Fonts,
+    colors: &'static ToolbarPalette,
+    shape: &'static BarShape,
+}
+
+struct BarShape {
+    panel_radius: f32,
+    fill_radius: f32,
+    button_inset: i32,
+    option_inset: i32,
+    icon: i32,
+    swatch: f32,
+    ring_gap: f32,
+    ring_width: f32,
+    size_dots: [f32; 3],
+    is_ringed: fn(Button) -> bool,
+    mark: fn(&BarPainter, &mut ChromeCanvas, Rect, Color),
+}
+
+const FLOATING: BarShape = BarShape {
+    panel_radius: 10.0,
+    fill_radius: 5.0,
+    button_inset: 2,
+    option_inset: 1,
+    icon: ICON_SIZE,
+    swatch: 14.0,
+    ring_gap: 3.5,
+    ring_width: 1.5,
+    size_dots: [4.0, 7.0, 10.0],
+    is_ringed: |button| matches!(button, Button::Color(_) | Button::Size(_)),
+    mark: |bar, canvas, button, color| bar.paint_trace(canvas, button, color),
+};
+
+const COLUMN: BarShape = BarShape {
+    panel_radius: 0.0,
+    fill_radius: 8.0,
+    button_inset: 0,
+    option_inset: 0,
+    icon: 19,
+    swatch: 16.0,
+    ring_gap: 3.0,
+    ring_width: 2.0,
+    size_dots: [6.0, 10.0, 15.0],
+    is_ringed: |button| matches!(button, Button::Color(_)),
+    mark: |bar, canvas, button, color| bar.paint_color_mark(canvas, button, color),
+};
+
+const COLUMN_COLORS: ToolbarPalette = ToolbarPalette {
+    panel: PANEL,
+    edge: PANEL,
+    divider: TITLE_DIVIDER,
+    seam: TITLE_DIVIDER,
+    hover: CAPTION_HOVER,
+    icon: WHITE,
+    chosen: CAPTION_HOVER,
+    chosen_hover: CAPTION_HOVER,
+    chosen_icon: WHITE,
+    swatch_edge: Tint {
+        color: Color { red: 0x80, green: 0x84, blue: 0x8C },
+        opacity: 0x99,
+    },
+    ..DARK_TOOLBAR
+};
+
 struct DrawnToolbar {
     look: ToolbarChrome,
     picture: Frame,
@@ -307,12 +368,16 @@ impl ChromePainter {
             write_left(dc, &label.text, label.area, self.fonts.font(label.text_height), colorref(color));
         }
 
-        if let Some(divider) = bar.divider {
-            canvas.fill_rounded(divider, 0.0, Tint::opaque(TITLE_DIVIDER));
+        for divider in &bar.dividers {
+            canvas.fill_rounded(*divider, 0.0, Tint::opaque(TITLE_DIVIDER));
         }
 
         for button in &bar.buttons {
             self.paint_caption_button(dc, canvas, button, colors.button);
+        }
+
+        if let Some(tip) = &bar.tip {
+            self.paint_label(dc, canvas, tip);
         }
     }
 
@@ -523,20 +588,29 @@ impl ChromePainter {
         let mut picture = Frame::blank(toolbar.panel.size())?;
         let dc = picture.dc();
         let mut canvas = ChromeCanvas::new(&mut picture, Point::default());
-        with_viewport(dc, Point::default(), || self.paint_bar(dc, &mut canvas, toolbar));
+        let bar = self.bar_painter(toolbar.look);
+        with_viewport(dc, Point::default(), || bar.paint_bar(dc, &mut canvas, toolbar));
         written_areas(toolbar).for_each(|area| picture.make_opaque(area));
 
         Ok(picture)
     }
 
+    fn bar_painter(&self, look: BarLook) -> BarPainter<'_> {
+        let (colors, shape) = [(self.toolbar, &FLOATING), (&COLUMN_COLORS, &COLUMN)][look as usize];
+
+        BarPainter { scale: self.scale, fonts: &self.fonts, colors, shape }
+    }
+}
+
+impl BarPainter<'_> {
     fn paint_bar(&self, dc: HDC, canvas: &mut ChromeCanvas, toolbar: &ToolbarChrome) {
-        let radius = self.scale.exact_px(PANEL_RADIUS);
-        canvas.fill_rounded(toolbar.panel, radius, Tint::opaque(self.toolbar.panel));
-        canvas.outline_rounded(toolbar.panel, radius, Tint::opaque(self.toolbar.edge), self.scale.exact_px(HAIRLINE));
+        let radius = self.scale.exact_px(self.shape.panel_radius);
+        canvas.fill_rounded(toolbar.panel, radius, Tint::opaque(self.colors.panel));
+        canvas.outline_rounded(toolbar.panel, radius, Tint::opaque(self.colors.edge), self.scale.exact_px(HAIRLINE));
 
         for divider in &toolbar.dividers {
             let is_seam = divider.width() > divider.height();
-            let color = [self.toolbar.divider, self.toolbar.seam][usize::from(is_seam)];
+            let color = [self.colors.divider, self.colors.seam][usize::from(is_seam)];
             canvas.fill_rounded(*divider, 0.0, Tint::opaque(color));
         }
 
@@ -551,17 +625,17 @@ impl ChromePainter {
 
     fn paint_title(&self, dc: HDC, canvas: &mut ChromeCanvas, title: &OptionsTitle) {
         let OptionsTitle { name, key } = title;
-        write_left(dc, &name.text, name.area, self.fonts.font(name.text_height), colorref(self.toolbar.name));
+        write_left(dc, &name.text, name.area, self.fonts.font(name.text_height), colorref(self.colors.name));
 
         if let Some(key) = key {
-            canvas.fill_rounded(key.area, self.scale.exact_px(KEY_RADIUS), Tint::opaque(self.toolbar.key));
-            write_centered(dc, &key.text, key.area, self.fonts.font(key.text_height), colorref(self.toolbar.key_text));
+            canvas.fill_rounded(key.area, self.scale.exact_px(KEY_RADIUS), Tint::opaque(self.colors.key));
+            write_centered(dc, &key.text, key.area, self.fonts.font(key.text_height), colorref(self.colors.key_text));
         }
     }
 
     fn paint_item(&self, dc: HDC, canvas: &mut ChromeCanvas, item: &ToolbarItem) {
         if let Some(fill) = self.background_of(item) {
-            canvas.fill_rounded(self.fill_area(item), self.scale.exact_px(FILL_RADIUS), Tint::opaque(fill));
+            canvas.fill_rounded(self.fill_area(item), self.scale.exact_px(self.shape.fill_radius), Tint::opaque(fill));
         }
 
         match item.button {
@@ -578,8 +652,8 @@ impl ChromePainter {
             | Button::Color(_)
             | Button::Size(_)
             | Button::HideData
-            | Button::Delete => OPTION_INSET,
-            _ => BUTTON_INSET,
+            | Button::Delete => self.shape.option_inset,
+            _ => self.shape.button_inset,
         };
 
         item.area.deflated(self.scale.px(inset))
@@ -589,18 +663,18 @@ impl ChromePainter {
         let color = self.icon_color(item);
 
         if let Some(text) = &item.text {
-            write_centered(dc, &text.words, item.area, self.fonts.font(text.height), colorref(color));
+            write_lines(dc, &text.words, item.area, self.fonts.font(text.height), colorref(color));
             return;
         }
 
-        let icon_area = centered_square(item.area, self.scale.px(ICON_SIZE));
+        let icon_area = centered_square(item.area, self.scale.px(self.shape.icon));
 
         if let Some(icon) = icon(item.button) {
             canvas.icon(icon, icon_area, Tint::opaque(color));
         }
 
         if let Some(trace) = item.color {
-            self.paint_trace(canvas, item.area, trace);
+            (self.shape.mark)(self, canvas, item.area, trace);
         }
     }
 
@@ -612,43 +686,61 @@ impl ChromePainter {
         let trace = Rect { left, top: bottom - height, right: left + width, bottom };
         canvas.fill_rounded(trace, CIRCLE, Tint::opaque(color));
 
-        if distance(color, self.toolbar.panel) < LOST_COLOR_DISTANCE {
-            canvas.outline_rounded(trace, CIRCLE, self.toolbar.swatch_edge, self.scale.exact_px(HAIRLINE));
+        if distance(color, self.colors.panel) < LOST_COLOR_DISTANCE {
+            canvas.outline_rounded(trace, CIRCLE, self.colors.swatch_edge, self.scale.exact_px(HAIRLINE));
+        }
+    }
+
+    fn paint_color_mark(&self, canvas: &mut ChromeCanvas, button: Rect, color: Color) {
+        let (size, inset) = (self.scale.px(COLOR_MARK), self.scale.px(COLOR_MARK_INSET));
+        let corner = Point {
+            x: button.right - inset - size,
+            y: button.bottom - inset - size,
+        };
+        let mark = Rect::sized(corner, Size { width: size, height: size });
+        let diameter = self.scale.exact_px(COLOR_MARK as f32);
+        let edge = 2.0 * self.scale.exact_px(COLOR_MARK_EDGE);
+        canvas.fill_circle(mark, diameter + edge, Tint::opaque(self.colors.panel));
+        canvas.fill_circle(mark, diameter, Tint::opaque(color));
+
+        if distance(color, self.colors.panel) < LOST_COLOR_DISTANCE {
+            canvas.outline_circle(mark, diameter, self.colors.swatch_edge, self.scale.exact_px(HAIRLINE));
         }
     }
 
     fn paint_swatch(&self, canvas: &mut ChromeCanvas, item: &ToolbarItem, index: usize) {
         if let Some(color) = PALETTE.get(index) {
-            self.paint_dot(canvas, item, SWATCH_SIZE, *color);
+            self.paint_dot(canvas, item, self.shape.swatch, *color);
         }
     }
 
     fn paint_size(&self, canvas: &mut ChromeCanvas, item: &ToolbarItem, index: usize) {
-        if let Some(diameter) = SIZE_DOTS.get(index) {
-            self.paint_dot(canvas, item, *diameter, item.color.unwrap_or(self.toolbar.icon));
+        if let Some(diameter) = self.shape.size_dots.get(index) {
+            self.paint_dot(canvas, item, *diameter, item.color.unwrap_or(self.colors.icon));
         }
     }
 
     fn paint_dot(&self, canvas: &mut ChromeCanvas, item: &ToolbarItem, diameter: f32, color: Color) {
         let dot = self.scale.exact_px(diameter);
         canvas.fill_circle(item.area, dot, Tint::opaque(color));
-        canvas.outline_circle(item.area, dot, self.toolbar.swatch_edge, self.scale.exact_px(HAIRLINE));
+        canvas.outline_circle(item.area, dot, self.colors.swatch_edge, self.scale.exact_px(HAIRLINE));
 
-        if item.is_active {
-            let ring = self.scale.exact_px(diameter + 2.0 * RING_GAP);
-            canvas.outline_circle(item.area, ring, Tint::opaque(self.toolbar.icon), self.scale.exact_px(RING_WIDTH));
+        if item.is_active && (self.shape.is_ringed)(item.button) {
+            let ring = self.scale.exact_px(diameter + 2.0 * self.shape.ring_gap);
+            let width = self.scale.exact_px(self.shape.ring_width);
+            canvas.outline_circle(item.area, ring, Tint::opaque(self.colors.icon), width);
         }
     }
 
     fn background_of(&self, item: &ToolbarItem) -> Option<Color> {
         let is_hovered = item.is_hovered && item.is_enabled;
-        let is_dot = matches!(item.button, Button::Color(_) | Button::Size(_));
+        let is_dot = (self.shape.is_ringed)(item.button);
 
         let [resting, hovered] = match (item.button, item.is_active && !is_dot) {
             (Button::Copy, _) => COPY_FILLS.map(Some),
             (Button::HideData, _) => [PRIMARY, ACCENT].map(Some),
-            (_, true) => [self.toolbar.chosen, self.toolbar.chosen_hover].map(Some),
-            (_, false) => [None, Some(self.toolbar.hover)],
+            (_, true) => [self.colors.chosen, self.colors.chosen_hover].map(Some),
+            (_, false) => [None, Some(self.colors.hover)],
         };
 
         if is_hovered { hovered } else { resting }
@@ -657,10 +749,10 @@ impl ChromePainter {
     fn icon_color(&self, item: &ToolbarItem) -> Color {
         match (item.button, item.is_enabled, item.is_active) {
             (Button::Copy | Button::HideData, ..) => WHITE,
-            (_, false, _) => self.toolbar.disabled,
-            (Button::Delete, ..) => self.toolbar.delete,
-            (_, true, true) => self.toolbar.chosen_icon,
-            (_, true, false) => self.toolbar.icon,
+            (_, false, _) => self.colors.disabled,
+            (Button::Delete, ..) => self.colors.delete,
+            (_, true, true) => self.colors.chosen_icon,
+            (_, true, false) => self.colors.icon,
         }
     }
 }
@@ -713,10 +805,14 @@ fn tool_icon(tool: Tool) -> Icon {
 
 fn caption_icon(action: CaptionAction) -> Option<Icon> {
     match action {
-        CaptionAction::ActualSize | CaptionAction::Fit => None,
+        CaptionAction::ActualSize => None,
         CaptionAction::ZoomOut | CaptionAction::Minimize => Some(icons::MINUS),
         CaptionAction::ZoomIn => Some(icons::PLUS),
         CaptionAction::Draw => Some(icons::PEN),
+        CaptionAction::CopyText => Some(icons::COPY_TEXT),
+        CaptionAction::Pin => Some(icons::PIN),
+        CaptionAction::Save => Some(icons::SAVE),
+        CaptionAction::Copy => Some(icons::COPY),
         CaptionAction::Maximize => Some(icons::MAXIMIZE),
         CaptionAction::Restore => Some(icons::RESTORE),
         CaptionAction::Close => Some(icons::CLOSE),
@@ -806,6 +902,16 @@ fn write_centered(dc: HDC, text: &str, area: Rect, font: HFONT, color: COLORREF)
     with_selected(dc, font.into(), || draw_text(dc, text, &mut bounds, format));
 }
 
+fn write_lines(dc: HDC, text: &str, area: Rect, font: HFONT, color: COLORREF) {
+    let lines: Vec<&str> = text.lines().collect();
+    let band = area.height() / lines.len().max(1) as i32;
+
+    for (index, line) in lines.iter().enumerate() {
+        let top = area.top + index as i32 * band;
+        write_centered(dc, line, Rect { top, bottom: top + band, ..area }, font, color);
+    }
+}
+
 fn write_left(dc: HDC, text: &str, area: Rect, font: HFONT, color: COLORREF) {
     let mut bounds = win_rect(area);
     let format = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
@@ -884,6 +990,7 @@ mod tests {
 
     fn chrome_with(items: Vec<ToolbarItem>) -> Chrome {
         let toolbar = items.iter().map(|item| item.area).reduce(Rect::union).map(|panel| ToolbarChrome {
+            look: BarLook::Floating,
             panel,
             title: None,
             items,
@@ -965,8 +1072,9 @@ mod tests {
             icon: Rect { left: 13, top: 9, right: 29, bottom: 25 },
             title: Some(label("Captura", 39, 90)),
             info: Some(label("10 × 10", 95, 105)),
-            divider: None,
+            dividers: Vec::new(),
             buttons,
+            tip: None,
             is_active: true,
         }
     }

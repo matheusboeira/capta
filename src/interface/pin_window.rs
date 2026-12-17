@@ -209,17 +209,16 @@ fn start_drawing(window: HWND) {
     };
 
     let mut pin = pin.into_inner();
-    let toolbar = overlay::toolbar_width(&capture_kit, pin.scale());
-    pin.window_for_drawing(editor_window::standing_of(window), toolbar);
-    overlay::draw_in(window, capture_kit, picture.original, drawing_on(pin, kit, picture.layers, toolbar));
+    pin.window_for_drawing(editor_window::standing_of(window));
+    overlay::draw_in(window, capture_kit, picture.original, drawing_on(pin, kit, picture.layers));
 }
 
-fn drawing_on(mut pin: Pin, kit: Rc<PinKit>, layers: Vec<Layer>, toolbar: i32) -> Editing {
+fn drawing_on(mut pin: Pin, kit: Rc<PinKit>, layers: Vec<Layer>) -> Editing {
     Editing {
         kit: Rc::clone(&kit),
         area: pin.window(),
         bar: pin.bar_for_drawing(),
-        room: Box::new(pin.room_for_drawing(toolbar)),
+        room: Box::new(pin.room_for_drawing()),
         viewport: pin.viewport(),
         layers,
         selecting: CaptureSession::draw_on_a_pin,
@@ -348,9 +347,13 @@ impl PinnedCapture {
     fn press_caption(&self, window: HWND, action: CaptionAction) -> Option<LRESULT> {
         match action {
             CaptionAction::ZoomOut => self.zoom(window, |pin| pin.zoom_by(-1)),
-            CaptionAction::ActualSize | CaptionAction::Fit => self.zoom(window, Pin::zoom_to_actual_size),
+            CaptionAction::ActualSize => self.zoom(window, Pin::zoom_to_actual_size),
             CaptionAction::ZoomIn => self.zoom(window, |pin| pin.zoom_by(1)),
             CaptionAction::Draw => ask_to_draw(window),
+            CaptionAction::CopyText => self.act(window, PinAction::CopyText),
+            CaptionAction::Pin => HANDLED,
+            CaptionAction::Save => self.act(window, PinAction::Save),
+            CaptionAction::Copy => self.act(window, PinAction::Copy),
             CaptionAction::Minimize => show_as(window, SW_MINIMIZE),
             CaptionAction::Maximize => show_as(window, SW_MAXIMIZE),
             CaptionAction::Restore => show_as(window, SW_RESTORE),

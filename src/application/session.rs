@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use super::{
     bar::Bar,
-    chrome::{Chrome, ChromeText, Label, Loupe, ToolbarChrome, ToolbarItem},
+    chrome::{self, Chrome, ChromeText, LABEL_TEXT_HEIGHT, Label, Loupe, ToolbarChrome, ToolbarItem},
     element_search::ElementSearch,
     loupe::loupe_at,
     notice::discard_notice,
@@ -24,9 +24,10 @@ use crate::domain::{
     shapes::{
         Backing, Badge, Color, FULL_OPACITY, Font, Ink, Measures, PALETTE, Shape, Sizes, Stroke, Text, Thickening, Tool,
     },
+    spine::Spine,
     styles::{MAXIMUM_THICKNESS, MINIMUM_THICKNESS, Style, StyleChange},
     texts::Texts,
-    toolbar::{self, Button, EFFECTS, LastChoices, Layout, Place, Subject, UnderThePin},
+    toolbar::{Anchor, Button, EFFECTS, LastChoices, Layout, Place, Subject},
 };
 
 type DraggedArea = fn(Drag, Point, Rect) -> Rect;
@@ -37,10 +38,6 @@ const HANDLE_SIZE: i32 = 8;
 const CLICK_SLOP: i32 = 4;
 const WINDOW_OUTLINE_REACH: i32 = 2;
 const LABEL_GAP: i32 = 10;
-const LABEL_PADDING_X: i32 = 7;
-const LABEL_PADDING_Y: i32 = 4;
-const LABEL_TEXT_HEIGHT: i32 = 12;
-const TIP_GAP: i32 = 6;
 const FIXED_LINE: i32 = 1;
 const HIT_SLOP: i32 = 4;
 const OUTLINE_GAP: i32 = 4;
@@ -210,7 +207,7 @@ impl CaptureSession {
 
     pub fn draw_on_a_pin(&mut self) {
         self.is_on_a_pin = true;
-        self.place_toolbar(|bar| bar.at(Box::new(UnderThePin)));
+        self.stand_the_tools_in_a_column();
         self.selecting = Box::new(Fixed);
         self.choose_tool(self.choices.tool());
     }
@@ -267,8 +264,14 @@ impl CaptureSession {
         self.shows_loupe = false;
     }
 
-    pub fn leave_the_whole_size_to_the_title(&mut self) {
+    pub fn draw_on_a_page(&mut self) {
         self.is_whole_size_told = true;
+        self.stand_the_tools_in_a_column();
+    }
+
+    fn stand_the_tools_in_a_column(&mut self) {
+        let spine = Spine::new(self.scale);
+        self.place_toolbar(|bar| bar.at(Box::new(spine)));
     }
 
     pub fn draw_around_the_picture(&mut self) {
@@ -671,8 +674,8 @@ impl CaptureSession {
         let area = self.chosen_area()?;
 
         Some(Chrome {
-            outlined: Some(self.outlined(area)),
-            grips: self.selecting.handles(area).map(|area| self.shown(area)),
+            outlined: self.outlined(area),
+            grips: self.grips(area),
             label: self.labeled(area).map(|area| self.label(area)),
             toolbar: Some(self.toolbar_chrome(area)),
             tip: self.tip(area),
@@ -686,12 +689,22 @@ impl CaptureSession {
         })
     }
 
-    fn outlined(&self, area: Rect) -> Rect {
+    fn outlined(&self, area: Rect) -> Option<Rect> {
+        if self.draws_around() {
+            return None;
+        }
+
         let taken = self.taken_area().unwrap_or(area);
         let on_stage = self.shown(taken).intersection(self.viewport.stage()).unwrap_or_default();
         let inside = on_stage.deflated(FIXED_LINE);
 
-        self.selecting.handles(area).map_or(inside, |area| self.shown(area))
+        Some(self.grips(area).unwrap_or(inside))
+    }
+
+    fn grips(&self, area: Rect) -> Option<Rect> {
+        let handles = self.selecting.handles(area).filter(|_| !self.draws_around());
+
+        handles.map(|area| self.shown(area))
     }
 
     fn labeled(&self, area: Rect) -> Option<Rect> {
@@ -1293,7 +1306,7 @@ impl CaptureSession {
         let words = [self.texts.discards, self.texts.pin_discards][usize::from(self.is_on_a_pin)];
         let notice = discard_notice(discarded, words, self.chrome_measure.as_ref(), self.scale);
         let (beside, size) = (self.notice_anchor(), notice.area.size());
-        let origin = toolbar::tip_origin(beside, beside, size, self.scale.px(TIP_GAP), self.stage());
+        let origin = self.bar.notice_origin(beside, size, self.stage());
 
         Label { area: Rect::sized(origin, size), ..notice }
     }
@@ -1568,11 +1581,7 @@ impl CaptureSession {
         }
 
         self.viewport = before.around(paper);
-        self.dirty.extend(changed_band(before.paper(), paper, self.picture_px(2 * FIXED_LINE)));
-
-        if self.viewport.point_on_window(Point::default()) != before.point_on_window(Point::default()) {
-            self.dirty_on_window.push(self.viewport.stage_and_footer());
-        }
+        self.dirty_on_window.push(self.viewport.stage());
     }
 
     fn forget_empty_selection(&mut self) {
@@ -1644,11 +1653,11 @@ impl CaptureSession {
 
     fn tip(&self, area: Rect) -> Option<Label> {
         let (button, place) = self.hovered.filter(|(button, _)| self.is_tip_shown && *button != Button::HideData)?;
-        let panel = self.panel_around(area, place);
+        let anchor = Anchor { button: place, panel: self.panel_around(area, place) };
         let told = if self.is_enabled(button) { tip_text } else { blocked_tip };
         let text = told(button, self.texts).to_string();
         let size = self.label_size(&text);
-        let origin = toolbar::tip_origin(place, panel, size, self.scale.px(TIP_GAP), self.stage());
+        let origin = self.bar.tip_origin(anchor, size, self.stage());
 
         Some(Label {
             text,
@@ -1668,6 +1677,7 @@ impl CaptureSession {
         let title = self.subject().zip(layout.title).map(|(subject, area)| self.bar.title(subject, area));
 
         ToolbarChrome {
+            look: self.bar.look(),
             panel: layout.panel,
             title,
             items: layout.buttons.iter().map(|(button, place)| self.toolbar_item(*button, *place)).collect(),
@@ -1684,7 +1694,7 @@ impl CaptureSession {
             is_hovered: self.hovered == Some((button, area)),
             color: self.item_color(button),
             text: match button {
-                Button::HideData => Some(self.bar.text_hiding(self.to_hide().len())),
+                Button::HideData => self.bar.text_hiding(self.to_hide().len()),
                 _ => self.bar.text_on(button),
             },
         }
@@ -1757,7 +1767,7 @@ impl CaptureSession {
     }
 
     fn stage(&self) -> Rect {
-        self.viewport.stage_and_footer()
+        self.viewport.stage()
     }
 
     fn shown(&self, area: Rect) -> Rect {
@@ -1777,12 +1787,7 @@ impl CaptureSession {
     }
 
     fn label_size(&self, text: &str) -> Size {
-        let measured = self.chrome_measure.measure(text, self.scale.px(LABEL_TEXT_HEIGHT));
-
-        Size {
-            width: measured.width + 2 * self.scale.px(LABEL_PADDING_X),
-            height: measured.height + 2 * self.scale.px(LABEL_PADDING_Y),
-        }
+        chrome::label_size(text, self.chrome_measure.as_ref(), self.scale)
     }
 
     fn ink(&self) -> Ink {
@@ -1866,13 +1871,14 @@ mod tests {
     use super::*;
     use crate::{
         application::{
+            chrome::TIP_GAP,
             ports::FoundElement,
             viewport::{ACTUAL_SIZE, Viewport},
         },
         domain::{
             shapes::tests::{Drawn, colors_of, drawing_of},
             texts::PORTUGUESE,
-            toolbar::AtTheFloor,
+            toolbar::{self, BarLook},
         },
     };
 
@@ -3233,32 +3239,33 @@ mod tests {
     }
 
     #[test]
-    fn the_toolbar_of_a_pin_floats_in_the_room_below_it_where_nothing_is_drawn() {
-        let stage = Rect { left: 0, top: 32, right: 960, bottom: 432 };
-        let below = Viewport::of_a_pin(SHORT_PICTURE.size(), stage, Scale::from_dpi(96)).bare_on(stage, 98);
-        let mut session = editing(below);
+    fn the_tools_of_a_pin_stand_in_a_column_beside_the_room_where_nothing_is_drawn() {
+        let stage = Rect { left: 56, top: 32, right: 1056, bottom: 688 };
+        let framed = Viewport::of_a_pin(SHORT_PICTURE.size(), stage, Scale::from_dpi(96)).framed_on(stage);
+        let mut session = editing(framed);
         session.draw_on_a_pin();
-        let panel = bar_of(&session).panel;
-        drag(&mut session, point(40, 500), point(90, 400));
+        let bar = bar_of(&session);
+        drag(&mut session, point(20, 500), point(40, 400));
+        let picture = Rect { left: 76, top: 60, right: 1036, bottom: 660 };
 
-        assert!(panel.top >= stage.bottom && panel.bottom == 516, "{panel:?}");
+        assert_eq!((bar.panel, bar.look), (Rect { left: 0, top: 32, right: 56, bottom: 688 }, BarLook::Column));
         assert!(!toolbar_buttons(&session).contains(&Button::Pin));
         assert_eq!(session.shapes().count(), 0);
-        assert_eq!(session.chrome().and_then(|chrome| chrome.outlined), Some(stage.deflated(FIXED_LINE)));
+        assert_eq!(session.chrome().and_then(|chrome| chrome.outlined), Some(picture.deflated(FIXED_LINE)));
     }
 
     #[test]
-    fn the_toolbar_of_a_long_capture_floats_over_the_bottom_of_the_room_and_stays_there_while_it_scrolls() {
+    fn the_tools_of_a_long_capture_stand_in_a_column_beside_the_room_and_stay_there_while_it_scrolls() {
         let page = Rect { left: 0, top: 0, right: 960, bottom: 6000 };
-        let stage = Rect { left: 0, top: 32, right: 1344, bottom: 900 };
+        let stage = Rect { left: 56, top: 32, right: 1344, bottom: 900 };
         let mut session = fresh_on(page);
         session.look_through(Viewport::of_a_page(page.size(), stage, Scale::from_dpi(96)));
-        session.place_toolbar(|bar| bar.at(Box::new(AtTheFloor)));
+        session.draw_on_a_page();
         session.preselect(page);
         let panel = bar_of(&session).panel;
 
-        assert_eq!(panel.bottom, 886);
-        assert!((panel.left + panel.right - stage.right).abs() <= 1);
+        assert_eq!(panel, Rect { left: 0, top: 32, right: 56, bottom: 900 });
+        assert_eq!(bar_of(&session).look, BarLook::Column);
 
         session.look_through(Viewport::of_a_page(page.size(), stage, Scale::from_dpi(96)).scrolled(-20));
 
@@ -3268,7 +3275,7 @@ mod tests {
     #[test]
     fn a_long_capture_keeps_its_size_in_the_title_and_labels_only_a_smaller_area() {
         let mut session = editing(actual_size());
-        session.leave_the_whole_size_to_the_title();
+        session.draw_on_a_page();
 
         assert_eq!(session.chrome().and_then(|chrome| chrome.label), None);
 
@@ -3354,8 +3361,8 @@ mod tests {
         session.step_back();
         drag(&mut session, point(5, 300), point(300, 400));
 
-        assert_eq!(from_above, Some(Rect { left: 310, top: 0, right: 510, bottom: 248 }));
-        assert_eq!(session.selection(), Some(Rect { left: 0, top: 248, right: 210, bottom: 348 }));
+        assert_eq!(from_above, Some(Rect { left: 310, top: 0, right: 510, bottom: 240 }));
+        assert_eq!(session.selection(), Some(Rect { left: 0, top: 240, right: 210, bottom: 340 }));
     }
 
     #[test]
@@ -3366,7 +3373,7 @@ mod tests {
         let on_the_page = session.exported_area(Ending::CopyColor);
         session.move_to(point(400, 38), NO_MODIFIERS);
 
-        assert_eq!(on_the_page, Some(Rect { left: 310, top: 248, right: 311, bottom: 249 }));
+        assert_eq!(on_the_page, Some(Rect { left: 310, top: 240, right: 311, bottom: 241 }));
         assert_eq!(session.exported_area(Ending::CopyColor), None);
         assert_eq!(session.key(Key::C, NO_MODIFIERS), Reaction::Continue);
     }
@@ -3428,7 +3435,7 @@ mod tests {
         let page = Viewport::of_a_page(SHORT_PICTURE.size(), EDITOR_WINDOW, Scale::from_dpi(96));
         let session = editing(page.zoomed(4, point(0, 0)));
 
-        assert_ne!(session.cursor_at(point(7, 15), NO_MODIFIERS), Cursor::Crosshair);
+        assert_ne!(session.cursor_at(point(15, 23), NO_MODIFIERS), Cursor::Crosshair);
         assert_eq!(session.cursor_at(point(0, 2), NO_MODIFIERS), Cursor::Crosshair);
     }
 

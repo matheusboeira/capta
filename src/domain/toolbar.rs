@@ -53,8 +53,6 @@ const COLORS: [Button; PALETTE.len()] = [
 
 const SIZES: [Button; 3] = [Button::Size(0), Button::Size(1), Button::Size(2)];
 const HISTORY: [Button; 2] = [Button::Undo, Button::Redo];
-const PICTURE_ENDINGS: &[&[Button]] = &[&[Button::CopyText, Button::Pin, Button::Save, Button::Copy]];
-const PIN_ENDINGS: &[&[Button]] = &[&[Button::CopyText, Button::Save, Button::Copy]];
 const SCREEN_ENDINGS: &[&[Button]] =
     &[&[Button::Scroll], &[Button::CopyText, Button::Pin, Button::Save, Button::Copy, Button::Close]];
 
@@ -78,7 +76,6 @@ pub struct Metrics {
     pub least_width: i32,
     pub divider: Size,
     pub distance: i32,
-    pub floor: i32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,7 +134,7 @@ pub enum OptionsEnd {
 }
 
 #[derive(Clone, Copy)]
-pub struct Spot {
+struct Spot {
     main: Rect,
     options: Rect,
 }
@@ -155,22 +152,33 @@ pub struct Place {
     pub bounds: Rect,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BarLook {
+    #[default]
+    Floating,
+    Column,
+}
+
+#[derive(Clone, Copy)]
+pub struct Anchor {
+    pub button: Rect,
+    pub panel: Rect,
+}
+
 pub trait Placement {
     fn endings(&self) -> &'static [&'static [Button]];
-    fn shared_out(&self, spare: i32) -> Spare;
-    fn spot(&self, width: i32, place: &Place, metrics: &Metrics) -> Spot;
+    fn look(&self) -> BarLook;
+    fn layout(&self, contents: &Contents, place: &Place, metrics: &Metrics) -> Layout;
+    fn reach(&self, contents: &Contents, place: &Place, metrics: &Metrics) -> Rect;
+    fn tip_origin(&self, anchor: Anchor, tip: Size, gap: i32, bounds: Rect) -> Point;
+    fn notice_origin(&self, beside: Rect, notice: Size, gap: i32, bounds: Rect) -> Point;
+    fn phrased(&self, button: Button, words: String) -> Option<String>;
+    fn word_height(&self) -> i32;
 }
 
-pub struct Spare {
-    pub before_the_tools: i32,
-    pub before_the_endings: i32,
-}
+const WORD_HEIGHT: i32 = 12;
 
 pub struct Floating;
-
-pub struct AtTheFloor;
-
-pub struct UnderThePin;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LastChoices {
@@ -271,15 +279,7 @@ impl Spot {
     }
 }
 
-impl Placement for Floating {
-    fn endings(&self) -> &'static [&'static [Button]] {
-        SCREEN_ENDINGS
-    }
-
-    fn shared_out(&self, spare: i32) -> Spare {
-        Spare { before_the_tools: 0, before_the_endings: spare }
-    }
-
+impl Floating {
     fn spot(&self, width: i32, place: &Place, metrics: &Metrics) -> Spot {
         let Place { selection, bounds } = place;
         let x = (selection.right - width).min(bounds.right - width).max(bounds.left);
@@ -295,38 +295,39 @@ impl Placement for Floating {
     }
 }
 
-impl Placement for AtTheFloor {
+impl Placement for Floating {
     fn endings(&self) -> &'static [&'static [Button]] {
-        PICTURE_ENDINGS
+        SCREEN_ENDINGS
     }
 
-    fn shared_out(&self, spare: i32) -> Spare {
-        Spare { before_the_tools: spare / 2, before_the_endings: 0 }
+    fn look(&self) -> BarLook {
+        BarLook::Floating
     }
 
-    fn spot(&self, width: i32, place: &Place, metrics: &Metrics) -> Spot {
-        let room = place.bounds;
+    fn layout(&self, contents: &Contents, place: &Place, metrics: &Metrics) -> Layout {
+        let spot = self.spot(width_of(contents, metrics), place, metrics);
 
-        let corner = Point {
-            x: (room.left + (room.width() - width) / 2).max(room.left),
-            y: room.bottom - metrics.floor,
-        };
-
-        Spot::upwards(corner, width, metrics)
-    }
-}
-
-impl Placement for UnderThePin {
-    fn endings(&self) -> &'static [&'static [Button]] {
-        PIN_ENDINGS
+        in_a_row(contents, spot, metrics)
     }
 
-    fn shared_out(&self, spare: i32) -> Spare {
-        AtTheFloor.shared_out(spare)
+    fn reach(&self, contents: &Contents, place: &Place, metrics: &Metrics) -> Rect {
+        self.spot(width_of(contents, metrics), place, metrics).rows()
     }
 
-    fn spot(&self, width: i32, place: &Place, metrics: &Metrics) -> Spot {
-        AtTheFloor.spot(width, place, metrics)
+    fn tip_origin(&self, anchor: Anchor, tip: Size, gap: i32, bounds: Rect) -> Point {
+        under_or_over(anchor, tip, gap, bounds)
+    }
+
+    fn notice_origin(&self, beside: Rect, notice: Size, gap: i32, bounds: Rect) -> Point {
+        under_or_over(Anchor { button: beside, panel: beside }, notice, gap, bounds)
+    }
+
+    fn phrased(&self, _button: Button, words: String) -> Option<String> {
+        Some(words)
+    }
+
+    fn word_height(&self) -> i32 {
+        WORD_HEIGHT
     }
 }
 
@@ -422,13 +423,7 @@ fn main_width(contents: &Contents, metrics: &Metrics) -> i32 {
     row_width(&first_row, metrics.group_gap, metrics) + 2 * metrics.padding
 }
 
-pub fn reach(contents: &Contents, placement: &dyn Placement, place: &Place, metrics: &Metrics) -> Rect {
-    placement.spot(width_of(contents, metrics), place, metrics).rows()
-}
-
-pub fn layout(contents: &Contents, placement: &dyn Placement, place: &Place, metrics: &Metrics) -> Layout {
-    let spot = placement.spot(width_of(contents, metrics), place, metrics);
-
+fn in_a_row(contents: &Contents, spot: Spot, metrics: &Metrics) -> Layout {
     let main = Row {
         strip: spot.main,
         height: metrics.button,
@@ -436,10 +431,10 @@ pub fn layout(contents: &Contents, placement: &dyn Placement, place: &Place, met
         metrics,
     };
 
-    let spare = placement.shared_out(spot.main.width() - main_width(contents, metrics));
-    let start = spot.main.left + metrics.padding + spare.before_the_tools;
+    let spare = spot.main.width() - main_width(contents, metrics);
+    let start = spot.main.left + metrics.padding;
     let tools_end = start + row_width(&contents.tools, main.gap, metrics);
-    let endings_start = tools_end + main.gap + spare.before_the_endings;
+    let endings_start = tools_end + main.gap + spare;
     let between = contents.endings.first().map(|_| main.divider_between(endings_start - main.gap, endings_start));
 
     let panel = Layout {
@@ -523,7 +518,8 @@ fn row_width(groups: &[Vec<Button>], gap: i32, metrics: &Metrics) -> i32 {
     buttons + gap * (groups.len() as i32 - 1).max(0)
 }
 
-pub fn tip_origin(button: Rect, panel: Rect, tip: Size, gap: i32, bounds: Rect) -> Point {
+fn under_or_over(anchor: Anchor, tip: Size, gap: i32, bounds: Rect) -> Point {
+    let Anchor { button, panel } = anchor;
     let below = panel.bottom + gap;
     let y = if below + tip.height <= bounds.bottom { below } else { panel.top - gap - tip.height };
     let centered = button.left + (button.width() - tip.width) / 2;
@@ -533,7 +529,7 @@ pub fn tip_origin(button: Rect, panel: Rect, tip: Size, gap: i32, bounds: Rect) 
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     const SCREEN: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
@@ -543,7 +539,7 @@ mod tests {
     const ELLIPSE: Tool = BOXES[1];
     const TITLE: i32 = 50;
 
-    const METRICS: Metrics = Metrics {
+    pub const METRICS: Metrics = Metrics {
         button: 30,
         option: 28,
         color: 26,
@@ -559,7 +555,6 @@ mod tests {
         least_width: 0,
         divider: Size { width: 1, height: 18 },
         distance: 10,
-        floor: 14,
     };
 
     const MAIN_WIDTH: i32 = 15 * 30 + 3 * 9 + 2 * 3;
@@ -583,7 +578,7 @@ mod tests {
     fn floating(selection: Rect, subject: Option<Subject>) -> Layout {
         let place = Place { selection, bounds: SCREEN };
 
-        layout(&contents(&Floating, subject), &Floating, &place, &METRICS)
+        Floating.layout(&contents(&Floating, subject), &place, &METRICS)
     }
 
     fn area_of(layout: &Layout, wanted: Button) -> Rect {
@@ -670,7 +665,7 @@ mod tests {
         let text = contents(&Floating, Some(Subject { tool: Tool::Text, is_picked: true }));
         let settled = Metrics { least_width: width_of(&text, &METRICS), ..METRICS };
 
-        layout(&contents(&Floating, subject), &Floating, &place, &settled)
+        Floating.layout(&contents(&Floating, subject), &place, &settled)
     }
 
     #[test]
@@ -715,25 +710,11 @@ mod tests {
         assert_eq!(area_of(&layout, Button::Tool(PEN)).left, layout.panel.left + 3);
     }
 
-    #[test]
-    fn a_bar_at_the_floor_wider_than_its_buttons_keeps_them_together_in_the_middle() {
-        for placement in [&AtTheFloor as &dyn Placement, &UnderThePin] {
-            let layout = wide(placement);
-            let (first, last) = (area_of(&layout, Button::Tool(PEN)), area_of(&layout, Button::Copy));
-            let (redo, copy_text) = (area_of(&layout, Button::Redo), area_of(&layout, Button::CopyText));
-            let [before, after] = [first.left - layout.panel.left, layout.panel.right - last.right];
-
-            assert_eq!(layout.panel.width(), 600);
-            assert!((before - after).abs() <= 1);
-            assert_eq!(copy_text.left - redo.right, METRICS.group_gap);
-        }
-    }
-
     fn wide(placement: &dyn Placement) -> Layout {
         let place = Place { selection: SELECTION, bounds: SCREEN };
         let wide = Metrics { least_width: 600, ..METRICS };
 
-        layout(&contents(placement, None), placement, &place, &wide)
+        placement.layout(&contents(placement, None), &place, &wide)
     }
 
     #[test]
@@ -772,25 +753,15 @@ mod tests {
     }
 
     #[test]
-    fn over_a_long_capture_it_sits_centered_at_the_bottom_with_its_options_above() {
-        let bounds = Rect { left: 0, top: 32, right: 1824, bottom: 1080 };
-        let place = Place { selection: SELECTION, bounds };
-        let layout = layout(&contents(&AtTheFloor, in_hand(PEN)), &AtTheFloor, &place, &METRICS);
-
-        assert_eq!(layout.panel.bottom, 1080 - 14);
-        assert!((layout.panel.left + layout.panel.right - 1824).abs() <= 1);
-        assert!(area_of(&layout, Button::Color(0)).bottom < area_of(&layout, Button::Undo).top);
-        assert!(!layout.buttons.iter().any(|(button, _)| *button == Button::Close));
-    }
-
-    #[test]
     fn a_tip_sits_centered_under_its_button_and_stays_on_screen() {
         let button = Rect { left: 500, top: 509, right: 530, bottom: 539 };
         let panel = Rect { left: 400, top: 506, right: 1000, bottom: 542 };
         let tip = Size { width: 60, height: 20 };
 
-        assert_eq!(tip_origin(button, panel, tip, 6, SCREEN), Point { x: 485, y: 548 });
-        assert_eq!(tip_origin(Rect { left: 0, right: 30, ..button }, panel, tip, 6, SCREEN).x, 0);
+        let origin = |button: Rect| Floating.tip_origin(Anchor { button, panel }, tip, 6, SCREEN);
+
+        assert_eq!(origin(button), Point { x: 485, y: 548 });
+        assert_eq!(origin(Rect { left: 0, right: 30, ..button }).x, 0);
     }
 
     #[test]
@@ -798,6 +769,8 @@ mod tests {
         let button = Rect { left: 500, top: 1043, right: 530, bottom: 1073 };
         let panel = Rect { left: 400, top: 1040, right: 1000, bottom: 1076 };
 
-        assert_eq!(tip_origin(button, panel, Size { width: 60, height: 20 }, 6, SCREEN).y, 1014);
+        let tip = Size { width: 60, height: 20 };
+
+        assert_eq!(Floating.tip_origin(Anchor { button, panel }, tip, 6, SCREEN).y, 1014);
     }
 }

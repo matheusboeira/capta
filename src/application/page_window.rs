@@ -3,9 +3,12 @@ use super::{
     picture_map::{PictureMap, rail_beside, rail_width},
     viewport::Viewport,
 };
-use crate::domain::geometry::{Point, Rect, Scale, Size};
+use crate::domain::{
+    geometry::{Point, Rect, Scale, Size},
+    spine::spine_width,
+};
 
-const ROOM_AROUND_THE_PAGE: Size = Size { width: 40, height: 116 };
+const ROOM_AROUND_THE_PAGE: Size = Size { width: 40, height: 56 };
 const SHORTEST: i32 = 400;
 const WIDEST_SHARE: i32 = 94;
 const TALLEST_SHARE: i32 = 85;
@@ -22,7 +25,7 @@ pub struct PageWindow {
     pub picture: Size,
     pub scale: Scale,
     pub title_bar: i32,
-    pub narrowest_toolbar: i32,
+    pub narrowest_title: i32,
 }
 
 impl Room for PageWindow {
@@ -35,10 +38,7 @@ impl Room for PageWindow {
     }
 
     fn smallest_window(&self) -> Size {
-        Size {
-            width: self.narrowest_toolbar + self.beside_the_page(),
-            height: self.scale.px(SHORTEST),
-        }
+        Size { width: self.narrowest(), height: self.scale.px(SHORTEST) }
     }
 }
 
@@ -59,19 +59,24 @@ impl PageWindow {
 
     fn stage(&self, window: Size) -> Rect {
         Rect {
+            left: spine_width(self.scale),
             right: self.rail(window).left,
             ..self.under_the_title(window)
         }
     }
 
     fn width_in(&self, room: i32) -> i32 {
-        let wanted = self.picture.width.max(self.narrowest_toolbar) + self.beside_the_page();
+        let wanted = (self.picture.width + self.beside_the_page()).max(self.narrowest());
 
         wanted.min(room * WIDEST_SHARE / PERCENT)
     }
 
+    fn narrowest(&self) -> i32 {
+        self.beside_the_page().max(self.narrowest_title)
+    }
+
     fn beside_the_page(&self) -> i32 {
-        self.scale.px(ROOM_AROUND_THE_PAGE.width) + rail_width(self.scale)
+        spine_width(self.scale) + self.scale.px(ROOM_AROUND_THE_PAGE.width) + rail_width(self.scale)
     }
 
     fn height_in(&self, room: i32) -> i32 {
@@ -100,13 +105,13 @@ mod tests {
             picture: Size { width, height },
             scale: Scale::from_dpi(96),
             title_bar: 32,
-            narrowest_toolbar: 440,
+            narrowest_title: 494,
         }
     }
 
     #[test]
-    fn the_window_opens_as_wide_as_the_page_and_its_map_in_the_middle_of_the_screen() {
-        assert_eq!(page(820, 2960).opened_in(WORK), Rect { left: 390, top: 61, right: 1346, bottom: 754 });
+    fn the_window_opens_as_wide_as_the_page_its_tools_and_its_map_in_the_middle_of_the_screen() {
+        assert_eq!(page(820, 2960).opened_in(WORK), Rect { left: 362, top: 61, right: 1374, bottom: 754 });
     }
 
     #[test]
@@ -117,24 +122,32 @@ mod tests {
     }
 
     #[test]
-    fn a_small_page_still_has_room_for_the_toolbar_and_the_map() {
+    fn a_small_page_still_has_room_for_the_title_bar() {
         let window = page(200, 150).opened_in(WORK);
 
-        assert_eq!(window.size(), Size { width: 576, height: 400 });
+        assert_eq!(window.size(), Size { width: 494, height: 400 });
         assert_eq!(page(820, 2960).smallest_window(), window.size());
     }
 
     #[test]
-    fn a_short_page_opens_in_a_window_of_its_height() {
-        assert_eq!(page(820, 450).opened_in(WORK).height(), 32 + 450 + 116);
+    fn a_wider_title_bar_sets_the_narrowest_window() {
+        let page = PageWindow { narrowest_title: 700, ..page(200, 150) };
+
+        assert_eq!(page.opened_in(WORK).width(), 700);
+        assert_eq!(page.smallest_window().width, 700);
     }
 
     #[test]
-    fn the_page_and_the_map_share_whatever_size_the_window_gets() {
+    fn a_short_page_opens_in_a_window_of_its_height() {
+        assert_eq!(page(820, 450).opened_in(WORK).height(), 32 + 28 + 450 + 28);
+    }
+
+    #[test]
+    fn the_page_stands_between_the_tools_and_the_map_whatever_size_the_window_gets() {
         let page = page(820, 2960);
         let maximized = Size { width: 1536, height: 816 };
 
-        assert_eq!(page.stage(maximized), Rect { left: 0, top: 32, right: 1440, bottom: 816 });
+        assert_eq!(page.stage(maximized), Rect { left: 56, top: 32, right: 1440, bottom: 816 });
         assert_eq!(page.map(maximized).unwrap().rail(), Rect { left: 1440, top: 32, right: 1536, bottom: 816 });
     }
 }

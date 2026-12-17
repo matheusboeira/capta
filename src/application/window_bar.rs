@@ -2,20 +2,25 @@ use std::rc::Rc;
 
 use super::{
     caption::{
-        CaptionAction, CaptionState, PAGE_ACTIONS, PAGE_TOOLS, PIN_ACTIONS, PIN_TOOLS, StateActions, TitleBar,
-        TitleRow, WindowState,
+        CaptionAction, CaptionState, DRAWING_PIN_ACTIONS, PAGE_ACTIONS, PIN_ACTIONS, StateActions, TitleBar, TitleRow,
+        WindowState, ZOOM,
     },
+    chrome::{LABEL_TEXT_HEIGHT, Label, TIP_GAP, label_size},
     pin::PinLook,
     ports::TextMeasure,
 };
-use crate::domain::geometry::{Point, Rect, Scale, Size};
+use crate::domain::{
+    geometry::{Point, Rect, Scale, Size},
+    spine::spine_width,
+};
 
-const HEIGHT: i32 = 32;
+const HEIGHT: i32 = 36;
 const ACTUAL_SIZE_PERCENT: i32 = 100;
 const DIGIT_GROUP: usize = 3;
 
 pub struct WindowBar {
     width: i32,
+    lead: i32,
     picture: Size,
     look: PinLook,
     percent: i32,
@@ -32,10 +37,11 @@ impl WindowBar {
     pub fn of_a_page(picture: Size, look: PinLook, scale: Scale, measure: Rc<dyn TextMeasure>) -> WindowBar {
         WindowBar {
             width: 0,
+            lead: spine_width(scale),
             picture,
             look,
             percent: ACTUAL_SIZE_PERCENT,
-            tools: &PAGE_TOOLS,
+            tools: &[],
             actions: PAGE_ACTIONS,
             state: WindowState::Restored,
             caption: CaptionState::default(),
@@ -47,16 +53,18 @@ impl WindowBar {
 
     pub fn of_a_pin(picture: Size, look: PinLook, scale: Scale, measure: Rc<dyn TextMeasure>) -> WindowBar {
         WindowBar {
-            tools: &PIN_TOOLS,
+            lead: 0,
+            tools: &ZOOM,
             actions: PIN_ACTIONS,
             ..WindowBar::of_a_page(picture, look, scale, measure)
         }
     }
 
-    pub fn while_drawing(&self, tools: &'static [CaptionAction]) -> WindowBar {
+    pub fn while_drawing(&self) -> WindowBar {
         WindowBar {
-            tools,
-            caption: CaptionState { hovered: None, lit: Some(CaptionAction::Draw) },
+            lead: spine_width(self.scale),
+            actions: DRAWING_PIN_ACTIONS,
+            caption: CaptionState { lit: Some(CaptionAction::Draw), ..CaptionState::default() },
             measure: Rc::clone(&self.measure),
             ..*self
         }
@@ -65,7 +73,7 @@ impl WindowBar {
     pub fn stretch(&mut self, width: i32, state: WindowState) {
         self.width = width;
         self.state = state;
-        self.caption.hovered = None;
+        self.caption = CaptionState { lit: self.caption.lit, ..CaptionState::default() };
     }
 
     pub fn light(&mut self, is_active: bool) {
@@ -84,10 +92,26 @@ impl WindowBar {
         Rect::sized(Point::default(), Size { width: self.width, height: self.scale.px(HEIGHT) })
     }
 
+    pub fn painted_area(&self) -> Rect {
+        self.tip().map_or(self.area(), |tip| self.area().union(tip.area))
+    }
+
+    pub fn narrowest(&self) -> i32 {
+        self.row().narrowest()
+    }
+
     pub fn hover(&mut self, at: Option<Point>) -> bool {
         let hovered = at.and_then(|at| self.action_at(at));
+        let has_changed = std::mem::replace(&mut self.caption.hovered, hovered) != hovered;
+        self.caption.is_tip_shown &= !has_changed;
 
-        std::mem::replace(&mut self.caption.hovered, hovered) != hovered
+        has_changed
+    }
+
+    pub fn show_tip(&mut self) -> Option<Rect> {
+        self.caption.is_tip_shown = self.caption.hovered.is_some();
+
+        self.tip().map(|tip| tip.area)
     }
 
     pub fn action_at(&self, at: Point) -> Option<CaptionAction> {
@@ -108,23 +132,60 @@ impl WindowBar {
             icon: row.icon(),
             title,
             info,
-            divider: row.divider(),
+            dividers: row.dividers(),
             buttons: row.buttons(self.caption, |action| self.words_on(action)),
+            tip: self.tip(),
             is_active: self.is_active,
         }
     }
 
     fn words_on(&self, action: CaptionAction) -> Option<String> {
+        (action == CaptionAction::ActualSize).then(|| format!("{}%", self.percent))
+    }
+
+    fn tip(&self) -> Option<Label> {
+        let hovered = self.caption.hovered.filter(|_| self.caption.is_tip_shown)?;
+        let text = self.tip_text(hovered)?;
+        let button = self.row().area_of(hovered)?;
+        let size = label_size(text, self.measure.as_ref(), self.scale);
+        let gap = self.scale.px(TIP_GAP);
+
+        let origin = Point {
+            x: (button.center().x - size.width / 2).min(self.width - gap - size.width).max(gap),
+            y: button.bottom + gap,
+        };
+
+        Some(Label {
+            text: text.into(),
+            area: Rect::sized(origin, size),
+            text_height: self.scale.px(LABEL_TEXT_HEIGHT),
+        })
+    }
+
+    fn tip_text(&self, action: CaptionAction) -> Option<&'static str> {
+        let words = self.look.words;
+        let zoom_tips = [words.actual_size, words.fit];
+
         match action {
-            CaptionAction::ActualSize => Some(format!("{}%", self.percent)),
-            CaptionAction::Fit => Some(self.look.words.fit.to_string()),
-            _ => None,
+            CaptionAction::ActualSize => Some(zoom_tips[usize::from(self.percent == ACTUAL_SIZE_PERCENT)]),
+            CaptionAction::CopyText => Some(words.copy_text),
+            CaptionAction::Pin => Some(words.pin),
+            CaptionAction::Save => Some(words.save),
+            CaptionAction::Copy => Some(words.copy),
+            CaptionAction::ZoomOut
+            | CaptionAction::ZoomIn
+            | CaptionAction::Draw
+            | CaptionAction::Minimize
+            | CaptionAction::Maximize
+            | CaptionAction::Restore
+            | CaptionAction::Close => None,
         }
     }
 
     fn row(&self) -> TitleRow<'_> {
         let row = TitleRow {
             area: self.area(),
+            lead: self.lead,
             scale: self.scale,
             measure: &*self.measure,
             title: Some(self.look.title()),
@@ -204,30 +265,83 @@ mod tests {
     }
 
     fn row(left: i32, right: i32) -> Option<Rect> {
-        Some(Rect { left, top: 0, right, bottom: 32 })
+        Some(Rect { left, top: 0, right, bottom: 36 })
     }
 
     #[test]
-    fn the_bar_of_a_long_capture_has_the_zoom_beside_its_name_and_the_window_buttons_at_the_right() {
+    fn the_bar_of_a_long_capture_has_the_zoom_then_its_endings_then_the_window_buttons_at_the_right() {
         let mut bar = page_bar(1920);
         bar.zoom_to(67);
         let title_bar = bar.title_bar();
         let words: Vec<String> = title_bar.buttons.iter().filter_map(|button| text_of(&button.text)).collect();
+        let dividers: Vec<i32> = title_bar.dividers.iter().map(|divider| divider.left).collect();
 
-        assert_eq!(bar.area(), Rect { left: 0, top: 0, right: 1920, bottom: 32 });
+        assert_eq!(bar.area(), Rect { left: 0, top: 0, right: 1920, bottom: 36 });
         assert_eq!(text_of(&title_bar.title).as_deref(), Some("Captura com rolagem"));
         assert_eq!(text_of(&title_bar.info).as_deref(), Some("1.640 × 5.920 px"));
-        assert_eq!(words, ["67%", "Ajustar"]);
-        assert_eq!(title_bar.info.as_ref().map(|info| info.area.right), Some(293));
-        assert_eq!(title_bar.divider, Some(Rect { left: 305, top: 7, right: 306, bottom: 25 }));
-        assert_eq!(area_of(&title_bar, CaptionAction::ZoomOut), row(312, 348));
-        assert_eq!(area_of(&title_bar, CaptionAction::ActualSize), row(348, 400));
-        assert_eq!(area_of(&title_bar, CaptionAction::ZoomIn), row(400, 436));
-        assert_eq!(area_of(&title_bar, CaptionAction::Fit), row(436, 488));
+        assert_eq!(words, ["67%"]);
+        assert_eq!(title_bar.info.as_ref().map(|info| info.area.right), Some(325));
+        assert_eq!(area_of(&title_bar, CaptionAction::ZoomOut), row(1464, 1500));
+        assert_eq!(area_of(&title_bar, CaptionAction::ActualSize), row(1500, 1552));
+        assert_eq!(area_of(&title_bar, CaptionAction::ZoomIn), row(1552, 1588));
+        assert_eq!(area_of(&title_bar, CaptionAction::CopyText), row(1613, 1649));
+        assert_eq!(area_of(&title_bar, CaptionAction::Pin), row(1649, 1685));
+        assert_eq!(area_of(&title_bar, CaptionAction::Save), row(1685, 1721));
+        assert_eq!(area_of(&title_bar, CaptionAction::Copy), row(1721, 1757));
         assert_eq!(area_of(&title_bar, CaptionAction::Minimize), row(1782, 1828));
         assert_eq!(area_of(&title_bar, CaptionAction::Maximize), row(1828, 1874));
         assert_eq!(area_of(&title_bar, CaptionAction::Close), row(1874, 1920));
+        assert_eq!(dividers, [1600, 1769]);
+        assert_eq!(title_bar.dividers[0], Rect { left: 1600, top: 9, right: 1601, bottom: 27 });
         assert_eq!(bar.action_at(Point { x: 900, y: 10 }), None);
+    }
+
+    #[test]
+    fn the_narrowest_long_capture_bar_drops_its_name_and_size_and_keeps_every_button_beside_the_icon() {
+        let narrowest = page_bar(0).narrowest();
+        let title_bar = page_bar(narrowest).title_bar();
+
+        assert_eq!(narrowest, 36 + 10 + 456);
+        assert_eq!((title_bar.title, title_bar.info), (None, None));
+        assert_eq!(title_bar.buttons.len(), 10);
+        assert!(title_bar.buttons.iter().all(|button| button.area.left >= title_bar.icon.right));
+    }
+
+    #[test]
+    fn a_tip_names_the_ending_under_the_pointer_below_the_bar_and_goes_with_the_pointer() {
+        let mut bar = page_bar(1920);
+        bar.hover(Some(Point { x: 1739, y: 10 }));
+
+        assert_eq!(bar.title_bar().tip, None);
+
+        let shown = bar.show_tip().unwrap();
+
+        assert_eq!(text_of(&bar.title_bar().tip).as_deref(), Some("Copiar (Ctrl+C)"));
+        assert_eq!(shown.top, 36 + 6);
+        assert!(shown.left > 1600 && shown.right <= 1920 - 6, "{shown:?}");
+        assert_eq!(bar.painted_area(), bar.area().union(shown));
+        assert!(bar.hover(None));
+        assert_eq!(bar.title_bar().tip, None);
+        assert_eq!(bar.painted_area(), bar.area());
+
+        bar.hover(Some(Point { x: 1900, y: 10 }));
+
+        assert_eq!(bar.show_tip(), None);
+    }
+
+    #[test]
+    fn the_percentage_tells_what_its_click_does_next() {
+        let tip = |percent: i32| {
+            let mut bar = page_bar(1920);
+            bar.zoom_to(percent);
+            bar.hover(Some(Point { x: 1520, y: 10 }));
+            bar.show_tip();
+
+            text_of(&bar.title_bar().tip)
+        };
+
+        assert_eq!(tip(100).as_deref(), Some("Ajustar à janela"));
+        assert_eq!(tip(50).as_deref(), Some("Voltar a 100%"));
     }
 
     #[test]
@@ -237,21 +351,43 @@ mod tests {
 
         assert_eq!(text_of(&title_bar.title).as_deref(), Some("Captura fixada"));
         assert_eq!(text_of(&title_bar.info).as_deref(), Some("1.584 × 574 px"));
-        assert_eq!(actions, [PIN_TOOLS.as_slice(), PIN_ACTIONS[0]].concat());
+        assert_eq!(actions, [ZOOM.as_slice(), PIN_ACTIONS[0][0]].concat());
         assert_eq!(area_of(&title_bar, CaptionAction::Draw), row(618, 654));
         assert!(title_bar.buttons.iter().all(|button| !button.is_lit));
     }
 
     #[test]
-    fn the_pencil_is_lit_while_drawing_and_every_button_stays_in_its_place() {
+    fn the_pencil_is_lit_while_drawing_and_keeps_its_place_beside_the_window_buttons() {
         let still = pin_bar(792).title_bar();
-        let drawing = pin_bar(792).while_drawing(&PIN_TOOLS).title_bar();
+        let drawing = pin_bar(792).while_drawing().title_bar();
         let places = |bar: &TitleBar| bar.buttons.iter().map(|button| (button.action, button.area)).collect::<Vec<_>>();
         let lit: Vec<CaptionAction> =
             drawing.buttons.iter().filter(|button| button.is_lit).map(|button| button.action).collect();
+        let at_the_right = places(&still).split_off(ZOOM.len());
 
         assert_eq!(lit, [CaptionAction::Draw]);
-        assert_eq!(places(&still), places(&drawing));
+        assert!(at_the_right.iter().all(|place| places(&drawing).contains(place)));
+    }
+
+    #[test]
+    fn beside_a_column_the_icon_stands_over_it_and_the_title_starts_past_it() {
+        let page = page_bar(1920).title_bar();
+        let pin = pin_bar(792).title_bar();
+        let drawing = pin_bar(792).while_drawing().title_bar();
+
+        assert_eq!((page.icon.center().x, page.title.map(|title| title.area.left)), (28, Some(70)));
+        assert_eq!(drawing.icon, page.icon);
+        assert_eq!((pin.icon.left, pin.title.map(|title| title.area.left)), (12, Some(38)));
+    }
+
+    #[test]
+    fn while_drawing_a_pin_offers_copy_the_text_save_and_copy_before_the_pencil() {
+        let drawing = pin_bar(792).while_drawing().title_bar();
+        let actions: Vec<CaptionAction> = drawing.buttons.iter().map(|button| button.action).collect();
+        let pencil = area_of(&drawing, CaptionAction::Draw).unwrap();
+
+        assert_eq!(actions, [ZOOM.as_slice(), DRAWING_PIN_ACTIONS[0][0], PIN_ACTIONS[0][0]].concat());
+        assert_eq!(area_of(&drawing, CaptionAction::Copy).map(|copy| copy.right + 25), Some(pencil.left));
     }
 
     #[test]
@@ -259,7 +395,7 @@ mod tests {
         let parts = |width: i32| {
             let bar = pin_bar(width).title_bar();
 
-            (bar.title.is_some(), bar.divider.is_some(), bar.info.is_some(), bar.buttons.len())
+            (bar.title.is_some(), !bar.dividers.is_empty(), bar.info.is_some(), bar.buttons.len())
         };
 
         assert_eq!(parts(792), (true, true, true, 7));
@@ -307,7 +443,7 @@ mod tests {
     fn the_title_text_sits_one_pixel_below_the_middle_of_the_bar() {
         let info = pin_bar(792).title_bar().info;
 
-        assert_eq!(info.map(|label| (label.area.top, label.area.bottom)), Some((1, 33)));
+        assert_eq!(info.map(|label| (label.area.top, label.area.bottom)), Some((1, 37)));
     }
 
     #[test]

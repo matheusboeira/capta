@@ -1,18 +1,18 @@
 use std::rc::Rc;
 
 use super::{
-    chrome::{ChromeText, ItemText, Label, OptionsTitle},
+    chrome::{ChromeText, ItemText, Label, OptionsTitle, TIP_GAP},
     ports::TextMeasure,
     private_spots::HIDING,
     tips::{name_and_key, tip_text},
 };
 use crate::domain::{
-    geometry::{Rect, Scale, Size},
+    geometry::{Point, Rect, Scale, Size},
     styles::TOOL_ORDER,
     texts::Texts,
     toolbar::{
-        self, Button, Contents, EFFECTS, Floating, LastChoices, Layout, Metrics, Options, OptionsEnd, Place, Placement,
-        Subject,
+        self, Anchor, BarLook, Button, Contents, EFFECTS, Floating, LastChoices, Layout, Metrics, Options, OptionsEnd,
+        Place, Placement, Subject,
     },
 };
 
@@ -28,7 +28,6 @@ const OPTIONS_LEFT: i32 = 5;
 const OPTIONS_RIGHT: i32 = 7;
 const DIVIDER: Size = Size { width: 1, height: 18 };
 const DISTANCE: i32 = 10;
-const FLOOR: i32 = 14;
 const TEXT_HEIGHT: i32 = 12;
 const WORD_PADDING: i32 = 9;
 const KEY_GAP: i32 = 6;
@@ -71,7 +70,6 @@ impl Bar {
                 height: scale.px(DIVIDER.height),
             },
             distance: scale.px(DISTANCE),
-            floor: scale.px(FLOOR),
         };
 
         let bar = Bar {
@@ -87,10 +85,6 @@ impl Bar {
 
     pub fn at(self, placement: Box<dyn Placement>) -> Bar {
         Bar { placement, ..self }.settled()
-    }
-
-    pub fn narrowest(&self) -> i32 {
-        self.metrics.least_width
     }
 
     fn settled(self) -> Bar {
@@ -110,16 +104,28 @@ impl Bar {
         contents.chain([hiding]).map(|contents| toolbar::width_of(&contents, &self.metrics)).max().unwrap_or_default()
     }
 
+    pub fn look(&self) -> BarLook {
+        self.placement.look()
+    }
+
     pub fn layout(&self, choices: LastChoices, subject: Option<Subject>, place: &Place) -> Layout {
-        toolbar::layout(&self.contents(choices, subject), self.placement.as_ref(), place, &self.metrics)
+        self.placement.layout(&self.contents(choices, subject), place, &self.metrics)
     }
 
     pub fn layout_hiding(&self, data: usize, choices: LastChoices, subject: Subject, place: &Place) -> Layout {
-        toolbar::layout(&self.contents_hiding(data, choices, subject), self.placement.as_ref(), place, &self.metrics)
+        self.placement.layout(&self.contents_hiding(data, choices, subject), place, &self.metrics)
     }
 
     pub fn reach(&self, place: &Place) -> Rect {
-        toolbar::reach(&self.contents(LastChoices::default(), None), self.placement.as_ref(), place, &self.metrics)
+        self.placement.reach(&self.contents(LastChoices::default(), None), place, &self.metrics)
+    }
+
+    pub fn tip_origin(&self, anchor: Anchor, tip: Size, bounds: Rect) -> Point {
+        self.placement.tip_origin(anchor, tip, self.scale.px(TIP_GAP), bounds)
+    }
+
+    pub fn notice_origin(&self, beside: Rect, notice: Size, bounds: Rect) -> Point {
+        self.placement.notice_origin(beside, notice, self.scale.px(TIP_GAP), bounds)
     }
 
     pub fn title(&self, subject: Subject, area: Rect) -> OptionsTitle {
@@ -145,10 +151,15 @@ impl Bar {
     pub fn text_on(&self, button: Button) -> Option<ItemText> {
         let has_words = matches!(button, Button::Variant(tool) if EFFECTS.contains(&tool));
 
-        has_words.then(|| ItemText {
-            words: name_and_key(tip_text(button, self.texts)).0.into(),
-            height: self.scale.px(TEXT_HEIGHT),
-        })
+        let name = has_words.then(|| name_and_key(tip_text(button, self.texts)).0);
+
+        name.and_then(|name| self.written_on(button, name.into()))
+    }
+
+    fn written_on(&self, button: Button, words: String) -> Option<ItemText> {
+        let height = self.scale.px(self.placement.word_height());
+
+        self.placement.phrased(button, words).map(|words| ItemText { words, height })
     }
 
     fn contents(&self, choices: LastChoices, subject: Option<Subject>) -> Contents {
@@ -178,11 +189,8 @@ impl Bar {
         }
     }
 
-    pub fn text_hiding(&self, data: usize) -> ItemText {
-        ItemText {
-            words: self.hiding_words(data),
-            height: self.scale.px(TEXT_HEIGHT),
-        }
+    pub fn text_hiding(&self, data: usize) -> Option<ItemText> {
+        self.written_on(Button::HideData, self.hiding_words(data))
     }
 
     fn hiding_words(&self, data: usize) -> String {

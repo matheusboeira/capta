@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### App
+
+- **A long capture has its tools in a column on the left** and copy, save, pin and copy the text in its title bar, as icons beside the zoom, each with a tip. The floating bar at the bottom is gone, so it no longer covers the end of the page. Each tool shows its color in a dot, and the colors and thicknesses of the tool in hand sit under the tools. The "Ajustar" button is gone too: a click on 100% fits the page to the window, and a click on any other percentage goes back to 100%.
+- **A pin being drawn on has the same column of tools**, at its left, instead of the bar under the picture. Copy, save and copy the text sit in its title bar, beside the pencil. The picture stays where it was on the screen, with some room around it to draw in.
+- **The picture in both editors casts a shadow on the gray desk** instead of a blue outline with grips. Dragging its edges still crops it, and a smaller area shows its outline as before. The title bar is 4 px taller and its icon sits over the tool column.
+
 ## 0.9.4 — 2026-12-17
 
 ### App

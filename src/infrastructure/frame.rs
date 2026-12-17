@@ -26,6 +26,7 @@ const EIGHTH_OF_EACH_CHANNEL: u32 = 0x001F_1F1F;
 const CHANNEL: u32 = 0xFF;
 const ALPHA_SHIFT: u32 = 24;
 const CHANNEL_SHIFTS: [u32; 4] = [0, 8, 16, ALPHA_SHIFT];
+const COLOR_SHIFTS: [u32; 3] = [0, 8, 16];
 const BITS_PER_PIXEL: u16 = 32;
 const SCREEN_COPY_WITH_LAYERED_WINDOWS: ROP_CODE = ROP_CODE(SRCCOPY.0 | CAPTUREBLT.0);
 
@@ -171,6 +172,18 @@ impl Frame {
 
             for (target, value) in targets.zip(&from[read..read + width]) {
                 *target = over(*value, *target);
+            }
+        }
+    }
+
+    pub fn darken(&mut self, area: Rect, origin: Point, darkness: impl Fn(Point) -> f32) {
+        let width = self.size.width;
+        let pixels = self.pixels_mut();
+
+        for y in area.top..area.bottom {
+            for x in area.left..area.right {
+                let index = ((y - origin.y) * width + x - origin.x) as usize;
+                pixels[index] = shaded(pixels[index], 1.0 - darkness(Point { x, y }));
             }
         }
     }
@@ -322,6 +335,12 @@ fn over(top: u32, bottom: u32) -> u32 {
     let faded = |shift: &u32| (((bottom >> shift) & CHANNEL) * uncovered / CHANNEL) << shift;
 
     top + CHANNEL_SHIFTS.iter().map(faded).sum::<u32>()
+}
+
+fn shaded(pixel: u32, kept: f32) -> u32 {
+    let channel = |shift: &u32| ((((pixel >> shift) & CHANNEL) as f32 * kept) as u32) << shift;
+
+    (pixel & OPAQUE) | COLOR_SHIFTS.iter().map(channel).sum::<u32>()
 }
 
 fn added(sums: [u64; 3], pixel: u32) -> [u64; 3] {

@@ -42,7 +42,7 @@ impl PageEditor {
             picture: picture.size(),
             scale,
             title_bar: bar.area().height(),
-            narrowest_toolbar: overlay::toolbar_width(&kit, scale),
+            narrowest_title: bar.narrowest(),
         };
 
         editor_window::lead_the_other_windows(window);
@@ -59,7 +59,7 @@ impl PageEditor {
             viewport: Viewport::of_a_page(page.picture, Rect::default(), page.scale),
             room: Box::new(page),
             layers: Vec::new(),
-            selecting: CaptureSession::leave_the_whole_size_to_the_title,
+            selecting: CaptureSession::draw_on_a_page,
             stays_open_after: |_| false,
             pinning,
         }

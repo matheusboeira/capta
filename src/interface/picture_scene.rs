@@ -12,8 +12,18 @@ use crate::{
     },
 };
 
-pub const WINDOW_BACKDROP: u32 = 0xFF18_1818;
+pub const WINDOW_BACKDROP: u32 = 0xFF3A_3D44;
 const ZOOMED_BAND: i32 = 64;
+const SHADOW_OPACITY: f32 = 0.34;
+const SHADOW_DROP: i32 = 14;
+const SHADOW_BLUR: i32 = 34;
+const SHADOW_REACH: i32 = 3 * SHADOW_BLUR / 2;
+const SHADOW_LIP: i32 = 2;
+const BLUR_TO_SPREAD: f32 = 0.5;
+const PIXEL_MIDDLE: f32 = 0.5;
+const HALF: f32 = 0.5;
+const ERF_STEP: f32 = 0.327_591_1;
+const ERF_TERMS: [f32; 5] = [0.254_829_6, -0.284_496_7, 1.421_413_7, -1.453_152, 1.061_405_4];
 
 pub struct PictureScene {
     pub viewport: Viewport,
@@ -74,8 +84,51 @@ impl PictureScene {
 
         for band in dirty.around_hole(hole) {
             scene.fill(band, dirty.origin(), self.backdrop);
+            self.cast_shadow(scene, band, dirty.origin());
         }
     }
+
+    fn cast_shadow(&self, scene: &mut Frame, band: Rect, origin: Point) {
+        let scale = self.viewport.scale();
+        let picture = self.viewport.area_on_window(self.viewport.paper());
+        let blurred = picture.translated(Point { x: 0, y: scale.px(SHADOW_DROP) });
+        let lip = picture.translated(Point { x: 0, y: scale.px(SHADOW_LIP) });
+
+        let Some(band) = band.intersection(blurred.inflated(scale.px(SHADOW_REACH)).union(lip)) else {
+            return;
+        };
+
+        let spread = scale.px(SHADOW_BLUR) as f32 * BLUR_TO_SPREAD;
+        let across: Vec<f32> =
+            (band.left..band.right).map(|x| coverage(x, blurred.left, blurred.right, spread)).collect();
+        let down: Vec<f32> =
+            (band.top..band.bottom).map(|y| coverage(y, blurred.top, blurred.bottom, spread)).collect();
+
+        scene.darken(band, origin, |at| {
+            let soft = SHADOW_OPACITY * across[(at.x - band.left) as usize] * down[(at.y - band.top) as usize];
+            let hard = [0.0, SHADOW_OPACITY][usize::from(lip.contains(at))];
+
+            1.0 - (1.0 - soft) * (1.0 - hard)
+        });
+    }
+}
+
+fn coverage(pixel: i32, start: i32, end: i32, spread: f32) -> f32 {
+    let middle = pixel as f32 + PIXEL_MIDDLE;
+    let below = |edge: i32| normal_below((middle - edge as f32) / spread);
+
+    below(start) - below(end)
+}
+
+fn normal_below(deviations: f32) -> f32 {
+    HALF * (1.0 + erf(deviations * std::f32::consts::FRAC_1_SQRT_2))
+}
+
+fn erf(x: f32) -> f32 {
+    let step = 1.0 / (1.0 + ERF_STEP * x.abs());
+    let series = ERF_TERMS.iter().rev().fold(0.0, |sum, term| (sum + term) * step);
+
+    (1.0 - series * (-x * x).exp()).copysign(x)
 }
 
 pub fn part_of(picture: &Frame, area: Rect) -> Result<Frame> {
@@ -98,4 +151,50 @@ fn bands_of(area: Rect) -> impl Iterator<Item = Rect> {
         bottom: (top + ZOOMED_BAND).min(area.bottom),
         ..area
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::geometry::Scale;
+
+    const PICTURE: Size = Size { width: 400, height: 200 };
+    const WHITE: u32 = 0xFFFF_FFFF;
+
+    #[test]
+    fn the_error_function_is_odd_and_flat_far_from_zero() {
+        assert!(erf(0.0).abs() < 1e-6);
+        assert!((erf(0.5) - 0.520_5).abs() < 1e-3);
+        assert!((erf(-0.5) + erf(0.5)).abs() < 1e-6);
+        assert!((erf(4.0) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_blurred_edge_covers_half_of_the_pixel_on_it() {
+        assert!((coverage(99, 0, 99, 17.0) - 0.5).abs() < 0.02);
+        assert!(coverage(50, 0, 99, 2.0) > 0.99);
+        assert!(coverage(200, 0, 99, 17.0) < 0.001);
+    }
+
+    #[test]
+    fn the_picture_casts_a_shadow_below_it_on_the_desk_and_nowhere_else() {
+        let stage = Rect { left: 0, top: 0, right: 600, bottom: 400 };
+        let viewport = Viewport::of_a_pin(PICTURE, stage, Scale::from_dpi(96)).framed_on(stage);
+        let scene = PictureScene { viewport, backdrop: WINDOW_BACKDROP };
+
+        let composed = scene.compose(stage, |area| {
+            let mut part = Frame::blank(area.size())?;
+            part.fill(Rect::sized(Point::default(), area.size()), Point::default(), WHITE);
+
+            Ok(part)
+        });
+
+        let frame = composed.unwrap();
+        let picture = viewport.area_on_window(viewport.paper());
+        let below = Point { x: picture.center().x, y: picture.bottom + 4 };
+
+        assert_eq!(frame.pixel(picture.center()), Some(WHITE));
+        assert!(frame.pixel(below).unwrap() & 0xFF < WINDOW_BACKDROP & 0xFF);
+        assert_eq!(frame.pixel(Point { x: 2, y: 2 }), Some(WINDOW_BACKDROP));
+    }
 }

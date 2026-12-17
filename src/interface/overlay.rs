@@ -40,7 +40,6 @@ use super::{
 };
 use crate::{
     application::{
-        bar::Bar,
         caption::{CaptionAction, WindowState},
         chrome::{Chrome, ChromeText, Loupe},
         page_window::Room,
@@ -51,14 +50,13 @@ use crate::{
         window_bar::WindowBar,
     },
     domain::{
-        geometry::{Point, Rect, Scale, Size},
+        geometry::{Point, Rect, Size},
         image::Image,
         input::{Cursor, Modifiers},
         layers::Layer,
         paper::paper_color,
         shapes::Shape,
         texts::Texts,
-        toolbar::AtTheFloor,
     },
     infrastructure::{
         cursor,
@@ -135,14 +133,6 @@ pub fn open(app_window: HWND, kit: Rc<CaptureKit>, preset: Option<Rect>) -> Resu
     editor_window::show(window);
 
     Ok(())
-}
-
-pub fn toolbar_width(kit: &CaptureKit, scale: Scale) -> i32 {
-    narrowest_toolbar(&ChromeText { measure: kit.chrome_fonts.clone(), texts: kit.texts() }, scale)
-}
-
-fn narrowest_toolbar(text: &ChromeText, scale: Scale) -> i32 {
-    Bar::new(scale, text).at(Box::new(AtTheFloor)).narrowest()
 }
 
 pub fn draw_in(window: HWND, kit: Rc<CaptureKit>, picture: Frame, mut editing: Editing) {
@@ -303,6 +293,7 @@ trait Header {
     fn show_size(&self, picture: Size) -> Option<Rect>;
     fn stretch(&self, width: i32, state: WindowState);
     fn light(&self, is_active: bool) -> Option<Rect>;
+    fn show_tip(&self) -> Option<Rect>;
     fn paint(&self, painter: &ChromePainter, scene: &mut Frame, area: Rect);
 }
 
@@ -480,14 +471,19 @@ impl Header for NoHeader {
         None
     }
 
+    fn show_tip(&self) -> Option<Rect> {
+        None
+    }
+
     fn paint(&self, _painter: &ChromePainter, _scene: &mut Frame, _area: Rect) {}
 }
 
 impl Header for TitledHeader {
     fn hover(&self, at: Point) -> Option<Rect> {
         let mut bar = self.bar.borrow_mut();
+        let painted = bar.painted_area();
 
-        bar.hover(Some(at)).then(|| bar.area())
+        bar.hover(Some(at)).then_some(painted)
     }
 
     fn action_at(&self, at: Point) -> Option<CaptionAction> {
@@ -524,10 +520,14 @@ impl Header for TitledHeader {
         Some(bar.area())
     }
 
+    fn show_tip(&self) -> Option<Rect> {
+        self.bar.borrow_mut().show_tip()
+    }
+
     fn paint(&self, painter: &ChromePainter, scene: &mut Frame, area: Rect) {
         let bar = self.bar.borrow();
 
-        if bar.area().intersection(area).is_some() {
+        if bar.painted_area().intersection(area).is_some() {
             painter.paint_window_bar(scene, area.origin(), &bar.title_bar());
         }
     }
@@ -739,10 +739,12 @@ impl Overlay {
 
         match action {
             CaptionAction::ZoomOut => self.scroll_to(window, viewport.zoomed(-1, middle)),
-            CaptionAction::ActualSize => self.scroll_to(window, viewport.at_actual_size()),
+            CaptionAction::ActualSize => self.scroll_to(window, viewport.at_actual_size_or_fitted()),
             CaptionAction::ZoomIn => self.scroll_to(window, viewport.zoomed(1, middle)),
-            CaptionAction::Fit => self.scroll_to(window, viewport.fitted()),
-            CaptionAction::Draw => self.react(window, |session| session.finish(Ending::Pin)),
+            CaptionAction::Draw | CaptionAction::Pin => self.react(window, |session| session.finish(Ending::Pin)),
+            CaptionAction::CopyText => self.react(window, |session| session.finish(Ending::CopyText)),
+            CaptionAction::Save => self.react(window, |session| session.finish(Ending::Save)),
+            CaptionAction::Copy => self.react(window, |session| session.finish(Ending::Copy)),
             CaptionAction::Minimize => show_as(window, SW_MINIMIZE),
             CaptionAction::Maximize => show_as(window, SW_MAXIMIZE),
             CaptionAction::Restore => show_as(window, SW_RESTORE),
@@ -788,6 +790,10 @@ impl Overlay {
 
     fn show_tip(&self, window: HWND) -> Outcome {
         let _ = unsafe { KillTimer(Some(window), TIP_TIMER) };
+
+        if let Some(tip) = self.header.show_tip() {
+            repaint(window, tip);
+        }
 
         self.change(window, CaptureSession::show_tip)
     }
@@ -963,8 +969,8 @@ impl Overlay {
 
         for area in areas {
             if let Ok(mut scene) = self.compose(*area, &session, chrome.as_ref(), loupe.as_ref()) {
-                self.header.paint(&self.painter, &mut scene, *area);
                 rail.iter().for_each(|rail| rail.paint(&self.painter, &mut scene, *area, self.viewport.get()));
+                self.header.paint(&self.painter, &mut scene, *area);
                 self.paint_notice(&mut scene, *area, &session);
                 show(dc, &scene, *area);
             }
@@ -1091,7 +1097,6 @@ impl Overlay {
 
     fn start_on_picture(&self, layers: Vec<Layer>, selecting: fn(&mut CaptureSession)) {
         let mut session = self.session.borrow_mut();
-        session.place_toolbar(|bar| bar.at(Box::new(AtTheFloor)));
         session.keep_choices(self.kit.last_choices.recall_choices());
         session.keep_drawings(layers);
 
@@ -1213,7 +1218,7 @@ mod tests {
             page_window::PageWindow,
             pin::{Pin, PinKind, PinLook, Standing},
         },
-        domain::texts::PORTUGUESE,
+        domain::{geometry::Scale, spine::Spine, texts::PORTUGUESE, toolbar::Placement},
         infrastructure::fonts::CHROME_FACE,
     };
 
@@ -1226,10 +1231,10 @@ mod tests {
         }
     }
 
-    fn toolbar_on(viewport: Viewport, picture: Size) -> Rect {
+    fn toolbar_on(viewport: Viewport, picture: Size, placement: Box<dyn Placement>) -> Rect {
         let whole = Rect::sized(Point::default(), picture);
         let mut session = CaptureSession::new(whole, viewport.scale(), chrome_text().measure, chrome_text());
-        session.place_toolbar(|bar| bar.at(Box::new(AtTheFloor)));
+        session.place_toolbar(|bar| bar.at(placement));
         session.look_through(viewport);
         session.preselect(whole);
 
@@ -1237,43 +1242,54 @@ mod tests {
     }
 
     #[test]
-    fn a_narrow_long_capture_opens_in_a_window_that_shows_its_whole_toolbar() {
+    fn a_narrow_long_capture_opens_in_a_window_that_shows_its_whole_column_and_title_bar() {
         for dpi in [96, 120, 144, 192] {
             let scale = Scale::from_dpi(dpi);
+            let picture = Size { width: 388, height: 490 };
+            let look = PinLook { kind: PinKind::Scrolling, words: &PORTUGUESE };
+            let mut bar = WindowBar::of_a_page(picture, look, scale, chrome_text().measure);
 
             let page = PageWindow {
-                picture: Size { width: 388, height: 490 },
+                picture,
                 scale,
-                title_bar: scale.px(32),
-                narrowest_toolbar: narrowest_toolbar(&chrome_text(), scale),
+                title_bar: bar.area().height(),
+                narrowest_title: bar.narrowest(),
             };
 
+            let window = page.smallest_window();
             let viewport = Viewport::of_a_page(page.picture, Rect::default(), scale);
-            let viewport = page.settled(viewport, page.opened_in(WORK).size(), WindowState::Restored);
-            let panel = toolbar_on(viewport, page.picture);
+            let viewport = page.settled(viewport, window, WindowState::Restored);
+            let panel = toolbar_on(viewport, page.picture, Box::new(Spine::new(scale)));
+            bar.stretch(window.width, WindowState::Restored);
+            let title_bar = bar.title_bar();
+            let stage = viewport.stage();
 
-            assert_eq!(panel.intersection(viewport.stage()), Some(panel), "{dpi}");
+            assert_eq!(panel, Rect { left: 0, right: stage.left, ..stage }, "{dpi}");
+            assert_eq!(stage.bottom, window.height, "{dpi}");
+            assert!(title_bar.buttons.iter().all(|button| button.area.left >= title_bar.icon.right), "{dpi}");
         }
     }
 
     #[test]
-    fn a_small_pin_shows_its_whole_toolbar_below_the_picture_while_it_is_drawn_on() {
+    fn a_small_pin_shows_its_whole_column_and_title_bar_while_it_is_drawn_on() {
         for dpi in [96, 120, 144, 192] {
             let (scale, text) = (Scale::from_dpi(dpi), chrome_text());
             let place = Rect { left: 600, top: 300, right: 720, bottom: 380 };
             let look = PinLook { kind: PinKind::Capture, words: &PORTUGUESE };
             let mut pin = Pin::new(place.size(), look, scale, text.measure.clone()).over(place, WORK);
             let standing = Standing { window: pin.window(), work: WORK };
-            let window = pin.window_for_drawing(standing, narrowest_toolbar(&text, scale));
-            let viewport = pin.room_for_drawing(narrowest_toolbar(&text, scale)).settled(
-                pin.viewport(),
-                window.size(),
-                WindowState::Restored,
-            );
-            let panel = toolbar_on(viewport, place.size());
+            let window = pin.window_for_drawing(standing);
+            let viewport = pin.room_for_drawing().settled(pin.viewport(), window.size(), WindowState::Restored);
+            let panel = toolbar_on(viewport, place.size(), Box::new(Spine::new(scale)));
+            let mut bar = pin.bar_for_drawing();
+            bar.stretch(window.width(), WindowState::Restored);
+            let title_bar = bar.title_bar();
+            let stage = viewport.stage();
 
-            assert_eq!(panel.intersection(viewport.stage_and_footer()), Some(panel), "{dpi}");
-            assert!(panel.top >= viewport.stage().bottom, "{dpi}");
+            assert_eq!(panel, Rect { left: 0, right: stage.left, ..stage }, "{dpi}");
+            assert_eq!((stage.right, stage.bottom), (window.width(), window.height()), "{dpi}");
+            assert_eq!(title_bar.buttons.len(), 3 + 4, "{dpi}");
+            assert!(title_bar.buttons.iter().all(|button| button.area.left >= title_bar.icon.right), "{dpi}");
         }
     }
 }

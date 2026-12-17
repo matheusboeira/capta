@@ -2,11 +2,15 @@ use std::rc::Rc;
 
 use super::ports::TextMeasure;
 use crate::domain::{
-    geometry::{Point, Rect},
+    geometry::{Point, Rect, Scale, Size},
     shapes::Color,
     texts::Texts,
-    toolbar::Button,
+    toolbar::{BarLook, Button},
 };
+
+pub const LABEL_TEXT_HEIGHT: i32 = 12;
+pub const TIP_GAP: i32 = 6;
+const LABEL_PADDING: Size = Size { width: 7, height: 4 };
 
 pub struct ChromeText {
     pub measure: Rc<dyn TextMeasure>,
@@ -47,8 +51,18 @@ pub struct Label {
     pub text_height: i32,
 }
 
+pub fn label_size(text: &str, measure: &dyn TextMeasure, scale: Scale) -> Size {
+    let measured = measure.measure(text, scale.px(LABEL_TEXT_HEIGHT));
+
+    Size {
+        width: measured.width + 2 * scale.px(LABEL_PADDING.width),
+        height: measured.height + 2 * scale.px(LABEL_PADDING.height),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolbarChrome {
+    pub look: BarLook,
     pub panel: Rect,
     pub title: Option<OptionsTitle>,
     pub items: Vec<ToolbarItem>,
@@ -66,6 +80,7 @@ impl ToolbarChrome {
         let moved = |item: &ToolbarItem| ToolbarItem { area: item.area.translated(by), ..item.clone() };
 
         ToolbarChrome {
+            look: self.look,
             panel: self.panel.translated(by),
             title: self.title.as_ref().map(|title| title.translated(by)),
             items: self.items.iter().map(moved).collect(),
