@@ -132,7 +132,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
     let scrolling = ScrollingCaptures::new(ScrollKit {
         app_window: window,
         settings: settings.clone(),
-        camera: Rc::new(ScreenCamera),
+        camera: Rc::new(ScreenCamera::default()),
         wheel: Rc::new(PostedWheel),
         pins: Rc::new(PageEditor::new(pin_kit)),
         fonts: chrome_fonts.clone(),

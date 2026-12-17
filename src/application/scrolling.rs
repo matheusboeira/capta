@@ -8,12 +8,11 @@ use crate::domain::{
 };
 
 pub const LONGEST_CAPTURE: i32 = 20_000;
-const WHEEL_STEP_DOWN: i32 = -16;
+const WHEEL_STEP_DOWN: i32 = -20;
 const SLOWEST_STEP_DOWN: i32 = -2;
 const FULL_SPEED_HEIGHT: i32 = 300;
-const TICKS_PER_SHOT: u32 = 3;
-const SHOTS_TO_SETTLE: u32 = 10;
-const SHOTS_TO_GIVE_UP: u32 = 20;
+const TICKS_TO_SETTLE: u32 = 30;
+const TICKS_TO_GIVE_UP: u32 = 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -34,8 +33,7 @@ pub struct ScrollingCapture {
     wheel: Rc<dyn Wheel>,
     phase: Phase,
     strip: Option<Strip>,
-    ticks: u32,
-    idle_shots: u32,
+    idle_ticks: u32,
     has_moved: bool,
 }
 
@@ -47,8 +45,7 @@ impl ScrollingCapture {
             wheel,
             phase: Phase::Ready,
             strip: None,
-            ticks: 0,
-            idle_shots: 0,
+            idle_ticks: 0,
             has_moved: false,
         }
     }
@@ -68,7 +65,7 @@ impl ScrollingCapture {
     }
 
     pub fn start(&mut self) -> bool {
-        let Some(first) = self.camera.shoot(self.area) else {
+        let Some(first) = self.camera.shoot(self.area, Vec::new()) else {
             return false;
         };
 
@@ -83,12 +80,6 @@ impl ScrollingCapture {
             self.wheel.turn(self.area.center(), wheel_step_for(self.area));
         }
 
-        self.ticks += 1;
-
-        if !self.ticks.is_multiple_of(TICKS_PER_SHOT) {
-            return Tick::Continue;
-        }
-
         let Some(progress) = self.shoot() else {
             return Tick::Continue;
         };
@@ -99,13 +90,16 @@ impl ScrollingCapture {
     pub fn finish(&mut self) -> Option<Image> {
         self.phase = Phase::Ready;
 
+        self.camera.rest();
+
         self.strip.take().map(Strip::into_image)
     }
 
     fn shoot(&mut self) -> Option<Progress> {
-        let frame = self.camera.shoot(self.area)?;
+        let strip = self.strip.as_mut()?;
+        let frame = self.camera.shoot(self.area, strip.spare())?;
 
-        Some(self.strip.as_mut()?.add(frame))
+        Some(strip.add(frame))
     }
 
     fn follow(&mut self, progress: Progress) -> Tick {
@@ -118,24 +112,30 @@ impl ScrollingCapture {
 
     fn move_on(&mut self) -> Tick {
         self.has_moved = true;
-        self.idle_shots = 0;
+        self.idle_ticks = 0;
 
         Tick::Continue
     }
 
     fn idle(&mut self) -> Tick {
-        self.idle_shots += 1;
+        self.idle_ticks += 1;
         let is_rolling = self.phase == Phase::Rolling;
 
-        if is_rolling && self.has_moved && self.idle_shots >= SHOTS_TO_SETTLE {
+        if is_rolling && self.has_moved && self.idle_ticks >= TICKS_TO_SETTLE {
             return Tick::Finish;
         }
 
-        if is_rolling && self.idle_shots >= SHOTS_TO_GIVE_UP {
+        if is_rolling && self.idle_ticks >= TICKS_TO_GIVE_UP {
             self.phase = Phase::ByHand;
         }
 
         Tick::Continue
+    }
+}
+
+impl Drop for ScrollingCapture {
+    fn drop(&mut self) {
+        self.camera.rest();
     }
 }
 
@@ -145,7 +145,10 @@ fn wheel_step_for(area: Rect) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::{Cell, RefCell};
+    use std::{
+        cell::{Cell, RefCell},
+        ops::Range,
+    };
 
     use super::*;
     use crate::domain::geometry::Point;
@@ -153,22 +156,34 @@ mod tests {
     const WIDTH: i32 = 4;
     const VIEW: i32 = 120;
     const LOW_VIEW: i32 = 60;
-    const PIXELS_PER_WHEEL_UNIT: i32 = 1;
     const ROW_SEED: u32 = 7919;
     const COLOR_BITS: u32 = 0x00FF_FFFF;
-
     struct Page {
         rows: i32,
         view: i32,
+        is_frozen: bool,
+        repeated: Range<i32>,
+        period: i32,
         top: Cell<i32>,
         turns: RefCell<Vec<Point>>,
-        is_frozen: bool,
+        rests: Cell<u32>,
+    }
+
+    impl Page {
+        fn shade(&self, row: i32) -> u32 {
+            let row = match self.repeated.contains(&row) {
+                true => self.repeated.start + (row - self.repeated.start) % self.period,
+                false => row,
+            };
+
+            shade_of(row)
+        }
     }
 
     impl AreaCamera for Page {
-        fn shoot(&self, area: Rect) -> Option<Image> {
+        fn shoot(&self, area: Rect, _film: Vec<u32>) -> Option<Image> {
             let top = self.top.get();
-            let row = |index: i32| (0..WIDTH).map(move |column| shade(top + index, column));
+            let row = |index: i32| (0..WIDTH).map(move |column| self.shade(top + index) ^ column as u32);
 
             Some(Image {
                 width: area.width(),
@@ -176,26 +191,32 @@ mod tests {
                 bgra_pixels: (0..area.height()).flat_map(row).collect(),
             })
         }
+
+        fn rest(&self) {
+            self.rests.set(self.rests.get() + 1);
+        }
     }
 
     impl Wheel for Page {
         fn turn(&self, at: Point, delta: i32) {
             self.turns.borrow_mut().push(at);
-            let moved = if self.is_frozen { 0 } else { -delta * PIXELS_PER_WHEEL_UNIT };
+            let moved = if self.is_frozen { 0 } else { -delta };
             self.top.set((self.top.get() + moved).min(self.rows - self.view));
         }
     }
 
-    fn shade(row: i32, column: i32) -> u32 {
-        (row as u32 * ROW_SEED + column as u32) & COLOR_BITS
+    fn shade_of(row: i32) -> u32 {
+        (row as u32 * ROW_SEED) & COLOR_BITS
     }
 
     struct Blind;
 
     impl AreaCamera for Blind {
-        fn shoot(&self, _area: Rect) -> Option<Image> {
+        fn shoot(&self, _area: Rect, _film: Vec<u32>) -> Option<Image> {
             None
         }
+
+        fn rest(&self) {}
     }
 
     fn page(rows: i32, is_frozen: bool) -> Rc<Page> {
@@ -206,9 +227,12 @@ mod tests {
         Rc::new(Page {
             rows,
             view,
+            is_frozen,
+            repeated: 0..0,
+            period: 1,
             top: Cell::new(0),
             turns: RefCell::new(Vec::new()),
-            is_frozen,
+            rests: Cell::new(0),
         })
     }
 
@@ -256,7 +280,7 @@ mod tests {
 
         assert_eq!(ticks.len(), 200);
         assert_eq!(capture.phase(), Phase::ByHand);
-        assert_eq!(turns, (SHOTS_TO_GIVE_UP * TICKS_PER_SHOT) as usize);
+        assert_eq!(turns, TICKS_TO_GIVE_UP as usize);
     }
 
     #[test]
@@ -275,5 +299,29 @@ mod tests {
         assert!(!capture.start());
         assert_eq!(capture.phase(), Phase::Ready);
         assert_eq!(capture.finish().map(|image| image.height), None);
+    }
+
+    #[test]
+    fn lines_that_repeat_do_not_end_the_capture_while_the_page_still_moves() {
+        let page = Rc::new(Page {
+            repeated: 300..2_300,
+            period: 18,
+            ..Rc::into_inner(page(2_400, false)).unwrap()
+        });
+        let (capture, _) = capture_of(&page, 5000);
+
+        assert_eq!(capture.captured().height, 2_400);
+    }
+
+    #[test]
+    fn the_camera_lets_go_of_what_it_kept_when_the_capture_ends_or_is_dropped() {
+        let page = page(400, false);
+        let (mut capture, _) = capture_of(&page, 1000);
+        capture.finish();
+        let rests_after_finishing = page.rests.get();
+        drop(capture);
+
+        assert_eq!(rests_after_finishing, 1);
+        assert_eq!(page.rests.get(), 2);
     }
 }

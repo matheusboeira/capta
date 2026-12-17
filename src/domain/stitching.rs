@@ -3,6 +3,7 @@ use super::image::Image;
 const COLOR_BITS: u32 = 0x00FF_FFFF;
 const HASH_START: u64 = 0xCBF2_9CE4_8422_2325;
 const HASH_PRIME: u64 = 0x0000_0100_0000_01B3;
+const HASH_LANES: usize = 4;
 const SMALLEST_OVERLAP_SHARE: usize = 4;
 const TOLERATED_MISMATCH_SHARE: usize = 4;
 const IGNORED_RIGHT_EDGE: usize = 40;
@@ -23,6 +24,7 @@ pub struct Strip {
     limit: usize,
     pixels: Vec<u32>,
     last: Vec<u32>,
+    spare: Vec<u32>,
     last_rows: Vec<u64>,
     taken_to: usize,
     shift: usize,
@@ -46,6 +48,7 @@ impl Strip {
             pixels: first.bgra_pixels[..taken].to_vec(),
             last_rows: row_hashes(&first),
             last: first.bgra_pixels,
+            spare: Vec::new(),
             taken_to,
             shift: 0,
         }
@@ -77,7 +80,7 @@ impl Strip {
 
         let still_bottom = band.map_or(0, |band| self.frame_height - band.bottom);
         self.take_rows(&frame, shift, still_bottom);
-        self.last = frame.bgra_pixels;
+        self.spare = std::mem::replace(&mut self.last, frame.bgra_pixels);
         self.last_rows = rows;
 
         if shift == 0 {
@@ -87,6 +90,10 @@ impl Strip {
         self.shift = shift;
 
         Progress::Moved
+    }
+
+    pub fn spare(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.spare)
     }
 
     pub fn into_image(mut self) -> Image {
@@ -163,7 +170,19 @@ fn row_hashes(image: &Image) -> Vec<u64> {
 }
 
 fn row_hash(row: &[u32]) -> u64 {
-    row.iter().fold(HASH_START, |hash, pixel| (hash ^ u64::from(pixel & COLOR_BITS)).wrapping_mul(HASH_PRIME))
+    let (lanes, tail) = row.as_chunks::<HASH_LANES>();
+    let tail = tail.iter().fold(HASH_START, |hash, pixel| mixed(hash, u64::from(*pixel & COLOR_BITS)));
+    let start = [HASH_START; HASH_LANES];
+
+    let hashes = lanes.iter().fold(start, |hashes, pixels| {
+        std::array::from_fn(|lane| mixed(hashes[lane], u64::from(pixels[lane] & COLOR_BITS)))
+    });
+
+    hashes.into_iter().fold(tail, mixed)
+}
+
+fn mixed(hash: u64, value: u64) -> u64 {
+    (hash ^ value).wrapping_mul(HASH_PRIME)
 }
 
 #[cfg(test)]

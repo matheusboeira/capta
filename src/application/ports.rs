@@ -71,7 +71,8 @@ pub trait ChoiceMemory {
 }
 
 pub trait AreaCamera {
-    fn shoot(&self, area: Rect) -> Option<Image>;
+    fn shoot(&self, area: Rect, film: Vec<u32>) -> Option<Image>;
+    fn rest(&self);
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -103,22 +103,26 @@ impl Frame {
         Ok((frame, origin))
     }
 
-    pub fn capture_area(area: Rect) -> Result<Frame> {
-        Frame::copy_of_screen(area, SRCCOPY)
-    }
-
     fn copy_of_screen(area: Rect, operation: ROP_CODE) -> Result<Frame> {
         let frame = Frame::blank(area.size())?;
+        frame.copy_screen(area, operation)?;
 
+        Ok(frame)
+    }
+
+    pub fn recapture(&self, area: Rect) -> Result<()> {
+        self.copy_screen(area, SRCCOPY)
+    }
+
+    fn copy_screen(&self, area: Rect, operation: ROP_CODE) -> Result<()> {
         unsafe {
             let screen = GetDC(None);
             let copied =
-                BitBlt(frame.dc, 0, 0, area.width(), area.height(), Some(screen), area.left, area.top, operation);
+                BitBlt(self.dc, 0, 0, area.width(), area.height(), Some(screen), area.left, area.top, operation);
             ReleaseDC(None, screen);
-            copied?;
-        }
 
-        Ok(frame)
+            copied
+        }
     }
 
     pub fn size(&self) -> Size {
@@ -270,7 +274,12 @@ impl Frame {
     }
 
     pub fn image(&self) -> Image {
-        let bgra_pixels = self.pixels().iter().map(|pixel| pixel | OPAQUE).collect();
+        self.image_on(Vec::new())
+    }
+
+    pub fn image_on(&self, mut bgra_pixels: Vec<u32>) -> Image {
+        bgra_pixels.clear();
+        bgra_pixels.extend(self.pixels().iter().map(|pixel| pixel | OPAQUE));
 
         Image {
             width: self.size.width,
