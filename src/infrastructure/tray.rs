@@ -22,7 +22,7 @@ use crate::{
         update::UpdateFailure,
     },
     domain::{
-        release::{UpdateStatus, Version},
+        release::{BUILD_NAME, UpdateStatus, Version},
         texts::{PLACEHOLDER, Texts},
     },
 };
@@ -215,7 +215,7 @@ fn menu(texts: &Texts, state: &TrayMenu) -> [Vec<Entry>; 4] {
 fn app_entries(texts: &Texts, update: UpdateStatus) -> Vec<Entry> {
     let version = Entry::Note {
         id: NO_COMMAND,
-        label: texts.version_menu.replace(PLACEHOLDER, VERSION),
+        label: texts.version_menu.replace(PLACEHOLDER, BUILD_NAME),
         icon: None,
     };
 
@@ -418,7 +418,7 @@ mod tests {
             ]
         );
         assert_eq!(labels(&recent), ["Capturas recentes"]);
-        let version = format!("Versão {}", env!("CARGO_PKG_VERSION"));
+        let version = format!("Versão {BUILD_NAME}");
         assert_eq!(labels(&app), [version, "Procurar atualizações".into(), "Configurações".into()]);
         assert_eq!(labels(&leaving), ["Sair"]);
         assert!(matches!(app[0], Entry::Note { .. }));

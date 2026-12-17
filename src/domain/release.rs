@@ -1,5 +1,7 @@
 use std::fmt;
 
+pub const BUILD_NAME: &str = env!("BUILD_NAME");
+
 const VERSION_KEY: &str = "version";
 const URL_KEY: &str = "url";
 const SIGNATURE_KEY: &str = "release_signature";

@@ -10,7 +10,7 @@ use super::{
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
     recent::moment_label,
-    release::{OlderCopy, UpdateStatus, Version},
+    release::{BUILD_NAME, OlderCopy, UpdateStatus, Version},
     settings::{
         COLOR_FORMATS, ColorFormat, Field, IMAGE_FORMATS, ImageFormat, JPEG_QUALITIES, Moment, Settings, Switch, TOKENS,
     },
@@ -419,7 +419,7 @@ impl Page<'_> {
             control: line.control,
         };
 
-        let title = format!("{APP_NAME} {}", Version::of_this_build());
+        let title = format!("{APP_NAME} {BUILD_NAME}");
         self.row_with_button(row, [(&title, TextStyle::Title), (&line.hint, line.style)], &button);
     }
 
@@ -1236,7 +1236,7 @@ mod tests {
     }
 
     fn version_title(pieces: &[Piece]) -> usize {
-        let title = Look::Text(format!("capta {}", env!("CARGO_PKG_VERSION")), TextStyle::Title);
+        let title = Look::Text(format!("capta {BUILD_NAME}"), TextStyle::Title);
 
         pieces.iter().position(|piece| piece.look == title).unwrap()
     }

@@ -26,9 +26,19 @@ use crate::domain::{
     shapes::{Color, FULL_OPACITY},
 };
 
-const TOP: Color = Color { red: 0x3B, green: 0x7B, blue: 0xF6 };
-const BOTTOM: Color = Color { red: 0x1D, green: 0x3F, blue: 0x9A };
-const PETAL: Color = Color { red: 0x9C, green: 0xC0, blue: 0xFF };
+const BLUE: Coat = Coat {
+    top: Color { red: 0x3B, green: 0x7B, blue: 0xF6 },
+    bottom: Color { red: 0x1D, green: 0x3F, blue: 0x9A },
+    petal: Color { red: 0x9C, green: 0xC0, blue: 0xFF },
+};
+
+const ORANGE: Coat = Coat {
+    top: Color { red: 0xF9, green: 0x80, blue: 0x16 },
+    bottom: Color { red: 0xB2, green: 0x3A, blue: 0x0E },
+    petal: Color { red: 0xFF, green: 0xD9, blue: 0xA8 },
+};
+
+const COAT: Coat = [BLUE, ORANGE][cfg!(feature = "test-build") as usize];
 const OVERLAP: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
 const DIGIT: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
 const GRID: f32 = 100.0;
@@ -51,6 +61,13 @@ const ALPHA_SHIFT: u32 = 24;
 const CHANNEL_MAX: u32 = 0xFF;
 const COLOR_SHIFTS: [u32; 3] = [0, 8, 16];
 const EXECUTABLE_ICON_ID: usize = 1;
+
+#[derive(Clone, Copy)]
+struct Coat {
+    top: Color,
+    bottom: Color,
+    petal: Color,
+}
 
 pub struct AppIcon {
     handle: HICON,
@@ -140,7 +157,7 @@ fn flower(frame: &mut Frame) {
         return;
     };
 
-    let light = paint_of(PETAL, FULL_OPACITY);
+    let light = paint_of(COAT.petal, FULL_OPACITY);
     petals.iter().for_each(|petal| pixmap.fill_path(petal, &light, FillRule::Winding, grid, None));
     light_overlaps(&mut pixmap, &petals, grid);
     cut_blades(&mut pixmap, grid);
@@ -212,8 +229,8 @@ fn hole_corner(index: usize) -> Vector {
 
 fn background_paint() -> Option<Paint<'static>> {
     let stops = vec![
-        GradientStop::new(0.0, in_bgra_order(TOP, FULL_OPACITY)),
-        GradientStop::new(1.0, in_bgra_order(BOTTOM, FULL_OPACITY)),
+        GradientStop::new(0.0, in_bgra_order(COAT.top, FULL_OPACITY)),
+        GradientStop::new(1.0, in_bgra_order(COAT.bottom, FULL_OPACITY)),
     ];
 
     let (start, end) = (tiny_skia::Point::from_xy(MIDDLE, 0.0), tiny_skia::Point::from_xy(MIDDLE, GRID));
@@ -264,7 +281,10 @@ mod tests {
         infrastructure::screenshots::{PixelLayout, tests::write_png},
     };
 
-    const ICON_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/capta.ico");
+    const ICON_FILE: &str = [
+        concat!(env!("CARGO_MANIFEST_DIR"), "/assets/capta.ico"),
+        concat!(env!("CARGO_MANIFEST_DIR"), "/assets/capta-test.ico"),
+    ][cfg!(feature = "test-build") as usize];
     const README_ICON_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/capta.png");
     const README_ICON_SIDE: i32 = 256;
     const BITMAP_SIDES: [i32; 7] = [16, 20, 24, 32, 40, 48, 64];
@@ -332,6 +352,11 @@ mod tests {
         let images: Vec<(i32, Vec<u8>)> = bitmaps.into_iter().chain(pngs).collect();
 
         std::fs::write(ICON_FILE, icon_file(&images)).unwrap();
+    }
+
+    #[test]
+    #[ignore]
+    fn writes_the_readme_icon() {
         std::fs::write(README_ICON_FILE, png_image(README_ICON_SIDE)).unwrap();
     }
 
@@ -380,9 +405,10 @@ mod tests {
         let side = 64;
         let pixels = drawn(side, flower).unwrap();
         let at = |x: i32, y: i32| pixels[(y * side + x) as usize];
+        let Color { red, green, blue } = COAT.petal;
 
         assert_eq!(at(0, 0) >> ALPHA_SHIFT, 0);
-        assert_eq!(at(31, 10), 0xFF9C_C0FF);
+        assert_eq!(at(31, 10), u32::from_be_bytes([0xFF, red, green, blue]));
         assert_eq!(at(39, 17), 0xFFFF_FFFF);
         assert_eq!(at(32, 32) >> ALPHA_SHIFT, CHANNEL_MAX);
         assert_eq!(at(32, 32), at(1, 32));
