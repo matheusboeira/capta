@@ -26,6 +26,11 @@ impl<T> History<T> {
         self.future.clear();
     }
 
+    pub fn amend(&mut self, next: T) {
+        self.current = next;
+        self.future.clear();
+    }
+
     pub fn undo(&mut self) {
         let Some(previous) = self.past.pop() else {
             return;

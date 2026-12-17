@@ -1140,16 +1140,21 @@ impl CaptureSession {
 
     fn nudge_picked(&mut self, by: Point) {
         let (bounds, text_measure) = (self.room_to_draw(), Rc::clone(&self.text_measure));
-        self.change_picked(|layer| refit(layer, layer.bounds().nudged(by, bounds), text_measure.as_ref()));
+        let nudge = |layer: &Layer| refit(layer, layer.bounds().nudged(by, bounds), text_measure.as_ref());
+        self.alter_picked(nudge, Layers::nudge);
     }
 
     fn change_picked(&mut self, change: impl FnOnce(&Layer) -> Layer) {
+        self.alter_picked(change, Layers::replace);
+    }
+
+    fn alter_picked(&mut self, change: impl FnOnce(&Layer) -> Layer, keep: fn(&mut Layers, &Layer, Layer)) {
         let Some(layer) = self.picking.picked().cloned().filter(|_| !self.picking.is_editing()) else {
             return;
         };
 
         let changed = change(&layer);
-        self.layers.replace(&layer, Rc::clone(&changed));
+        keep(&mut self.layers, &layer, Rc::clone(&changed));
         let bounds = self.picking.pick(changed);
         self.extend_outlines(bounds);
     }
@@ -1192,7 +1197,7 @@ impl CaptureSession {
 
         let stepped = if modifiers.is_shift { area.grown(by, self.bounds) } else { area.nudged(by, self.bounds) };
         self.select(Some(stepped));
-        self.keep_area();
+        self.layers.nudge_area(self.chosen_area());
     }
 
     fn recall_older_area(&mut self) -> Reaction {
@@ -2041,6 +2046,27 @@ mod tests {
         session.key(Key::Y, CONTROL);
         session.key(Key::Y, CONTROL);
         assert_eq!((session.selection(), session.shapes().count()), (Some(nudged), 1));
+    }
+
+    #[test]
+    fn arrow_keys_in_a_row_on_the_area_are_undone_in_one_step_apart_from_those_on_a_shape() {
+        let mut session = with_line();
+        session.key(Key::Escape, NO_MODIFIERS);
+        session.key(Key::Left, NO_MODIFIERS);
+        session.key(Key::Left, SHIFT);
+        session.key(Key::Up, NO_MODIFIERS);
+        let moved = session.selection();
+        session.press(point(600, 200), NO_MODIFIERS);
+        session.release();
+        let drawn = shape_bounds(&session);
+        session.key(Key::Right, NO_MODIFIERS);
+        session.key(Key::Right, NO_MODIFIERS);
+        session.key(Key::Z, CONTROL);
+
+        assert_eq!((session.selection(), shape_bounds(&session)), (moved, drawn));
+
+        session.key(Key::Z, CONTROL);
+        assert_eq!(session.selection(), Some(AREA));
     }
 
     #[test]
@@ -3989,6 +4015,22 @@ mod tests {
 
         assert_eq!(shape_bounds(&session), vec![drawn[0].translated(point(1, 1))]);
         assert_eq!(session.selection(), Some(AREA));
+    }
+
+    #[test]
+    fn arrow_keys_in_a_row_on_the_picked_shape_are_undone_in_one_step() {
+        let mut session = with_line();
+        drag(&mut session, point(600, 200), point(600, 200));
+        let drawn = shape_bounds(&session);
+        session.key(Key::Right, NO_MODIFIERS);
+        session.key(Key::Right, NO_MODIFIERS);
+        session.key(Key::Down, SHIFT);
+        session.key(Key::Z, CONTROL);
+
+        assert_eq!(shape_bounds(&session), drawn);
+
+        session.key(Key::Y, CONTROL);
+        assert_eq!(shape_bounds(&session), vec![drawn[0].translated(point(2, 10))]);
     }
 
     #[test]

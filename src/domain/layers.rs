@@ -11,6 +11,7 @@ pub type Layer = Rc<dyn Shape>;
 #[derive(Default)]
 pub struct Layers {
     history: History<Sketch>,
+    nudged: Option<Nudged>,
 }
 
 #[derive(Default)]
@@ -19,9 +20,27 @@ struct Sketch {
     area: Option<Rect>,
 }
 
+enum Nudged {
+    Area,
+    Shape(Layer),
+}
+
+impl Nudged {
+    fn is_continued_by(&self, next: &Nudged) -> bool {
+        match (self, next) {
+            (Nudged::Area, Nudged::Area) => true,
+            (Nudged::Shape(last), Nudged::Shape(next)) => Rc::ptr_eq(last, next),
+            _ => false,
+        }
+    }
+}
+
 impl Layers {
     pub fn starting_with(shapes: Vec<Layer>, area: Option<Rect>) -> Layers {
-        Layers { history: History::starting_at(Sketch { shapes, area }) }
+        Layers {
+            history: History::starting_at(Sketch { shapes, area }),
+            nudged: None,
+        }
     }
 
     pub fn shapes(&self) -> &[Layer] {
@@ -44,7 +63,16 @@ impl Layers {
             return;
         }
 
-        self.history.record(Sketch { shapes, area });
+        self.record(Sketch { shapes, area });
+    }
+
+    pub fn nudge_area(&mut self, area: Option<Rect>) {
+        if area == self.area() {
+            return;
+        }
+
+        let next = Sketch { shapes: self.shapes().to_vec(), area };
+        self.keep_nudge(next, Nudged::Area, Nudged::Area);
     }
 
     pub fn add(&mut self, shape: Layer) {
@@ -56,10 +84,12 @@ impl Layers {
     }
 
     pub fn replace(&mut self, layer: &Layer, by: Layer) {
-        self.edit(|layers| {
-            let found = layers.iter_mut().find(|kept| Rc::ptr_eq(kept, layer));
-            found.into_iter().for_each(|kept| *kept = Rc::clone(&by));
-        });
+        self.edit(replacing(layer, by));
+    }
+
+    pub fn nudge(&mut self, layer: &Layer, by: Layer) {
+        let (next, _) = self.edited(replacing(layer, Rc::clone(&by)));
+        self.keep_nudge(next, Nudged::Shape(Rc::clone(layer)), Nudged::Shape(by));
     }
 
     pub fn next_number(&self) -> usize {
@@ -87,18 +117,37 @@ impl Layers {
     }
 
     fn edit(&mut self, change: impl FnOnce(&mut Vec<Layer>)) -> Vec<Rect> {
-        let mut next = self.shapes().to_vec();
-        change(&mut next);
-        renumber(&mut next);
-        let changed = changed_bounds(self.shapes(), &next);
-        self.history.record(Sketch { shapes: next, area: self.area() });
+        let (next, changed) = self.edited(change);
+        self.record(next);
 
         changed
+    }
+
+    fn edited(&self, change: impl FnOnce(&mut Vec<Layer>)) -> (Sketch, Vec<Rect>) {
+        let mut shapes = self.shapes().to_vec();
+        change(&mut shapes);
+        renumber(&mut shapes);
+        let changed = changed_bounds(self.shapes(), &shapes);
+
+        (Sketch { shapes, area: self.area() }, changed)
+    }
+
+    fn record(&mut self, next: Sketch) {
+        self.history.record(next);
+        self.nudged = None;
+    }
+
+    fn keep_nudge(&mut self, next: Sketch, from: Nudged, to: Nudged) {
+        let is_going_on = self.nudged.as_ref().is_some_and(|last| last.is_continued_by(&from));
+        let keep: [fn(&mut History<Sketch>, Sketch); 2] = [History::record, History::amend];
+        keep[usize::from(is_going_on)](&mut self.history, next);
+        self.nudged = Some(to);
     }
 
     fn walking(&mut self, step: impl FnOnce(&mut History<Sketch>)) -> Vec<Rect> {
         let before = self.shapes().to_vec();
         step(&mut self.history);
+        self.nudged = None;
 
         changed_bounds(&before, self.shapes())
     }
@@ -113,6 +162,13 @@ pub fn is_same(first: Option<&Layer>, second: Option<&Layer>) -> bool {
         (Some(first), Some(second)) => Rc::ptr_eq(first, second),
         (None, None) => true,
         _ => false,
+    }
+}
+
+fn replacing(layer: &Layer, by: Layer) -> impl FnOnce(&mut Vec<Layer>) {
+    move |layers| {
+        let found = layers.iter_mut().find(|kept| Rc::ptr_eq(kept, layer));
+        found.into_iter().for_each(|kept| *kept = Rc::clone(&by));
     }
 }
 
