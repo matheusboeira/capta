@@ -12,7 +12,7 @@ use windows::{
 };
 
 use tiny_skia::{
-    FillRule, GradientStop, LinearGradient, Mask, Paint, Path, PathBuilder, PixmapMut, SpreadMode, Stroke, Transform,
+    BlendMode, FillRule, GradientStop, LinearGradient, Mask, Paint, Path, PathBuilder, PixmapMut, SpreadMode, Stroke, Transform,
 };
 
 use super::{
@@ -20,6 +20,7 @@ use super::{
     frame::Frame,
     icons::{self, Icon},
     renderer::{in_bgra_order, paint_of, push_rounded, traced},
+    theme::Theme,
 };
 use crate::domain::{
     geometry::{Point, Size, Vector},
@@ -40,6 +41,8 @@ const ORANGE: Coat = Coat {
 
 const COAT: Coat = [BLUE, ORANGE][cfg!(feature = "test-build") as usize];
 const OVERLAP: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
+const ICON_PETALS: Petals = Petals { each: COAT.petal, overlap: OVERLAP };
+const MARK_PETALS: [Petals; 2] = [ICON_PETALS, Petals { each: COAT.top, overlap: COAT.bottom }];
 const DIGIT: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
 const GRID: f32 = 100.0;
 const MIDDLE: f32 = GRID / 2.0;
@@ -67,6 +70,12 @@ struct Coat {
     top: Color,
     bottom: Color,
     petal: Color,
+}
+
+#[derive(Clone, Copy)]
+struct Petals {
+    each: Color,
+    overlap: Color,
 }
 
 pub struct AppIcon {
@@ -129,6 +138,14 @@ pub fn small_icon_side(dpi: u32) -> i32 {
     unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }
 }
 
+pub fn flower_mark(side: i32, theme: Theme) -> Result<Frame> {
+    let mut frame = Frame::blank(Size { width: side, height: side })?;
+    let through = Paint { blend_mode: BlendMode::DestinationOut, ..paint_of(OVERLAP, FULL_OPACITY) };
+    draw_flower(&mut frame, MARK_PETALS[theme as usize], &through);
+
+    Ok(frame)
+}
+
 fn drawn(side: i32, mark: impl FnOnce(&mut Frame)) -> Result<Vec<u32>> {
     let mut frame = Frame::blank(Size { width: side, height: side })?;
     background(&mut frame);
@@ -150,6 +167,12 @@ fn background(frame: &mut Frame) {
 }
 
 fn flower(frame: &mut Frame) {
+    if let Some(background) = background_paint() {
+        draw_flower(frame, ICON_PETALS, &background);
+    }
+}
+
+fn draw_flower(frame: &mut Frame, colors: Petals, cut: &Paint) {
     let grid = on_grid(frame);
     let petals: Vec<Path> = (0..PETALS).filter_map(petal).collect();
 
@@ -157,10 +180,11 @@ fn flower(frame: &mut Frame) {
         return;
     };
 
-    let light = paint_of(COAT.petal, FULL_OPACITY);
+    let light = paint_of(colors.each, FULL_OPACITY);
     petals.iter().for_each(|petal| pixmap.fill_path(petal, &light, FillRule::Winding, grid, None));
-    light_overlaps(&mut pixmap, &petals, grid);
-    cut_blades(&mut pixmap, grid);
+    let bright = paint_of(colors.overlap, FULL_OPACITY);
+    paint_overlaps(&mut pixmap, &petals, &bright, grid);
+    cut_blades(&mut pixmap, cut, grid);
 }
 
 fn digit_mark(digit: Icon) -> impl FnOnce(&mut Frame) {
@@ -170,8 +194,7 @@ fn digit_mark(digit: Icon) -> impl FnOnce(&mut Frame) {
     }
 }
 
-fn light_overlaps(pixmap: &mut PixmapMut, petals: &[Path], grid: Transform) {
-    let white = paint_of(OVERLAP, FULL_OPACITY);
+fn paint_overlaps(pixmap: &mut PixmapMut, petals: &[Path], paint: &Paint, grid: Transform) {
     let neighbors = petals.iter().cycle().skip(1);
 
     for (petal, neighbor) in petals.iter().zip(neighbors) {
@@ -180,17 +203,17 @@ fn light_overlaps(pixmap: &mut PixmapMut, petals: &[Path], grid: Transform) {
         };
 
         inside_neighbor.fill_path(neighbor, FillRule::Winding, true, grid);
-        pixmap.fill_path(petal, &white, FillRule::Winding, grid, Some(&inside_neighbor));
+        pixmap.fill_path(petal, paint, FillRule::Winding, grid, Some(&inside_neighbor));
     }
 }
 
-fn cut_blades(pixmap: &mut PixmapMut, grid: Transform) {
-    let (Some(paint), Some(hole), Some(cuts)) = (background_paint(), hole(), cuts()) else {
+fn cut_blades(pixmap: &mut PixmapMut, paint: &Paint, grid: Transform) {
+    let (Some(hole), Some(cuts)) = (hole(), cuts()) else {
         return;
     };
 
-    pixmap.fill_path(&hole, &paint, FillRule::Winding, grid, None);
-    pixmap.stroke_path(&cuts, &paint, &Stroke { width: CUT_WIDTH, ..Default::default() }, grid, None);
+    pixmap.fill_path(&hole, paint, FillRule::Winding, grid, None);
+    pixmap.stroke_path(&cuts, paint, &Stroke { width: CUT_WIDTH, ..Default::default() }, grid, None);
 }
 
 fn petal(index: usize) -> Option<Path> {

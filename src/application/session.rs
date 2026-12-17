@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use super::{
     bar::Bar,
-    chrome::{Chrome, ChromeText, Label, Loupe, ToolbarChrome, ToolbarItem},
+    chrome::{Chrome, ChromeText, Label, Loupe, ToolbarChrome, ToolbarItem, label_around},
     element_search::ElementSearch,
     loupe::loupe_at,
     notice::discard_notice,
@@ -26,7 +26,7 @@ use crate::domain::{
     },
     styles::{MAXIMUM_THICKNESS, MINIMUM_THICKNESS, Style, StyleChange},
     texts::Texts,
-    toolbar::{self, Button, EFFECTS, LastChoices, Layout, Place, Subject, UnderThePin},
+    toolbar::{Anchor, Button, EFFECTS, LastChoices, Layout, Place, Subject},
 };
 
 type DraggedArea = fn(Drag, Point, Rect) -> Rect;
@@ -37,11 +37,8 @@ const HANDLE_SIZE: i32 = 8;
 const CLICK_SLOP: i32 = 4;
 const WINDOW_OUTLINE_REACH: i32 = 2;
 const LABEL_GAP: i32 = 10;
-const LABEL_PADDING_X: i32 = 7;
-const LABEL_PADDING_Y: i32 = 4;
-const LABEL_TEXT_HEIGHT: i32 = 12;
-const TIP_GAP: i32 = 6;
 const FIXED_LINE: i32 = 1;
+const PAPER_SHADOW: i32 = 64;
 const HIT_SLOP: i32 = 4;
 const OUTLINE_GAP: i32 = 4;
 const PRIVATE_GAP: i32 = 4;
@@ -149,6 +146,7 @@ pub struct CaptureSession {
     is_on_a_pin: bool,
     is_whole_size_told: bool,
     has_paper: bool,
+    is_framed: bool,
     bar: Bar,
     dirty: Vec<Rect>,
     dirty_on_window: Vec<Rect>,
@@ -197,6 +195,7 @@ impl CaptureSession {
             is_on_a_pin: false,
             is_whole_size_told: false,
             has_paper: false,
+            is_framed: true,
             bar,
             dirty: Vec::new(),
             dirty_on_window: Vec::new(),
@@ -209,7 +208,6 @@ impl CaptureSession {
 
     pub fn draw_on_a_pin(&mut self) {
         self.is_on_a_pin = true;
-        self.place_toolbar(|bar| bar.at(Box::new(UnderThePin)));
         self.selecting = Box::new(Fixed);
         self.choose_tool(self.choices.tool());
     }
@@ -569,6 +567,7 @@ impl CaptureSession {
         self.refresh_loupe();
         self.refresh_veil();
         self.refresh_paper();
+        self.refresh_frame();
         let on_window = std::mem::take(&mut self.dirty_on_window);
         let on_picture = std::mem::take(&mut self.dirty);
 
@@ -668,8 +667,7 @@ impl CaptureSession {
         let area = self.chosen_area()?;
 
         Some(Chrome {
-            outlined: Some(self.outlined(area)),
-            grips: self.selecting.handles(area).map(|area| self.shown(area)),
+            outlined: self.selecting.handles(area).filter(|_| self.is_framed).map(|area| self.shown(area)),
             label: self.labeled(area).map(|area| self.label(area)),
             toolbar: Some(self.toolbar_chrome(area)),
             tip: self.tip(area),
@@ -683,14 +681,6 @@ impl CaptureSession {
         })
     }
 
-    fn outlined(&self, area: Rect) -> Rect {
-        let taken = self.taken_area().unwrap_or(area);
-        let on_stage = self.shown(taken).intersection(self.viewport.stage()).unwrap_or_default();
-        let inside = on_stage.deflated(FIXED_LINE);
-
-        self.selecting.handles(area).map_or(inside, |area| self.shown(area))
-    }
-
     fn labeled(&self, area: Rect) -> Option<Rect> {
         self.selecting.handles(area).filter(|area| !self.is_whole_size_told || *area != self.bounds)
     }
@@ -698,7 +688,6 @@ impl CaptureSession {
     fn window_chrome(&self, window: Rect) -> Chrome {
         Chrome {
             outlined: None,
-            grips: None,
             label: self.measures.is_none().then(|| self.label(window)),
             toolbar: None,
             tip: None,
@@ -1272,7 +1261,7 @@ impl CaptureSession {
         let words = [self.texts.discards, self.texts.pin_discards][usize::from(self.is_on_a_pin)];
         let notice = discard_notice(discarded, words, self.chrome_measure.as_ref(), self.scale);
         let (beside, size) = (self.notice_anchor(), notice.area.size());
-        let origin = toolbar::tip_origin(beside, beside, size, self.scale.px(TIP_GAP), self.stage());
+        let origin = self.bar.notice_origin(beside, size, self.stage());
 
         Label { area: Rect::sized(origin, size), ..notice }
     }
@@ -1547,11 +1536,27 @@ impl CaptureSession {
         }
 
         self.viewport = before.around(paper);
-        self.dirty.extend(changed_band(before.paper(), paper, self.picture_px(2 * FIXED_LINE)));
+        self.dirty.extend(changed_band(before.paper(), paper, self.picture_px(PAPER_SHADOW)));
 
         if self.viewport.point_on_window(Point::default()) != before.point_on_window(Point::default()) {
-            self.dirty_on_window.push(self.viewport.stage_and_footer());
+            self.dirty_on_window.push(self.viewport.stage());
         }
+    }
+
+    fn refresh_frame(&mut self) {
+        let is_framed = !self.draws_around() || self.is_at_the_frame();
+
+        if std::mem::replace(&mut self.is_framed, is_framed) != is_framed {
+            let framed = self.chosen_area().map(|area| area.inflated(self.picture_px(HANDLE_SIZE)));
+            self.dirty.extend(framed);
+        }
+    }
+
+    fn is_at_the_frame(&self) -> bool {
+        let under = self.chosen_area().zip(self.pointer_on_picture());
+        let handle = under.and_then(|(area, at)| self.handle_under(area, at));
+
+        handle.is_some_and(|handle| handle != Handle::BODY)
     }
 
     fn forget_empty_selection(&mut self) {
@@ -1623,17 +1628,13 @@ impl CaptureSession {
 
     fn tip(&self, area: Rect) -> Option<Label> {
         let (button, place) = self.hovered.filter(|(button, _)| self.is_tip_shown && *button != Button::HideData)?;
-        let panel = self.panel_around(area, place);
+        let anchor = Anchor { button: place, panel: self.panel_around(area, place) };
         let told = if self.is_enabled(button) { tip_text } else { blocked_tip };
-        let text = told(button, self.texts).to_string();
-        let size = self.label_size(&text);
-        let origin = toolbar::tip_origin(place, panel, size, self.scale.px(TIP_GAP), self.stage());
+        let label = self.label_of(told(button, self.texts).to_string());
+        let size = label.area.size();
+        let origin = self.bar.tip_origin(anchor, size, self.stage());
 
-        Some(Label {
-            text,
-            area: Rect::sized(origin, size),
-            text_height: self.scale.px(LABEL_TEXT_HEIGHT),
-        })
+        Some(Label { area: Rect::sized(origin, size), ..label })
     }
 
     fn panel_around(&self, area: Rect, place: Rect) -> Rect {
@@ -1663,7 +1664,7 @@ impl CaptureSession {
             is_hovered: self.hovered == Some((button, area)),
             color: self.item_color(button),
             text: match button {
-                Button::HideData => Some(self.bar.text_hiding(self.to_hide().len())),
+                Button::HideData => self.bar.text_hiding(self.to_hide().len()),
                 _ => self.bar.text_on(button),
             },
         }
@@ -1720,15 +1721,11 @@ impl CaptureSession {
     }
 
     fn label(&self, area: Rect) -> Label {
-        let text = format!("{} × {}{}", area.width(), area.height(), self.recalled_mark(area));
-        let size = self.label_size(&text);
+        let label = self.label_of(format!("{} × {}{}", area.width(), area.height(), self.recalled_mark(area)));
+        let size = label.area.size();
         let origin = label_origin(self.in_view(area), size, self.scale.px(LABEL_GAP), self.stage());
 
-        Label {
-            text,
-            area: Rect::sized(origin, size),
-            text_height: self.scale.px(LABEL_TEXT_HEIGHT),
-        }
+        Label { area: Rect::sized(origin, size), ..label }
     }
 
     fn in_view(&self, area: Rect) -> Rect {
@@ -1736,7 +1733,7 @@ impl CaptureSession {
     }
 
     fn stage(&self) -> Rect {
-        self.viewport.stage_and_footer()
+        self.viewport.stage()
     }
 
     fn shown(&self, area: Rect) -> Rect {
@@ -1755,13 +1752,8 @@ impl CaptureSession {
         self.viewport.length_on_picture(self.scale.px(logical))
     }
 
-    fn label_size(&self, text: &str) -> Size {
-        let measured = self.chrome_measure.measure(text, self.scale.px(LABEL_TEXT_HEIGHT));
-
-        Size {
-            width: measured.width + 2 * self.scale.px(LABEL_PADDING_X),
-            height: measured.height + 2 * self.scale.px(LABEL_PADDING_Y),
-        }
+    fn label_of(&self, text: String) -> Label {
+        label_around(text, self.chrome_measure.as_ref(), self.scale)
     }
 
     fn ink(&self) -> Ink {

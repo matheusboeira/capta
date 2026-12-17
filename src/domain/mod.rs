@@ -15,6 +15,7 @@ pub mod search;
 pub mod selection;
 pub mod settings;
 pub mod shapes;
+pub mod spine;
 pub mod stitching;
 pub mod styles;
 pub mod texts;

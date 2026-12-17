@@ -1,7 +1,7 @@
 use crate::domain::geometry::{Point, Rect, Scale, Size};
 
-const PAGE_MARGINS: Margins = Margins { side: 12, top: 20, bottom: 96 };
-const NO_MARGINS: Margins = Margins { side: 0, top: 0, bottom: 0 };
+pub const PAGE_MARGINS: Size = Size { width: 20, height: 28 };
+const NO_MARGINS: Size = Size { width: 0, height: 0 };
 const SCROLL_STEP: i32 = 120;
 pub const ACTUAL_SIZE: i32 = 1000;
 const ONLY_ACTUAL_SIZE: [i32; 1] = [ACTUAL_SIZE];
@@ -18,13 +18,6 @@ const PER_PERCENT: i32 = 10;
 type ScrollAxis = (fn(Viewport) -> bool, fn(Viewport, i32) -> Viewport);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Margins {
-    side: i32,
-    top: i32,
-    bottom: i32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Centering {
     across: i32,
     down: i32,
@@ -35,13 +28,12 @@ pub struct Viewport {
     picture: Size,
     paper: Rect,
     stage: Rect,
-    footer: i32,
     scale: Scale,
     zooms: &'static [i32],
     zoom: i32,
     scroll: Point,
     aside: Point,
-    margins: Margins,
+    margins: Size,
     centering: Centering,
 }
 
@@ -51,7 +43,6 @@ impl Viewport {
             picture,
             paper: Rect::sized(Point::default(), picture),
             stage,
-            footer: 0,
             scale,
             zooms: &ONLY_ACTUAL_SIZE,
             zoom: ACTUAL_SIZE,
@@ -112,11 +103,11 @@ impl Viewport {
     }
 
     pub fn framed_on(self, stage: Rect) -> Viewport {
-        Viewport { stage, footer: 0, margins: PAGE_MARGINS, ..self }.clamped()
+        Viewport { stage, margins: PAGE_MARGINS, ..self }.clamped()
     }
 
-    pub fn bare_on(self, stage: Rect, footer: i32) -> Viewport {
-        Viewport { stage, footer, margins: NO_MARGINS, ..self }.clamped()
+    pub fn bare_on(self, stage: Rect) -> Viewport {
+        Viewport { stage, margins: NO_MARGINS, ..self }.clamped()
     }
 
     pub fn scale(self) -> Scale {
@@ -127,8 +118,8 @@ impl Viewport {
         self.stage
     }
 
-    pub fn stage_and_footer(self) -> Rect {
-        Rect { bottom: self.stage.bottom + self.footer, ..self.stage }
+    pub fn inside_the_margins(self) -> Rect {
+        Rect::sized(self.corner(), self.room())
     }
 
     pub fn zoom(self) -> i32 {
@@ -271,15 +262,15 @@ impl Viewport {
 
     fn corner(self) -> Point {
         Point {
-            x: self.stage.left + self.scale.px(self.margins.side),
-            y: self.stage.top + self.scale.px(self.margins.top),
+            x: self.stage.left + self.scale.px(self.margins.width),
+            y: self.stage.top + self.scale.px(self.margins.height),
         }
     }
 
     fn room(self) -> Size {
         Size {
-            width: self.stage.width() - 2 * self.scale.px(self.margins.side),
-            height: self.stage.height() - self.scale.px(self.margins.top) - self.scale.px(self.margins.bottom),
+            width: self.stage.width() - 2 * self.scale.px(self.margins.width),
+            height: self.stage.height() - 2 * self.scale.px(self.margins.height),
         }
     }
 

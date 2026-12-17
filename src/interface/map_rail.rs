@@ -2,7 +2,7 @@ use std::cell::{Cell, RefCell};
 
 use windows::core::Result;
 
-use super::chrome_painter::{ChromePainter, under_the_map};
+use super::chrome_painter::ChromePainter;
 use crate::{
     application::{
         picture_map::{Mark, PictureMap},
@@ -26,7 +26,7 @@ impl MapRail {
 
         Ok(MapRail {
             map,
-            thumbnail: shaded_thumbnail(&largest, map)?,
+            thumbnail: shrunk(&largest, map.thumbnail().size())?,
             largest,
             marks: RefCell::new(Vec::new()),
             is_held: Cell::new(false),
@@ -36,7 +36,7 @@ impl MapRail {
     pub fn fitted_to(self, map: PictureMap) -> Result<MapRail> {
         Ok(MapRail {
             map,
-            thumbnail: shaded_thumbnail(&self.largest, map)?,
+            thumbnail: shrunk(&self.largest, map.thumbnail().size())?,
             ..self
         })
     }
@@ -84,17 +84,9 @@ impl MapRail {
         painter.paint_shown_part(scene, dirty.origin(), shown);
 
         for mark in self.marks.borrow().iter() {
-            painter.paint_mark(scene, dirty.origin(), self.map.dot_at(mark.row), mark.color);
+            painter.paint_mark(scene, dirty.origin(), self.map.dot_at(mark.at), mark.color);
         }
     }
-}
-
-fn shaded_thumbnail(largest: &Frame, map: PictureMap) -> Result<Frame> {
-    let small = shrunk(largest, map.thumbnail().size())?;
-    let mut thumbnail = Frame::blank(small.size())?;
-    thumbnail.copy_area(&small, small.bounds(), Point::default(), under_the_map);
-
-    Ok(thumbnail)
 }
 
 fn shrunk(picture: &Frame, size: Size) -> Result<Frame> {

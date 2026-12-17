@@ -1,25 +1,24 @@
 use std::rc::Rc;
 
 use super::{
-    caption::{CaptionAction, PAGE_TOOLS, PIN_TOOLS, TitleBar, WindowState},
+    caption::{CaptionAction, TitleBar, WindowState},
     chrome::Label,
     notice::discard_notice,
-    page_window::Room,
+    page_window::{Room, SHORTEST_EDITOR},
     picture_map::{PictureMap, rail_beside, rail_width},
     ports::TextMeasure,
     scroll_bars::{BOTH_AXES, ScrollBars},
-    viewport::{ACTUAL_SIZE, PIN_ZOOMS, SCROLL_AXES, Viewport, share},
-    window_bar::WindowBar,
+    viewport::{ACTUAL_SIZE, PAGE_MARGINS, PIN_ZOOMS, SCROLL_AXES, Viewport, share},
+    window_bar::{WindowBar, bar_height},
 };
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
     input::{Cursor, Modifiers},
+    spine::{roomy_height, spine_width},
     texts::Texts,
 };
 
-const NARROWEST_WINDOW: i32 = 240;
-const SHORTEST_VIEW: i32 = 48;
-const ROOM_FOR_THE_TOOLBAR: Size = Size { width: 48, height: 98 };
+const SMALLEST_VIEW: i32 = 48;
 const SMALLEST_SIDE: i32 = 1;
 const SMALLEST_WHOLE_PREVIEW: i32 = 50;
 const NOTICE_GAP: i32 = 12;
@@ -85,49 +84,93 @@ impl Mooring {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BarPlace {
+    Hidden,
+    Above,
+    Below,
+    Over,
+}
+
+impl BarPlace {
+    fn edges(self, bar: i32) -> Edges {
+        match self {
+            BarPlace::Above => Edges { top: bar, ..Edges::default() },
+            BarPlace::Below => Edges { bottom: bar, ..Edges::default() },
+            BarPlace::Hidden | BarPlace::Over => Edges::default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Edges {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+impl Edges {
+    fn inside(self, window: Size) -> Rect {
+        Rect {
+            left: self.left,
+            top: self.top,
+            right: window.width - self.right,
+            bottom: window.height - self.bottom,
+        }
+    }
+
+    fn size(self) -> Size {
+        Size {
+            width: self.left + self.right,
+            height: self.top + self.bottom,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Fittings {
-    narrowest: i32,
-    footer: i32,
-    rail: i32,
+    edges: Edges,
+    margins: Size,
+    smallest: Size,
 }
+
+impl Fittings {
+    fn around_the_view(self) -> Size {
+        let edges = self.edges.size();
+
+        Size {
+            width: edges.width + 2 * self.margins.width,
+            height: edges.height + 2 * self.margins.height,
+        }
+    }
+}
+
+type Framing = fn(Viewport, Rect) -> Viewport;
 
 pub struct PinRoom {
     picture: Size,
     smallest_window: Size,
     scale: Scale,
-    title_bar: i32,
-    footer: i32,
+    edges: Edges,
+    framing: Framing,
     has_map: bool,
 }
 
 impl Room for PinRoom {
-    fn settled(&self, viewport: Viewport, window: Size, state: WindowState) -> Viewport {
-        let right = self.map(window).map_or(window.width, |map| map.rail().left);
-        let stage = Rect { right, ..self.under_the_title(window) };
-
-        match state {
-            WindowState::Restored => {
-                viewport.bare_on(Rect { bottom: stage.bottom - self.footer, ..stage }, self.footer)
-            }
-            WindowState::Maximized => viewport.framed_on(stage),
-        }
+    fn settled(&self, viewport: Viewport, window: Size, _state: WindowState) -> Viewport {
+        (self.framing)(viewport, self.edges.inside(window))
     }
 
     fn map(&self, window: Size) -> Option<PictureMap> {
-        let rail = rail_beside(self.under_the_title(window), self.scale);
+        let under_the_bar = Rect { top: self.edges.top, ..Rect::sized(Point::default(), window) };
+        let rail = rail_beside(under_the_bar, self.scale);
 
         self.has_map.then(|| PictureMap::new(self.picture, rail, self.scale))
     }
 
     fn smallest_window(&self) -> Size {
         self.smallest_window
-    }
-}
-
-impl PinRoom {
-    fn under_the_title(&self, window: Size) -> Rect {
-        Rect { top: self.title_bar, ..Rect::sized(Point::default(), window) }
     }
 }
 
@@ -140,6 +183,7 @@ pub struct Pin {
     pulled_to: Option<Size>,
     mooring: Mooring,
     bar: WindowBar,
+    bar_place: BarPlace,
     scroll_bars: ScrollBars,
     notice: Option<Label>,
     scale: Scale,
@@ -157,6 +201,7 @@ impl Pin {
             pulled_to: None,
             mooring: Mooring::at(Point::default(), Rect::default()),
             bar: WindowBar::of_a_pin(picture, look, scale, Rc::clone(&measure)),
+            bar_place: BarPlace::Hidden,
             scroll_bars: ScrollBars::new(BOTH_AXES, scale),
             notice: None,
             scale,
@@ -193,7 +238,7 @@ impl Pin {
 
         let corner = Point {
             x: work.left + (work.width() - view.width) / 2,
-            y: work.top + (work.height() - view.height - pin.title_height()) / 2 + pin.title_height(),
+            y: work.top + (work.height() - view.height) / 2,
         };
 
         pin.moored_at(corner, work)
@@ -219,31 +264,64 @@ impl Pin {
         (self.state, state) == (WindowState::Restored, WindowState::Maximized)
     }
 
-    pub fn window_for_drawing(&mut self, standing: Standing, toolbar: i32) -> Rect {
+    pub fn window_for_drawing(&mut self, standing: Standing) -> Rect {
+        let standing = Standing { window: self.window_without_the_bar(standing), ..standing };
+
         if self.state == WindowState::Maximized {
-            return self.window_for_viewing(standing);
+            return standing.window;
         }
 
-        self.moor(self.while_drawing(toolbar), standing)
+        self.moor(self.while_drawing(standing.work.size()), standing)
+    }
+
+    pub fn window_with_the_bar(&mut self, standing: Standing) -> Rect {
+        let bar = bar_height(self.scale);
+        let Standing { window, work } = standing;
+        let has_room = [window.top - bar >= work.top, window.bottom + bar <= work.bottom];
+
+        self.bar_place = match has_room {
+            [true, _] => BarPlace::Above,
+            [false, true] => BarPlace::Below,
+            [false, false] => BarPlace::Over,
+        };
+
+        self.window_for_viewing(standing)
+    }
+
+    pub fn window_without_the_bar(&mut self, standing: Standing) -> Rect {
+        self.bar_place = BarPlace::Hidden;
+
+        self.window_for_viewing(standing)
+    }
+
+    pub fn shows_the_bar(&self) -> bool {
+        self.bar_place_now() != BarPlace::Hidden
     }
 
     pub fn smallest_window(&self) -> Size {
-        self.smallest_with(self.while_viewing())
+        let around = self.edges().size();
+        let narrowest = [0, self.bar.narrowest()][usize::from(self.shows_the_bar())];
+        let (shown, least) = (self.as_large_as_the_picture(), self.scale.px(SMALLEST_VIEW));
+
+        Size {
+            width: (shown.width.min(least) + around.width).max(narrowest),
+            height: shown.height.min(least) + around.height,
+        }
     }
 
-    pub fn room_for_drawing(&self, toolbar: i32) -> PinRoom {
+    pub fn room_for_drawing(&self) -> PinRoom {
         PinRoom {
-            smallest_window: self.smallest_with(self.while_drawing(toolbar)),
-            footer: self.scale.px(ROOM_FOR_THE_TOOLBAR.height),
+            picture: self.picture,
+            smallest_window: self.smallest_editor(),
+            scale: self.scale,
+            edges: self.edges_while_drawing(),
+            framing: Viewport::framed_on,
             has_map: self.is_cut(),
-            ..self.room()
         }
     }
 
     pub fn bar_for_drawing(&self) -> WindowBar {
-        let tools: [&'static [CaptionAction]; 2] = [&PIN_TOOLS, &PAGE_TOOLS];
-
-        self.bar.while_drawing(tools[usize::from(self.is_cut())])
+        self.bar.while_drawing()
     }
 
     pub fn stay_where_drawn(&mut self, drawn_through: Viewport, window: Rect) {
@@ -254,7 +332,7 @@ impl Pin {
             return;
         }
 
-        let stage = drawn_through.stage();
+        let stage = drawn_through.inside_the_margins();
         self.pulled_to = self.pulled_to.map(|_| stage.size());
         let shown = drawn_through.area_on_window(drawn_through.paper()).intersection(stage).unwrap_or(stage);
         let inside = [shown, stage][usize::from(self.pulled_to.is_some())].origin();
@@ -274,19 +352,21 @@ impl Pin {
     }
 
     pub fn settle(&mut self, window: Size, state: WindowState) {
+        self.state = state;
+
         if state == WindowState::Restored && window != self.mooring.window.size() {
             self.keep_the_size_pulled_to(window);
         }
 
-        let viewport = self.room().settled(self.viewport, window, state);
+        let viewport = self.framing()(self.viewport, self.edges().inside(window));
+        let bar = self.bar_area_in(window);
 
-        if (self.viewport, self.state) == (viewport, state) {
+        if (self.viewport, self.bar.area()) == (viewport, bar) {
             return;
         }
 
         self.viewport = viewport;
-        self.state = state;
-        self.bar.stretch(window.width, state);
+        self.bar.lie_in(bar, state);
         self.notice = None;
     }
 
@@ -312,28 +392,29 @@ impl Pin {
 
     pub fn hover(&mut self, pointer: Option<Point>) -> bool {
         let has_changed = self.scroll_bars.hover(self.viewport, pointer);
+        let on_the_bar = pointer.filter(|_| self.shows_the_bar());
 
-        self.bar.hover(pointer) || has_changed
+        self.bar.hover(on_the_bar).is_some() || has_changed
     }
 
-    pub fn light(&mut self, is_active: bool) {
-        self.bar.light(is_active);
+    pub fn show_tip(&mut self) -> bool {
+        self.bar.show_tip().is_some()
     }
 
     pub fn action_at(&self, at: Point) -> Option<CaptionAction> {
-        self.bar.action_at(at)
+        self.shown_bar().and_then(|bar| bar.action_at(at))
     }
 
     pub fn moves_natively_at(&self, at: Point) -> bool {
-        self.bar.is_bare_at(at)
+        self.shown_bar().is_some_and(|bar| bar.is_bare_at(at))
     }
 
     pub fn is_held_by_the_picture_at(&self, at: Point) -> bool {
-        self.state == WindowState::Restored && self.viewport.stage().contains(at)
+        self.state == WindowState::Restored && self.is_on_the_picture(at)
     }
 
     pub fn closes_on_double_click(&self, at: Point) -> bool {
-        self.viewport.stage().contains(at) && !self.scroll_bars.contains(self.viewport, at)
+        self.is_on_the_picture(at) && !self.scroll_bars.contains(self.viewport, at)
     }
 
     pub fn press_scroll_bar(&mut self, at: Point) -> bool {
@@ -387,8 +468,8 @@ impl Pin {
         self.notice.as_ref()
     }
 
-    pub fn title_bar(&self) -> TitleBar {
-        self.bar.title_bar()
+    pub fn title_bar(&self) -> Option<TitleBar> {
+        self.shown_bar().map(WindowBar::title_bar)
     }
 
     pub fn scroll_bars(&self) -> Vec<Rect> {
@@ -406,9 +487,9 @@ impl Pin {
     }
 
     fn keep_the_size_pulled_to(&mut self, window: Size) {
-        let under_the_title = Point { x: 0, y: self.title_height() };
-        self.pulled_to = Some(Size { height: window.height - under_the_title.y, ..window });
-        self.mooring = Mooring::at(under_the_title, Rect::sized(self.mooring.window.origin(), window));
+        let inside = self.edges().inside(window);
+        self.pulled_to = Some(inside.size());
+        self.mooring = Mooring::at(inside.origin(), Rect::sized(self.mooring.window.origin(), window));
     }
 
     fn fitted(mut self, view: Size) -> Pin {
@@ -437,9 +518,8 @@ impl Pin {
 
     fn at_actual_size_in(mut self, room: Size) -> Pin {
         self.zoom_to_actual_size();
-        let view = Size { height: room.height - self.title_height(), ..room };
 
-        self.fitted(view)
+        self.fitted(room)
     }
 
     fn moored_at(mut self, wanted: Point, work: Rect) -> Pin {
@@ -462,45 +542,100 @@ impl Pin {
     }
 
     fn beside_the_picture(&self, room: Size, fittings: Fittings) -> Point {
-        let window = self.window_size_in(room, fittings);
+        let stage = fittings.edges.inside(self.window_size_in(room, fittings));
         let view = self.view_in(room, fittings);
 
         Point {
-            x: (window.width - fittings.rail - view.width) / 2,
-            y: self.title_height(),
+            x: stage.left + (stage.width() - view.width) / 2,
+            y: stage.top + (stage.height() - view.height) / 2,
         }
     }
 
-    fn while_drawing(&self, toolbar: i32) -> Fittings {
+    fn while_drawing(&self, room: Size) -> Fittings {
+        let smallest = self.smallest_editor();
+        let wanted = bar_height(self.scale) + roomy_height(self.scale);
+
         Fittings {
-            narrowest: toolbar + self.scale.px(ROOM_FOR_THE_TOOLBAR.width),
-            footer: self.scale.px(ROOM_FOR_THE_TOOLBAR.height),
-            rail: [0, rail_width(self.scale)][usize::from(self.is_cut())],
+            edges: self.edges_while_drawing(),
+            margins: Size {
+                width: self.scale.px(PAGE_MARGINS.width),
+                height: self.scale.px(PAGE_MARGINS.height),
+            },
+            smallest: Size { height: wanted.min(room.height).max(smallest.height), ..smallest },
         }
     }
 
     fn while_viewing(&self) -> Fittings {
         Fittings {
-            narrowest: self.scale.px(NARROWEST_WINDOW),
-            footer: 0,
-            rail: 0,
+            edges: self.edges(),
+            margins: Size::default(),
+            smallest: self.smallest_window(),
         }
     }
 
-    fn fits(&self, room: Size) -> bool {
-        let shown = self.viewport.shown();
-        let height = shown.height.min(self.tallest.unwrap_or(i32::MAX)) + self.title_height();
+    fn edges(&self) -> Edges {
+        let bar = bar_height(self.scale);
 
-        shown.width <= room.width && height <= room.height
+        match self.state {
+            WindowState::Restored => self.bar_place.edges(bar),
+            WindowState::Maximized => Edges { right: 0, ..self.edges_while_drawing() },
+        }
+    }
+
+    fn edges_while_drawing(&self) -> Edges {
+        Edges {
+            left: spine_width(self.scale),
+            top: bar_height(self.scale),
+            right: [0, rail_width(self.scale)][usize::from(self.is_cut())],
+            bottom: 0,
+        }
+    }
+
+    fn framing(&self) -> Framing {
+        [Viewport::bare_on as Framing, Viewport::framed_on][self.state as usize]
+    }
+
+    fn smallest_editor(&self) -> Size {
+        Size {
+            width: self.bar_for_drawing().narrowest(),
+            height: self.scale.px(SHORTEST_EDITOR),
+        }
+    }
+
+    fn bar_place_now(&self) -> BarPlace {
+        [self.bar_place, BarPlace::Above][self.state as usize]
+    }
+
+    fn shown_bar(&self) -> Option<&WindowBar> {
+        Some(&self.bar).filter(|_| self.shows_the_bar())
+    }
+
+    fn bar_area_in(&self, window: Size) -> Rect {
+        let height = bar_height(self.scale);
+        let top = [0, window.height - height][usize::from(self.bar_place_now() == BarPlace::Below)];
+
+        Rect::sized(Point { x: 0, y: top }, Size { width: window.width, height })
+    }
+
+    fn is_on_the_picture(&self, at: Point) -> bool {
+        let is_on_the_bar = self.shown_bar().is_some_and(|bar| bar.area().contains(at));
+
+        self.viewport.stage().contains(at) && !is_on_the_bar
+    }
+
+    fn fits(&self, room: Size) -> bool {
+        let shown = self.as_large_as_the_picture();
+
+        shown.width <= room.width && shown.height <= room.height
     }
 
     fn view_in(&self, room: Size, fittings: Fittings) -> Size {
         let wanted = self.pulled_to.unwrap_or_else(|| self.as_large_as_the_picture());
-        let room_below = room.height - self.title_height() - fittings.footer;
+        let around = fittings.around_the_view();
 
         Size {
-            width: wanted.width.min(room.width - fittings.rail).max(SMALLEST_SIDE),
-            height: wanted.height.min(room_below).max(SMALLEST_SIDE),
+            width: wanted.width.min(room.width - around.width).max(SMALLEST_SIDE),
+            height: wanted.height.min(room.height - around.height).max(SMALLEST_SIDE),
         }
     }
 
@@ -513,41 +648,17 @@ impl Pin {
         }
     }
 
-    fn smallest_with(&self, fittings: Fittings) -> Size {
-        let view = self.scale.px(SHORTEST_VIEW).min(self.as_large_as_the_picture().height);
-
-        Size {
-            width: fittings.narrowest + fittings.rail,
-            height: self.title_height() + view + fittings.footer,
-        }
-    }
-
     fn window_size_in(&self, room: Size, fittings: Fittings) -> Size {
-        let view = self.view_in(room, fittings);
+        let (view, around) = (self.view_in(room, fittings), fittings.around_the_view());
 
         Size {
-            width: view.width.max(fittings.narrowest) + fittings.rail,
-            height: self.title_height() + view.height + fittings.footer,
-        }
-    }
-
-    fn room(&self) -> PinRoom {
-        PinRoom {
-            picture: self.picture,
-            smallest_window: self.smallest_window(),
-            scale: self.scale,
-            title_bar: self.title_height(),
-            footer: 0,
-            has_map: false,
+            width: (view.width + around.width).max(fittings.smallest.width),
+            height: (view.height + around.height).max(fittings.smallest.height),
         }
     }
 
     fn is_cut(&self) -> bool {
         self.tallest.is_some()
-    }
-
-    fn title_height(&self) -> i32 {
-        self.bar.area().height()
     }
 
     fn follow(&mut self, scrolled: Option<Viewport>) -> bool {

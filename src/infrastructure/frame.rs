@@ -262,6 +262,17 @@ impl Frame {
         }
     }
 
+    pub fn paint_area(&mut self, area: Rect, origin: Point, pixel: impl Fn(Point) -> u32) {
+        let target_width = self.size.width;
+        let to = self.pixels_mut();
+
+        for y in area.top..area.bottom {
+            let write = ((y - origin.y) * target_width + area.left - origin.x) as usize;
+            let targets = to[write..write + area.width() as usize].iter_mut();
+            targets.zip(area.left..).for_each(|(target, x)| *target = pixel(Point { x, y }));
+        }
+    }
+
     pub fn region(&self, area: Rect) -> Result<Frame> {
         let mut region = Frame::blank(area.size())?;
         region.copy_area(self, area, area.origin(), std::convert::identity);

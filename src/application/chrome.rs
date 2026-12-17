@@ -2,11 +2,14 @@ use std::rc::Rc;
 
 use super::ports::TextMeasure;
 use crate::domain::{
-    geometry::{Point, Rect},
+    geometry::{Point, Rect, Scale, Size},
     shapes::Color,
     texts::Texts,
     toolbar::Button,
 };
+
+const LABEL_PADDING: Size = Size { width: 7, height: 4 };
+const LABEL_TEXT_HEIGHT: i32 = 12;
 
 pub struct ChromeText {
     pub measure: Rc<dyn TextMeasure>,
@@ -15,7 +18,6 @@ pub struct ChromeText {
 
 pub struct Chrome {
     pub outlined: Option<Rect>,
-    pub grips: Option<Rect>,
     pub label: Option<Label>,
     pub toolbar: Option<ToolbarChrome>,
     pub tip: Option<Label>,
@@ -45,6 +47,18 @@ pub struct Label {
     pub text: String,
     pub area: Rect,
     pub text_height: i32,
+}
+
+pub fn label_around(text: String, measure: &dyn TextMeasure, scale: Scale) -> Label {
+    let text_height = scale.px(LABEL_TEXT_HEIGHT);
+    let measured = measure.measure(&text, text_height);
+
+    let size = Size {
+        width: measured.width + 2 * scale.px(LABEL_PADDING.width),
+        height: measured.height + 2 * scale.px(LABEL_PADDING.height),
+    };
+
+    Label { text, area: Rect::sized(Point::default(), size), text_height }
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -3,13 +3,11 @@ use crate::domain::{
     shapes::Color,
 };
 
-const RAIL: i32 = 96;
-const TOP: i32 = 20;
+const RAIL: i32 = 78;
+const TOP: i32 = 28;
 const SIDE: i32 = 12;
-const FRAME_SIDE: i32 = 3;
-const FRAME_END: i32 = 2;
-const DOT: i32 = 8;
-const DOT_PAST_THE_EDGE: i32 = 7;
+const FRAME: i32 = 4;
+const DOT: i32 = 10;
 
 #[derive(Clone, Copy)]
 pub struct PictureMap {
@@ -20,7 +18,7 @@ pub struct PictureMap {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mark {
-    pub row: i32,
+    pub at: Point,
     pub color: Option<Color>,
 }
 
@@ -63,24 +61,15 @@ impl PictureMap {
     }
 
     pub fn frame_around(&self, shown: Rect) -> Rect {
-        let on_map = self.on_map(shown);
-        let (side, end) = (self.scale.px(FRAME_SIDE), self.scale.px(FRAME_END));
-
-        Rect {
-            left: on_map.left - side,
-            top: on_map.top - end,
-            right: on_map.right + side,
-            bottom: on_map.bottom + end,
-        }
+        self.on_map(shown).inflated(self.scale.px(FRAME))
     }
 
-    pub fn dot_at(&self, row: i32) -> Rect {
+    pub fn dot_at(&self, at: Point) -> Rect {
         let side = self.scale.px(DOT);
-        let thumbnail = self.thumbnail();
-        let left = thumbnail.right + self.scale.px(DOT_PAST_THE_EDGE) - side;
-        let top = self.on_map(Rect { left: 0, top: row, right: 0, bottom: row }).top;
+        let inside = Point { x: at.x.clamp(0, self.picture.width), y: at.y.clamp(0, self.picture.height) };
+        let center = self.on_map(Rect::spanning(inside, inside)).origin();
 
-        Rect::sized(Point { x: left, y: top }, Size { width: side, height: side })
+        Rect::sized(center.translated(Point { x: -side / 2, y: -side / 2 }), Size { width: side, height: side })
     }
 
     pub fn on_picture(&self, at: Point) -> Point {
