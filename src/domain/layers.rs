@@ -88,6 +88,10 @@ impl Layers {
     }
 
     pub fn nudge(&mut self, layer: &Layer, by: Layer) {
+        if Rc::ptr_eq(layer, &by) {
+            return;
+        }
+
         let (next, _) = self.edited(replacing(layer, Rc::clone(&by)));
         self.keep_nudge(next, Nudged::Shape(Rc::clone(layer)), Nudged::Shape(by));
     }

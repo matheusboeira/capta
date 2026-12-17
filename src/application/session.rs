@@ -4039,6 +4039,26 @@ mod tests {
     }
 
     #[test]
+    fn an_arrow_key_that_cannot_move_the_shape_past_the_edge_leaves_no_step_to_undo() {
+        let mut session = fresh();
+        drag(&mut session, point(400, 0), point(1000, 500));
+        click(&mut session, Button::Tool(Tool::Stroke(Stroke::Line)));
+        drag(&mut session, point(600, 50), point(600, 250));
+        drag(&mut session, point(600, 150), point(600, 50));
+        session.key(Key::Up, SHIFT);
+        let at_the_edge = shape_bounds(&session)[0];
+        drag(&mut session, point(800, 300), point(900, 300));
+        session.key(Key::Escape, NO_MODIFIERS);
+        session.press(at_the_edge.center(), NO_MODIFIERS);
+        session.release();
+        session.key(Key::Up, NO_MODIFIERS);
+        session.key(Key::Z, CONTROL);
+
+        assert_eq!(at_the_edge.top, 0);
+        assert_eq!(shape_bounds(&session), vec![at_the_edge]);
+    }
+
+    #[test]
     fn arrow_keys_in_a_row_on_the_picked_shape_are_undone_in_one_step() {
         let mut session = with_line();
         drag(&mut session, point(600, 200), point(600, 200));
