@@ -9,6 +9,7 @@ pub mod private_data;
 pub mod recent;
 pub mod regions;
 pub mod release;
+pub mod screen_text;
 pub mod search;
 pub mod selection;
 pub mod settings;

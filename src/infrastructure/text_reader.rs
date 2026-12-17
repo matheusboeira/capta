@@ -1,4 +1,11 @@
-use std::rc::Rc;
+use std::{
+    rc::Rc,
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, Sender},
+    },
+    thread,
+};
 
 use windows::{
     Globalization,
@@ -9,19 +16,38 @@ use windows::{
     core::{HSTRING, Result},
 };
 
-use super::clipboard::copy_text;
+use super::{clipboard::copy_text, enlarging::twice_as_large, process::release_free_heap_memory};
 use crate::{
     application::ports::{DeliveryFailure, Destination, Receipt, SettingsStore},
     domain::{
         geometry::{Point, Rect},
         image::Image,
         private_data::Word,
+        screen_text::{
+            ScreenText,
+            letter_grid::{PlacedText, has_one_letter_width},
+        },
         settings::Language,
     },
 };
 
 const LINE_BREAK: &str = "\r\n";
 const MARGIN: i32 = 16;
+const ENLARGED: f32 = 2.0;
+const READERS: i32 = 4;
+const SHORTEST_BAND: i32 = 120;
+const TALLEST_BAND: i32 = 300;
+
+struct Line {
+    text: String,
+    words: Vec<Word>,
+}
+
+enum Reading {
+    Settled(Result<String>),
+    Fallback(String),
+    NotRebuilt,
+}
 
 pub struct TextCopy {
     owner: HWND,
@@ -42,7 +68,7 @@ impl Destination for TextCopy {
             return Err(DeliveryFailure::TooWideToRead(largest));
         }
 
-        let text = read(image, self.settings.load().language).map_err(|_| DeliveryFailure::NotRead)?;
+        let text = read_as_on_screen(image, self.settings.load().language).map_err(|_| DeliveryFailure::NotRead)?;
 
         if text.is_empty() {
             return Err(DeliveryFailure::NoText);
@@ -52,25 +78,146 @@ impl Destination for TextCopy {
     }
 }
 
+fn read_as_on_screen(image: &Image, language: Language) -> Result<String> {
+    let (read, readings) = mpsc::channel();
+    let picture = Arc::new(rows_of(image, 0, image.height));
+
+    read_apart(picture.clone(), read.clone(), move |picture| read_plain(picture, language));
+    read_apart(picture, read, read_rebuilt);
+
+    first_settled(readings)
+}
+
+fn read_apart(picture: Arc<Image>, read: Sender<Reading>, reading: impl FnOnce(&Image) -> Reading + Send + 'static) {
+    thread::spawn(move || {
+        let _ = read.send(reading(&picture));
+        drop(picture);
+        release_free_heap_memory();
+    });
+}
+
+fn first_settled(readings: Receiver<Reading>) -> Result<String> {
+    let mut fallback = String::new();
+
+    for reading in readings {
+        match reading {
+            Reading::Settled(text) => return text,
+            Reading::Fallback(text) => fallback = text,
+            Reading::NotRebuilt => {}
+        }
+    }
+
+    Ok(fallback)
+}
+
+fn read_plain(image: &Image, language: Language) -> Reading {
+    let lines = match read_lines(image, language) {
+        Ok(lines) => lines,
+        Err(error) => return Reading::Settled(Err(error)),
+    };
+    let text = text_of(&lines);
+
+    if has_one_letter_width(&placed(lines, 1.0)) { Reading::Fallback(text) } else { Reading::Settled(Ok(text)) }
+}
+
+fn read_rebuilt(image: &Image) -> Reading {
+    rebuilt(image).ok().flatten().map_or(Reading::NotRebuilt, |text| Reading::Settled(Ok(text)))
+}
+
+fn rebuilt(image: &Image) -> Result<Option<String>> {
+    let words = read_enlarged(image)?;
+
+    if !has_one_letter_width(&words) {
+        return Ok(None);
+    }
+
+    let Some(mut text) = ScreenText::new(image, words) else {
+        return Ok(None);
+    };
+
+    if let Some(sheet) = text.sheet(image) {
+        text.fill_from_sheet(&sheet, &read_enlarged(&sheet.image)?);
+    }
+
+    Ok(Some(text.finished()))
+}
+
+fn read_enlarged(image: &Image) -> Result<Vec<PlacedText>> {
+    let tallest = (image.height / READERS + 1).clamp(SHORTEST_BAND, TALLEST_BAND);
+    let bands = bands(image, tallest);
+    let mut words = Vec::new();
+    let mut top = 0;
+
+    for batch in bands.chunks(READERS as usize) {
+        let read: Vec<_> = thread::scope(|scope| {
+            let readers: Vec<_> = batch.iter().map(|band| scope.spawn(|| read_twice_as_large(band))).collect();
+
+            readers.into_iter().map(|reader| reader.join().unwrap_or_else(|_| Ok(Vec::new()))).collect()
+        });
+
+        for (band, read) in batch.iter().zip(read) {
+            words.extend(read?.into_iter().map(|word| word.lowered(top as f32)));
+            top += band.height;
+        }
+    }
+
+    Ok(words)
+}
+
+fn read_twice_as_large(image: &Image) -> Result<Vec<PlacedText>> {
+    let picture = bitmap(&with_margin(&twice_as_large(image)))?;
+
+    Ok(placed(lines_in(&engine(Language::English)?, &picture, 0)?, ENLARGED))
+}
+
+fn placed(lines: Vec<Line>, zoom: f32) -> Vec<PlacedText> {
+    let place = |Word { text, area }| PlacedText {
+        text,
+        left: area.left as f32 / zoom,
+        top: area.top as f32 / zoom,
+        right: area.right as f32 / zoom,
+        bottom: area.bottom as f32 / zoom,
+    };
+
+    lines.into_iter().flat_map(|line| line.words).map(place).collect()
+}
+
+pub fn read(image: &Image, language: Language) -> Result<String> {
+    Ok(text_of(&read_lines(image, language)?))
+}
+
 pub fn read_words(image: &Image, language: Language) -> Result<Vec<Vec<Word>>> {
+    Ok(read_lines(image, language)?.into_iter().map(|line| line.words).collect())
+}
+
+fn text_of(lines: &[Line]) -> String {
+    lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>().join(LINE_BREAK)
+}
+
+fn read_lines(image: &Image, language: Language) -> Result<Vec<Line>> {
     let engine = engine(language)?;
     let mut lines = Vec::new();
     let mut top = 0;
 
     for band in bands(image, largest_side()?) {
-        lines.extend(words_of_band(&engine, &band, top)?);
+        lines.extend(lines_in(&engine, &bitmap(&with_margin(&band))?, top)?);
         top += band.height;
     }
 
     Ok(lines)
 }
 
-fn words_of_band(engine: &OcrEngine, band: &Image, top: i32) -> Result<Vec<Vec<Word>>> {
-    let recognized = engine.RecognizeAsync(&bitmap(&with_margin(band))?)?.join()?;
+fn lines_in(engine: &OcrEngine, picture: &SoftwareBitmap, top: i32) -> Result<Vec<Line>> {
+    let recognized = engine.RecognizeAsync(picture)?.join()?;
     let to_picture = Point { x: -MARGIN, y: top - MARGIN };
-    let words_of = |line: OcrLine| line.Words()?.into_iter().map(|word| word_at(&word, to_picture)).collect();
 
-    recognized.Lines()?.into_iter().map(words_of).collect()
+    let line_of = |line: OcrLine| {
+        let words = line.Words()?.into_iter().map(|word| word_at(&word, to_picture)).collect::<Result<_>>()?;
+
+        Ok(Line { text: line.Text()?.to_string_lossy(), words })
+    };
+
+    recognized.Lines()?.into_iter().map(line_of).collect()
 }
 
 fn word_at(word: &OcrWord, to_picture: Point) -> Result<Word> {
@@ -87,21 +234,6 @@ fn word_at(word: &OcrWord, to_picture: Point) -> Result<Word> {
         text: word.Text()?.to_string_lossy(),
         area: area.translated(to_picture),
     })
-}
-
-pub fn read(image: &Image, language: Language) -> Result<String> {
-    let engine = engine(language)?;
-    let texts =
-        bands(image, largest_side()?).iter().map(|band| read_band(&engine, band)).collect::<Result<Vec<_>>>()?;
-
-    Ok(texts.into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join(LINE_BREAK))
-}
-
-fn read_band(engine: &OcrEngine, band: &Image) -> Result<String> {
-    let recognized = engine.RecognizeAsync(&bitmap(&with_margin(band))?)?.join()?;
-    let lines = recognized.Lines()?.into_iter().map(|line| line.Text().map(|text| text.to_string_lossy()));
-
-    Ok(lines.collect::<Result<Vec<String>>>()?.join(LINE_BREAK))
 }
 
 fn largest_side() -> Result<i32> {
@@ -122,13 +254,13 @@ fn band_end(image: &Image, start: i32, tallest: i32) -> i32 {
         return limit;
     }
 
-    (start + tallest / 2 + 1..limit).rev().find(|row| is_plain_row(image, *row)).unwrap_or(limit)
+    (start + tallest / 2 + 1..=limit).rev().min_by_key(|row| color_changes(image, *row)).unwrap_or(limit)
 }
 
-fn is_plain_row(image: &Image, row: i32) -> bool {
+fn color_changes(image: &Image, row: i32) -> usize {
     let pixels = rows_of(image, row, row + 1).bgra_pixels;
 
-    pixels.iter().all(|pixel| Some(pixel) == pixels.first())
+    pixels.windows(2).filter(|pair| pair[0] != pair[1]).count()
 }
 
 fn rows_of(image: &Image, top: i32, bottom: i32) -> Image {
@@ -182,6 +314,7 @@ fn bitmap(image: &Image) -> Result<SoftwareBitmap> {
     let bytes: Vec<u8> = image.bgra_pixels.iter().flat_map(|pixel| pixel.to_le_bytes()).collect();
     let writer = DataWriter::new()?;
     writer.WriteBytes(&bytes)?;
+    drop(bytes);
     let buffer = writer.DetachBuffer()?;
 
     SoftwareBitmap::CreateCopyWithAlphaFromBuffer(
@@ -202,7 +335,7 @@ mod tests {
             shapes::{Canvas, Font, PALETTE},
         },
         infrastructure::{
-            fonts::{Fonts, TEXT_FACE},
+            fonts::{CODE_FACE, Fonts, TEXT_FACE, Typeface},
             frame::Frame,
             renderer::FrameCanvas,
         },
@@ -291,6 +424,83 @@ mod tests {
                 "{height}"
             );
         }
+    }
+
+    #[test]
+    fn the_first_reading_that_settles_wins_and_the_plain_one_waits_for_the_other() {
+        let settled = |readings: Vec<Reading>| {
+            let (read, coming) = mpsc::channel();
+            readings.into_iter().for_each(|reading| read.send(reading).unwrap());
+            drop(read);
+
+            first_settled(coming)
+        };
+        let plain = || Reading::Fallback("plain".to_owned());
+        let rebuilt = || Reading::Settled(Ok("rebuilt".to_owned()));
+        let failed = || Reading::Settled(Err(windows::Win32::Foundation::E_FAIL.into()));
+
+        assert_eq!(settled(vec![plain(), rebuilt()]).unwrap(), "rebuilt");
+        assert_eq!(settled(vec![rebuilt(), plain()]).unwrap(), "rebuilt");
+        assert_eq!(settled(vec![plain(), Reading::NotRebuilt]).unwrap(), "plain");
+        assert_eq!(settled(vec![Reading::NotRebuilt, plain()]).unwrap(), "plain");
+        assert!(settled(vec![Reading::NotRebuilt, failed()]).is_err());
+    }
+
+    fn written_in(typeface: Typeface, lines: &[&str], height: i32) -> Image {
+        let size = Size {
+            width: 46 * height,
+            height: 2 * height * (lines.len() as i32 + 1),
+        };
+        let mut frame = paper(size, DARK_PAPER);
+        let screen = Frame::blank(size).unwrap();
+        let fonts = Fonts::new(typeface).unwrap();
+        let mut canvas = FrameCanvas::new(&mut frame, Point::default(), &screen, &fonts);
+
+        for (line, top) in lines.iter().zip((height..).step_by(3 * height as usize / 2)) {
+            canvas.write(Point { x: height, y: top }, line, Font { color: PALETTE[WHITE_INK], height });
+        }
+
+        frame.image()
+    }
+
+    #[test]
+    #[ignore = "needs English text recognition in Windows"]
+    fn code_keeps_its_line_numbers_and_levels() {
+        let code = [
+            "57    impl Pattern {",
+            "58        fn starts(&self, groups: &[Group]) {",
+            "59            let Some(groups) = groups.get(..self.digits.len()) else {",
+            "60                return false;",
+            "61            };",
+        ];
+        let copied = [
+            "57\timpl Pattern {",
+            "58\t\tfn starts(&self, groups: &[Group]) {",
+            "59\t\t\tlet Some(groups) = groups.get(..self.digits.len()) else {",
+            "60\t\t\t\treturn false;",
+            "61\t\t\t};",
+        ];
+
+        assert_eq!(
+            read_as_on_screen(&written_in(CODE_FACE, &code, 18), Language::Portuguese).unwrap(),
+            copied.join(LINE_BREAK)
+        );
+    }
+
+    #[test]
+    #[ignore = "needs a Windows language with text recognition"]
+    fn common_text_is_copied_as_it_was_read_before() {
+        let lines = [
+            "A reunião de amanhã mudou para as 14:30,",
+            "na sala 2. Leve o relatório de vendas",
+            "e a lista de clientes, por favor.",
+        ];
+        let image = written_in(TEXT_FACE, &lines, 18);
+
+        assert_eq!(
+            read_as_on_screen(&image, Language::Portuguese).unwrap(),
+            read(&image, Language::Portuguese).unwrap()
+        );
     }
 
     #[test]

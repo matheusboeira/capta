@@ -4,6 +4,7 @@ pub mod captures_reader;
 pub mod chrome_canvas;
 pub mod clipboard;
 pub mod cursor;
+pub mod enlarging;
 pub mod executable_swap;
 pub mod explorer;
 pub mod file_drag;

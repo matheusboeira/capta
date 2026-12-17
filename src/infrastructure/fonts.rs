@@ -52,6 +52,13 @@ pub const HEADING_FACE: Typeface = Typeface {
     quality: CLEARTYPE_QUALITY,
 };
 
+#[cfg(test)]
+pub const CODE_FACE: Typeface = Typeface {
+    name: w!("Consolas"),
+    weight: FW_NORMAL.0 as i32,
+    quality: ANTIALIASED_QUALITY,
+};
+
 pub struct Fonts {
     typeface: Typeface,
     measure_dc: HDC,

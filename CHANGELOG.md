@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### App
+
+- **Copying the text of code or a terminal keeps how it looks on the screen**: each line number stays beside its line, each level of indentation is a tab and blank lines stay. Lone braces, `||` and `->`, which used to go missing or come out wrong, are now read most of the time. Common text is copied as before.
+
 ### Fixes
 
 - **Hiding data on the whole screen finds the CPF numbers it was missing**. In a wide area Windows often reads the dash of a CPF as a space, and capta passed over the number: with small text, sometimes every CPF on the screen. A CPF or phone number that Windows splits in two is found too.
