@@ -6,14 +6,12 @@ use std::{
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
-        Graphics::Gdi::{BeginPaint, BitBlt, EndPaint, InvalidateRect, PAINTSTRUCT, SRCCOPY},
         System::SystemInformation::GetTickCount64,
         UI::{
             Input::KeyboardAndMouse::DragDetect,
             WindowsAndMessaging::{
-                CS_DROPSHADOW, FindWindowW, KillTimer, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER,
-                SetTimer, SetWindowPos, ShowWindow, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR,
-                WM_TIMER,
+                FindWindowW, KillTimer, SW_HIDE, SW_SHOWNOACTIVATE, SetTimer, ShowWindow, WM_LBUTTONDOWN, WM_LBUTTONUP,
+                WM_MOUSEMOVE, WM_SETCURSOR, WM_TIMER, WNDCLASS_STYLES,
             },
         },
     },
@@ -24,7 +22,7 @@ use super::{
     CaptureKit, app_window,
     chrome_painter::ChromePainter,
     dialog::{scale_of, vanish},
-    floating_window::{create_window, register},
+    floating_window::{Surface, create_layered_window, present, register, shadow_room},
     messages::{WM_MOUSELEAVE, ask_for_leave_notice, client_origin, cursor_position, point_from, show_cursor},
     window_state::{self, Message},
 };
@@ -35,16 +33,10 @@ use crate::{
         press::Press,
     },
     domain::{
-        geometry::{Point, Rect, Size},
+        geometry::{Point, Rect, Scale, Size},
         image::Image,
     },
-    infrastructure::{
-        frame::Frame,
-        gdi::win_rect,
-        screen_areas::work_area_around,
-        theme,
-        window_frame::{color_border, round_corners},
-    },
+    infrastructure::{frame::Frame, screen_areas::work_area_around, theme},
 };
 
 const CARD_CLASS: PCWSTR = w!("capta.copied");
@@ -52,12 +44,15 @@ const COUNT_TIMER: usize = 1;
 const COUNT_MS: u32 = 33;
 const HANDLED: Option<LRESULT> = Some(LRESULT(0));
 const CURSOR_WAS_SET: Option<LRESULT> = Some(LRESULT(1));
+const NO_CLASS_STYLE: WNDCLASS_STYLES = WNDCLASS_STYLES(0);
 
 struct CardWindow {
     app_window: HWND,
     kit: Rc<CaptureKit>,
     image: Rc<Image>,
     place: Rect,
+    area: Rect,
+    scale: Scale,
     preview: Image,
     painter: ChromePainter,
     card: RefCell<CopiedCard>,
@@ -66,7 +61,7 @@ struct CardWindow {
 }
 
 pub fn register_class() -> Result<()> {
-    register(CARD_CLASS, Some(card_proc), CS_DROPSHADOW)
+    register(CARD_CLASS, Some(card_proc), NO_CLASS_STYLE)
 }
 
 pub fn show(app_window: HWND, image: Image, place: Rect) {
@@ -86,13 +81,11 @@ pub fn leave() {
 
 fn open(app_window: HWND, kit: Rc<CaptureKit>, image: Image, place: Rect) -> Result<()> {
     let work = work_area_around(place).unwrap_or(place);
-    let window = create_window(CARD_CLASS, Rect::sized(work.center(), Size::default()), None)?;
+    let window = create_layered_window(CARD_CLASS, Rect::sized(work.center(), Size::default()))?;
     let (scale, size) = (scale_of(window), Size { width: image.width, height: image.height });
     let card = CopiedCard::new(size, scale, kit.texts());
     let area = card.place_in(work);
     let painter = ChromePainter::new(Rc::clone(&kit.chrome_fonts), scale, theme::system_theme());
-    round_corners(window);
-    color_border(window, painter.edge());
 
     let state = CardWindow {
         app_window,
@@ -100,19 +93,17 @@ fn open(app_window: HWND, kit: Rc<CaptureKit>, image: Image, place: Rect) -> Res
         preview: preview_of(&image, card.picture().size())?,
         image: Rc::new(image),
         place,
+        area,
+        scale,
         painter,
         card: RefCell::new(card),
         press: Press::default(),
         counted_at: Cell::new(0),
     };
 
+    state.show(window);
     window_state::attach(window, state);
-
-    unsafe {
-        let _ =
-            SetWindowPos(window, None, area.left, area.top, area.width(), area.height(), SWP_NOZORDER | SWP_NOACTIVATE);
-        let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
-    }
+    let _ = unsafe { ShowWindow(window, SW_SHOWNOACTIVATE) };
 
     count(window);
 
@@ -151,14 +142,14 @@ unsafe extern "system" fn card_proc(window: HWND, id: u32, wparam: WPARAM, lpara
 
 fn hold(window: HWND, at: Point) {
     if let Some(card) = window_state::state_of::<CardWindow>(window) {
-        card.press.start(card.card.borrow().action_at(at));
+        card.press.start(card.card.borrow().action_at(card.on_card(at)));
     }
 }
 
 fn drag_out(window: HWND, at: Point) {
     let state = window_state::state_of::<CardWindow>(window);
 
-    let Some(card) = state.filter(|card| card.card.borrow().is_dragged_from(at)) else {
+    let Some(card) = state.filter(|card| card.card.borrow().is_dragged_from(card.on_card(at))) else {
         return;
     };
 
@@ -185,11 +176,10 @@ impl CardWindow {
         let window = message.window;
 
         match message.id {
-            WM_PAINT => self.paint(window),
             WM_TIMER => self.tick(window),
-            WM_MOUSEMOVE => self.point_at(window, Some(point_from(message.lparam))),
+            WM_MOUSEMOVE => self.point_at(window, Some(self.on_card(point_from(message.lparam)))),
             WM_MOUSELEAVE => self.leave(window),
-            WM_LBUTTONUP => self.click(window, point_from(message.lparam)),
+            WM_LBUTTONUP => self.click(window, self.on_card(point_from(message.lparam))),
             WM_SETCURSOR => self.set_cursor(window),
             _ => None,
         }
@@ -204,8 +194,7 @@ impl CardWindow {
             return HANDLED;
         }
 
-        let line = win_rect(self.card.borrow().line());
-        let _ = unsafe { InvalidateRect(Some(window), Some(&line), false) };
+        self.show(window);
 
         HANDLED
     }
@@ -216,7 +205,7 @@ impl CardWindow {
         }
 
         if self.card.borrow_mut().point_at(at) {
-            let _ = unsafe { InvalidateRect(Some(window), None, false) };
+            self.show(window);
         }
 
         HANDLED
@@ -229,7 +218,7 @@ impl CardWindow {
     }
 
     fn set_cursor(&self, window: HWND) -> Option<LRESULT> {
-        let cursor = self.card.borrow().cursor_at(cursor_position(window));
+        let cursor = self.card.borrow().cursor_at(self.on_card(cursor_position(window)));
         show_cursor(cursor);
 
         CURSOR_WAS_SET
@@ -250,20 +239,21 @@ impl CardWindow {
         HANDLED
     }
 
-    fn paint(&self, window: HWND) -> Option<LRESULT> {
-        let mut paint = PAINTSTRUCT::default();
-        let dc = unsafe { BeginPaint(window, &mut paint) };
+    fn on_card(&self, at: Point) -> Point {
+        at.translated(shadow_room(self.scale).opposite())
+    }
+
+    fn show(&self, window: HWND) {
         let card = self.card.borrow();
-        let size = card.size();
 
-        if let Ok(mut scene) = Frame::blank(size) {
-            self.painter.paint_copied_card(&mut scene, &card, &self.preview);
-            let _ = unsafe { BitBlt(dc, 0, 0, size.width, size.height, Some(scene.dc()), 0, 0, SRCCOPY) };
-        }
+        let surface = Surface {
+            area: self.area,
+            radius: self.painter.card_radius(),
+            shadow: self.painter.floating_shadow(),
+            scale: self.scale,
+        };
 
-        let _ = unsafe { EndPaint(window, &paint) };
-
-        HANDLED
+        let _ = present(window, surface, |scene| self.painter.paint_copied_card(scene, &card, &self.preview));
     }
 }
 

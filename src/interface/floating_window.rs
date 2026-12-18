@@ -4,16 +4,38 @@ use windows::{
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{
             CreateWindowExW, IDC_ARROW, LoadCursorW, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE,
-            WNDCLASS_STYLES, WNDCLASSEXW, WNDPROC, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+            WNDCLASS_STYLES, WNDCLASSEXW, WNDPROC, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+            WS_POPUP,
         },
     },
     core::{PCWSTR, Result, w},
 };
 
 use super::window_state;
-use crate::domain::geometry::Rect;
+use crate::{
+    domain::{
+        geometry::{Point, Rect, Scale},
+        shapes::Color,
+    },
+    infrastructure::{
+        chrome_canvas::{ChromeCanvas, Tint},
+        frame::Frame,
+        window_frame::show_layered,
+    },
+};
 
 const FLOATING: WINDOW_EX_STYLE = WINDOW_EX_STYLE(WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0);
+const LAYERED: WINDOW_EX_STYLE = WINDOW_EX_STYLE(FLOATING.0 | WS_EX_LAYERED.0);
+const SHADOW_ROOM: i32 = 12;
+const SHADOW_DROP: i32 = 3;
+const SHAPE: Tint = Tint::opaque(Color { red: 0xFF, green: 0xFF, blue: 0xFF });
+
+pub struct Surface {
+    pub area: Rect,
+    pub radius: f32,
+    pub shadow: Tint,
+    pub scale: Scale,
+}
 
 pub fn register(name: PCWSTR, procedure: WNDPROC, style: WNDCLASS_STYLES) -> Result<()> {
     window_state::register_class(WNDCLASSEXW {
@@ -26,11 +48,56 @@ pub fn register(name: PCWSTR, procedure: WNDPROC, style: WNDCLASS_STYLES) -> Res
 }
 
 pub fn create_window(class: PCWSTR, area: Rect, owner: Option<HWND>) -> Result<HWND> {
+    create_styled(FLOATING, class, area, owner)
+}
+
+pub fn create_layered_window(class: PCWSTR, area: Rect) -> Result<HWND> {
+    create_styled(LAYERED, class, area, None)
+}
+
+pub fn shadow_room(scale: Scale) -> Point {
+    let room = scale.px(SHADOW_ROOM);
+
+    Point { x: room, y: room }
+}
+
+pub fn present(window: HWND, surface: Surface, paint: impl FnOnce(&mut Frame)) -> Result<()> {
+    let scene = floating_scene(&surface, paint)?;
+
+    show_layered(window, &scene, surface.area.inflated(shadow_room(surface.scale).x).origin())
+}
+
+pub fn floating_scene(surface: &Surface, paint: impl FnOnce(&mut Frame)) -> Result<Frame> {
+    let room = shadow_room(surface.scale);
+    let mut look = Frame::blank(surface.area.size())?;
+    paint(&mut look);
+    let mut shape = Frame::blank(surface.area.size())?;
+    let whole = shape.bounds();
+    ChromeCanvas::new(&mut shape, Point::default()).fill_rounded(whole, surface.radius, SHAPE);
+    look.cut_to(&shape);
+    let mut scene = Frame::blank(surface.area.inflated(room.x).size())?;
+    cast_shadow(&mut scene, whole.translated(room), surface);
+    scene.blend(&look, room, Point::default());
+
+    Ok(scene)
+}
+
+fn cast_shadow(scene: &mut Frame, shape: Rect, surface: &Surface) {
+    let drop = surface.scale.px(SHADOW_DROP);
+    let below = shape.translated(Point { x: 0, y: drop });
+    let mut canvas = ChromeCanvas::new(scene, Point::default());
+
+    for step in 1..=surface.scale.px(SHADOW_ROOM) - drop {
+        canvas.fill_rounded(below.inflated(step), surface.radius + step as f32, surface.shadow);
+    }
+}
+
+fn create_styled(style: WINDOW_EX_STYLE, class: PCWSTR, area: Rect, owner: Option<HWND>) -> Result<HWND> {
     let window = unsafe {
         let instance = GetModuleHandleW(None)?;
 
         CreateWindowExW(
-            FLOATING,
+            style,
             class,
             w!(""),
             WS_POPUP,

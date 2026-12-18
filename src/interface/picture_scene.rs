@@ -12,7 +12,6 @@ use crate::{
     },
 };
 
-pub const WINDOW_BACKDROP: u32 = 0xFF3A_3D44;
 const ZOOMED_BAND: i32 = 64;
 const SHADOW_OPACITY: f32 = 0.34;
 const SHADOW_DROP: i32 = 14;
@@ -160,6 +159,7 @@ mod tests {
 
     const PICTURE: Size = Size { width: 400, height: 200 };
     const WHITE: u32 = 0xFFFF_FFFF;
+    const DESK: u32 = 0xFF2B_2D31;
 
     #[test]
     fn the_error_function_is_odd_and_flat_far_from_zero() {
@@ -180,7 +180,7 @@ mod tests {
     fn the_picture_casts_a_shadow_below_it_on_the_desk_and_nowhere_else() {
         let stage = Rect { left: 0, top: 0, right: 600, bottom: 400 };
         let viewport = Viewport::of_a_pin(PICTURE, stage, Scale::from_dpi(96)).framed_on(stage);
-        let scene = PictureScene { viewport, backdrop: WINDOW_BACKDROP };
+        let scene = PictureScene { viewport, backdrop: DESK };
 
         let composed = scene.compose(stage, |area| {
             let mut part = Frame::blank(area.size())?;
@@ -194,7 +194,7 @@ mod tests {
         let below = Point { x: picture.center().x, y: picture.bottom + 4 };
 
         assert_eq!(frame.pixel(picture.center()), Some(WHITE));
-        assert!(frame.pixel(below).unwrap() & 0xFF < WINDOW_BACKDROP & 0xFF);
-        assert_eq!(frame.pixel(Point { x: 2, y: 2 }), Some(WINDOW_BACKDROP));
+        assert!(frame.pixel(below).unwrap() & 0xFF < DESK & 0xFF);
+        assert_eq!(frame.pixel(Point { x: 2, y: 2 }), Some(DESK));
     }
 }

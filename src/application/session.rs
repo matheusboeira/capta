@@ -5,7 +5,7 @@ use super::{
     chrome::{self, Chrome, ChromeText, LABEL_TEXT_HEIGHT, Label, Loupe, ToolbarChrome, ToolbarItem},
     element_search::ElementSearch,
     loupe::loupe_at,
-    notice::{discard_notice, notice_saying},
+    notice::{discard_notice, report_saying},
     picking::{Grab, Picking},
     picture_map::Mark,
     ports::{ElementFinder, TextMeasure},
@@ -546,7 +546,7 @@ impl CaptureSession {
     }
 
     pub fn report_done(&mut self, text: String) {
-        let report = self.placed(notice_saying(text, self.chrome_measure.as_ref(), self.scale));
+        let report = self.placed(report_saying(text, self.chrome_measure.as_ref(), self.scale));
         self.show_notice(None);
         self.show_report(Some(report));
     }

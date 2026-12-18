@@ -1,4 +1,4 @@
-use std::slice;
+use std::{f32::consts::TAU, slice};
 
 use tiny_skia::{
     FillRule, FilterQuality, LineCap, LineJoin, Paint, Path, PathBuilder, Pattern, PixmapMut, PixmapRef, SpreadMode,
@@ -18,6 +18,7 @@ use crate::domain::{
 
 pub const CIRCLE: f32 = f32::MAX;
 const UNSCALED: f32 = 1.0;
+const QUARTER_TURN_BACK: f32 = -90.0;
 
 #[derive(Clone, Copy)]
 pub struct Tint {
@@ -88,6 +89,21 @@ impl<'a> ChromeCanvas<'a> {
 
         let stroke = Stroke { width, ..Default::default() };
         self.stroke(&path, &stroke, tint, Transform::identity());
+    }
+
+    pub fn outline_arc(&mut self, area: Rect, diameter: f32, share: f32, tint: Tint, width: f32) {
+        let radius = (diameter - width) / 2.0;
+        let around = TAU * radius;
+
+        let (Some(path), Some(dash)) = (self.circle(area, radius), StrokeDash::new(vec![share * around, around], 0.0))
+        else {
+            return;
+        };
+
+        let center = self.local(area.center());
+        let from_the_top = Transform::from_rotate_at(QUARTER_TURN_BACK, center.x, center.y);
+        let stroke = Stroke { width, dash: Some(dash), ..Default::default() };
+        self.stroke(&path, &stroke, tint, from_the_top);
     }
 
     pub fn outline_rounded(&mut self, area: Rect, radius: f32, tint: Tint, width: f32) {
@@ -250,6 +266,16 @@ mod tests {
 
     fn blank() -> Frame {
         Frame::blank(Size { width: 30, height: 30 }).unwrap()
+    }
+
+    #[test]
+    fn an_arc_starts_at_the_top_and_turns_clockwise_for_its_share() {
+        let mut frame = blank();
+        ChromeCanvas::new(&mut frame, ORIGIN).outline_arc(SQUARE, 24.0, 0.5, WHITE, 2.0);
+
+        assert_ne!(pixel_at(&frame, Point { x: 22, y: 12 }), 0);
+        assert_eq!(pixel_at(&frame, Point { x: 1, y: 12 }), 0);
+        assert_eq!(pixel_at(&frame, Point { x: 12, y: 12 }), 0);
     }
 
     #[test]

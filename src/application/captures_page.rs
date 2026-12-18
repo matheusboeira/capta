@@ -26,9 +26,9 @@ const THUMBNAIL: Size = Size { width: 201, height: 112 };
 const TILE_EDGE: i32 = 1;
 const TILE_LABEL_HEIGHT: i32 = 32;
 const TILE_LABEL_INSET: i32 = 10;
-const ACTION_SIZE: i32 = 35;
-const ACTION_GAP: i32 = 2;
-const STRIP_HEIGHT: i32 = 41;
+const ACTION: Size = Size { width: 28, height: 26 };
+const PILL_PADDING: i32 = 2;
+const PILL_INSET: i32 = 6;
 const EMPTY_ICON_SIZE: i32 = 40;
 const EMPTY_GAP: i32 = 14;
 const EMPTY_HINT_GAP: i32 = 4;
@@ -277,11 +277,11 @@ impl Shelf<'_> {
         let capture = &self.captures[index];
         let inside = tile.deflated(self.px(TILE_EDGE));
         let thumbnail = Rect::sized(inside.origin(), thumbnail_size(self.scale));
-        let strip = Rect { top: thumbnail.bottom - self.px(STRIP_HEIGHT), ..thumbnail };
+        let pill = self.action_pill(thumbnail);
         page.add(tile, Look::Tile, Some(Control::Capture(index)));
         page.add(thumbnail, Look::Thumbnail(index), None);
-        page.add(strip, Look::ActionStrip(index), None);
-        self.add_actions(page, strip, index);
+        page.add(pill, Look::ActionStrip(index), None);
+        self.add_actions(page, pill.deflated(self.px(PILL_PADDING)), index);
 
         let kind = texts.capture_kinds[usize::from(capture.is_copy)];
         let saved = format!("{kind}, {}", capture.time);
@@ -297,15 +297,29 @@ impl Shelf<'_> {
         page.text(Rect { left: saved_left, ..line }, &saved, TextStyle::Hint);
     }
 
-    fn add_actions(&self, page: &mut Page, strip: Rect, index: usize) {
-        let (side, gap) = (self.px(ACTION_SIZE), self.px(ACTION_GAP));
+    fn action_pill(&self, thumbnail: Rect) -> Rect {
+        let (padding, inset) = (self.px(PILL_PADDING), self.px(PILL_INSET));
         let count = CAPTURE_ACTIONS.len() as i32;
-        let left = strip.left + (strip.width() - count * side - (count - 1) * gap) / 2;
-        let top = strip.top + (strip.height() - side) / 2;
+
+        let size = Size {
+            width: count * self.px(ACTION.width) + 2 * padding,
+            height: self.px(ACTION.height) + 2 * padding,
+        };
+
+        Rect::sized(
+            Point {
+                x: thumbnail.right - inset - size.width,
+                y: thumbnail.top + inset,
+            },
+            size,
+        )
+    }
+
+    fn add_actions(&self, page: &mut Page, row: Rect, index: usize) {
+        let size = Size { width: self.px(ACTION.width), height: self.px(ACTION.height) };
 
         for (place, action) in (0..).zip(CAPTURE_ACTIONS) {
-            let corner = Point { x: left + place * (side + gap), y: top };
-            let area = Rect::sized(corner, Size { width: side, height: side });
+            let area = Rect::sized(Point { x: row.left + place * size.width, y: row.top }, size);
             page.add(area, Look::CaptureAction(action), Some(Control::CaptureAction(index, action)));
         }
     }
@@ -605,15 +619,16 @@ mod tests {
     }
 
     #[test]
-    fn the_actions_sit_in_a_row_on_the_bottom_of_the_picture() {
+    fn the_actions_sit_side_by_side_in_a_pill_at_the_top_right_of_the_picture() {
         let (settings, captures) = (Settings::default(), three());
         let pieces = pieces(&shelf(&captures, &settings));
         let actions = CAPTURE_ACTIONS.map(|action| area_of(&pieces, Control::CaptureAction(0, action)).unwrap());
         let picture = pieces.iter().find(|piece| piece.look == Look::Thumbnail(0)).unwrap().area;
-        let (left, right) = (actions[0].left - picture.left, picture.right - actions[4].right);
+        let pill = pieces.iter().find(|piece| piece.look == Look::ActionStrip(0)).unwrap().area;
 
-        assert!((left - right).abs() <= 1);
-        assert!(actions.iter().all(|action| action.bottom < picture.bottom && action.top > picture.top));
-        assert!(actions.windows(2).all(|pair| pair[1].left - pair[0].right == ACTION_GAP));
+        assert_eq!((picture.right - pill.right, pill.top - picture.top), (PILL_INSET, PILL_INSET));
+        assert_eq!(pill.deflated(PILL_PADDING).left, actions[0].left);
+        assert_eq!(pill.deflated(PILL_PADDING).right, actions[4].right);
+        assert!(actions.windows(2).all(|pair| pair[1].left == pair[0].right));
     }
 }

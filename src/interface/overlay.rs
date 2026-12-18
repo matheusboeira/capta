@@ -26,7 +26,7 @@ use windows::{
 
 use super::{
     CaptureKit, app_window,
-    chrome_painter::ChromePainter,
+    chrome_painter::{ChromePainter, desk},
     copied_card, editor_window,
     map_rail::MapRail,
     messages::{
@@ -34,14 +34,14 @@ use super::{
         is_held_down, is_modifier_key, key_from, low_word, point_from, pointer_modifiers, show_cursor, wheel_delta,
         whole_notches,
     },
-    picture_scene::{PictureScene, WINDOW_BACKDROP, show},
+    picture_scene::{PictureScene, show},
     pin_window::{DrawnPicture, PinKit, PinnedPicture},
     window_state::{self, Message, Procedure},
 };
 use crate::{
     application::{
         caption::{CaptionAction, WindowState},
-        chrome::{Chrome, ChromeText, Loupe},
+        chrome::{Chrome, ChromeText, Label, Loupe},
         delivery::done_text,
         page_window::Room,
         ports::{DeliveryFailure, Destination, Lines, Receipt},
@@ -184,8 +184,8 @@ impl Editing {
             rail: room.map(size).and_then(|map| MapRail::new(map, picture).ok()),
             room: Some(room),
             pinning: Some(pinning),
-            backdrop: WINDOW_BACKDROP,
-            paper_color: paper_color(picture.pixels(), picture.size()).unwrap_or(WINDOW_BACKDROP),
+            backdrop: desk(theme::system_theme()),
+            paper_color: paper_color(picture.pixels(), picture.size()).unwrap_or(desk(theme::system_theme())),
         }
     }
 }
@@ -985,10 +985,14 @@ impl Overlay {
     }
 
     fn paint_notice(&self, scene: &mut Frame, dirty: Rect, session: &CaptureSession) {
-        let shown = session.notice().into_iter().chain(session.report());
+        let touches = |label: &&Label| label.area.intersection(dirty).is_some();
 
-        for notice in shown.filter(|notice| notice.area.intersection(dirty).is_some()) {
+        if let Some(notice) = session.notice().filter(touches) {
             self.painter.paint_notice(scene, dirty.origin(), notice);
+        }
+
+        if let Some(report) = session.report().filter(touches) {
+            self.painter.paint_report(scene, dirty.origin(), report);
         }
     }
 

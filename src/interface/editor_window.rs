@@ -35,6 +35,7 @@ use crate::{
         app_icon::executable_icon,
         gdi::{from_win_rect, win_rect},
         screen_areas::{work_area_around, work_area_of, work_area_shift},
+        theme::system_theme,
         window_frame::{color_border, round_corners, wait_for_the_next_frame},
     },
 };
@@ -76,7 +77,7 @@ pub fn create(area: Rect, title: &str) -> Result<HWND> {
     }?;
 
     round_corners(window);
-    color_border(window, window_edge());
+    color_border(window, window_edge(system_theme()));
 
     Ok(window)
 }

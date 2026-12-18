@@ -4,15 +4,14 @@ use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, WPARAM},
         Graphics::Gdi::{
-            BeginPaint, BitBlt, CombineRgn, CreateRectRgn, DC_BRUSH, DeleteObject, EndPaint, FillRect, GetStockObject,
-            HBRUSH, InvalidateRect, PAINTSTRUCT, RGN_DIFF, SRCCOPY, SetDCBrushColor, SetWindowRgn,
+            BeginPaint, CombineRgn, CreateRectRgn, DC_BRUSH, DeleteObject, EndPaint, FillRect, GetStockObject, HBRUSH,
+            InvalidateRect, PAINTSTRUCT, RGN_DIFF, SetDCBrushColor, SetWindowRgn,
         },
         UI::{
             HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::{MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_ESCAPE},
             WindowsAndMessaging::{
-                CS_DROPSHADOW, DestroyWindow, GW_OWNER, GetWindow, SET_WINDOW_POS_FLAGS, SW_SHOWNOACTIVATE,
-                SWP_NOACTIVATE, SWP_NOZORDER, SetTimer, SetWindowPos, ShowWindow, WM_DESTROY, WM_HOTKEY,
+                DestroyWindow, GW_OWNER, GetWindow, SW_SHOWNOACTIVATE, SetTimer, ShowWindow, WM_DESTROY, WM_HOTKEY,
                 WM_LBUTTONDOWN, WM_LBUTTONUP, WM_PAINT, WM_TIMER, WNDCLASS_STYLES,
             },
         },
@@ -23,7 +22,7 @@ use windows::{
 use super::{
     app_window,
     chrome_painter::{ChromePainter, scroll_ring},
-    floating_window::{create_window, register},
+    floating_window::{Surface, create_layered_window, create_window, present, register, shadow_room},
     messages::point_from,
     window_state::{self, Message},
 };
@@ -39,12 +38,11 @@ use crate::{
         image::Image,
         texts::texts,
     },
-    infrastructure::{fonts::Fonts, frame::Frame, screen_areas, theme::Theme, window_frame::round_corners},
+    infrastructure::{chrome_canvas::CIRCLE, fonts::Fonts, screen_areas, theme::system_theme},
 };
 
 const PANEL_CLASS: PCWSTR = w!("capta.scroll");
 const RING_CLASS: PCWSTR = w!("capta.scroll.ring");
-const PLACE_ONLY: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(SWP_NOZORDER.0 | SWP_NOACTIVATE.0);
 const NO_CLASS_STYLE: WNDCLASS_STYLES = WNDCLASS_STYLES(0);
 const TICK_TIMER: usize = 1;
 const TICK_MS: u32 = 16;
@@ -77,7 +75,7 @@ impl Destination for ScrollingCaptures {
 }
 
 pub fn register_classes() -> Result<()> {
-    register(PANEL_CLASS, Some(panel_proc), CS_DROPSHADOW)?;
+    register(PANEL_CLASS, Some(panel_proc), NO_CLASS_STYLE)?;
 
     register(RING_CLASS, Some(ring_proc), NO_CLASS_STYLE)
 }
@@ -93,7 +91,7 @@ struct LiveScroll {
 }
 
 fn open(kit: Rc<ScrollKit>, area: Rect) -> Result<()> {
-    let panel = create_window(PANEL_CLASS, area, None)?;
+    let panel = create_layered_window(PANEL_CLASS, area)?;
     let scale = Scale::from_dpi(unsafe { GetDpiForWindow(panel) } as i32);
     let edge = area.inflated(ring_width(scale));
 
@@ -105,7 +103,6 @@ fn open(kit: Rc<ScrollKit>, area: Rect) -> Result<()> {
     let live = live_scroll(kit, area, scale, ring);
     live.refresh(panel);
     window_state::attach(panel, live);
-    round_corners(panel);
 
     unsafe {
         let _ = RegisterHotKey(Some(panel), ESCAPE_HOTKEY, MOD_NOREPEAT, VK_ESCAPE.0.into());
@@ -124,7 +121,7 @@ fn live_scroll(kit: Rc<ScrollKit>, area: Rect, scale: Scale, ring: HWND) -> Live
         capture: RefCell::new(capture),
         press: Press::default(),
         layout: PanelLayout { scale, measure: kit.fonts.clone(), texts },
-        painter: ChromePainter::new(Rc::clone(&kit.fonts), scale, Theme::Dark),
+        painter: ChromePainter::new(Rc::clone(&kit.fonts), scale, system_theme()),
         screen: screen_areas::work_area_around(area).unwrap_or(area),
         ring,
         kit,
@@ -177,9 +174,8 @@ impl LiveScroll {
         let window = message.window;
 
         match message.id {
-            WM_PAINT => self.paint(window),
-            WM_LBUTTONDOWN => self.hold(point_from(message.lparam)),
-            WM_LBUTTONUP => self.click(window, point_from(message.lparam)),
+            WM_LBUTTONDOWN => self.hold(self.on_panel(point_from(message.lparam))),
+            WM_LBUTTONUP => self.click(window, self.on_panel(point_from(message.lparam))),
             WM_TIMER => self.tick(window),
             WM_HOTKEY => self.escape(window),
             WM_DESTROY => forget_escape(window),
@@ -266,30 +262,22 @@ impl LiveScroll {
         close(window)
     }
 
-    fn refresh(&self, window: HWND) {
-        let area = self.capture.borrow().area();
-        let place = panel_place(self.panel().size, area, self.screen, self.layout.scale);
-
-        unsafe {
-            let _ = SetWindowPos(window, None, place.left, place.top, place.width(), place.height(), PLACE_ONLY);
-            let _ = InvalidateRect(Some(window), None, false);
-            let _ = InvalidateRect(Some(self.ring), None, false);
-        }
+    fn on_panel(&self, at: Point) -> Point {
+        at.translated(shadow_room(self.layout.scale).opposite())
     }
 
-    fn paint(&self, window: HWND) -> Option<LRESULT> {
-        let mut paint = PAINTSTRUCT::default();
-        let dc = unsafe { BeginPaint(window, &mut paint) };
-        let panel = self.panel();
+    fn refresh(&self, window: HWND) {
+        let (area, panel) = (self.capture.borrow().area(), self.panel());
 
-        if let Ok(mut scene) = Frame::blank(panel.size) {
-            self.painter.paint_scroll_panel(&mut scene, &panel);
-            let _ = unsafe { BitBlt(dc, 0, 0, panel.size.width, panel.size.height, Some(scene.dc()), 0, 0, SRCCOPY) };
-        }
+        let surface = Surface {
+            area: panel_place(panel.size, area, self.screen, self.layout.scale),
+            radius: CIRCLE,
+            shadow: self.painter.floating_shadow(),
+            scale: self.layout.scale,
+        };
 
-        let _ = unsafe { EndPaint(window, &paint) };
-
-        HANDLED
+        let _ = present(window, surface, |scene| self.painter.paint_scroll_panel(scene, &panel));
+        let _ = unsafe { InvalidateRect(Some(self.ring), None, false) };
     }
 }
 

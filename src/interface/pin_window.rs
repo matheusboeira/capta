@@ -31,7 +31,7 @@ use super::{
         whole_notches,
     },
     overlay::{self, Editing},
-    picture_scene::{PictureScene, WINDOW_BACKDROP, part_of, show},
+    picture_scene::{PictureScene, part_of, show},
     window_state::{self, Message},
 };
 use crate::{
@@ -56,7 +56,7 @@ use crate::{
         icons::{self, Icon},
         popup_menu::{self, Entry, Menu},
         screen_areas::work_area_around,
-        theme::Theme,
+        theme::system_theme,
     },
 };
 
@@ -207,7 +207,7 @@ pub fn show_in(window: HWND, kit: Rc<PinKit>, mut pin: Pin, picture: PinnedPictu
     pin.light(true);
 
     let pinned = PinnedCapture {
-        painter: ChromePainter::new(Rc::clone(&kit.fonts), pin.scale(), Theme::Dark),
+        painter: ChromePainter::new(Rc::clone(&kit.fonts), pin.scale(), system_theme()),
         kit,
         picture,
         pin: RefCell::new(pin),
@@ -630,7 +630,7 @@ impl PinnedCapture {
         let (pin, picture) = (self.pin.borrow(), self.picture.shown());
         let from_the_corner = self.picture.paper().origin().opposite();
 
-        let under = PictureScene { viewport: pin.viewport(), backdrop: WINDOW_BACKDROP };
+        let under = PictureScene { viewport: pin.viewport(), backdrop: self.painter.desk() };
 
         let mut scene = under.compose(dirty, |area| part_of(picture, area.translated(from_the_corner)))?;
 

@@ -4,17 +4,18 @@ use crate::domain::{
     texts::Texts,
 };
 
-const WIDTH: i32 = 272;
-const TALLEST_PREVIEW: i32 = 152;
+const WIDTH: i32 = 280;
+const TALLEST_PICTURE: i32 = 136;
 const SHORTEST_PREVIEW: i32 = 64;
-const FOOTER_HEIGHT: i32 = 48;
-const LINE_HEIGHT: i32 = 2;
-const BUTTON_SIZE: i32 = 35;
+const WELL_INSET: i32 = 8;
+const FOOTER_GAP: i32 = 6;
+const BUTTON: Size = Size { width: 30, height: 28 };
 const BUTTON_GAP: i32 = 2;
+const BUTTON_RIGHT: i32 = 2;
 const PADDING: i32 = 6;
-const TEXT_LEFT: i32 = 13;
+const TEXT_LEFT: i32 = 8;
 const TEXT_LINE: i32 = 16;
-const MARGIN: i32 = 20;
+const MARGIN: i32 = 12;
 const SHOWN_MS: u32 = 5000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,11 +42,11 @@ impl CopiedCard {
     }
 
     pub fn size(&self) -> Size {
-        let below = self.scale.px(FOOTER_HEIGHT) + self.scale.px(LINE_HEIGHT);
+        let below = self.scale.px(FOOTER_GAP) + self.scale.px(BUTTON.height) + self.scale.px(PADDING);
 
         Size {
             width: self.scale.px(WIDTH),
-            height: self.preview().height() + below,
+            height: self.preview().bottom + below,
         }
     }
 
@@ -61,9 +62,11 @@ impl CopiedCard {
     }
 
     pub fn preview(&self) -> Rect {
-        let height = self.picture_size().height.max(self.scale.px(SHORTEST_PREVIEW));
+        let padding = self.scale.px(PADDING);
+        let height = (self.picture_size().height + 2 * self.scale.px(WELL_INSET)).max(self.scale.px(SHORTEST_PREVIEW));
+        let width = self.scale.px(WIDTH) - 2 * padding;
 
-        Rect::sized(Point::default(), Size { width: self.scale.px(WIDTH), height })
+        Rect::sized(Point { x: padding, y: padding }, Size { width, height })
     }
 
     pub fn picture(&self) -> Rect {
@@ -73,28 +76,34 @@ impl CopiedCard {
     }
 
     fn picture_size(&self) -> Size {
+        let inset = self.scale.px(PADDING) + self.scale.px(WELL_INSET);
+
         self.picture.shrunk_to_fit(Size {
-            width: self.scale.px(WIDTH),
-            height: self.scale.px(TALLEST_PREVIEW),
+            width: self.scale.px(WIDTH) - 2 * inset,
+            height: self.scale.px(TALLEST_PICTURE),
         })
     }
 
     pub fn button(&self, action: CardAction) -> Rect {
-        let side = self.scale.px(BUTTON_SIZE);
-        let from_the_right = CARD_ACTIONS.len() as i32 - action as i32;
+        let size = Size {
+            width: self.scale.px(BUTTON.width),
+            height: self.scale.px(BUTTON.height),
+        };
+        let (gap, from_the_right) = (self.scale.px(BUTTON_GAP), CARD_ACTIONS.len() as i32 - action as i32);
+        let row_end = self.scale.px(WIDTH) - self.scale.px(PADDING) - self.scale.px(BUTTON_RIGHT);
 
         let corner = Point {
-            x: self.scale.px(WIDTH - PADDING + BUTTON_GAP) - from_the_right * (side + self.scale.px(BUTTON_GAP)),
-            y: self.preview().bottom + (self.scale.px(FOOTER_HEIGHT) - side) / 2,
+            x: row_end + gap - from_the_right * (size.width + gap),
+            y: self.preview().bottom + self.scale.px(FOOTER_GAP),
         };
 
-        Rect::sized(corner, Size { width: side, height: side })
+        Rect::sized(corner, size)
     }
 
     pub fn labels(&self) -> [(String, Rect); 2] {
         let line = self.scale.px(TEXT_LINE);
-        let left = self.scale.px(TEXT_LEFT);
-        let top = self.preview().bottom + self.scale.px(FOOTER_HEIGHT) / 2 - line;
+        let left = self.scale.px(PADDING) + self.scale.px(TEXT_LEFT);
+        let top = self.button(CardAction::Draw).center().y - line;
         let size = Size {
             width: self.button(CardAction::Draw).left - left,
             height: line,
@@ -108,22 +117,8 @@ impl CopiedCard {
         ]
     }
 
-    pub fn line(&self) -> Rect {
-        let size = self.size();
-
-        Rect {
-            left: 0,
-            top: size.height - self.scale.px(LINE_HEIGHT),
-            right: size.width,
-            bottom: size.height,
-        }
-    }
-
-    pub fn time_left(&self) -> Rect {
-        let line = self.line();
-        let left = SHOWN_MS.saturating_sub(self.shown_ms);
-
-        Rect { right: line.width() * left as i32 / SHOWN_MS as i32, ..line }
+    pub fn time_left(&self) -> f32 {
+        SHOWN_MS.saturating_sub(self.shown_ms) as f32 / SHOWN_MS as f32
     }
 
     pub fn pass(&mut self, elapsed_ms: u32) -> bool {
@@ -176,16 +171,20 @@ mod tests {
     fn the_card_sits_in_the_bottom_right_corner_of_the_work_area() {
         let place = card(760, 420).place_in(WORK);
 
-        assert_eq!((WORK.right - place.right, WORK.bottom - place.bottom), (25, 25));
-        assert_eq!(place.size(), Size { width: 340, height: 250 });
+        assert_eq!((WORK.right - place.right, WORK.bottom - place.bottom), (15, 15));
+        assert_eq!(place.size().width, 350);
     }
 
     #[test]
-    fn the_preview_takes_the_shape_of_the_picture_within_limits() {
-        assert_eq!(card(760, 420).picture(), card(760, 420).preview());
+    fn the_preview_sits_in_a_well_inset_from_the_card_and_takes_the_shape_of_the_picture_within_limits() {
+        let wide = card(1600, 400);
+        let (well, picture) = (wide.preview(), wide.picture());
+        assert_eq!((well.left, well.top, wide.size().width - well.right), (7, 7, 7));
+        assert_eq!((picture.left - well.left, well.right - picture.right), (10, 10));
+        assert_eq!(picture.center(), well.center());
 
         let tall = card(800, 4000);
-        assert_eq!(tall.preview().height(), 190);
+        assert_eq!(tall.picture().height(), 170);
         assert!(tall.picture().width() < 60 && tall.picture().center().x == tall.preview().center().x);
 
         let tiny = card(40, 20);
@@ -197,10 +196,10 @@ mod tests {
         let card = card(760, 420);
         let buttons = CARD_ACTIONS.map(|action| card.button(action));
 
-        assert!(buttons.iter().all(|button| button.top > card.preview().bottom && button.bottom < card.line().top));
+        assert!(buttons.iter().all(|button| button.top > card.preview().bottom && button.bottom < card.size().height));
         assert!(buttons.windows(2).all(|pair| pair[0].right < pair[1].left));
         assert!(card.labels().iter().all(|(_, area)| area.right <= buttons[0].left));
-        assert_eq!(card.size().width - buttons[3].right, 7);
+        assert_eq!(card.size().width - buttons[3].right, 9);
         assert_eq!(card.action_at(buttons[1].center()), Some(CardAction::Pin));
     }
 
@@ -218,15 +217,15 @@ mod tests {
     fn the_card_leaves_after_five_seconds_and_waits_while_the_pointer_is_on_it() {
         let mut card = card(760, 420);
         assert!(!card.pass(2500));
-        assert_eq!(card.time_left().width(), card.line().width() / 2);
+        assert_eq!(card.time_left(), 0.5);
 
         card.point_at(Some(card.preview().center()));
         assert!(!card.pass(60_000));
-        assert_eq!(card.time_left().width(), card.line().width() / 2);
+        assert_eq!(card.time_left(), 0.5);
 
         card.point_at(None);
         assert!(card.pass(2500));
-        assert_eq!(card.time_left().width(), 0);
+        assert_eq!(card.time_left(), 0.0);
     }
 
     #[test]

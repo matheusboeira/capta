@@ -17,6 +17,9 @@
 - **Drawing on a pin opens in the middle of its screen**, also from the card shown after copying, and the pin goes back to where it was afterwards.
 - **Copy, save and copy the text in the editors say so** under the picture for a moment: "Copiada", "Salva em" with the file's name, "Texto copiado". The Windows notification is no longer shown for them.
 - **Pulling a pin's edge zooms it**, as Ctrl + wheel does, and the picture keeps its proportions instead of leaving gray room around it. A long page pulled at its top or bottom shows more of the page, and pulled at a side zooms.
+- **The editors have a light theme.** With Windows in light mode the title bar, the tool column and the map are light gray and the desk is #E3E5E9; in dark mode the desk is a little darker (#2B2D31) so the picture stands out. The chosen tool is a soft blue, the zoom sits in a pill, and "Salva em" and the other notices are pills with a check mark.
+- **One look for the floating parts.** The area toolbar is rounder (14 px corners, round buttons). The card after copying floats 12 px from the corner with rounded corners, the picture in a well and a thin ring around the X that empties as it closes. The scrolling panel is a pill that follows the theme. Menus have softer edges and round highlights, and − Ajustar + are pills.
+- **Settings, Capturas and the first window** use a soft blue pill for the chosen tab, round segments and buttons, the same blue for switches in both themes, keys that look like keys, and the actions of a capture in a pill over its corner.
 
 ## 0.9.4 — 2026-12-17
 

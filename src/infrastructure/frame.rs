@@ -188,6 +188,14 @@ impl Frame {
         }
     }
 
+    pub fn cut_to(&mut self, shape: &Frame) {
+        for (pixel, kept) in self.pixels_mut().iter_mut().zip(shape.pixels()) {
+            let coverage = kept >> ALPHA_SHIFT;
+            let part = |shift: u32| ((*pixel >> shift & CHANNEL) * coverage / CHANNEL) << shift;
+            *pixel = coverage << ALPHA_SHIFT | part(16) | part(8) | part(0);
+        }
+    }
+
     pub fn make_opaque(&mut self, area: Rect) {
         let Some(area) = area.intersection(self.bounds()) else {
             return;

@@ -9,7 +9,8 @@ use crate::domain::{
     texts::Texts,
 };
 
-const PADDING: i32 = 6;
+const PADDING: i32 = 3;
+const TEXT_EDGE: i32 = 12;
 const GAP: i32 = 8;
 const BUTTON_HEIGHT: i32 = 28;
 const BUTTON_PADDING_X: i32 = 14;
@@ -78,10 +79,12 @@ impl PanelLayout {
     pub fn panel(&self, phase: Phase, captured: Size) -> ScrollPanel {
         let padding = self.scale.px(PADDING);
         let height = self.scale.px(BUTTON_HEIGHT) + 2 * padding;
-        let mut left = padding;
+        let contents = self.contents(phase, captured);
+        let starts_with_a_button = contents.first().is_some_and(|content| content.control.is_some());
+        let mut left = [self.scale.px(TEXT_EDGE), padding][usize::from(starts_with_a_button)];
         let mut pieces = Vec::new();
 
-        for content in self.contents(phase, captured) {
+        for content in contents {
             let top = (height - self.height_of(content.look)) / 2;
             let area = Rect::sized(Point { x: left, y: top }, Size { width: content.width, height: height - 2 * top });
             left = area.right + self.scale.px(GAP);
@@ -245,8 +248,8 @@ mod tests {
         let start = &panel.pieces[0];
 
         assert_eq!(looks(&panel), [PanelLook::Primary, PanelLook::Hint, PanelLook::Secondary]);
-        assert_eq!(start.area, Rect { left: 6, top: 6, right: 6 + 7 * 7 + 28, bottom: 34 });
-        assert_eq!(panel.size, Size { width: panel.pieces[2].area.right + 6, height: 40 });
+        assert_eq!(start.area, Rect { left: 3, top: 3, right: 3 + 7 * 7 + 28, bottom: 31 });
+        assert_eq!(panel.size, Size { width: panel.pieces[2].area.right + 3, height: 34 });
         assert_eq!(panel.control_at(Point { x: 10, y: 20 }), Some(PanelControl::Start));
         assert_eq!(panel.control_at(panel.pieces[1].area.center()), None);
     }
@@ -261,7 +264,7 @@ mod tests {
         assert_eq!(short.pieces[2].text, "760 × 440");
         assert_eq!(long.pieces[2].text, "760 × 12345");
         assert_eq!(short.size, long.size);
-        assert_eq!((dot.height(), dot.top + dot.bottom), (10, 40));
+        assert_eq!((dot.height(), dot.top + dot.bottom, dot.left), (10, 34, 12));
         assert_eq!(short.pieces[3].control, Some(PanelControl::Stop));
     }
 

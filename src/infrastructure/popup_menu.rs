@@ -32,7 +32,7 @@ use windows::{
 };
 
 use super::{
-    chrome_canvas::{ChromeCanvas, Tint},
+    chrome_canvas::{CIRCLE, ChromeCanvas, Tint},
     fonts::{CHROME_FACE, Fonts},
     frame::Frame,
     gdi::{colorref, from_win_rect},
@@ -66,8 +66,9 @@ const ICONED_LABEL_LEFT: i32 = 38;
 const PLAIN_LABEL_LEFT: i32 = 14;
 const ASIDE_GAP: i32 = 28;
 const RIGHT_PADDING: i32 = 10;
-const HOVER_INSET: i32 = 2;
+const HOVER_INSET: i32 = 4;
 const HOVER_RADIUS: f32 = 6.0;
+const STEP_INSET: i32 = 2;
 const MINIMUM_WIDTH: i32 = 200;
 const STEPS: usize = 3;
 const MIDDLE_STEP: usize = 1;
@@ -92,7 +93,7 @@ const DARK: MenuPalette = MenuPalette {
         color: Color { red: 0xFF, green: 0xFF, blue: 0xFF },
         opacity: 0x1A,
     },
-    edge: Color { red: 0x41, green: 0x41, blue: 0x41 },
+    edge: Color { red: 0x3D, green: 0x3D, blue: 0x3D },
 };
 
 const LIGHT: MenuPalette = MenuPalette {
@@ -104,7 +105,7 @@ const LIGHT: MenuPalette = MenuPalette {
         color: Color { red: 0x00, green: 0x00, blue: 0x00 },
         opacity: 0x1A,
     },
-    edge: Color { red: 0xDB, green: 0xDB, blue: 0xDB },
+    edge: Color { red: 0xE3, green: 0xE3, blue: 0xE3 },
 };
 
 const PALETTES: [MenuPalette; 2] = [DARK, LIGHT];
@@ -200,6 +201,11 @@ impl Style {
     }
 }
 
+struct HoverShape {
+    inset: i32,
+    radius: f32,
+}
+
 trait Piece {
     fn width(&self, style: &Style) -> i32;
     fn height(&self) -> i32;
@@ -207,6 +213,10 @@ trait Piece {
 
     fn hover_band(&self, row: Rect, _pointer: Option<Point>) -> Rect {
         row
+    }
+
+    fn hover_shape(&self) -> HoverShape {
+        HoverShape { inset: 0, radius: HOVER_RADIUS }
     }
 
     fn steps(&self) -> Option<[u32; STEPS]> {
@@ -343,6 +353,10 @@ impl Piece for Stepper {
         thirds(row)[step]
     }
 
+    fn hover_shape(&self) -> HoverShape {
+        HoverShape { inset: STEP_INSET, radius: CIRCLE }
+    }
+
     fn steps(&self) -> Option<[u32; STEPS]> {
         Some(self.commands)
     }
@@ -443,15 +457,16 @@ impl Row {
         canvas.fill_rounded(whole, 0.0, Tint::opaque(palette.background));
 
         if has(state, ODS_SELECTED) && !is_disabled {
-            let lit = self.piece.hover_band(whole, pointer);
+            let (lit, shape) = (self.piece.hover_band(whole, pointer), self.piece.hover_shape());
 
             let band = Rect {
                 left: lit.left + scale.px(HOVER_INSET),
+                top: lit.top + scale.px(shape.inset),
                 right: lit.right - scale.px(HOVER_INSET),
-                ..lit
+                bottom: lit.bottom - scale.px(shape.inset),
             };
 
-            canvas.fill_rounded(band, scale.exact_px(HOVER_RADIUS), Tint::opaque(palette.hover));
+            canvas.fill_rounded(band, scale.exact_px(shape.radius), Tint::opaque(palette.hover));
         }
 
         let ink = if is_disabled { palette.muted } else { palette.text };
@@ -981,8 +996,8 @@ mod tests {
         let [idle, lit] = [pixel(DARK.background), pixel(DARK.hover)];
         let thirds = Rect::sized(Point::default(), Size { width: 300, height: 32 });
 
-        assert_eq!([left, middle, right].map(|x| at(&on_the_right, x, 3)), [idle, idle, lit]);
-        assert_eq!([left, middle, right].map(|x| at(&from_the_keyboard, x, 3)), [idle, lit, idle]);
+        assert_eq!([left, middle, right].map(|x| at(&on_the_right, x, 6)), [idle, idle, lit]);
+        assert_eq!([left, middle, right].map(|x| at(&from_the_keyboard, x, 6)), [idle, lit, idle]);
         assert_eq!([0, 150, 299].map(|x| step_at(thirds, x)), [0, 1, 2]);
     }
 

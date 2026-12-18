@@ -1,10 +1,22 @@
-use windows::Win32::{
-    Foundation::{COLORREF, HWND},
-    Graphics::Dwm::{
-        DWM_WINDOW_CORNER_PREFERENCE, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmFlush,
-        DwmSetWindowAttribute,
+use windows::{
+    Win32::{
+        Foundation::{COLORREF, HWND, POINT, SIZE},
+        Graphics::{
+            Dwm::{
+                DWM_WINDOW_CORNER_PREFERENCE, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+                DwmFlush, DwmSetWindowAttribute,
+            },
+            Gdi::{AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION},
+        },
+        UI::WindowsAndMessaging::{ULW_ALPHA, UpdateLayeredWindow},
     },
+    core::Result,
 };
+
+use super::frame::Frame;
+use crate::domain::geometry::Point;
+
+const OPAQUE: u8 = 0xFF;
 
 pub fn round_corners(window: HWND) {
     let corners = DWMWCP_ROUND;
@@ -14,6 +26,32 @@ pub fn round_corners(window: HWND) {
 
 pub fn wait_for_the_next_frame() {
     let _ = unsafe { DwmFlush() };
+}
+
+pub fn show_layered(window: HWND, scene: &Frame, corner: Point) -> Result<()> {
+    let size = SIZE { cx: scene.size().width, cy: scene.size().height };
+    let (place, from) = (POINT { x: corner.x, y: corner.y }, POINT::default());
+
+    let blend = BLENDFUNCTION {
+        BlendOp: AC_SRC_OVER as u8,
+        BlendFlags: 0,
+        SourceConstantAlpha: OPAQUE,
+        AlphaFormat: AC_SRC_ALPHA as u8,
+    };
+
+    unsafe {
+        UpdateLayeredWindow(
+            window,
+            None,
+            Some(&place),
+            Some(&size),
+            Some(scene.dc()),
+            Some(&from),
+            COLORREF(0),
+            Some(&blend),
+            ULW_ALPHA,
+        )
+    }
 }
 
 pub fn color_border(window: HWND, color: COLORREF) {

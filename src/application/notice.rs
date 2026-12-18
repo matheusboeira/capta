@@ -4,9 +4,12 @@ use crate::domain::{
     texts::PLACEHOLDER,
 };
 
-const PADDING_X: i32 = 12;
+const PADDING_X: i32 = 14;
 const PADDING_Y: i32 = 7;
 const TEXT_HEIGHT: i32 = 13;
+const MARK: i32 = 16;
+const MARK_LEFT: i32 = 10;
+const MARK_GAP: i32 = 8;
 
 pub fn discard_notice(drawings: usize, words: [&str; 2], measure: &dyn TextMeasure, scale: Scale) -> Label {
     let text = words[usize::from(drawings > 1)].replace(PLACEHOLDER, &drawings.to_string());
@@ -24,4 +27,30 @@ pub fn notice_saying(text: String, measure: &dyn TextMeasure, scale: Scale) -> L
     };
 
     Label { text, area: Rect::sized(Point::default(), size), text_height }
+}
+
+pub fn report_saying(text: String, measure: &dyn TextMeasure, scale: Scale) -> Label {
+    let notice = notice_saying(text, measure, scale);
+    let mark_room = scale.px(MARK_LEFT + MARK + MARK_GAP) - scale.px(PADDING_X);
+
+    Label {
+        area: Rect { right: notice.area.right + mark_room, ..notice.area },
+        ..notice
+    }
+}
+
+pub fn report_parts(area: Rect, scale: Scale) -> (Rect, Rect) {
+    let side = scale.px(MARK);
+    let corner = Point {
+        x: area.left + scale.px(MARK_LEFT),
+        y: area.top + (area.height() - side) / 2,
+    };
+    let mark = Rect::sized(corner, Size { width: side, height: side });
+    let words = Rect {
+        left: mark.right + scale.px(MARK_GAP),
+        right: area.right - scale.px(PADDING_X),
+        ..area
+    };
+
+    (mark, words)
 }
