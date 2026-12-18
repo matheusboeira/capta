@@ -20,7 +20,9 @@ use crate::domain::{
     layers::{Layer, Layers, is_same},
     paper::paper_around,
     private_data::Word,
-    selection::{Adjustable, Drag, Fixed, Handle, Selecting, handle_at, handle_squares, label_origin, square_around},
+    selection::{
+        Adjustable, Croppable, Drag, Handle, Selecting, handle_at, handle_squares, label_origin, square_around,
+    },
     shapes::{
         Backing, Badge, Color, FULL_OPACITY, Font, Ink, Measures, PALETTE, Shape, Sizes, Stroke, Text, Thickening, Tool,
     },
@@ -207,8 +209,8 @@ impl CaptureSession {
 
     pub fn draw_on_a_pin(&mut self) {
         self.is_on_a_pin = true;
-        self.stand_the_tools_in_a_column();
-        self.selecting = Box::new(Fixed);
+        self.draw_on_a_page();
+        self.selecting = Box::new(Croppable);
         self.choose_tool(self.choices.tool());
     }
 
@@ -702,9 +704,7 @@ impl CaptureSession {
     }
 
     fn grips(&self, area: Rect) -> Option<Rect> {
-        let handles = self.selecting.handles(area).filter(|_| !self.draws_around());
-
-        handles.map(|area| self.shown(area))
+        self.selecting.handles(area).map(|area| self.shown(area))
     }
 
     fn labeled(&self, area: Rect) -> Option<Rect> {
@@ -3251,7 +3251,7 @@ mod tests {
         assert_eq!((bar.panel, bar.look), (Rect { left: 0, top: 32, right: 56, bottom: 688 }, BarLook::Column));
         assert!(!toolbar_buttons(&session).contains(&Button::Pin));
         assert_eq!(session.shapes().count(), 0);
-        assert_eq!(session.chrome().and_then(|chrome| chrome.outlined), Some(picture.deflated(FIXED_LINE)));
+        assert_eq!(session.chrome().and_then(|chrome| chrome.grips), Some(picture));
     }
 
     #[test]
@@ -3301,6 +3301,18 @@ mod tests {
         session.key(tool, NO_MODIFIERS);
 
         session
+    }
+
+    #[test]
+    fn a_whole_page_with_room_around_it_shows_its_grips_with_no_outline_and_crops_from_them() {
+        let mut session = page_with_paper(Key::L);
+        let page = session.selection().unwrap();
+        let chrome = session.chrome().unwrap();
+        let grips = chrome.grips.unwrap();
+        drag(&mut session, point(grips.right, grips.top + 200), point(grips.right - 300, grips.top + 200));
+
+        assert_eq!((chrome.outlined, grips.size()), (None, page.size()));
+        assert_eq!(session.selection(), Some(Rect { right: page.right - 300, ..page }));
     }
 
     #[test]
@@ -3379,32 +3391,31 @@ mod tests {
     }
 
     #[test]
-    fn a_fixed_area_shows_only_its_outline_and_starts_with_the_last_tool() {
+    fn a_pin_being_drawn_on_shows_its_grips_with_no_size_label_and_starts_with_the_last_tool() {
         let arrow = Tool::Stroke(Stroke::Arrow);
         let mut session = editing(actual_size());
         session.keep_choices(LastChoices::default().using(arrow));
         session.draw_on_a_pin();
         let chrome = session.chrome().unwrap();
 
-        assert_eq!((chrome.outlined.is_some(), chrome.grips, chrome.label.is_some()), (true, None, false));
+        assert_eq!((chrome.grips.is_some(), chrome.label.is_some()), (true, false));
         assert_eq!(session.tool, Some(arrow));
     }
 
     #[test]
-    fn a_fixed_area_stays_put_under_drags_arrows_and_right_clicks_while_tools_still_draw_from_its_edge() {
+    fn a_pin_being_drawn_on_is_cropped_from_its_edges_and_keeps_the_crop_under_drags_inside_and_right_clicks() {
         let mut session = editing(actual_size());
         session.draw_on_a_pin();
-        let shown = session.chrome().and_then(|chrome| chrome.outlined).unwrap();
+        let shown = session.chrome().and_then(|chrome| chrome.grips).unwrap();
         drag(&mut session, shown.origin(), point(shown.left + 80, shown.top + 40));
-        let drawn = session.shapes().count();
-        session.key(Key::Escape, NO_MODIFIERS);
         drag(&mut session, point(shown.left + 200, shown.top + 200), point(shown.left + 300, shown.top + 260));
-        drag(&mut session, shown.origin(), point(shown.left - 100, shown.top - 100));
-        session.key(Key::Right, NO_MODIFIERS);
+        session.key(Key::Escape, NO_MODIFIERS);
+        drag(&mut session, point(shown.left + 400, shown.top + 100), point(shown.left + 500, shown.top + 150));
         session.step_back();
+        let cropped = Rect { left: 80, top: 40, ..SHORT_PICTURE };
 
-        assert_eq!(drawn, 1);
-        assert_eq!(session.selection(), Some(SHORT_PICTURE));
+        assert_eq!(session.shapes().count(), 1);
+        assert_eq!((session.selection(), session.exported_area(Ending::Copy)), (Some(cropped), Some(cropped)));
         assert!(session.drag.is_none());
     }
 

@@ -107,11 +107,28 @@ pub struct PinnedPicture {
     pub original: Frame,
     pub layers: Vec<Layer>,
     pub drawn: Option<DrawnPicture>,
+    pub corner: Point,
 }
 
 impl PinnedPicture {
     pub fn without_drawings(original: Frame) -> PinnedPicture {
-        PinnedPicture { original, layers: Vec::new(), drawn: None }
+        PinnedPicture {
+            original,
+            layers: Vec::new(),
+            drawn: None,
+            corner: Point::default(),
+        }
+    }
+
+    pub fn cut(part: DrawnPicture) -> PinnedPicture {
+        PinnedPicture {
+            corner: part.corner,
+            ..PinnedPicture::without_drawings(part.frame)
+        }
+    }
+
+    fn taken_from(&self) -> Rect {
+        Rect::sized(self.corner, self.original.size())
     }
 
     pub fn paper(&self) -> Rect {
@@ -165,6 +182,11 @@ impl Destination for ScreenPins {
 
 pub fn over_place(pin: Pin, place: Rect) -> Pin {
     pin.over(place, work_area_around(place).unwrap_or(place))
+}
+
+pub fn show_over(window: HWND, kit: Rc<PinKit>, pin: Pin, picture: PinnedPicture) {
+    editor_window::restore_to(window, pin.window());
+    show_in(window, kit, pin, picture);
 }
 
 pub fn show_in(window: HWND, kit: Rc<PinKit>, mut pin: Pin, picture: PinnedPicture) {
@@ -237,6 +259,12 @@ fn drawing_on(mut pin: Pin, kit: Rc<PinKit>, layers: Vec<Layer>) -> Editing {
         stays_open_after: |ending| matches!(ending, Ending::Copy | Ending::CopyText | Ending::Save),
         pinning: Box::new(move |window, picture, viewport| {
             let standing = editor_window::standing_of(window);
+
+            if picture.original.size() != pin.picture() {
+                let place = viewport.area_on_window(picture.taken_from()).translated(standing.window.origin());
+                show_over(window, kit, over_place(pin.cut_to(picture.original.size()), place), picture);
+                return;
+            }
 
             if editor_window::state_of(window) == WindowState::Restored {
                 pin.stay_where_drawn(viewport, standing.window);

@@ -179,6 +179,14 @@ impl Pin {
         }
     }
 
+    pub fn cut_to(&self, picture: Size) -> Pin {
+        Pin::new(picture, self.look, self.scale, Rc::clone(&self.measure))
+    }
+
+    pub fn picture(&self) -> Size {
+        self.picture
+    }
+
     pub fn around(mut self, paper: Rect) -> Pin {
         self.show_on(self.viewport.around(paper));
 

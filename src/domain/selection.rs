@@ -80,7 +80,7 @@ pub trait Selecting {
 
 pub struct Adjustable;
 
-pub struct Fixed;
+pub struct Croppable;
 
 impl Selecting for Adjustable {
     fn handle_at(&self, selection: Rect, at: Point, reach: i32) -> Option<Handle> {
@@ -100,21 +100,24 @@ impl Selecting for Adjustable {
     }
 }
 
-impl Selecting for Fixed {
+impl Selecting for Croppable {
     fn handle_at(&self, selection: Rect, at: Point, reach: i32) -> Option<Handle> {
-        handle_at(selection, at, reach).map(|_| Handle::BODY)
+        handle_at(selection, at, reach)
     }
 
-    fn drag_from(&self, _selection: Option<Rect>, _at: Point, _reach: i32) -> Option<Drag> {
-        None
+    fn drag_from(&self, selection: Option<Rect>, at: Point, reach: i32) -> Option<Drag> {
+        let start = selection?;
+        let handle = handle_at(start, at, reach).filter(|handle| *handle != Handle::BODY)?;
+
+        Some(Drag::Resize { handle, start })
     }
 
-    fn kept(&self, current: Option<Rect>, _wanted: Option<Rect>) -> Option<Rect> {
-        current
+    fn kept(&self, current: Option<Rect>, wanted: Option<Rect>) -> Option<Rect> {
+        wanted.or(current)
     }
 
-    fn handles(&self, _selection: Rect) -> Option<Rect> {
-        None
+    fn handles(&self, selection: Rect) -> Option<Rect> {
+        Some(selection)
     }
 }
 
@@ -250,14 +253,19 @@ mod tests {
     }
 
     #[test]
-    fn a_fixed_selection_has_no_handles_never_drags_and_keeps_its_area() {
+    fn a_croppable_selection_only_resizes_from_its_edges_and_never_lets_go_of_its_area() {
         let edge = point(AREA.right, AREA.top);
+        let corner = Handle { horizontal: Some(Side::End), vertical: Some(Side::Start) };
+        let smaller = Rect { right: 250, ..AREA };
 
-        assert_eq!(Fixed.handle_at(AREA, edge, REACH), Some(Handle::BODY));
-        assert_eq!(Fixed.handle_at(AREA, point(500, 500), REACH), None);
-        assert_eq!(Fixed.drag_from(Some(AREA), edge, REACH), None);
-        assert_eq!(Fixed.kept(Some(AREA), None), Some(AREA));
-        assert_eq!(Fixed.handles(AREA), None);
+        assert_eq!(Croppable.drag_from(Some(AREA), edge, REACH), Some(Drag::Resize { handle: corner, start: AREA }));
+        assert_eq!(Croppable.drag_from(Some(AREA), point(200, 150), REACH), None);
+        assert_eq!(Croppable.drag_from(Some(AREA), point(500, 500), REACH), None);
+        assert_eq!(
+            (Croppable.kept(Some(AREA), None), Croppable.kept(Some(AREA), Some(smaller))),
+            (Some(AREA), Some(smaller))
+        );
+        assert_eq!(Croppable.handles(AREA), Some(AREA));
     }
 
     #[test]

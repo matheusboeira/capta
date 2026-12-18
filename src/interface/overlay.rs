@@ -1170,11 +1170,12 @@ impl Overlay {
         let whole = self.screen.bounds();
 
         let picture = match drawn {
-            Some(part) if part.area().union(whole) != part.area() => PinnedPicture::without_drawings(part.frame),
+            Some(part) if part.area().union(whole) != part.area() => PinnedPicture::cut(part),
             drawn => PinnedPicture {
                 original: self.screen,
                 layers: self.session.into_inner().finished_drawings(),
                 drawn,
+                corner: Point::default(),
             },
         };
 
