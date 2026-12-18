@@ -12,9 +12,9 @@ use windows::{
             WindowsAndMessaging::{
                 HTCAPTION, PostMessageW, SHOW_WINDOW_CMD, SIZE_MINIMIZED, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
                 ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_DRAWITEM,
-                WM_ENTERIDLE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-                WM_MEASUREITEM, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCMOUSELEAVE,
-                WM_NCMOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE,
+                WM_ENTERIDLE, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+                WM_LBUTTONUP, WM_MEASUREITEM, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST,
+                WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SIZING,
             },
         },
     },
@@ -46,6 +46,7 @@ use crate::{
         image::Image,
         input::{Key, Modifiers},
         layers::Layer,
+        selection::Handle,
         texts::{Texts, texts},
     },
     infrastructure::{
@@ -314,6 +315,10 @@ impl PinnedCapture {
             WM_SIZE => self.resize(window, wparam),
             WM_NCHITTEST => self.hit_test(window, lparam),
             WM_GETMINMAXINFO => Some(editor_window::limit_size(lparam, self.pin.borrow().smallest_window())),
+            WM_SIZING => {
+                editor_window::follow_the_pull(wparam, lparam, |edge, proposed| self.pull(window, edge, proposed))
+            }
+            WM_EXITSIZEMOVE => self.let_go_of_the_edge(),
             WM_CLOSE => self.warn_before_closing(window),
             _ => None,
         }
@@ -361,6 +366,18 @@ impl PinnedCapture {
         self.pin.borrow_mut().settle(editor_window::size_of_client(window), state);
 
         repaint(window)
+    }
+
+    fn pull(&self, window: HWND, edge: Handle, proposed: Rect) -> Rect {
+        let work = editor_window::standing_of(window).work;
+
+        self.pin.borrow_mut().pull(edge, proposed, work)
+    }
+
+    fn let_go_of_the_edge(&self) -> Option<LRESULT> {
+        self.pin.borrow_mut().let_go_of_the_edge();
+
+        None
     }
 
     fn hit_test(&self, window: HWND, lparam: LPARAM) -> Option<LRESULT> {

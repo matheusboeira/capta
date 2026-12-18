@@ -15,6 +15,7 @@ use super::{
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
     input::{Cursor, Modifiers},
+    selection::{Handle, Side},
     spine::{compact_height, roomy_height, spine_width},
     texts::Texts,
 };
@@ -86,6 +87,13 @@ impl Mooring {
     }
 }
 
+#[derive(Clone, Copy)]
+struct PullStart {
+    window: Rect,
+    view: Size,
+    zoom: i32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Header {
     Hidden,
@@ -148,7 +156,7 @@ pub struct Pin {
     viewport: Viewport,
     state: WindowState,
     tallest: Option<i32>,
-    pulled_to: Option<Size>,
+    pull_start: Option<PullStart>,
     mooring: Mooring,
     bar: WindowBar,
     is_pointed_at: bool,
@@ -167,7 +175,7 @@ impl Pin {
             viewport: Viewport::of_a_pin(picture, Rect::default(), scale),
             state: WindowState::Restored,
             tallest: None,
-            pulled_to: None,
+            pull_start: None,
             mooring: Mooring::at(Point::default(), Rect::default()),
             bar: WindowBar::of_a_pin(picture, look, scale, Rc::clone(&measure)),
             is_pointed_at: false,
@@ -272,17 +280,15 @@ impl Pin {
 
     pub fn stay_where_drawn(&mut self, drawn_through: Viewport, window: Rect) {
         let is_pulled = window.size() != self.mooring.window.size();
-        let wraps_other_paper = self.pulled_to.is_none() && drawn_through.paper() != self.viewport.paper();
+        let wraps_other_paper = drawn_through.paper() != self.viewport.paper();
 
         if !is_pulled && !wraps_other_paper {
             return;
         }
 
         let stage = drawn_through.room_on_window();
-        self.pulled_to = self.pulled_to.map(|_| stage.size());
         let shown = drawn_through.area_on_window(drawn_through.paper()).intersection(stage).unwrap_or(stage);
-        let inside = [shown, stage][usize::from(self.pulled_to.is_some())].origin();
-        self.mooring = Mooring::at(inside, window);
+        self.mooring = Mooring::at(shown.origin(), window);
     }
 
     pub fn come_back_from(&mut self, drawn_through: Viewport) {
@@ -294,17 +300,35 @@ impl Pin {
             false => drawn_through.at(zoom, top),
         };
 
-        self.show_on([viewport.in_the_middle(), viewport][usize::from(self.pulled_to.is_some())]);
+        self.show_on(viewport.in_the_middle());
+    }
+
+    pub fn pull(&mut self, edge: Handle, proposed: Rect, work: Rect) -> Rect {
+        let start = self.pull_start.unwrap_or_else(|| self.pull_starting(work.size()));
+        self.pull_start = Some(start);
+
+        let view = Size {
+            width: start.view.width + proposed.width() - start.window.width(),
+            height: start.view.height + proposed.height() - start.window.height(),
+        };
+
+        let top = self.viewport.shown_picture().map_or(self.viewport.paper().top, |shown| shown.top);
+        self.look_through(self.viewport.at(self.zoom_pulled(edge, view, start.zoom), top));
+        self.tallest = self.tallest_pulled(edge, view.height);
+        let fittings = self.while_viewing();
+        let window = anchored(proposed, self.window_size_in(work.size(), fittings), edge);
+        self.mooring = Mooring::at(self.beside_the_picture(work.size(), fittings), window);
+
+        window
+    }
+
+    pub fn let_go_of_the_edge(&mut self) {
+        self.pull_start = None;
     }
 
     pub fn settle(&mut self, window: Size, state: WindowState) {
         let before = (self.viewport, self.state);
         self.state = state;
-
-        if state == WindowState::Restored && window != self.mooring.window.size() {
-            self.keep_the_size_pulled_to(window);
-        }
-
         let viewport = self.room().settled(self.viewport, window, state);
 
         if before == (viewport, state) {
@@ -332,7 +356,6 @@ impl Pin {
     }
 
     pub fn zoom_to_actual_size(&mut self) {
-        self.pulled_to = None;
         self.look_through(self.viewport.at_actual_size());
     }
 
@@ -472,9 +495,31 @@ impl Pin {
         self.bar.resize_picture_to(viewport.paper().size());
     }
 
-    fn keep_the_size_pulled_to(&mut self, window: Size) {
-        self.pulled_to = Some(window);
-        self.mooring = Mooring::at(Point::default(), Rect::sized(self.mooring.window.origin(), window));
+    fn pull_starting(&self, room: Size) -> PullStart {
+        PullStart {
+            window: self.mooring.window,
+            view: self.view_in(room, self.while_viewing()),
+            zoom: self.viewport.zoom(),
+        }
+    }
+
+    fn zoom_pulled(&self, edge: Handle, view: Size, zoom: i32) -> i32 {
+        let paper = self.viewport.paper();
+        let across = edge.horizontal.map(|_| share(ACTUAL_SIZE, view.width, paper.width()));
+        let down = edge.vertical.filter(|_| !self.is_cut()).map(|_| share(ACTUAL_SIZE, view.height, paper.height()));
+        let farthest = [across, down].into_iter().flatten().max_by_key(|pulled| (pulled - zoom).abs());
+
+        farthest.unwrap_or(zoom).clamp(PIN_ZOOMS[0], PIN_ZOOMS[PIN_ZOOMS.len() - 1])
+    }
+
+    fn tallest_pulled(&self, edge: Handle, height: i32) -> Option<i32> {
+        let pulled = height.max(self.shortest_view());
+
+        self.tallest.map(|tallest| edge.vertical.map_or(tallest, |_| pulled))
+    }
+
+    fn shortest_view(&self) -> i32 {
+        self.scale.px(SHORTEST_VIEW)
     }
 
     fn fitted(mut self, view: Size) -> Pin {
@@ -579,7 +624,7 @@ impl Pin {
     }
 
     fn view_in(&self, room: Size, fittings: Fittings) -> Size {
-        let wanted = self.pulled_to.unwrap_or_else(|| self.as_large_as_the_picture());
+        let wanted = self.as_large_as_the_picture();
         let beside = fittings.column.width + fittings.around.width + fittings.rail;
         let below = fittings.title + fittings.around.height;
 
@@ -599,7 +644,7 @@ impl Pin {
     }
 
     fn smallest_with(&self, fittings: Fittings) -> Size {
-        let view = self.scale.px(SHORTEST_VIEW).min(self.as_large_as_the_picture().height);
+        let view = self.shortest_view().min(self.as_large_as_the_picture().height);
 
         Size {
             width: fittings.narrowest + fittings.rail,
@@ -648,6 +693,17 @@ impl Pin {
 
         scrolled.is_some()
     }
+}
+
+fn anchored(proposed: Rect, size: Size, edge: Handle) -> Rect {
+    let (left, right) = along(proposed.left, proposed.right, size.width, edge.horizontal);
+    let (top, bottom) = along(proposed.top, proposed.bottom, size.height, edge.vertical);
+
+    Rect { left, top, right, bottom }
+}
+
+fn along(start: i32, end: i32, length: i32, pulled: Option<Side>) -> (i32, i32) {
+    [(start, start + length), (end - length, end)][usize::from(pulled == Some(Side::Start))]
 }
 
 fn centered(spare: i32, view: i32, shown: i32) -> i32 {
@@ -910,54 +966,78 @@ mod tests {
         assert_eq!(pin.window().height(), page_pin().window().height());
     }
 
-    fn pulled(mut pin: Pin, window: Rect) -> (Pin, Standing) {
-        pin.settle(window.size(), WindowState::Restored);
+    const RIGHT: Handle = Handle { horizontal: Some(Side::End), vertical: None };
+    const BOTTOM: Handle = Handle { horizontal: None, vertical: Some(Side::End) };
+    const TOP_LEFT: Handle = Handle { horizontal: Some(Side::Start), vertical: Some(Side::Start) };
 
-        (pin, Standing { window, work: WORK })
+    fn pulled(mut pin: Pin, edge: Handle, proposed: Rect) -> (Pin, Rect) {
+        let window = pin.pull(edge, proposed, WORK);
+        pin.let_go_of_the_edge();
+
+        (shown(pin), window)
     }
 
     #[test]
-    fn pulling_an_edge_leaves_the_picture_at_its_size_in_the_middle() {
-        let before = pin_over(PLACE);
-        let wider = Rect { left: 300, top: 168, ..before.window() };
-        let (mut pin, standing) = pulled(pin_over(PLACE), wider);
+    fn pulling_a_side_zooms_the_picture_to_the_window_and_keeps_its_proportions() {
+        let (mut pin, window) = pulled(pin_over(PLACE), RIGHT, Rect { right: 1700, ..PLACE });
 
-        assert_eq!(pin.viewport().percent(), 100);
-        assert_eq!(corner_on_screen(wider, pin.viewport()), point(400, 234));
-        assert_eq!(pin.window_for_viewing(standing), wider);
-
-        pin.zoom_by(1);
-
-        assert_eq!((pin.viewport().percent(), pin.window_for_viewing(standing)), (110, wider));
+        assert_eq!(window, Rect { left: 500, top: 300, right: 1700, bottom: 900 });
+        assert_eq!((pin.window(), pin.viewport().percent()), (window, 150));
+        assert_eq!(corner_on_screen(window, pin.viewport()), PLACE.origin());
+        assert!(pin.scroll_bars().is_empty());
 
         pin.zoom_to_actual_size();
 
-        assert_eq!(pin.window_for_viewing(standing).size(), before.window().size());
+        assert_eq!(pin.window_for_viewing(Standing { window, work: WORK }).size(), PLACE.size());
     }
 
     #[test]
-    fn a_window_pulled_smaller_than_the_picture_scrolls_it() {
-        let smaller = Rect { right: 900, bottom: 500, ..pin_over(PLACE).window() };
-        let (pin, _) = pulled(pin_over(PLACE), smaller);
+    fn pulling_the_bottom_up_zooms_out_and_a_corner_follows_the_side_pulled_further() {
+        let (pin, shorter) = pulled(pin_over(PLACE), BOTTOM, Rect { bottom: 600, ..PLACE });
 
-        assert!(pin.viewport().can_scroll() && pin.viewport().can_scroll_across());
-        assert_eq!(pin.viewport().percent(), 100);
-        assert!(pin.smallest_window().width <= 400 && pin.smallest_window().height == 56);
+        assert_eq!((shorter, pin.viewport().percent()), (Rect { right: 1100, ..Rect { bottom: 600, ..PLACE } }, 75));
+
+        let corner = Rect { left: 420, top: 280, ..PLACE };
+        let (pin, larger) = pulled(pin_over(PLACE), TOP_LEFT, corner);
+
+        assert_eq!((larger, pin.viewport().percent()), (Rect { left: 420, top: 260, ..PLACE }, 110));
     }
 
     #[test]
-    fn the_column_and_the_margin_go_around_a_pulled_window_and_the_picture_stays_where_it_was() {
-        let larger = Rect { left: 300, top: 168, right: 1400, bottom: 900 };
-        let (mut pin, standing) = pulled(pin_over(PLACE), larger);
+    fn a_long_page_pulled_at_its_bottom_shows_more_of_it_and_zooms_from_its_sides() {
+        let start = page_pin().window();
+        let (pin, longer) = pulled(page_pin(), BOTTOM, Rect { bottom: start.bottom + 100, ..start });
+
+        assert_eq!((longer, pin.viewport().percent()), (Rect { bottom: start.bottom + 100, ..start }, 100));
+
+        let (pin, narrower) = pulled(pin, RIGHT, Rect { right: longer.right - 80, ..longer });
+
+        assert_eq!((narrower, pin.viewport().percent()), (Rect { right: longer.right - 80, ..longer }, 90));
+    }
+
+    #[test]
+    fn a_picture_narrower_than_the_window_grows_by_as_much_as_its_edge_is_pulled() {
+        let small = Rect { left: 500, top: 300, right: 600, bottom: 340 };
+        let start = pin_over(small).window();
+        let (pin, window) = pulled(pin_over(small), RIGHT, Rect { right: start.right + 40, ..start });
+
+        assert_eq!((pin.viewport().percent(), pin.viewport().shown()), (140, Size { width: 140, height: 56 }));
+        assert_eq!(window, start);
+        assert_eq!(pin.smallest_window(), Size { width: 240, height: 56 });
+    }
+
+    #[test]
+    fn the_column_and_the_margin_go_around_a_pulled_pin_and_the_picture_stays_where_it_was() {
+        let (mut pin, larger) = pulled(pin_over(PLACE), RIGHT, Rect { right: 1700, ..PLACE });
         let corner = corner_on_screen(larger, pin.viewport());
-        let (window, viewport) = drawn_on(&mut pin, standing);
+        let (window, viewport) = drawn_on(&mut pin, Standing { window: larger, work: WORK });
 
         assert_eq!(
             window,
             Rect {
-                left: 300 - 76,
-                top: 168 - 36 - 28,
-                right: 1400 + 20,
+                left: 500 - 76,
+                top: 300 - 36 - 28,
+                right: 1700 + 20,
                 bottom: 900 + 28
             }
         );

@@ -179,6 +179,14 @@ pub fn handle_frame(message: Message) -> Option<LRESULT> {
     }
 }
 
+pub fn follow_the_pull(wparam: WPARAM, lparam: LPARAM, pull: impl FnOnce(Handle, Rect) -> Rect) -> Option<LRESULT> {
+    let edge = pulled_edge(wparam.0 as u32)?;
+    let proposed = unsafe { (lparam.0 as *mut RECT).as_mut() }?;
+    *proposed = win_rect(pull(edge, from_win_rect(*proposed)));
+
+    Some(LRESULT(1))
+}
+
 pub fn limit_size(lparam: LPARAM, smallest: Size) -> LRESULT {
     if let Some(limits) = unsafe { (lparam.0 as *mut MINMAXINFO).as_mut() } {
         limits.ptMinTrackSize = POINT { x: smallest.width, y: smallest.height };
@@ -228,6 +236,13 @@ fn show_edge_cursor(cursor: Cursor) -> LRESULT {
 
 fn sizing_from(hit: u32) -> Option<u32> {
     (HTLEFT..=HTBOTTOMRIGHT).contains(&hit).then(|| SC_SIZE + WMSZ_LEFT + hit - HTLEFT)
+}
+
+fn pulled_edge(sizing: u32) -> Option<Handle> {
+    let sides = [None, Some(Side::Start), Some(Side::End)];
+    let mut edges = sides.into_iter().flat_map(|horizontal| sides.map(|vertical| Handle { horizontal, vertical }));
+
+    edges.find(|edge| sizing_from(hit_code(*edge)) == Some(SC_SIZE + sizing))
 }
 
 fn start_sizing(message: Message, sizing: u32) -> LRESULT {
@@ -292,7 +307,7 @@ fn placement_of(window: HWND) -> Option<WINDOWPLACEMENT> {
 
 #[cfg(test)]
 mod tests {
-    use windows::Win32::UI::WindowsAndMessaging::{HTCAPTION, WMSZ_BOTTOMRIGHT, WMSZ_TOP};
+    use windows::Win32::UI::WindowsAndMessaging::{HTCAPTION, WMSZ_BOTTOM, WMSZ_BOTTOMRIGHT, WMSZ_TOP, WMSZ_TOPLEFT};
 
     use super::*;
 
@@ -303,6 +318,16 @@ mod tests {
         assert_eq!(sizing_from(HTBOTTOMRIGHT), Some(SC_SIZE + WMSZ_BOTTOMRIGHT));
         assert_eq!(sizing_from(HTCAPTION), None);
         assert_eq!(sizing_from(HTCLIENT), None);
+    }
+
+    #[test]
+    fn the_edge_windows_pulls_is_read_back_from_its_sizing_code() {
+        let top_left = Handle { horizontal: Some(Side::Start), vertical: Some(Side::Start) };
+        let bottom = Handle { horizontal: None, vertical: Some(Side::End) };
+
+        assert_eq!(pulled_edge(WMSZ_LEFT), Some(Handle { horizontal: Some(Side::Start), vertical: None }));
+        assert_eq!([WMSZ_TOPLEFT, WMSZ_BOTTOM].map(pulled_edge), [Some(top_left), Some(bottom)]);
+        assert_eq!(pulled_edge(0), None);
     }
 
     #[test]
