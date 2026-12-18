@@ -256,7 +256,27 @@ impl Pin {
         }
 
         self.is_pointed_at = false;
-        self.moor(self.while_drawing(), standing)
+        let size = self.window_size_in(standing.work.size(), self.while_drawing());
+        let middle = standing.work.center().translated(Point { x: -size.width / 2, y: -size.height / 2 });
+        let window = Rect::sized(middle, size).moved_inside(standing.work);
+        self.mooring = Mooring {
+            wanted: self.mooring.wanted_in(standing.window),
+            inside: Point::default(),
+            window,
+        };
+
+        window
+    }
+
+    pub fn place_of(&self, part: Rect) -> Rect {
+        let (paper, length) = (self.viewport.paper(), |length| self.viewport.zoomed_length(length));
+        let offset = Point {
+            x: length(part.left - paper.left),
+            y: length(part.top - paper.top),
+        };
+        let size = Size { width: length(part.width()), height: length(part.height()) };
+
+        Rect::sized(self.mooring.wanted.translated(offset), size)
     }
 
     pub fn smallest_window(&self) -> Size {
@@ -278,17 +298,15 @@ impl Pin {
         self.bar.while_drawing()
     }
 
-    pub fn stay_where_drawn(&mut self, drawn_through: Viewport, window: Rect) {
-        let is_pulled = window.size() != self.mooring.window.size();
-        let wraps_other_paper = drawn_through.paper() != self.viewport.paper();
-
-        if !is_pulled && !wraps_other_paper {
-            return;
-        }
-
-        let stage = drawn_through.room_on_window();
-        let shown = drawn_through.area_on_window(drawn_through.paper()).intersection(stage).unwrap_or(stage);
-        self.mooring = Mooring::at(shown.origin(), window);
+    pub fn go_back_to_its_place(&mut self, drawn_through: Viewport, window: Rect) {
+        let (before, after) = (self.viewport.paper(), drawn_through.paper());
+        let length = |length| self.viewport.zoomed_length(length);
+        let grown = Point {
+            x: length(after.left - before.left),
+            y: length(after.top - before.top),
+        };
+        let wanted = self.mooring.wanted.translated(grown);
+        self.mooring = Mooring { wanted, inside: Point::default(), window };
     }
 
     pub fn come_back_from(&mut self, drawn_through: Viewport) {
@@ -841,21 +859,14 @@ mod tests {
     }
 
     #[test]
-    fn drawing_adds_the_column_at_the_left_and_a_margin_around_and_leaves_the_picture_where_it_was() {
+    fn drawing_opens_in_the_middle_of_the_screen_with_the_column_at_the_left_and_a_margin_around() {
         let place = Rect { bottom: 900, ..PLACE };
         let mut pin = pin_over(place);
         let (window, viewport) = drawn_on(&mut pin, standing(&pin_over(place)));
+        let size = Size { width: 56 + 20 + 800 + 20, height: 36 + 28 + 600 + 28 };
 
-        assert_eq!(corner_on_screen(window, viewport), place.origin());
-        assert_eq!(
-            window,
-            Rect {
-                left: 500 - 56 - 20,
-                top: 300 - 36 - 28,
-                right: 1300 + 20,
-                bottom: 900 + 28
-            }
-        );
+        assert_eq!(window, Rect::sized(point((1920 - size.width) / 2, (1032 - size.height) / 2), size));
+        assert_eq!(pin.window_for_viewing(Standing { window, work: WORK }), place);
         assert_eq!(
             viewport.stage(),
             Rect {
@@ -871,11 +882,12 @@ mod tests {
     fn a_small_pin_grows_around_its_picture_until_the_whole_column_and_the_title_bar_fit() {
         let place = Rect { right: 600, bottom: 360, ..PLACE };
         let mut pin = pin_over(place);
-        let (window, viewport) = drawn_on(&mut pin, standing(&pin_over(place)));
+        let (window, _) = drawn_on(&mut pin, standing(&pin_over(place)));
         let scale = Scale::from_dpi(96);
         let narrowest = pin.bar_for_drawing().narrowest();
+        let off_center = window.center().translated(WORK.center().opposite());
 
-        assert_eq!(corner_on_screen(window, viewport), place.origin());
+        assert!(off_center.x.abs() <= 1 && off_center.y.abs() <= 1);
         assert_eq!(window.size(), Size { width: narrowest, height: 36 + roomy_height(scale) });
         assert_eq!(pin.room_for_drawing().smallest_window().height, 36 + compact_height(scale));
     }
@@ -892,24 +904,33 @@ mod tests {
     }
 
     #[test]
-    fn a_pin_at_the_left_of_the_screen_goes_right_to_fit_the_column_and_comes_back() {
+    fn a_part_cut_while_drawing_is_placed_where_it_was_in_the_pin() {
+        let mut pin = pin_over(PLACE);
+        drawn_on(&mut pin, standing(&pin_over(PLACE)));
+        let part = Rect { left: 100, top: 50, right: 300, bottom: 150 };
+
+        assert_eq!(pin.place_of(part), Rect { left: 600, top: 350, right: 800, bottom: 450 });
+    }
+
+    #[test]
+    fn a_pin_at_the_edge_of_the_screen_comes_back_there_after_drawing() {
         let mut pin = pin_over(Rect { left: 0, right: 800, ..PLACE });
         let before = pin.window();
         let (drawing, _) = drawn_on(&mut pin, Standing { window: before, work: WORK });
 
-        assert_eq!(drawing.left, WORK.left);
+        assert!(drawing.left > WORK.left);
         assert_eq!(pin.window_for_viewing(Standing { window: drawing, work: WORK }), before);
     }
 
     #[test]
-    fn a_window_moved_while_drawing_leaves_the_pin_where_it_was_taken() {
+    fn a_window_moved_while_drawing_still_brings_the_pin_back_where_it_was() {
         let mut pin = pin_over(PLACE);
         let before = pin.window();
-        let (drawing, _) = drawn_on(&mut pin, Standing { window: before, work: WORK });
-        let by = point(-120, 45);
-        let moved = Standing { window: drawing.translated(by), work: WORK };
+        let (drawing, viewport) = drawn_on(&mut pin, Standing { window: before, work: WORK });
+        let moved = drawing.translated(point(-120, 45));
+        pin.go_back_to_its_place(viewport, moved);
 
-        assert_eq!(pin.window_for_viewing(moved), before.translated(by));
+        assert_eq!(pin.window_for_viewing(Standing { window: moved, work: WORK }), before);
     }
 
     #[test]
@@ -922,7 +943,7 @@ mod tests {
         let (window, viewport) = drawn_on(&mut pin, standing(&page_pin()));
 
         assert_eq!(window.width(), 56 + 20 + 800 + 20 + 96);
-        assert_eq!(corner_on_screen(window, viewport), PAGE_PLACE.origin());
+        assert_eq!(corner_on_screen(window, viewport).x, window.left + 56 + 20);
         assert_eq!(pin.room_for_drawing().map(window.size()).map(|map| map.rail().left), Some(896));
         assert!(pin_over(PLACE).room_for_drawing().map(window.size()).is_none());
     }
@@ -1027,34 +1048,24 @@ mod tests {
     }
 
     #[test]
-    fn the_column_and_the_margin_go_around_a_pulled_pin_and_the_picture_stays_where_it_was() {
+    fn the_column_and_the_margin_go_around_a_pulled_pin_and_it_comes_back_where_it_was() {
         let (mut pin, larger) = pulled(pin_over(PLACE), RIGHT, Rect { right: 1700, ..PLACE });
-        let corner = corner_on_screen(larger, pin.viewport());
-        let (window, viewport) = drawn_on(&mut pin, Standing { window: larger, work: WORK });
+        let (window, _) = drawn_on(&mut pin, Standing { window: larger, work: WORK });
 
-        assert_eq!(
-            window,
-            Rect {
-                left: 500 - 76,
-                top: 300 - 36 - 28,
-                right: 1700 + 20,
-                bottom: 900 + 28
-            }
-        );
-        assert_eq!(corner_on_screen(window, viewport), corner);
+        assert_eq!(window.size(), Size { width: 76 + 1200 + 20, height: 36 + 28 + 600 + 28 });
         assert_eq!(pin.window_for_viewing(Standing { window, work: WORK }), larger);
     }
 
     #[test]
-    fn a_pin_drawn_around_grows_to_show_it_without_moving_the_picture() {
+    fn a_pin_drawn_around_grows_to_show_it_and_its_picture_comes_back_where_it_was() {
         let mut pin = pin_over(PLACE);
         let (window, _) = drawn_on(&mut pin, standing(&pin_over(PLACE)));
         let pulled = Rect { left: 300, right: 1500, bottom: 900, ..window };
         let room = pin.room_for_drawing();
         let paper = Rect { left: -80, top: -50, right: 800, bottom: 400 };
         let viewport = room.settled(pin.viewport(), pulled.size(), WindowState::Restored).around(paper);
-        let picture = corner_on_screen(pulled, viewport);
-        pin.stay_where_drawn(viewport, pulled);
+        let picture = PLACE.origin();
+        pin.go_back_to_its_place(viewport, pulled);
         pin.come_back_from(viewport);
         pin.window_for_viewing(Standing { window: pulled, work: WORK });
         let pin = shown(pin);

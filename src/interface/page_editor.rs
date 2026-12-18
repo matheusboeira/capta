@@ -60,6 +60,7 @@ impl PageEditor {
             viewport: Viewport::of_a_page(page.picture, Rect::default(), page.scale),
             room: Box::new(page),
             layers: Vec::new(),
+            is_saved: false,
             selecting: CaptureSession::draw_on_a_page,
             pinning,
         }

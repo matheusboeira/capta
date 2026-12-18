@@ -10,6 +10,11 @@ const TEXT_HEIGHT: i32 = 13;
 
 pub fn discard_notice(drawings: usize, words: [&str; 2], measure: &dyn TextMeasure, scale: Scale) -> Label {
     let text = words[usize::from(drawings > 1)].replace(PLACEHOLDER, &drawings.to_string());
+
+    notice_saying(text, measure, scale)
+}
+
+pub fn notice_saying(text: String, measure: &dyn TextMeasure, scale: Scale) -> Label {
     let text_height = scale.px(TEXT_HEIGHT);
     let measured = measure.measure(&text, text_height);
 

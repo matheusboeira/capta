@@ -4,6 +4,7 @@ use super::{
     ports::{DeliveryFailure, Destination, Receipt},
     session::Ending,
 };
+use crate::domain::texts::{PLACEHOLDER, Texts};
 
 pub struct Destinations {
     pub clipboard: Rc<dyn Destination>,
@@ -28,6 +29,16 @@ impl Destinations {
     }
 }
 
+pub fn done_text(ending: Ending, receipt: &Receipt, texts: &Texts) -> String {
+    let [copied, text_copied, saved] = texts.done_in_editor;
+    let name = receipt.file().and_then(|file| file.file_name()).map(|name| name.to_string_lossy());
+
+    match name {
+        Some(name) => saved.replace(PLACEHOLDER, &name),
+        None => [copied, text_copied][usize::from(ending == Ending::CopyText)].into(),
+    }
+}
+
 pub fn is_announced(delivery: &Result<Receipt, DeliveryFailure>, notifies: bool) -> bool {
     delivery.is_err() || notifies
 }
@@ -45,5 +56,15 @@ mod tests {
         assert!(is_announced(&saved, true));
         assert!(!is_announced(&saved, false));
         assert!(is_announced(&Err(DeliveryFailure::NotSaved), false));
+    }
+
+    #[test]
+    fn the_editor_says_what_was_copied_and_the_name_of_the_file_saved() {
+        let saved = Receipt::Saved(PathBuf::from("C:\\Capturas\\captura 1.png"));
+        let texts = &crate::domain::texts::PORTUGUESE;
+
+        assert_eq!(done_text(Ending::Copy, &Receipt::Copied, texts), "Copiada");
+        assert_eq!(done_text(Ending::CopyText, &Receipt::Copied, texts), "Texto copiado");
+        assert_eq!(done_text(Ending::Save, &saved, texts), "Salva em captura 1.png");
     }
 }

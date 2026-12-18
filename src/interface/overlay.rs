@@ -42,6 +42,7 @@ use crate::{
     application::{
         caption::{CaptionAction, WindowState},
         chrome::{Chrome, ChromeText, Loupe},
+        delivery::done_text,
         page_window::Room,
         ports::{DeliveryFailure, Destination, Lines, Receipt},
         scroll_bars::{BOTH_AXES, ONLY_ACROSS, ScrollBars},
@@ -82,6 +83,8 @@ const ELEMENT_TIMER: usize = 2;
 const ELEMENT_POLL_MS: u32 = 10;
 const WORDS_TIMER: usize = 4;
 const WORDS_POLL_MS: u32 = 30;
+const REPORT_TIMER: usize = 5;
+const REPORT_SHOWN_MS: u32 = 2500;
 
 fn start_polling_element(window: HWND) {
     unsafe { SetTimer(Some(window), ELEMENT_TIMER, ELEMENT_POLL_MS, None) };
@@ -137,10 +140,15 @@ pub fn open(app_window: HWND, kit: Rc<CaptureKit>, preset: Option<Rect>) -> Resu
 
 pub fn draw_in(window: HWND, kit: Rc<CaptureKit>, picture: Frame, mut editing: Editing) {
     let (app_window, area, selecting) = (editing.kit.app_window, editing.area, editing.selecting);
-    let layers = std::mem::take(&mut editing.layers);
+    let (layers, is_saved) = (std::mem::take(&mut editing.layers), editing.is_saved);
     let stage = editing.stage_in(window, &picture);
     let overlay = Overlay::new(app_window, kit, picture, stage);
     overlay.start_on_picture(layers, selecting);
+
+    if is_saved {
+        overlay.session.borrow_mut().keep_as_saved();
+    }
+
     take_over(window, overlay, editor_proc);
     editor_window::show_at(window, area);
 }
@@ -154,6 +162,7 @@ pub struct Editing {
     pub room: Box<dyn Room>,
     pub viewport: Viewport,
     pub layers: Vec<Layer>,
+    pub is_saved: bool,
     pub selecting: fn(&mut CaptureSession),
     pub pinning: Pinning,
 }
@@ -343,8 +352,15 @@ fn end_capture(window: HWND, ending: Ending) {
         return;
     };
 
-    if overlay.is_some_and(|overlay| overlay.exit.stays_open_after(ending)) {
-        handover.announce(handover.deliver());
+    if let Some(overlay) = overlay.filter(|overlay| overlay.exit.stays_open_after(ending)) {
+        let delivery = handover.deliver();
+        overlay.note_saving(&delivery);
+
+        match delivery {
+            Some(Ok(receipt)) => overlay.report_done(window, ending, &receipt),
+            failed => handover.announce(failed),
+        }
+
         return;
     }
 
@@ -375,7 +391,7 @@ fn pin_in_place(window: HWND) {
 
     let _ = unsafe { ReleaseCapture() };
 
-    for timer in [TIP_TIMER, WORDS_TIMER] {
+    for timer in [TIP_TIMER, WORDS_TIMER, REPORT_TIMER] {
         let _ = unsafe { KillTimer(Some(window), timer) };
     }
 
@@ -579,6 +595,7 @@ impl Overlay {
             WM_MOUSEMOVE => self.move_pointer(window, lparam, pointer_modifiers(wparam)),
             WM_TIMER if wparam.0 == ELEMENT_TIMER => self.change(window, CaptureSession::receive_element),
             WM_TIMER if wparam.0 == WORDS_TIMER => self.receive_words(window),
+            WM_TIMER if wparam.0 == REPORT_TIMER => self.end_report(window),
             WM_TIMER => self.show_tip(window),
             WM_LBUTTONUP => self.release(window),
             WM_CAPTURECHANGED => self.lose_capture(),
@@ -968,7 +985,9 @@ impl Overlay {
     }
 
     fn paint_notice(&self, scene: &mut Frame, dirty: Rect, session: &CaptureSession) {
-        if let Some(notice) = session.notice().filter(|notice| notice.area.intersection(dirty).is_some()) {
+        let shown = session.notice().into_iter().chain(session.report());
+
+        for notice in shown.filter(|notice| notice.area.intersection(dirty).is_some()) {
             self.painter.paint_notice(scene, dirty.origin(), notice);
         }
     }
@@ -1155,17 +1174,42 @@ impl Overlay {
         Ok(drawn.map(|frame| DrawnPicture { frame, corner: area.origin() }))
     }
 
+    fn note_saving(&self, delivery: &Option<std::result::Result<Receipt, DeliveryFailure>>) {
+        if matches!(delivery, Some(Ok(Receipt::Saved(_)))) {
+            self.session.borrow_mut().keep_as_saved();
+        }
+    }
+
+    fn report_done(&self, window: HWND, ending: Ending, receipt: &Receipt) {
+        app_window::remember(self.app_window, receipt);
+        let text = done_text(ending, receipt, self.kit.texts());
+        self.change(window, |session| session.report_done(text));
+        unsafe { SetTimer(Some(window), REPORT_TIMER, REPORT_SHOWN_MS, None) };
+    }
+
+    fn end_report(&self, window: HWND) -> Outcome {
+        let _ = unsafe { KillTimer(Some(window), REPORT_TIMER) };
+
+        self.change(window, CaptureSession::hide_report)
+    }
+
     fn pin_in(self, window: HWND, drawn: Option<DrawnPicture>) {
         let whole = self.screen.bounds();
 
         let picture = match drawn {
             Some(part) if part.area().union(whole) != part.area() => PinnedPicture::cut(part),
-            drawn => PinnedPicture {
-                original: self.screen,
-                layers: self.session.into_inner().finished_drawings(),
-                drawn,
-                corner: Point::default(),
-            },
+            drawn => {
+                let mut session = self.session.into_inner();
+                let layers = session.finished_drawings();
+
+                PinnedPicture {
+                    original: self.screen,
+                    layers,
+                    is_saved: Cell::new(session.is_saved()),
+                    drawn,
+                    corner: Point::default(),
+                }
+            }
         };
 
         if let Some(pinning) = self.pinning {

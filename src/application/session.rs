@@ -5,7 +5,7 @@ use super::{
     chrome::{self, Chrome, ChromeText, LABEL_TEXT_HEIGHT, Label, Loupe, ToolbarChrome, ToolbarItem},
     element_search::ElementSearch,
     loupe::loupe_at,
-    notice::discard_notice,
+    notice::{discard_notice, notice_saying},
     picking::{Grab, Picking},
     picture_map::Mark,
     ports::{ElementFinder, TextMeasure},
@@ -145,6 +145,7 @@ pub struct CaptureSession {
     choices: LastChoices,
     is_tip_shown: bool,
     notice: Option<Label>,
+    report: Option<Label>,
     is_on_a_pin: bool,
     is_whole_size_told: bool,
     has_paper: bool,
@@ -193,6 +194,7 @@ impl CaptureSession {
             choices: LastChoices::default(),
             is_tip_shown: false,
             notice: None,
+            report: None,
             is_on_a_pin: false,
             is_whole_size_told: false,
             has_paper: false,
@@ -290,6 +292,14 @@ impl CaptureSession {
 
     pub fn keep_drawings(&mut self, drawings: Vec<Layer>) {
         self.layers = Layers::starting_with(drawings, self.chosen_area());
+    }
+
+    pub fn keep_as_saved(&mut self) {
+        self.layers.keep_as_saved();
+    }
+
+    pub fn is_saved(&self) -> bool {
+        self.layers.is_saved()
     }
 
     pub fn finished_drawings(&mut self) -> Vec<Layer> {
@@ -470,10 +480,6 @@ impl CaptureSession {
             return Reaction::Continue;
         }
 
-        if self.is_on_a_pin {
-            return self.finish(Ending::Pin);
-        }
-
         self.close()
     }
 
@@ -516,15 +522,20 @@ impl CaptureSession {
     }
 
     pub fn close(&mut self) -> Reaction {
+        if self.is_on_a_pin {
+            return self.finish(Ending::Pin);
+        }
+
         self.finish_editing();
         let discarded = self.layers.shapes().len();
 
-        if discarded == 0 || self.notice.is_some() {
+        if discarded == 0 || self.notice.is_some() || self.layers.is_saved() {
             return Reaction::Finish(Ending::Cancel);
         }
 
         self.hide_tip();
         let notice = self.placed_notice(discarded);
+        self.show_report(None);
         self.show_notice(Some(notice));
 
         Reaction::Continue
@@ -532,6 +543,20 @@ impl CaptureSession {
 
     pub fn notice(&self) -> Option<&Label> {
         self.notice.as_ref()
+    }
+
+    pub fn report_done(&mut self, text: String) {
+        let report = self.placed(notice_saying(text, self.chrome_measure.as_ref(), self.scale));
+        self.show_notice(None);
+        self.show_report(Some(report));
+    }
+
+    pub fn hide_report(&mut self) {
+        self.show_report(None);
+    }
+
+    pub fn report(&self) -> Option<&Label> {
+        self.report.as_ref()
     }
 
     pub fn type_unit(&mut self, unit: u16) {
@@ -1296,14 +1321,20 @@ impl CaptureSession {
     }
 
     fn show_notice(&mut self, notice: Option<Label>) {
-        let changed = [&self.notice, &notice].map(|shown| shown.as_ref().map(|label| label.area));
-        self.dirty_on_window.extend(changed.into_iter().flatten());
+        self.dirty_on_window.extend(areas_of([&self.notice, &notice]));
         self.notice = notice;
     }
 
+    fn show_report(&mut self, report: Option<Label>) {
+        self.dirty_on_window.extend(areas_of([&self.report, &report]));
+        self.report = report;
+    }
+
     fn placed_notice(&self, discarded: usize) -> Label {
-        let words = [self.texts.discards, self.texts.pin_discards][usize::from(self.is_on_a_pin)];
-        let notice = discard_notice(discarded, words, self.chrome_measure.as_ref(), self.scale);
+        self.placed(discard_notice(discarded, self.texts.discards, self.chrome_measure.as_ref(), self.scale))
+    }
+
+    fn placed(&self, notice: Label) -> Label {
         let (beside, size) = (self.notice_anchor(), notice.area.size());
         let origin = self.bar.notice_origin(beside, size, self.stage());
 
@@ -1855,6 +1886,10 @@ fn with_end_at(layer: &Layer, end: usize, to: Point) -> Layer {
     layer.with_end(end, to).map_or_else(|| Rc::clone(layer), Rc::from)
 }
 
+fn areas_of(shown: [&Option<Label>; 2]) -> Vec<Rect> {
+    shown.into_iter().flatten().map(|label| label.area).collect()
+}
+
 fn is_same_text(before: &Text, after: &Text) -> bool {
     before.content() == after.content() && before.font() == after.font() && before.backing() == after.backing()
 }
@@ -2247,7 +2282,7 @@ mod tests {
     }
 
     #[test]
-    fn escape_puts_the_tool_of_a_pin_down_then_goes_back_to_it_and_only_the_cross_asks() {
+    fn escape_puts_the_tool_of_a_pin_down_then_goes_back_to_it_and_so_does_the_cross_with_no_warning() {
         let mut session = editing(actual_size());
         session.draw_on_a_pin();
         session.key(Key::R, NO_MODIFIERS);
@@ -2255,9 +2290,8 @@ mod tests {
 
         assert_eq!(session.key(Key::Escape, NO_MODIFIERS), Reaction::Continue);
         assert_eq!(session.key(Key::Escape, NO_MODIFIERS), Reaction::Finish(Ending::Pin));
-        assert_eq!(session.close(), Reaction::Continue);
-        assert_eq!(session.notice().map(|notice| notice.text.as_str()), Some("Fechar de novo descarta o desenho"));
-        assert_eq!(session.close(), Reaction::Finish(Ending::Cancel));
+        assert_eq!(session.close(), Reaction::Finish(Ending::Pin));
+        assert!(session.notice().is_none());
     }
 
     fn type_text(session: &mut CaptureSession, text: &str) {
@@ -3564,6 +3598,39 @@ mod tests {
         session.release();
 
         assert_eq!(shape_bounds(&session), shape_bounds(&with_line()));
+    }
+
+    #[test]
+    fn a_done_report_takes_the_place_of_the_warning_until_it_is_hidden_or_the_warning_comes_back() {
+        let mut session = with_line();
+        session.close();
+        let warning = session.notice().map(|notice| notice.area).unwrap_or_default();
+        session.take_dirty();
+        session.report_done("Copiada".into());
+        let report = session.report().map(|report| report.area).unwrap_or_default();
+
+        assert_eq!((session.notice(), report.top), (None, warning.top));
+        assert!(session.take_dirty().contains(&report));
+        assert_eq!(session.close(), Reaction::Continue);
+        assert!(session.notice().is_some() && session.report().is_none());
+
+        session.report_done("Copiada".into());
+        session.hide_report();
+
+        assert!(session.report().is_none());
+    }
+
+    #[test]
+    fn drawings_just_saved_close_with_no_warning_and_a_new_one_brings_it_back() {
+        let mut session = with_line();
+        session.keep_as_saved();
+
+        assert_eq!(session.close(), Reaction::Finish(Ending::Cancel));
+
+        drag(&mut session, point(500, 300), point(700, 300));
+
+        assert_eq!(session.close(), Reaction::Continue);
+        assert!(session.notice().is_some());
     }
 
     #[test]

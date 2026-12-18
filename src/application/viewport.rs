@@ -125,12 +125,6 @@ impl Viewport {
         self.stage
     }
 
-    pub fn room_on_window(self) -> Rect {
-        let (corner, room) = (self.corner(), self.room());
-
-        Rect::sized(corner, room)
-    }
-
     pub fn zoom(self) -> i32 {
         self.zoom
     }
@@ -264,7 +258,7 @@ impl Viewport {
         (length * ACTUAL_SIZE + self.zoom - 1).div_euclid(self.zoom)
     }
 
-    fn zoomed_length(self, length: i32) -> i32 {
+    pub fn zoomed_length(self, length: i32) -> i32 {
         (length * self.zoom).div_euclid(ACTUAL_SIZE)
     }
 
@@ -361,6 +355,10 @@ mod tests {
     const PAGE: Size = Size { width: 960, height: 2600 };
     const SCROLL_UP: i32 = 1;
     const SCROLL_DOWN: i32 = -1;
+
+    fn room_on_window(viewport: Viewport) -> Rect {
+        Rect::sized(viewport.corner(), viewport.room())
+    }
 
     fn page(picture: Size) -> Viewport {
         Viewport::of_a_page(picture, Rect::sized(Point::default(), WINDOW), Scale::from_dpi(96))
@@ -555,7 +553,7 @@ mod tests {
             framed.point_on_window(point(0, 0)),
             point(56 + 20 + (1480 - 40 - 400) / 2, 32 + 28 + (784 - 56 - 200) / 2)
         );
-        assert_eq!(framed.room_on_window(), Rect { left: 76, top: 60, right: 1516, bottom: 788 });
+        assert_eq!(room_on_window(framed), Rect { left: 76, top: 60, right: 1516, bottom: 788 });
         assert_eq!(around, Size { width: 40, height: 56 });
     }
 
@@ -599,7 +597,7 @@ mod tests {
         let stage = Rect { left: 0, top: 32, right: 960, bottom: 432 };
         let shown = Viewport::of_a_pin(PAGE, stage, Scale::from_dpi(96)).bare_on(stage);
 
-        assert_eq!(shown.room_on_window(), stage);
+        assert_eq!(room_on_window(shown), stage);
         assert_eq!(shown.scrolled(100 * SCROLL_DOWN).shown_picture().map(|shown| shown.bottom), Some(PAGE.height));
         assert_eq!((shown.scrolled_to(point(0, 700)).scroll().y, shown.farthest().y), (700, 2200));
     }

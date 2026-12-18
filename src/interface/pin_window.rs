@@ -116,6 +116,7 @@ impl DrawnPicture {
 pub struct PinnedPicture {
     pub original: Frame,
     pub layers: Vec<Layer>,
+    pub is_saved: Cell<bool>,
     pub drawn: Option<DrawnPicture>,
     pub corner: Point,
 }
@@ -125,6 +126,7 @@ impl PinnedPicture {
         PinnedPicture {
             original,
             layers: Vec::new(),
+            is_saved: Cell::new(false),
             drawn: None,
             corner: Point::default(),
         }
@@ -254,7 +256,11 @@ fn start_drawing(window: HWND) {
 
     let mut pin = pin.into_inner();
     pin.window_for_drawing(editor_window::standing_of(window));
-    overlay::draw_in(window, capture_kit, picture.original, drawing_on(pin, kit, picture.layers));
+    let editing = Editing {
+        is_saved: picture.is_saved.get(),
+        ..drawing_on(pin, kit, picture.layers)
+    };
+    overlay::draw_in(window, capture_kit, picture.original, editing);
 }
 
 fn drawing_on(mut pin: Pin, kit: Rc<PinKit>, layers: Vec<Layer>) -> Editing {
@@ -265,18 +271,19 @@ fn drawing_on(mut pin: Pin, kit: Rc<PinKit>, layers: Vec<Layer>) -> Editing {
         room: Box::new(pin.room_for_drawing()),
         viewport: pin.viewport(),
         layers,
+        is_saved: false,
         selecting: CaptureSession::draw_on_a_pin,
         pinning: Box::new(move |window, picture, viewport| {
             let standing = editor_window::standing_of(window);
 
             if picture.original.size() != pin.picture() {
-                let place = viewport.area_on_window(picture.taken_from()).translated(standing.window.origin());
+                let place = pin.place_of(picture.taken_from());
                 show_over(window, kit, over_place(pin.cut_to(picture.original.size()), place), picture);
                 return;
             }
 
             if editor_window::state_of(window) == WindowState::Restored {
-                pin.stay_where_drawn(viewport, standing.window);
+                pin.go_back_to_its_place(viewport, standing.window);
             }
 
             pin.come_back_from(viewport);
@@ -329,7 +336,7 @@ impl PinnedCapture {
     }
 
     fn warn_before_closing(&self, window: HWND) -> Option<LRESULT> {
-        if !self.pin.borrow_mut().warn_of(self.picture.layers.len()) {
+        if self.picture.is_saved.get() || !self.pin.borrow_mut().warn_of(self.picture.layers.len()) {
             return None;
         }
 
@@ -599,6 +606,7 @@ impl PinnedCapture {
 
     fn deliver_to(&self, window: HWND, destination: &dyn Destination) -> Option<LRESULT> {
         let delivery = destination.deliver(&self.picture.shown().image(), editor_window::area_of(window));
+        self.picture.is_saved.set(self.picture.is_saved.get() || matches!(delivery, Ok(Receipt::Saved(_))));
         app_window::announce(self.kit.app_window, &delivery, self.kit.words());
 
         HANDLED

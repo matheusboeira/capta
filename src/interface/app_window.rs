@@ -225,6 +225,15 @@ pub fn announce(window: HWND, delivery: &std::result::Result<Receipt, DeliveryFa
     app.announced.replace(file.map_or(Announcement::Nothing, |saved| Announcement::File(saved.to_path_buf())));
 }
 
+pub fn remember(window: HWND, receipt: &Receipt) {
+    let app = window_state::state_of::<App>(window);
+    let file = receipt.file();
+
+    if let (Some(app), Some(file)) = (app, file) {
+        app.kit.recent_captures.remember_capture(file);
+    }
+}
+
 pub fn announce_failure(window: HWND, title: &'static str, texts: &'static Texts) {
     tray::announce_failure(window, title, texts);
 

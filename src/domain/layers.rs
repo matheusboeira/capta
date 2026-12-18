@@ -12,12 +12,23 @@ pub type Layer = Rc<dyn Shape>;
 pub struct Layers {
     history: History<Sketch>,
     nudged: Option<Nudged>,
+    saved: Option<Sketch>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Sketch {
     shapes: Vec<Layer>,
     area: Option<Rect>,
+}
+
+impl Sketch {
+    fn is_same_as(&self, other: &Sketch) -> bool {
+        let shapes = self.shapes.iter().zip(&other.shapes);
+
+        self.area == other.area
+            && self.shapes.len() == other.shapes.len()
+            && shapes.into_iter().all(|(first, second)| Rc::ptr_eq(first, second))
+    }
 }
 
 enum Nudged {
@@ -43,7 +54,16 @@ impl Layers {
         Layers {
             history: History::starting_at(Sketch { shapes, area }),
             nudged: None,
+            saved: None,
         }
+    }
+
+    pub fn keep_as_saved(&mut self) {
+        self.saved = Some(self.history.current().clone());
+    }
+
+    pub fn is_saved(&self) -> bool {
+        self.saved.as_ref().is_some_and(|saved| saved.is_same_as(self.history.current()))
     }
 
     pub fn shapes(&self) -> &[Layer] {
@@ -221,6 +241,22 @@ mod tests {
         shape.extend(to);
 
         Rc::from(shape)
+    }
+
+    #[test]
+    fn what_was_saved_stays_saved_until_it_changes_and_again_when_undone_back_to_it() {
+        let mut layers = Layers::default();
+        layers.add(line(point(0, 0), point(100, 0)));
+
+        assert!(!layers.is_saved());
+
+        layers.keep_as_saved();
+        let saved = layers.is_saved();
+        layers.add(line(point(0, 50), point(100, 50)));
+        let after_a_change = layers.is_saved();
+        layers.undo();
+
+        assert_eq!([saved, after_a_change, layers.is_saved()], [true, false, true]);
     }
 
     #[test]
