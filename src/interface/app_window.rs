@@ -29,7 +29,7 @@ use windows::{
 };
 
 use super::{
-    AREA_HOTKEY, CaptureKit, PLACEHOLDER, captures_window, copied_card,
+    AREA_HOTKEY, CaptureKit, PLACEHOLDER, captures_window, copied_card, editor_window,
     messages::{is_theme_change, low_word},
     overlay, settings_window, welcome_window,
     window_state::{self, Message},
@@ -418,9 +418,7 @@ impl App {
             Ok(tray::SETTINGS_COMMAND) => self.open_settings(window),
             Ok(tray::CAPTURES_COMMAND) => self.open_captures(window),
             Ok(tray::UPDATE_COMMAND) => self.update(window),
-            Ok(tray::EXIT_COMMAND) => {
-                let _ = unsafe { DestroyWindow(window) };
-            }
+            Ok(tray::EXIT_COMMAND) => quit_unless_drawings_would_be_lost(window),
             Ok(command) => {
                 self.start_countdown(window, tray::delay_of(command));
                 self.copy_recent(window, tray::recent_of(command).and_then(|index| files.get(index)));
@@ -564,7 +562,7 @@ impl App {
             return;
         };
 
-        if self.is_installing.replace(true) {
+        if editor_window::warn_before_quitting() || self.is_installing.replace(true) {
             return;
         }
 
@@ -664,6 +662,12 @@ fn register(window: HWND, id: i32, hotkey: Hotkey) -> Result<()> {
 fn unregister_hotkeys(window: HWND) {
     for id in HOTKEY_IDS {
         let _ = unsafe { UnregisterHotKey(Some(window), id) };
+    }
+}
+
+fn quit_unless_drawings_would_be_lost(window: HWND) {
+    if !editor_window::warn_before_quitting() {
+        let _ = unsafe { DestroyWindow(window) };
     }
 }
 

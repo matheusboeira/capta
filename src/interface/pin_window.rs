@@ -325,6 +325,7 @@ impl PinnedCapture {
             }
             WM_EXITSIZEMOVE => self.let_go_of_the_edge(),
             WM_CLOSE => self.warn_before_closing(window),
+            editor_window::WARN_BEFORE_QUITTING => self.warn_before_quitting(window),
             WM_TIMER if wparam.0 == overlay::REPORT_TIMER => self.end_confirmation(window),
             _ => None,
         }
@@ -342,6 +343,17 @@ impl PinnedCapture {
         editor_window::bring_forward(window);
 
         repaint(window)
+    }
+
+    fn warn_before_quitting(&self, window: HWND) -> Option<LRESULT> {
+        if self.picture.is_saved.get() || self.picture.layers.is_empty() {
+            return Some(editor_window::HAS_NOTHING_TO_LOSE);
+        }
+
+        self.warn_before_closing(window);
+        editor_window::bring_forward(window);
+
+        Some(editor_window::HAS_UNSAVED_DRAWINGS)
     }
 
     fn withdraw_the_warning(&self, window: HWND) {

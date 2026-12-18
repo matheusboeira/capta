@@ -628,6 +628,7 @@ impl Overlay {
             PIN_RESTORED => self.act(window, CaptionAction::Draw),
             WM_RBUTTONUP => self.react(window, CaptureSession::step_back),
             WM_CLOSE => self.ask_to_close(window),
+            editor_window::WARN_BEFORE_QUITTING => self.warn_before_quitting(window),
             _ => Outcome::Default,
         }
     }
@@ -721,6 +722,19 @@ impl Overlay {
         }
 
         outcome
+    }
+
+    fn warn_before_quitting(&self, window: HWND) -> Outcome {
+        let mut has_unsaved_drawings = false;
+        self.change(window, |session| has_unsaved_drawings = session.warn_of_unsaved_drawings());
+
+        if !has_unsaved_drawings {
+            return Outcome::Value(editor_window::HAS_NOTHING_TO_LOSE);
+        }
+
+        editor_window::bring_forward(window);
+
+        Outcome::Value(editor_window::HAS_UNSAVED_DRAWINGS)
     }
 
     fn press(&self, window: HWND, lparam: LPARAM, modifiers: Modifiers) -> Outcome {

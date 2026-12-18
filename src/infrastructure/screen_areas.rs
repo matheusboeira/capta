@@ -8,9 +8,10 @@ use windows::{
                 MonitorFromPoint, MonitorFromRect, MonitorFromWindow,
             },
         },
+        System::Threading::GetCurrentThreadId,
         UI::WindowsAndMessaging::{
-            EnumWindows, GWL_EXSTYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, IsIconic,
-            IsWindowVisible, WINDOW_EX_STYLE, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+            EnumThreadWindows, EnumWindows, GWL_EXSTYLE, GetClassNameW, GetCursorPos, GetForegroundWindow,
+            GetWindowLongPtrW, IsIconic, IsWindowVisible, WINDOW_EX_STYLE, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
         },
     },
     core::BOOL,
@@ -83,6 +84,21 @@ fn top_level_windows() -> Vec<HWND> {
     windows
 }
 
+pub fn thread_windows() -> Vec<HWND> {
+    let mut windows: Vec<HWND> = Vec::new();
+    let list = LPARAM((&raw mut windows) as isize);
+    let _ = unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(collect_window), list) };
+
+    windows
+}
+
+pub fn class_of(window: HWND) -> String {
+    let mut name = [0u16; CLASS_NAME_LENGTH];
+    let length = unsafe { GetClassNameW(window, &mut name) } as usize;
+
+    String::from_utf16_lossy(&name[..length])
+}
+
 pub fn monitors() -> Vec<Rect> {
     let mut monitors: Vec<Rect> = Vec::new();
     let list = LPARAM((&raw mut monitors) as isize);
@@ -91,7 +107,7 @@ pub fn monitors() -> Vec<Rect> {
     monitors
 }
 
-pub(super) unsafe extern "system" fn collect_window(window: HWND, list: LPARAM) -> BOOL {
+unsafe extern "system" fn collect_window(window: HWND, list: LPARAM) -> BOOL {
     unsafe { (*(list.0 as *mut Vec<HWND>)).push(window) };
 
     BOOL::from(true)
@@ -136,11 +152,7 @@ fn has_style(window: HWND, wanted: WINDOW_EX_STYLE) -> bool {
 }
 
 fn is_desktop(window: HWND) -> bool {
-    let mut name = [0u16; CLASS_NAME_LENGTH];
-    let length = unsafe { GetClassNameW(window, &mut name) } as usize;
-    let class = String::from_utf16_lossy(&name[..length]);
-
-    DESKTOP_CLASSES.contains(&class.as_str())
+    DESKTOP_CLASSES.contains(&class_of(window).as_str())
 }
 
 fn frame_of(window: HWND) -> Option<Rect> {

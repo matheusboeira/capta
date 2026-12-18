@@ -43,6 +43,7 @@ const BYTES_PER_PIXEL: u32 = 4;
 const PERCENT: f32 = 100.0;
 const IMAGE_QUALITY: PCWSTR = w!("ImageQuality");
 const APP_FOLDER: &str = "capta";
+const UNFINISHED_SUFFIX: &str = ".capta-tmp";
 pub const SCREENSHOT: PixelLayout = PixelLayout {
     source: GUID_WICPixelFormat32bppBGR,
     stored: GUID_WICPixelFormat24bppBGR,
@@ -111,14 +112,26 @@ fn save_in(image: &Image, folder: &Path, file: &FileToWrite) -> Result<PathBuf> 
 }
 
 fn write_without_leftovers(image: &Image, path: &Path, settings: &Settings) -> Result<()> {
-    let is_new = !path.exists();
-    let written = write_image(image, path, SCREENSHOT, &encoding_of(settings));
+    write_whole(image, path, &encoding_of(settings))
+}
 
-    if written.is_err() && is_new {
-        let _ = std::fs::remove_file(path);
+fn write_whole(image: &Image, path: &Path, encoding: &Encoding) -> Result<()> {
+    let unfinished = unfinished_copy_of(path);
+    let written = write_image(image, &unfinished, SCREENSHOT, encoding);
+    let moved = written.and_then(|_| std::fs::rename(&unfinished, path).map_err(|_| Error::empty()));
+
+    if moved.is_err() {
+        let _ = std::fs::remove_file(&unfinished);
     }
 
-    written
+    moved
+}
+
+fn unfinished_copy_of(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(UNFINISHED_SUFFIX);
+
+    PathBuf::from(name)
 }
 
 impl Destination for ScreenshotsFolder {
@@ -146,13 +159,8 @@ impl Overwrite for ScreenshotsFolder {
 pub fn write_png_in(image: &Image, folder: &Path) -> Result<PathBuf> {
     std::fs::create_dir_all(folder).map_err(|_| Error::empty())?;
     let path = free_path(folder, &file_name(DEFAULT_FILE_NAME, now()), ImageFormat::Png);
-    let written = write_image(image, &path, SCREENSHOT, &PNG);
 
-    if written.is_err() {
-        let _ = std::fs::remove_file(&path);
-    }
-
-    written.map(|_| path)
+    write_whole(image, &path, &PNG).map(|_| path)
 }
 
 pub fn app_data_folder() -> PathBuf {
@@ -335,7 +343,7 @@ pub mod tests {
     }
 
     #[test]
-    fn a_failed_write_removes_the_file_it_started_but_never_one_that_was_there() {
+    fn a_failed_write_removes_the_file_it_started_and_keeps_the_one_that_was_there_whole() {
         let folder = scratch_folder("leftovers");
         let (started, chosen) = (folder.join("started.png"), folder.join("chosen.png"));
         std::fs::write(&chosen, b"kept").unwrap();
@@ -343,12 +351,31 @@ pub mod tests {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let settings = Settings::default();
         let results = [&started, &chosen].map(|path| write_without_leftovers(&broken, path, &settings).is_err());
-        let (is_started_left, is_chosen_kept) = (started.exists(), chosen.exists());
+        let is_started_left = started.exists();
+        let chosen_bytes = std::fs::read(&chosen).unwrap();
+        let files_left = std::fs::read_dir(&folder).unwrap().count();
         std::fs::remove_dir_all(folder).unwrap();
 
         assert_eq!(results, [true, true]);
         assert!(!is_started_left);
-        assert!(is_chosen_kept);
+        assert_eq!(chosen_bytes, b"kept");
+        assert_eq!(files_left, 1);
+    }
+
+    #[test]
+    fn writing_over_a_file_replaces_it_whole() {
+        let folder = scratch_folder("over");
+        let chosen = folder.join("chosen.png");
+        std::fs::write(&chosen, b"old").unwrap();
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let written = write_without_leftovers(&noisy_image(), &chosen, &Settings::default());
+        let bytes = std::fs::read(&chosen).unwrap();
+        let files_left = std::fs::read_dir(&folder).unwrap().count();
+        std::fs::remove_dir_all(folder).unwrap();
+
+        assert!(written.is_ok());
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert_eq!(files_left, 1);
     }
 
     #[test]

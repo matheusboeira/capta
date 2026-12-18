@@ -17,14 +17,13 @@ use windows::{
             HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::VK_RETURN,
             WindowsAndMessaging::{
-                CallNextHookEx, CreatePopupMenu, DestroyMenu, EnumThreadWindows, GetClassNameW, GetCursorPos,
-                GetMenuItemCount, GetMenuItemInfoW, GetMenuItemRect, HMENU, InsertMenuItemW, MENU_ITEM_STATE,
-                MENU_ITEM_TYPE, MENUINFO, MENUITEMINFOW, MFS_DISABLED, MFS_ENABLED, MFS_HILITE, MFT_OWNERDRAW,
-                MFT_SEPARATOR, MIIM_DATA, MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_SUBMENU, MIM_BACKGROUND, MN_GETHMENU,
-                MSG, MSGF_MENU, MenuItemFromPoint, PostMessageW, SendMessageW, SetForegroundWindow, SetMenuInfo,
-                SetMenuItemInfoW, SetWindowsHookExW, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-                UnhookWindowsHookEx, WH_MSGFILTER, WM_COMMAND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-                WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_RBUTTONDOWN, WM_RBUTTONUP,
+                CallNextHookEx, CreatePopupMenu, DestroyMenu, GetCursorPos, GetMenuItemCount, GetMenuItemInfoW,
+                GetMenuItemRect, HMENU, InsertMenuItemW, MENU_ITEM_STATE, MENU_ITEM_TYPE, MENUINFO, MENUITEMINFOW,
+                MFS_DISABLED, MFS_ENABLED, MFS_HILITE, MFT_OWNERDRAW, MFT_SEPARATOR, MIIM_DATA, MIIM_FTYPE, MIIM_ID,
+                MIIM_STATE, MIIM_SUBMENU, MIM_BACKGROUND, MN_GETHMENU, MSG, MSGF_MENU, MenuItemFromPoint, PostMessageW,
+                SendMessageW, SetForegroundWindow, SetMenuInfo, SetMenuItemInfoW, SetWindowsHookExW, TPM_RETURNCMD,
+                TPM_RIGHTBUTTON, TrackPopupMenu, UnhookWindowsHookEx, WH_MSGFILTER, WM_COMMAND, WM_KEYDOWN,
+                WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_RBUTTONDOWN, WM_RBUTTONUP,
             },
         },
     },
@@ -37,7 +36,7 @@ use super::{
     frame::Frame,
     gdi::{colorref, from_win_rect},
     icons::{self, Icon},
-    screen_areas::collect_window,
+    screen_areas::{class_of, thread_windows},
     theme::system_theme,
     window_frame::{color_border, round_corners},
 };
@@ -73,7 +72,6 @@ const MINIMUM_WIDTH: i32 = 200;
 const STEPS: usize = 3;
 const MIDDLE_STEP: usize = 1;
 const MENU_CLASS: &str = "#32768";
-const CLASS_NAME_ROOM: usize = 16;
 
 struct MenuPalette {
     background: Color,
@@ -543,10 +541,7 @@ fn row_of<'a>(control: DRAWITEMSTRUCT_CTL_TYPE, data: usize) -> Option<&'a Row> 
 }
 
 fn is_menu(window: HWND) -> bool {
-    let mut name = [0u16; CLASS_NAME_ROOM];
-    let length = unsafe { GetClassNameW(window, &mut name) } as usize;
-
-    String::from_utf16_lossy(&name[..length]) == MENU_CLASS
+    class_of(window) == MENU_CLASS
 }
 
 fn has(state: ODS_FLAGS, flag: ODS_FLAGS) -> bool {
@@ -824,14 +819,6 @@ fn open_menus() -> Vec<(HWND, HMENU)> {
     let menu_in = |window: HWND| HMENU(unsafe { SendMessageW(window, MN_GETHMENU, None, None) }.0 as _);
 
     thread_windows().into_iter().filter(|window| is_menu(*window)).map(|window| (window, menu_in(window))).collect()
-}
-
-fn thread_windows() -> Vec<HWND> {
-    let mut windows: Vec<HWND> = Vec::new();
-    let list = LPARAM((&raw mut windows) as isize);
-    let _ = unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(collect_window), list) };
-
-    windows
 }
 
 fn popup(background: HBRUSH) -> Result<HMENU> {

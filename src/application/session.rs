@@ -526,19 +526,29 @@ impl CaptureSession {
             return self.finish(Ending::Pin);
         }
 
-        self.finish_editing();
-        let discarded = self.layers.shapes().len();
-
-        if discarded == 0 || self.notice.is_some() || self.layers.is_saved() {
+        if self.notice.is_some() || !self.warn_of_unsaved_drawings() {
             return Reaction::Finish(Ending::Cancel);
         }
 
-        self.hide_tip();
-        let notice = self.placed_notice(discarded);
-        self.show_report(None);
-        self.show_notice(Some(notice));
-
         Reaction::Continue
+    }
+
+    pub fn warn_of_unsaved_drawings(&mut self) -> bool {
+        self.finish_editing();
+        let discarded = self.layers.shapes().len();
+
+        if discarded == 0 || self.layers.is_saved() {
+            return false;
+        }
+
+        if self.notice.is_none() {
+            self.hide_tip();
+            let notice = self.placed_notice(discarded);
+            self.show_report(None);
+            self.show_notice(Some(notice));
+        }
+
+        true
     }
 
     pub fn notice(&self) -> Option<&Label> {
@@ -2271,6 +2281,21 @@ mod tests {
         assert_eq!(notice.top, toolbar.bottom + TIP_GAP);
         assert!((notice.left + notice.right - toolbar.left - toolbar.right).abs() <= 1);
         assert_eq!(notice.union(SCREEN), SCREEN);
+    }
+
+    #[test]
+    fn quitting_warns_of_unsaved_drawings_even_on_a_pin_and_not_of_saved_ones() {
+        let mut on_a_pin = editing(actual_size());
+        on_a_pin.draw_on_a_pin();
+        on_a_pin.key(Key::R, NO_MODIFIERS);
+        drag(&mut on_a_pin, point(300, 200), point(380, 260));
+        let mut saved = with_line();
+        saved.keep_as_saved();
+
+        assert!(on_a_pin.warn_of_unsaved_drawings() && on_a_pin.warn_of_unsaved_drawings());
+        assert_eq!(notice_text(&on_a_pin), Some(ONE_DISCARDED));
+        assert!(!saved.warn_of_unsaved_drawings() && !selected().warn_of_unsaved_drawings());
+        assert_eq!(saved.notice(), None);
     }
 
     #[test]

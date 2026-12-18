@@ -10,9 +10,10 @@ use windows::{
                 HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST,
                 IDC_CROSS, IsIconic, IsZoomed, LoadCursorW, MINMAXINFO, SC_SIZE, SET_WINDOW_POS_FLAGS, SHOW_WINDOW_CMD,
                 SW_RESTORE, SW_SHOW, SW_SHOWMAXIMIZED, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-                SWP_NOZORDER, SetForegroundWindow, SetWindowPlacement, SetWindowPos, ShowWindow, WINDOW_STYLE,
-                WINDOWPLACEMENT, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_SETCURSOR, WM_SYSCOMMAND, WMSZ_LEFT,
-                WNDCLASSEXW, WS_CAPTION, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WVR_REDRAW,
+                SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowPlacement, SetWindowPos, ShowWindow,
+                WINDOW_STYLE, WINDOWPLACEMENT, WM_APP, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_SETCURSOR,
+                WM_SYSCOMMAND, WMSZ_LEFT, WNDCLASSEXW, WS_CAPTION, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+                WS_SYSMENU, WVR_REDRAW,
             },
         },
     },
@@ -34,13 +35,17 @@ use crate::{
     infrastructure::{
         app_icon::executable_icon,
         gdi::{from_win_rect, win_rect},
-        screen_areas::{work_area_around, work_area_of, work_area_shift},
+        screen_areas::{class_of, thread_windows, work_area_around, work_area_of, work_area_shift},
         theme::system_theme,
         window_frame::{color_border, round_corners, wait_for_the_next_frame},
     },
 };
 
 const CLASS_NAME: PCWSTR = w!("capta.editor");
+const CLASS: &str = "capta.editor";
+pub const WARN_BEFORE_QUITTING: u32 = WM_APP + 10;
+pub const HAS_UNSAVED_DRAWINGS: LRESULT = LRESULT(1);
+pub const HAS_NOTHING_TO_LOSE: LRESULT = LRESULT(0);
 const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0);
 const ORDER_ONLY: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(SWP_NOMOVE.0 | SWP_NOSIZE.0 | SWP_NOACTIVATE.0);
 const MOVE_AND_RESIZE: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(SWP_NOZORDER.0 | SWP_NOACTIVATE.0);
@@ -80,6 +85,13 @@ pub fn create(area: Rect, title: &str) -> Result<HWND> {
     color_border(window, window_edge(system_theme()));
 
     Ok(window)
+}
+
+pub fn warn_before_quitting() -> bool {
+    let editors = thread_windows().into_iter().filter(|window| class_of(*window) == CLASS);
+    let answers = editors.map(|window| unsafe { SendMessageW(window, WARN_BEFORE_QUITTING, None, None) });
+
+    answers.filter(|answer| *answer == HAS_UNSAVED_DRAWINGS).count() > 0
 }
 
 pub fn show_at(window: HWND, area: Rect) {
@@ -308,9 +320,37 @@ fn placement_of(window: HWND) -> Option<WINDOWPLACEMENT> {
 
 #[cfg(test)]
 mod tests {
-    use windows::Win32::UI::WindowsAndMessaging::{HTCAPTION, WMSZ_BOTTOM, WMSZ_BOTTOMRIGHT, WMSZ_TOP, WMSZ_TOPLEFT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DestroyWindow, HTCAPTION, WMSZ_BOTTOM, WMSZ_BOTTOMRIGHT, WMSZ_TOP, WMSZ_TOPLEFT,
+    };
 
     use super::*;
+
+    const EDITOR_AREA: Rect = Rect { left: 0, top: 0, right: 200, bottom: 100 };
+
+    unsafe extern "system" fn unsaved_proc(window: HWND, id: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        match id {
+            WARN_BEFORE_QUITTING => HAS_UNSAVED_DRAWINGS,
+            _ => window_state::default_handling(Message { window, id, wparam, lparam }),
+        }
+    }
+
+    #[test]
+    fn quitting_is_held_back_only_while_an_editor_has_unsaved_drawings() {
+        let _ = register_class();
+        let plain = create(EDITOR_AREA, "plain").unwrap();
+        let unsaved = create(EDITOR_AREA, "unsaved").unwrap();
+        let is_held_back_by_plain_editors = warn_before_quitting();
+        window_state::become_window_of(unsaved, (), unsaved_proc);
+        let is_held_back = warn_before_quitting();
+
+        for window in [plain, unsaved] {
+            unsafe { DestroyWindow(window) }.unwrap();
+        }
+
+        assert!(!is_held_back_by_plain_editors && is_held_back);
+        assert!(!warn_before_quitting());
+    }
 
     #[test]
     fn a_press_on_an_edge_asks_windows_to_pull_that_edge_and_the_title_does_not() {
