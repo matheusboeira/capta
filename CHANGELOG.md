@@ -5,6 +5,8 @@
 ### App
 
 - **A thin line parts the colors, the thicknesses and the other choices** in the editors' tool column, as one already parted the tools from the colors.
+- **A double click on a pin maximizes it**, ready to draw on, instead of closing it. The X, Esc and Close in the menu still close it.
+- **Leaving a maximized pin being drawn on brings back the plain pin** in its place. The X there used to leave a maximized pin that looked the same, and the next click on the X closed it.
 
 ## 0.10.0 — 2026-12-18
 

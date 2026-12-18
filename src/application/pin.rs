@@ -414,7 +414,7 @@ impl Pin {
         self.state == WindowState::Restored && self.viewport.stage().contains(at)
     }
 
-    pub fn closes_on_double_click(&self, at: Point) -> bool {
+    pub fn maximizes_on_double_click(&self, at: Point) -> bool {
         self.is_bare_picture_at(at)
     }
 
@@ -808,7 +808,7 @@ mod tests {
         assert_eq!((hovered.window(), hovered.title_bar().is_none()), (PLACE, true));
         assert_eq!(hovered.action_at(draw.center()), Some(CaptionAction::Draw));
         assert_eq!(pin.action_at(draw.center()), None);
-        assert!(!hovered.closes_on_double_click(draw.center()) && !hovered.moves_natively_at(draw.center()));
+        assert!(!hovered.maximizes_on_double_click(draw.center()) && !hovered.moves_natively_at(draw.center()));
         assert!(hovered.tuck_away() && !hovered.tuck_away());
         assert!(hovered.corner_buttons().is_none() && hovered.action_at(draw.center()).is_none());
     }
@@ -1116,6 +1116,23 @@ mod tests {
     }
 
     #[test]
+    fn a_pin_maximized_to_draw_on_comes_back_plain_to_the_place_it_had() {
+        let mut pin = pin_over(PLACE);
+        let standing = Standing { window: pin.window(), work: WORK };
+        pin.settle(WORK.size(), WindowState::Maximized);
+        pin.window_for_drawing(standing);
+        let viewport = pin.room_for_drawing().settled(pin.viewport(), WORK.size(), WindowState::Maximized);
+        pin.go_back_to_its_place(viewport, standing.window);
+        pin.come_back_from(viewport);
+        let window = pin.window_for_viewing(standing);
+        pin.settle(window.size(), WindowState::Restored);
+
+        assert_eq!(window, PLACE);
+        assert_eq!(corner_on_screen(pin.window(), pin.viewport()), PLACE.origin());
+        assert!(pin.title_bar().is_none());
+    }
+
+    #[test]
     fn the_pencil_does_not_move_the_picture_of_a_maximized_pin() {
         let mut pin = pin_over(PLACE);
         pin.settle(WORK.size(), WindowState::Maximized);
@@ -1125,11 +1142,11 @@ mod tests {
     }
 
     #[test]
-    fn a_pin_at_rest_is_moved_by_its_picture_and_closed_by_a_double_click_on_it() {
+    fn a_pin_at_rest_is_moved_by_its_picture_and_maximized_by_a_double_click_on_it() {
         let pin = revealed(pin_over(PLACE));
 
         assert!(!pin.moves_natively_at(point(500, 10)) && !pin.moves_natively_at(point(500, 200)));
-        assert!(pin.is_held_by_the_picture_at(point(500, 200)) && pin.closes_on_double_click(point(500, 200)));
+        assert!(pin.is_held_by_the_picture_at(point(500, 200)) && pin.maximizes_on_double_click(point(500, 200)));
     }
 
     #[test]

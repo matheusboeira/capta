@@ -36,7 +36,7 @@ use super::{
 };
 use crate::{
     application::{
-        caption::{CaptionAction, WindowState},
+        caption::CaptionAction,
         pin::{PIN_MENU, Pin, PinAction, PinKind, PinLook},
         ports::{DeliveryFailure, Destination, Receipt, SettingsStore},
         session::CaptureSession,
@@ -282,13 +282,10 @@ fn drawing_on(mut pin: Pin, kit: Rc<PinKit>, layers: Vec<Layer>) -> Editing {
                 return;
             }
 
-            if editor_window::state_of(window) == WindowState::Restored {
-                pin.go_back_to_its_place(viewport, standing.window);
-            }
-
+            pin.go_back_to_its_place(viewport, standing.window);
             pin.come_back_from(viewport);
             pin.window_for_viewing(standing);
-            show_in(window, kit, pin, picture);
+            show_over(window, kit, pin, picture);
         }),
     }
 }
@@ -438,8 +435,8 @@ impl PinnedCapture {
     }
 
     fn double_click(&self, window: HWND, at: Point) -> Option<LRESULT> {
-        if self.pin.borrow().closes_on_double_click(at) {
-            return close(window);
+        if self.pin.borrow().maximizes_on_double_click(at) {
+            return self.press_caption(window, CaptionAction::Maximize);
         }
 
         self.press(window, at)
