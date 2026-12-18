@@ -5,15 +5,18 @@ use super::{
     chrome::{self, Chrome, ChromeText, LABEL_TEXT_HEIGHT, Label, Loupe, ToolbarChrome, ToolbarItem},
     element_search::ElementSearch,
     loupe::loupe_at,
-    notice::{discard_notice, report_saying},
+    notice::{Notices, discard_notice, report_saying},
     picking::{Grab, Picking},
     picture_map::Mark,
     ports::{ElementFinder, TextMeasure},
     private_spots::{HIDING, PrivateSpots, spot_clicked},
+    recent_areas::{Recalled, RecentAreas, on_screen},
     tips::{blocked_tip, tip_text},
     viewport::Viewport,
+    window_targets::WindowTargets,
 };
 use crate::domain::{
+    drawing_sizes::{self, badge_diameter, nearest_preset, preset_thickness, wheeled_thickness},
     gaps::gaps,
     geometry::{Point, Rect, Scale, Size},
     input::{Cursor, Key, Modifiers},
@@ -23,11 +26,9 @@ use crate::domain::{
     selection::{
         Adjustable, Croppable, Drag, Handle, Selecting, handle_at, handle_squares, label_origin, square_around,
     },
-    shapes::{
-        Backing, Badge, Color, FULL_OPACITY, Font, Ink, Measures, PALETTE, Shape, Sizes, Stroke, Text, Thickening, Tool,
-    },
+    shapes::{Backing, Badge, Color, Font, Ink, Measures, PALETTE, Shape, Stroke, Text, Thickening, Tool},
     spine::Spine,
-    styles::{MAXIMUM_THICKNESS, MINIMUM_THICKNESS, Style, StyleChange},
+    styles::{MINIMUM_THICKNESS, Style, StyleChange},
     texts::Texts,
     toolbar::{Anchor, Button, EFFECTS, LastChoices, Layout, Place, Subject},
 };
@@ -44,11 +45,6 @@ const FIXED_LINE: i32 = 1;
 const HIT_SLOP: i32 = 4;
 const OUTLINE_GAP: i32 = 4;
 const PRIVATE_GAP: i32 = 4;
-const SIZE_PRESETS: [i32; 3] = [2, 4, 8];
-const THICKNESS_STEP: i32 = 1;
-const STROKE_GROWTH: Growth = Growth { base: 0, per_thickness: 1 };
-const TEXT_GROWTH: Growth = Growth { base: 10, per_thickness: 3 };
-const BADGE_GROWTH: Growth = Growth { base: 14, per_thickness: 3 };
 const DRAGGED_AREAS: [DraggedArea; 2] = [Drag::selection, Drag::proportional];
 const STROKE_ENDS: [fn(&dyn Shape, Point) -> Point; 2] = [|_, at| at, |stroke, at| stroke.constrained(at)];
 const PICKED_ENDS: [PickedEnd; 2] = [|_, _, at| at, |shape, end, at| shape.constrained_end(end, at)];
@@ -67,18 +63,6 @@ const TOOL_KEYS: [(Key, Tool); 10] = [
     (Key::T, Tool::Text),
     (Key::N, Tool::Badge),
 ];
-
-#[derive(Clone, Copy)]
-struct Growth {
-    base: i32,
-    per_thickness: i32,
-}
-
-impl Growth {
-    fn size(self, thickness: i32) -> i32 {
-        self.base + thickness * self.per_thickness
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ending {
@@ -118,13 +102,8 @@ pub struct CaptureSession {
     texts: &'static Texts,
     selection: Option<Rect>,
     selecting: Box<dyn Selecting>,
-    recent_areas: Vec<Rect>,
-    recalled: Option<(usize, Rect)>,
-    windows: Vec<Rect>,
-    elements: Option<ElementSearch>,
-    element_level: usize,
-    innermost: Option<Rect>,
-    pointer_window: Option<Rect>,
+    recent: RecentAreas,
+    targets: WindowTargets,
     hovered_window: Option<Rect>,
     pointer: Option<Point>,
     shows_loupe: bool,
@@ -144,8 +123,7 @@ pub struct CaptureSession {
     hovered: Option<(Button, Rect)>,
     choices: LastChoices,
     is_tip_shown: bool,
-    notice: Option<Label>,
-    report: Option<Label>,
+    notices: Notices,
     is_on_a_pin: bool,
     is_whole_size_told: bool,
     has_paper: bool,
@@ -167,13 +145,8 @@ impl CaptureSession {
             texts: chrome.texts,
             selection: None,
             selecting: Box::new(Adjustable),
-            recent_areas: Vec::new(),
-            recalled: None,
-            windows: Vec::new(),
-            elements: None,
-            element_level: 0,
-            innermost: None,
-            pointer_window: None,
+            recent: RecentAreas::default(),
+            targets: WindowTargets::default(),
             hovered_window: None,
             pointer: None,
             shows_loupe: true,
@@ -193,8 +166,7 @@ impl CaptureSession {
             hovered: None,
             choices: LastChoices::default(),
             is_tip_shown: false,
-            notice: None,
-            report: None,
+            notices: Notices::default(),
             is_on_a_pin: false,
             is_whole_size_told: false,
             has_paper: false,
@@ -217,24 +189,21 @@ impl CaptureSession {
 
     pub fn keep_windows(&mut self, windows: impl IntoIterator<Item = Rect>) {
         let on_screen = windows.into_iter().filter_map(|window| self.on_screen(window)).collect();
-        self.windows = on_screen;
+        self.targets.keep_windows(on_screen);
     }
 
     pub fn find_elements_with(&mut self, finder: Rc<dyn ElementFinder>, to_screen: Point) {
-        self.elements = Some(ElementSearch::new(finder, to_screen));
+        self.targets.search_with(ElementSearch::new(finder, to_screen));
     }
 
     pub fn receive_element(&mut self) {
-        let Some(search) = self.elements.as_mut() else {
-            return;
-        };
-
-        search.receive();
-        self.light_under_pointer();
+        if self.targets.receive() {
+            self.light_under_pointer();
+        }
     }
 
     pub fn is_looking_for_element(&self) -> bool {
-        self.elements.as_ref().is_some_and(ElementSearch::is_waiting)
+        self.targets.is_waiting()
     }
 
     pub fn area_to_read(&mut self) -> Option<Rect> {
@@ -329,7 +298,7 @@ impl CaptureSession {
     }
 
     pub fn keep_recent_areas(&mut self, areas: Vec<Rect>) {
-        self.recent_areas = areas;
+        self.recent.keep(areas);
     }
 
     pub fn keep_choices(&mut self, choices: LastChoices) {
@@ -341,7 +310,7 @@ impl CaptureSession {
     }
 
     pub fn select_newest_area(&mut self) {
-        let found = self.first_recalled(0..self.recent_areas.len());
+        let found = self.recent.newest(self.bounds);
         self.show_recalled(found);
     }
 
@@ -526,7 +495,7 @@ impl CaptureSession {
             return self.finish(Ending::Pin);
         }
 
-        if self.notice.is_some() || !self.warn_of_unsaved_drawings() {
+        if self.notices.notice().is_some() || !self.warn_of_unsaved_drawings() {
             return Reaction::Finish(Ending::Cancel);
         }
 
@@ -541,7 +510,7 @@ impl CaptureSession {
             return false;
         }
 
-        if self.notice.is_none() {
+        if self.notices.notice().is_none() {
             self.hide_tip();
             let notice = self.placed_notice(discarded);
             self.show_report(None);
@@ -552,7 +521,7 @@ impl CaptureSession {
     }
 
     pub fn notice(&self) -> Option<&Label> {
-        self.notice.as_ref()
+        self.notices.notice()
     }
 
     pub fn report_done(&mut self, text: String) {
@@ -566,7 +535,7 @@ impl CaptureSession {
     }
 
     pub fn report(&self) -> Option<&Label> {
-        self.report.as_ref()
+        self.notices.report()
     }
 
     pub fn type_unit(&mut self, unit: u16) {
@@ -584,11 +553,8 @@ impl CaptureSession {
             return;
         }
 
-        let thickness = self.style().thickness + steps * THICKNESS_STEP;
-        self.restyle(StyleChange {
-            thickness: Some(thickness.clamp(MINIMUM_THICKNESS, MAXIMUM_THICKNESS)),
-            ..StyleChange::default()
-        });
+        let thickness = wheeled_thickness(self.style().thickness, steps);
+        self.restyle(StyleChange { thickness: Some(thickness), ..StyleChange::default() });
         self.refresh_toolbar();
 
         let sizes = self.thickening(steps).text;
@@ -601,7 +567,7 @@ impl CaptureSession {
     }
 
     pub fn show_tip(&mut self) {
-        self.is_tip_shown = self.hovered.is_some() && self.notice.is_none();
+        self.is_tip_shown = self.hovered.is_some() && self.notices.notice().is_none();
         self.refresh_tip();
     }
 
@@ -962,7 +928,7 @@ impl CaptureSession {
 
     fn start_badge(&mut self, at: Point) {
         let style = self.style();
-        let diameter = self.scale.px(BADGE_GROWTH.size(style.thickness));
+        let diameter = badge_diameter(style, self.scale);
         self.begin_shape(Box::new(Badge::new(at, self.layers.next_number(), style.color, diameter)));
     }
 
@@ -1112,10 +1078,7 @@ impl CaptureSession {
     }
 
     fn choose_size(&mut self, index: usize) -> Reaction {
-        self.restyle(StyleChange {
-            thickness: SIZE_PRESETS.get(index).copied(),
-            ..StyleChange::default()
-        });
+        self.restyle(StyleChange { thickness: preset_thickness(index), ..StyleChange::default() });
         self.resize_picked();
         let height = self.font().height;
         self.edit_text(|text| text.set_font(Font { height, ..text.font() }));
@@ -1244,53 +1207,32 @@ impl CaptureSession {
     }
 
     fn recall_older_area(&mut self) -> Reaction {
-        let start = self.recalled_position().map_or(0, |position| position + 1);
-        let found = self.first_recalled(start..self.recent_areas.len());
+        let found = self.recent.older(self.selection, self.bounds);
         self.show_recalled(found);
 
         Reaction::Continue
     }
 
     fn recall_newer_area(&mut self) -> Reaction {
-        let end = self.recalled_position().unwrap_or_default();
-        let found = self.first_recalled((0..end).rev());
+        let found = self.recent.newer(self.selection, self.bounds);
         self.show_recalled(found);
 
         Reaction::Continue
     }
 
-    fn first_recalled(&self, mut positions: impl Iterator<Item = usize>) -> Option<(usize, Rect)> {
-        positions.find_map(|position| {
-            let area = self.recent_areas.get(position).and_then(|area| self.on_screen(*area));
-            area.map(|area| (position, area))
-        })
-    }
-
-    fn show_recalled(&mut self, found: Option<(usize, Rect)>) {
-        let Some((_, area)) = found else {
+    fn show_recalled(&mut self, found: Option<Recalled>) {
+        let Some(found) = found else {
             return;
         };
 
-        self.select(Some(area));
+        self.select(Some(found.1));
         self.keep_area();
-        self.recalled = found;
+        self.recent.recall(found);
         self.refresh_surroundings();
     }
 
-    fn recalled_position(&self) -> Option<usize> {
-        let (position, area) = self.recalled?;
-
-        (self.selection == Some(area)).then_some(position)
-    }
-
-    fn recalled_mark(&self, area: Rect) -> String {
-        let shown = self.recalled_position().filter(|_| self.selection == Some(area));
-
-        shown.map(|position| format!(" · {}/{}", position + 1, self.recent_areas.len())).unwrap_or_default()
-    }
-
     fn on_screen(&self, area: Rect) -> Option<Rect> {
-        area.intersection(self.bounds).filter(|area| !area.is_empty())
+        on_screen(area, self.bounds)
     }
 
     fn select(&mut self, selection: Option<Rect>) {
@@ -1331,13 +1273,13 @@ impl CaptureSession {
     }
 
     fn show_notice(&mut self, notice: Option<Label>) {
-        self.dirty_on_window.extend(areas_of([&self.notice, &notice]));
-        self.notice = notice;
+        let changed = self.notices.show_notice(notice);
+        self.dirty_on_window.extend(changed);
     }
 
     fn show_report(&mut self, report: Option<Label>) {
-        self.dirty_on_window.extend(areas_of([&self.report, &report]));
-        self.report = report;
+        let changed = self.notices.show_report(report);
+        self.dirty_on_window.extend(changed);
     }
 
     fn placed_notice(&self, discarded: usize) -> Label {
@@ -1383,7 +1325,7 @@ impl CaptureSession {
             return None;
         };
 
-        self.window_at(anchor).filter(|_| self.is_a_click())
+        self.targets.target_at(anchor).filter(|_| self.is_a_click())
     }
 
     fn is_a_click(&self) -> bool {
@@ -1400,64 +1342,23 @@ impl CaptureSession {
         self.hovered_window.filter(|_| self.is_a_click())
     }
 
-    fn window_at(&self, at: Point) -> Option<Rect> {
-        self.window_under(at).map(|window| self.element_or(window, at))
-    }
-
-    fn window_under(&self, at: Point) -> Option<Rect> {
-        self.windows.iter().copied().find(|window| window.contains(at))
-    }
-
-    fn element_or(&self, window: Rect, at: Point) -> Rect {
-        let levels = self.levels_at(window, at);
-
-        levels[self.element_level.min(levels.len() - 1)]
-    }
-
-    fn levels_at(&self, window: Rect, at: Point) -> Vec<Rect> {
-        let mut levels = self.elements.as_ref().map(|search| search.elements_at(at, window)).unwrap_or_default();
-        levels.push(window);
-
-        levels
-    }
-
     fn climb(&mut self, steps: i32) {
-        let Some((window, at)) = self.pointer_window.zip(self.pointer_on_picture()) else {
+        let Some(target) = self.pointer_on_picture().and_then(|at| self.targets.climb(steps, at)) else {
             return;
         };
 
-        let outermost = self.levels_at(window, at).len() - 1;
-        self.element_level = self.element_level.saturating_add_signed(steps as isize).min(outermost);
-        self.show_window(Some(self.element_or(window, at)));
+        self.show_window(Some(target));
     }
 
     fn light_under_pointer(&mut self) {
-        let under = self.pointer_window.zip(self.pointer_on_picture());
-        let innermost = under.map(|(window, at)| self.levels_at(window, at)[0]);
-
-        if innermost != self.innermost {
-            self.innermost = innermost;
-            self.element_level = 0;
-        }
-
-        self.show_window(under.map(|(window, at)| self.element_or(window, at)));
-    }
-
-    fn look_for_element(&mut self, at: Point, window: Option<Rect>) {
-        let (Some(search), Some(window)) = (self.elements.as_mut(), window) else {
-            return;
-        };
-
-        search.look_for(at, window);
+        let lit = self.targets.lit(self.pointer_on_picture());
+        self.show_window(lit);
     }
 
     fn hover_window(&mut self, at: Point, modifiers: Modifiers) {
         let is_free = self.drag.is_none() && self.stroke.is_none() && !self.picking.is_editing();
         let selects_window = self.is_pending_click() || (is_free && self.press_selects_window(at, modifiers));
-        let pixel = self.on_picture(at);
-        let window = selects_window.then(|| self.window_under(pixel)).flatten();
-        self.pointer_window = window;
-        self.look_for_element(pixel, window);
+        self.targets.point_at(self.on_picture(at), selects_window);
         self.light_under_pointer();
     }
 
@@ -1566,11 +1467,11 @@ impl CaptureSession {
     }
 
     fn measured(&self) -> Option<Measures> {
-        let elements = self.elements.as_ref()?;
-        let within = self.lit_window().and(self.pointer_window).or(self.chosen_area())?;
-        let mut others = elements.elements_touching(within);
+        let under_pointer = self.targets.window_under_pointer();
+        let within = self.lit_window().and(under_pointer).or(self.chosen_area())?;
+        let mut others = self.targets.elements_touching(within)?;
         let element = self.lit_window().or_else(|| self.innermost_of(&others, within))?;
-        others.extend(self.pointer_window);
+        others.extend(under_pointer);
         let measure = |text: &str, height: i32| self.text_measure.measure(text, height);
 
         Some(Measures::new(element, &gaps(element, &others, within), within, self.scale, &measure))
@@ -1761,10 +1662,7 @@ impl CaptureSession {
     }
 
     fn shown_size(&self) -> Option<usize> {
-        let thickness = self.style().thickness;
-        let distances = SIZE_PRESETS.iter().map(|preset| (preset - thickness).abs());
-
-        distances.enumerate().min_by_key(|(_, distance)| *distance).map(|(index, _)| index)
+        nearest_preset(self.style().thickness)
     }
 
     fn shown_color(&self) -> Color {
@@ -1791,7 +1689,7 @@ impl CaptureSession {
     }
 
     fn label(&self, area: Rect) -> Label {
-        let text = format!("{} × {}{}", area.width(), area.height(), self.recalled_mark(area));
+        let text = format!("{} × {}{}", area.width(), area.height(), self.recent.mark(self.selection, area));
         let size = self.label_size(&text);
         let origin = label_origin(self.in_view(area), size, self.scale.px(LABEL_GAP), self.stage());
 
@@ -1831,41 +1729,15 @@ impl CaptureSession {
     }
 
     fn ink(&self) -> Ink {
-        let style = self.style();
-
-        Ink {
-            color: style.color,
-            width: self.scale.px(style.thickness).max(MINIMUM_THICKNESS),
-            opacity: FULL_OPACITY,
-        }
+        drawing_sizes::ink(self.style(), self.scale)
     }
 
     fn thickening(&self, steps: i32) -> Thickening {
-        Thickening {
-            steps,
-            stroke: self.sizes(STROKE_GROWTH),
-            text: self.sizes(TEXT_GROWTH),
-            badge: self.sizes(BADGE_GROWTH),
-        }
-    }
-
-    fn sizes(&self, growth: Growth) -> Sizes {
-        let size = |thickness| self.scale.px(growth.size(thickness));
-
-        Sizes {
-            step: self.scale.px(THICKNESS_STEP * growth.per_thickness),
-            least: size(MINIMUM_THICKNESS),
-            most: size(MAXIMUM_THICKNESS),
-        }
+        drawing_sizes::thickening(steps, self.scale)
     }
 
     fn font(&self) -> Font {
-        let style = self.style();
-
-        Font {
-            color: style.color,
-            height: self.scale.px(TEXT_GROWTH.size(style.thickness)),
-        }
+        drawing_sizes::font(self.style(), self.scale)
     }
 }
 
@@ -1894,10 +1766,6 @@ fn with_end_at(layer: &Layer, end: usize, to: Point) -> Layer {
     }
 
     layer.with_end(end, to).map_or_else(|| Rc::clone(layer), Rc::from)
-}
-
-fn areas_of(shown: [&Option<Label>; 2]) -> Vec<Rect> {
-    shown.into_iter().flatten().map(|label| label.area).collect()
 }
 
 fn is_same_text(before: &Text, after: &Text) -> bool {

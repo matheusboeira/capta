@@ -11,6 +11,40 @@ const MARK: i32 = 16;
 const MARK_LEFT: i32 = 10;
 const MARK_GAP: i32 = 8;
 
+#[derive(Default)]
+pub struct Notices {
+    notice: Option<Label>,
+    report: Option<Label>,
+}
+
+impl Notices {
+    pub fn notice(&self) -> Option<&Label> {
+        self.notice.as_ref()
+    }
+
+    pub fn report(&self) -> Option<&Label> {
+        self.report.as_ref()
+    }
+
+    pub fn show_notice(&mut self, notice: Option<Label>) -> Vec<Rect> {
+        let changed = areas_of([&self.notice, &notice]);
+        self.notice = notice;
+
+        changed
+    }
+
+    pub fn show_report(&mut self, report: Option<Label>) -> Vec<Rect> {
+        let changed = areas_of([&self.report, &report]);
+        self.report = report;
+
+        changed
+    }
+}
+
+fn areas_of(shown: [&Option<Label>; 2]) -> Vec<Rect> {
+    shown.into_iter().flatten().map(|label| label.area).collect()
+}
+
 pub fn discard_notice(drawings: usize, words: [&str; 2], measure: &dyn TextMeasure, scale: Scale) -> Label {
     let text = words[usize::from(drawings > 1)].replace(PLACEHOLDER, &drawings.to_string());
 
