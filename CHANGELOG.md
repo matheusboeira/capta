@@ -9,6 +9,7 @@
 - **The picture in both editors casts a shadow on the gray desk** instead of a blue outline with grips. Dragging its edges still crops it, and a smaller area shows its outline as before. The title bar is 4 px taller and its icon sits over the tool column.
 - **The editors crop again.** The long capture shows its grips over the shadow, so it is clear its edges crop, and the pin being drawn on crops from its edges too. Turning the pencil off, or Enter, leaves a new pin of the cropped area, in the same place, with the drawings part of the picture. With no tool in hand, dragging inside the cropped area moves it.
 - **The long capture stays open** after copying, saving or copying the text, as the pin being drawn on already did.
+- **Saving again writes over the same file.** In a pin or an editor the first save picks the file as before; the next ones, also after the pencil or a crop, write over it, and the recent captures keep one entry for it.
 - **The pencil opens with no tool in hand**, as the long capture does, instead of the last tool used.
 - **A pin is only the picture**, with no title bar, so it lines up with the screen under it. With the pointer over it, draw, save, copy, ⋯ and close show in its top right corner; ⋯ opens the size, the zoom, copy the text, minimize and maximize. A pin of a single line of text is at least 56 px tall, so these buttons fit.
 

@@ -31,7 +31,7 @@ use windows::{
 
 use super::folder_picker;
 use crate::{
-    application::ports::{DeliveryFailure, Destination, Receipt, SettingsStore},
+    application::ports::{DeliveryFailure, Destination, Overwrite, Receipt, SettingsStore},
     domain::{
         geometry::Rect,
         image::Image,
@@ -132,6 +132,14 @@ impl Destination for ScreenshotsFolder {
 
     fn asks_first(&self) -> bool {
         self.settings.load().asks_where_to_save
+    }
+}
+
+impl Overwrite for ScreenshotsFolder {
+    fn write_over(&self, image: &Image, file: &Path) -> std::result::Result<Receipt, DeliveryFailure> {
+        let written = write_without_leftovers(image, file, &self.settings.load());
+
+        written.map(|_| Receipt::Saved(file.to_path_buf())).map_err(|_| DeliveryFailure::NotSaved)
     }
 }
 

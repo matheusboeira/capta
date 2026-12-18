@@ -46,7 +46,8 @@ impl PageEditor {
         };
 
         editor_window::lead_the_other_windows(window);
-        overlay::draw_in(window, kit, picture, self.editing(page, work, bar, pinned_over(place, &self.kit, look)));
+        let own = PageEditor { kit: self.kit.for_a_new_window() };
+        overlay::draw_in(window, kit, picture, own.editing(page, work, bar, pinned_over(place, &own.kit, look)));
 
         Ok(())
     }

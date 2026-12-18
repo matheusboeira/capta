@@ -73,16 +73,22 @@ const MORE_ACTIONS: [CaptionAction; 5] = [
 const MORE_ICONS: [Icon; 5] = [icons::MINUS, icons::PLUS, icons::COPY_TEXT, icons::MINUS, icons::MAXIMIZE];
 const MORE_GROUPS: [usize; 3] = [2, 1, 2];
 
+#[derive(Clone)]
 pub struct PinKit {
     pub app_window: HWND,
     pub settings: Rc<dyn SettingsStore>,
     pub clipboard: Rc<dyn Destination>,
     pub text: Rc<dyn Destination>,
     pub file: Rc<dyn Destination>,
+    pub new_file: Rc<dyn Fn() -> Rc<dyn Destination>>,
     pub fonts: Rc<Fonts>,
 }
 
 impl PinKit {
+    pub fn for_a_new_window(&self) -> Rc<PinKit> {
+        Rc::new(PinKit { file: (self.new_file)(), ..self.clone() })
+    }
+
     pub fn look_of(&self, kind: PinKind) -> PinLook {
         PinLook { kind, words: self.words() }
     }
@@ -167,7 +173,7 @@ impl ScreenPins {
         let window = editor_window::create(place, look.title())?;
         let pin = Pin::new(picture.size(), look, editor_window::scale_of(window), self.kit.fonts.clone());
         let pin = (self.arrange)(pin, place);
-        show_in(window, Rc::clone(&self.kit), pin, PinnedPicture::without_drawings(picture));
+        show_in(window, self.kit.for_a_new_window(), pin, PinnedPicture::without_drawings(picture));
         (self.once_open)(window);
 
         Ok(())

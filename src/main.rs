@@ -12,6 +12,7 @@ use windows::{Win32::Foundation::HWND, core::Result};
 use application::{
     delivery::Destinations,
     ports::{Destination, ReleaseFeed},
+    same_file::SameFile,
     update::Updates,
 };
 use domain::release::Version;
@@ -96,6 +97,16 @@ fn updates_from(feed: impl ReleaseFeed + 'static) -> Updates {
     )
 }
 
+type Files = Rc<dyn Fn() -> Rc<dyn Destination>>;
+
+fn same_files(folder: Rc<ScreenshotsFolder>) -> Files {
+    Rc::new(move || -> Rc<dyn Destination> { Rc::new(SameFile::new(folder.clone(), folder.clone())) })
+}
+
+fn logical_files(files: Files, settings: Rc<RegistrySettings>) -> Files {
+    Rc::new(move || -> Rc<dyn Destination> { Rc::new(LogicalSize::new(files(), settings.clone())) })
+}
+
 fn capture_kit(window: HWND) -> Result<CaptureKit> {
     let settings = Rc::new(RegistrySettings::new());
     let chrome_fonts = Rc::new(Fonts::new(CHROME_FACE)?);
@@ -105,6 +116,8 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
     let clipboard: Rc<dyn Destination> = Rc::new(LogicalSize::new(keeping_copy, settings.clone()));
     let screenshots = Rc::new(ScreenshotsFolder::new(settings.clone()));
     let file: Rc<dyn Destination> = Rc::new(LogicalSize::new(screenshots.clone(), settings.clone()));
+    let files_as_is = same_files(screenshots.clone());
+    let files = logical_files(files_as_is.clone(), settings.clone());
     let file_drag = Rc::new(LogicalSize::new(Rc::new(FileDrag), settings.clone()));
     let text = Rc::new(TextCopy::new(window, settings.clone()));
 
@@ -113,7 +126,8 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         settings: settings.clone(),
         clipboard: clipboard.clone(),
         text: text.clone(),
-        file: file.clone(),
+        file: files(),
+        new_file: files,
         fonts: chrome_fonts.clone(),
     });
 
@@ -125,7 +139,8 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         settings: settings.clone(),
         clipboard: clipboard_as_is.clone(),
         text: text.clone(),
-        file: screenshots,
+        file: files_as_is(),
+        new_file: files_as_is,
         fonts: chrome_fonts.clone(),
     });
 

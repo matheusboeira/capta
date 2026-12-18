@@ -124,6 +124,10 @@ pub trait Destination {
     }
 }
 
+pub trait Overwrite {
+    fn write_over(&self, image: &Image, file: &Path) -> Result<Receipt, DeliveryFailure>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
