@@ -17,7 +17,7 @@ use crate::{
         caption::{CaptionAction, CaptionButton, TitleBar},
         chrome::{Chrome, Label, Loupe, OptionsTitle, ToolbarChrome, ToolbarItem},
         copied_card::{CARD_ACTIONS, CardAction, CopiedCard},
-        corner_bar::{BUTTON_ROUNDING, CORNER_ROUNDING, CornerButtons},
+        corner_bar::CornerButtons,
         scroll_panel::ScrollPanel,
         scrolling::Phase,
     },
@@ -110,6 +110,11 @@ const PIN_KIND_ICONS: [Icon; 2] = [icons::PIN, icons::SCROLL];
 const SCROLL_BAR: Tint = Tint { color: PANEL, opacity: 0xB0 };
 const LIGHT_EDGE: Tint = Tint { color: WHITE, opacity: 0x80 };
 const LIGHT_EDGE_WIDTH: i32 = 1;
+const CORNER_PANEL: Tint = Tint { color: PANEL, opacity: 0xD9 };
+const CORNER_EDGE: Tint = Tint { color: WHITE, opacity: 0x14 };
+const CORNER_DIVIDER: Tint = Tint { color: WHITE, opacity: 0x24 };
+const CORNER_HOVER: Tint = Tint { color: WHITE, opacity: 0x1A };
+const CORNER_ICON: Tint = Tint { color: WHITE, opacity: 0xB8 };
 const MAP_FRAME: Color = Color { red: 0x8D, green: 0xB2, blue: 0xFF };
 const MAP_FRAME_FILL: Tint = Tint { color: MAP_FRAME, opacity: 0x2B };
 const MAP_FRAME_WIDTH: f32 = 2.0;
@@ -385,22 +390,30 @@ impl ChromePainter {
     }
 
     pub fn paint_corner_bar(&self, scene: &mut Frame, origin: Point, corner: &CornerButtons) {
-        let dc = scene.dc();
         let mut canvas = ChromeCanvas::new(scene, origin);
-        let look = ButtonLook {
-            still: TITLE_COLORS[usize::from(true)].button,
-            rounding: self.scale.px(BUTTON_ROUNDING) as f32,
+        let (edge, panel) = (corner.panel.inflated(LIGHT_EDGE_WIDTH), corner.panel);
+        canvas.fill_rounded(edge, pill_radius(edge), CORNER_EDGE);
+        canvas.fill_rounded(panel, pill_radius(panel), CORNER_PANEL);
+        canvas.fill_rounded(corner.divider, 0.0, CORNER_DIVIDER);
+
+        for button in &corner.buttons {
+            self.paint_corner_button(&mut canvas, button);
+        }
+    }
+
+    fn paint_corner_button(&self, canvas: &mut ChromeCanvas, button: &CaptionButton) {
+        let (background, icon_tint) = match (button.action, button.is_hovered) {
+            (CaptionAction::Close, true) => (Some(Tint::opaque(CLOSE_HOVER)), Tint::opaque(WHITE)),
+            (_, true) => (Some(CORNER_HOVER), Tint::opaque(WHITE)),
+            (_, false) => (None, CORNER_ICON),
         };
-        let rounding = self.scale.px(CORNER_ROUNDING) as f32;
 
-        with_viewport(dc, origin, || {
-            fill_with_light_edge(&mut canvas, corner.panel, rounding, Tint::opaque(PANEL));
-            canvas.fill_rounded(corner.divider, 0.0, Tint::opaque(TITLE_DIVIDER));
+        background.iter().for_each(|tint| canvas.fill_rounded(button.area, pill_radius(button.area), *tint));
 
-            for button in &corner.buttons {
-                self.paint_caption_button(dc, &mut canvas, button, look);
-            }
-        });
+        if let Some(icon) = caption_icon(button.action) {
+            let area = centered_square(button.area, self.scale.px(CAPTION_ICON_SIZE));
+            canvas.icon_lined(icon, area, icon_tint, self.scale.exact_px(CAPTION_LINE));
+        }
     }
 
     fn paint_caption_button(&self, dc: HDC, canvas: &mut ChromeCanvas, button: &CaptionButton, look: ButtonLook) {
@@ -872,6 +885,10 @@ fn fill_with_light_edge(canvas: &mut ChromeCanvas, area: Rect, radius: f32, tint
     let edge = LIGHT_EDGE_WIDTH as f32;
     canvas.fill_rounded(area.inflated(LIGHT_EDGE_WIDTH), radius + edge, LIGHT_EDGE);
     canvas.fill_rounded(area, radius, tint);
+}
+
+fn pill_radius(area: Rect) -> f32 {
+    area.height() as f32 / 2.0
 }
 
 fn centered_square(area: Rect, side: i32) -> Rect {

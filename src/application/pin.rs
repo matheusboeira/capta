@@ -829,7 +829,7 @@ mod tests {
         let pin = revealed(pin_over(line));
         let corner = pin.corner_buttons().unwrap().panel;
 
-        assert_eq!(pin.window(), Rect { top: 300 - 18, bottom: 320 + 18, ..line });
+        assert_eq!(pin.window(), Rect { top: 300 - 13, bottom: 320 + 13, ..line });
         assert_eq!(corner_on_screen(pin.window(), pin.viewport()), line.origin());
         assert!(corner.top >= 0 && corner.bottom <= pin.window().height());
     }
@@ -1038,13 +1038,13 @@ mod tests {
 
     #[test]
     fn a_picture_narrower_than_the_window_grows_by_as_much_as_its_edge_is_pulled() {
-        let small = Rect { left: 500, top: 300, right: 600, bottom: 340 };
+        let small = Rect { left: 500, top: 300, right: 600, bottom: 330 };
         let start = pin_over(small).window();
         let (pin, window) = pulled(pin_over(small), RIGHT, Rect { right: start.right + 40, ..start });
 
-        assert_eq!((pin.viewport().percent(), pin.viewport().shown()), (140, Size { width: 140, height: 56 }));
+        assert_eq!((pin.viewport().percent(), pin.viewport().shown()), (140, Size { width: 140, height: 42 }));
         assert_eq!(window, start);
-        assert_eq!(pin.smallest_window(), Size { width: 240, height: 56 });
+        assert_eq!(pin.smallest_window(), Size { width: 240, height: 46 });
     }
 
     #[test]

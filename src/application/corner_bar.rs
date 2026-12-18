@@ -1,13 +1,11 @@
 use super::caption::{CaptionAction, CaptionButton};
 use crate::domain::geometry::{Point, Rect, Scale, Size};
 
-const BUTTON: Size = Size { width: 34, height: 30 };
-const PADDING: i32 = 3;
-const MARGIN: i32 = 10;
+const BUTTON: Size = Size { width: 30, height: 26 };
+const PADDING: i32 = 2;
+const MARGIN: i32 = 8;
 const DIVIDER: Size = Size { width: 1, height: 18 };
 const DIVIDER_GAP: i32 = 3;
-pub const CORNER_ROUNDING: i32 = 10;
-pub const BUTTON_ROUNDING: i32 = 8;
 
 const TOOLS: [CaptionAction; 3] = [CaptionAction::Draw, CaptionAction::Copy, CaptionAction::More];
 const WINDOW_ONES: [CaptionAction; 2] = [CaptionAction::Minimize, CaptionAction::Close];
@@ -152,9 +150,9 @@ mod tests {
                 CaptionAction::Close
             ]
         );
-        assert_eq!((buttons.panel.right, buttons.panel.top), (690, 10));
-        assert_eq!(buttons.panel.size(), Size { width: 6 + 5 * 34 + 7, height: 36 });
-        assert_eq!((close.right, close.top, minimize.right), (687, 13, close.left));
+        assert_eq!((buttons.panel.right, buttons.panel.top), (692, 8));
+        assert_eq!(buttons.panel.size(), Size { width: 4 + 5 * 30 + 7, height: 30 });
+        assert_eq!((close.right, close.top, minimize.right), (690, 10, close.left));
         assert!(buttons.divider.left >= more.right && buttons.divider.right <= minimize.left);
     }
 
