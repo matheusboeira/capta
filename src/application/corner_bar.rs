@@ -9,7 +9,8 @@ const DIVIDER_GAP: i32 = 3;
 pub const CORNER_ROUNDING: i32 = 10;
 pub const BUTTON_ROUNDING: i32 = 8;
 
-const TOOLS: [CaptionAction; 4] = [CaptionAction::Draw, CaptionAction::Save, CaptionAction::Copy, CaptionAction::More];
+const TOOLS: [CaptionAction; 3] = [CaptionAction::Draw, CaptionAction::Copy, CaptionAction::More];
+const WINDOW_ONES: [CaptionAction; 2] = [CaptionAction::Minimize, CaptionAction::Close];
 
 pub struct CornerButtons {
     pub panel: Rect,
@@ -77,7 +78,7 @@ impl CornerBar {
     fn panel_size(&self) -> Size {
         let padding = self.scale.px(PADDING);
         let button = self.button();
-        let width = 2 * padding + (TOOLS.len() as i32 + 1) * button.width + self.divider_room();
+        let width = 2 * padding + (TOOLS.len() + WINDOW_ONES.len()) as i32 * button.width + self.divider_room();
 
         Size { width, height: 2 * padding + button.height }
     }
@@ -89,9 +90,12 @@ impl CornerBar {
         let corner = Point { x: panel.left + padding, y: panel.top + padding };
         let at = |index: i32| Rect::sized(Point { x: corner.x + index * button.width, ..corner }, button);
         let tools = TOOLS.iter().enumerate().map(|(index, action)| (*action, at(index as i32)));
-        let close = Rect::sized(Point { x: panel.right - padding - button.width, ..corner }, button);
+        let first_window_one = panel.right - padding - WINDOW_ONES.len() as i32 * button.width;
+        let window_at =
+            |index: i32| Rect::sized(Point { x: first_window_one + index * button.width, ..corner }, button);
+        let window_ones = WINDOW_ONES.iter().enumerate().map(move |(index, action)| (*action, window_at(index as i32)));
 
-        tools.chain(std::iter::once((CaptionAction::Close, close))).collect()
+        tools.chain(window_ones).collect()
     }
 
     fn divider(&self, room: Rect) -> Rect {
@@ -100,10 +104,10 @@ impl CornerBar {
             width: self.scale.px(DIVIDER.width),
             height: self.scale.px(DIVIDER.height),
         };
-        let close_left = panel.right - self.scale.px(PADDING) - self.button().width;
+        let window_ones_left = panel.right - self.scale.px(PADDING) - WINDOW_ONES.len() as i32 * self.button().width;
 
         let origin = Point {
-            x: close_left - self.scale.px(DIVIDER_GAP) - size.width,
+            x: window_ones_left - self.scale.px(DIVIDER_GAP) - size.width,
             y: panel.top + (panel.height() - size.height) / 2,
         };
 
@@ -133,28 +137,34 @@ mod tests {
     }
 
     #[test]
-    fn the_corner_holds_draw_save_copy_more_and_close_at_the_top_right_of_the_picture() {
+    fn the_corner_holds_draw_copy_and_more_then_minimize_and_close_at_the_top_right_of_the_picture() {
         let bar = CornerBar::new(Scale::from_dpi(96));
         let buttons = bar.buttons(ROOM);
-        let close = buttons.buttons[4].area;
+        let [more, minimize, close] = [2, 3, 4].map(|index| buttons.buttons[index].area);
 
         assert_eq!(
             actions(&bar),
-            [CaptionAction::Draw, CaptionAction::Save, CaptionAction::Copy, CaptionAction::More, CaptionAction::Close]
+            [
+                CaptionAction::Draw,
+                CaptionAction::Copy,
+                CaptionAction::More,
+                CaptionAction::Minimize,
+                CaptionAction::Close
+            ]
         );
         assert_eq!((buttons.panel.right, buttons.panel.top), (690, 10));
         assert_eq!(buttons.panel.size(), Size { width: 6 + 5 * 34 + 7, height: 36 });
-        assert_eq!((close.right, close.top), (687, 13));
-        assert!(buttons.divider.left >= buttons.buttons[3].area.right && buttons.divider.right <= close.left);
+        assert_eq!((close.right, close.top, minimize.right), (687, 13, close.left));
+        assert!(buttons.divider.left >= more.right && buttons.divider.right <= minimize.left);
     }
 
     #[test]
     fn a_pointer_on_a_button_lights_it_and_one_off_the_buttons_lights_none() {
         let mut bar = CornerBar::new(Scale::from_dpi(96));
-        let save = bar.buttons(ROOM).buttons[1].area;
+        let copy = bar.buttons(ROOM).buttons[1].area;
 
-        assert!(bar.hover(ROOM, Some(save.center())));
-        assert_eq!(bar.action_at(ROOM, save.center()), Some(CaptionAction::Save));
+        assert!(bar.hover(ROOM, Some(copy.center())));
+        assert_eq!(bar.action_at(ROOM, copy.center()), Some(CaptionAction::Copy));
         assert!(bar.buttons(ROOM).buttons[1].is_hovered);
         assert!(bar.hover(ROOM, Some(Point { x: 300, y: 200 })));
         assert!(!bar.hover(ROOM, None));

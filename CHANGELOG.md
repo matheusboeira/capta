@@ -11,7 +11,7 @@
 - **The long capture stays open** after copying, saving or copying the text, as the pin being drawn on already did.
 - **Saving again writes over the same file.** In a pin or an editor the first save picks the file as before; the next ones, also after the pencil or a crop, write over it, and the recent captures keep one entry for it.
 - **The pencil opens with no tool in hand**, as the long capture does, instead of the last tool used.
-- **A pin is only the picture**, with no title bar, so it lines up with the screen under it. With the pointer over it, draw, save, copy, ⋯ and close show in its top right corner; ⋯ opens the size, the zoom, copy the text, minimize and maximize. A pin of a single line of text is at least 56 px tall, so these buttons fit.
+- **A pin is only the picture**, with no title bar, so it lines up with the screen under it. With the pointer over it, draw, copy and ⋯, then minimize and close, show in its top right corner. ⋯ opens the size and zoom, a row of −, Ajustar and + that keeps the menu open, save, copy the text and maximize. A pin of a single line of text is at least 56 px tall, so these buttons fit.
 
 ## 0.9.4 — 2026-12-17
 

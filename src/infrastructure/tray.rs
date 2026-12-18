@@ -398,7 +398,8 @@ mod tests {
             Entry::Command { label, .. }
             | Entry::Staying { label, .. }
             | Entry::Note { label, .. }
-            | Entry::Submenu { label, .. } => label.clone(),
+            | Entry::Submenu { label, .. }
+            | Entry::Steps { label, .. } => label.clone(),
         }
     }
 

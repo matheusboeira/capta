@@ -1,6 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
 use windows::{
@@ -11,10 +11,10 @@ use windows::{
             Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
             WindowsAndMessaging::{
                 HTCAPTION, PostMessageW, SHOW_WINDOW_CMD, SIZE_MINIMIZED, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
-                ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_DRAWITEM, WM_ENTERIDLE,
-                WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MEASUREITEM,
-                WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT,
-                WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE,
+                ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_DRAWITEM,
+                WM_ENTERIDLE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+                WM_MEASUREITEM, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCMOUSELEAVE,
+                WM_NCMOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE,
             },
         },
     },
@@ -53,7 +53,7 @@ use crate::{
         frame::Frame,
         gdi::from_win_rect,
         icons::{self, Icon},
-        popup_menu::{self, Entry},
+        popup_menu::{self, Entry, Menu},
         screen_areas::work_area_around,
         theme::Theme,
     },
@@ -63,15 +63,18 @@ const HANDLED: Option<LRESULT> = Some(LRESULT(0));
 const CURSOR_WAS_SET: Option<LRESULT> = Some(LRESULT(1));
 const PENCIL_PRESSED: u32 = WM_APP + 2;
 const PIN_MENU_ICONS: [Icon; 4] = [icons::COPY, icons::COPY_TEXT, icons::SAVE, icons::CLOSE];
-const MORE_ACTIONS: [CaptionAction; 5] = [
+const MORE_ACTIONS: [CaptionAction; 6] = [
     CaptionAction::ZoomOut,
+    CaptionAction::ActualSize,
     CaptionAction::ZoomIn,
+    CaptionAction::Save,
     CaptionAction::CopyText,
-    CaptionAction::Minimize,
     CaptionAction::Maximize,
 ];
-const MORE_ICONS: [Icon; 5] = [icons::MINUS, icons::PLUS, icons::COPY_TEXT, icons::MINUS, icons::MAXIMIZE];
-const MORE_GROUPS: [usize; 3] = [2, 1, 2];
+const ZOOM_STEPS: [usize; 3] = [0, 1, 2];
+const MORE_COMMANDS: [usize; 3] = [3, 4, 5];
+const MORE_ICONS: [Icon; 3] = [icons::SAVE, icons::COPY_TEXT, icons::MAXIMIZE];
+const SUMMARY: usize = MORE_ACTIONS.len();
 
 #[derive(Clone)]
 pub struct PinKit {
@@ -207,7 +210,7 @@ pub fn show_in(window: HWND, kit: Rc<PinKit>, mut pin: Pin, picture: PinnedPictu
         pin: RefCell::new(pin),
         grab: Cell::new(None),
         wheel_rest: Cell::new(0),
-        is_showing_a_menu: Cell::new(false),
+        open_menu: RefCell::new(Weak::new()),
     };
 
     window_state::become_window_of(window, pinned, pin_proc);
@@ -222,7 +225,7 @@ struct PinnedCapture {
     pin: RefCell<Pin>,
     grab: Cell<Option<Point>>,
     wheel_rest: Cell<i32>,
-    is_showing_a_menu: Cell<bool>,
+    open_menu: RefCell<Weak<Menu>>,
 }
 
 unsafe extern "system" fn pin_proc(window: HWND, id: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -299,6 +302,7 @@ impl PinnedCapture {
             WM_MOUSEWHEEL => self.turn_wheel(window, wheel_delta(wparam)),
             WM_MOUSEHWHEEL => self.tilt_wheel(window, wheel_delta(wparam)),
             WM_RBUTTONUP => self.show_menu(window),
+            WM_COMMAND => self.step_the_zoom(window, wparam),
             WM_MEASUREITEM => popup_menu::measure(lparam),
             WM_DRAWITEM => popup_menu::draw(lparam),
             WM_ENTERIDLE => popup_menu::frame_open_menus(),
@@ -461,7 +465,7 @@ impl PinnedCapture {
     }
 
     fn leave(&self, window: HWND) -> Option<LRESULT> {
-        let is_away = !self.is_showing_a_menu.get() && !is_under_the_pointer(window);
+        let is_away = self.open_menu.borrow().strong_count() == 0 && !is_under_the_pointer(window);
 
         if is_away && self.pin.borrow_mut().tuck_away() {
             repaint(window);
@@ -471,9 +475,9 @@ impl PinnedCapture {
     }
 
     fn pick_from(&self, window: HWND, groups: &[&[Entry]]) -> Option<usize> {
-        self.is_showing_a_menu.set(true);
-        let picked = popup_menu::show(window, groups).ok().and_then(popup_menu::index_of);
-        self.is_showing_a_menu.set(false);
+        let menu = Menu::with(window, groups).ok().map(Rc::new);
+        self.open_menu.replace(menu.as_ref().map_or_else(Weak::new, Rc::downgrade));
+        let picked = menu.and_then(|menu| popup_menu::index_of(menu.pick()));
         self.follow_the_pointer(window);
 
         picked
@@ -539,19 +543,32 @@ impl PinnedCapture {
 
     fn show_more(&self, window: HWND) -> Option<LRESULT> {
         let words = self.kit.words();
-        let summary = Entry::Note {
-            id: popup_menu::NO_COMMAND,
-            label: self.pin.borrow().summary(),
-            icon: None,
+        let steps = Entry::Steps {
+            ids: ZOOM_STEPS.map(popup_menu::command_at),
+            label: words.pin_more[0].into(),
         };
-        let labels = [words.pin_more[0], words.pin_more[1], words.pin_menu[1], words.pin_more[2], words.pin_more[3]];
-        let entries = more_menu(labels);
-        let (zoom, rest) = entries.split_at(MORE_GROUPS[0]);
-        let (reading, window_ones) = rest.split_at(MORE_GROUPS[1]);
-        let picked = self.pick_from(window, &[&[summary], zoom, reading, window_ones]);
+        let [save, copy_text, maximize] = more_commands([words.pin_menu[2], words.pin_menu[1], words.pin_more[1]]);
+        let picked = self.pick_from(window, &[&[self.summary()], &[steps], &[save, copy_text], &[maximize]]);
         let action = picked.and_then(|index| MORE_ACTIONS.get(index).copied());
 
         action.and_then(|action| self.press_caption(window, action)).or(HANDLED)
+    }
+
+    fn summary(&self) -> Entry {
+        Entry::Note {
+            id: popup_menu::command_at(SUMMARY),
+            label: self.pin.borrow().summary(),
+            icon: None,
+        }
+    }
+
+    fn step_the_zoom(&self, window: HWND, wparam: WPARAM) -> Option<LRESULT> {
+        let step = popup_menu::index_of(low_word(wparam.0) as i32).filter(|index| ZOOM_STEPS.contains(index))?;
+        self.press_caption(window, MORE_ACTIONS[step]);
+        let menu = self.open_menu.borrow().upgrade();
+        menu.iter().for_each(|menu| _ = menu.change(&self.summary()));
+
+        HANDLED
     }
 
     fn act(&self, window: HWND, action: PinAction) -> Option<LRESULT> {
@@ -622,10 +639,9 @@ fn is_under_the_pointer(window: HWND) -> bool {
     Rect::sized(Point::default(), editor_window::size_of_client(window)).contains(cursor_position(window))
 }
 
-fn more_menu(labels: [&str; 5]) -> Vec<Entry> {
-    let items = labels.into_iter().zip(MORE_ICONS).enumerate();
-
-    items.map(|(index, (label, icon))| Entry::command(popup_menu::command_at(index), label, icon)).collect()
+fn more_commands(labels: [&str; 3]) -> [Entry; 3] {
+    [0, 1, 2]
+        .map(|index| Entry::command(popup_menu::command_at(MORE_COMMANDS[index]), labels[index], MORE_ICONS[index]))
 }
 
 fn ask_to_draw(window: HWND) -> Option<LRESULT> {

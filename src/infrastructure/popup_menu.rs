@@ -3,7 +3,10 @@ use std::{cell::RefCell, iter, pin::Pin, ptr, rc::Rc};
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
-        Graphics::Gdi::{BitBlt, CreateSolidBrush, DeleteObject, ExcludeClipRect, HBRUSH, InvalidateRect, SRCCOPY},
+        Graphics::Gdi::{
+            BitBlt, CreateSolidBrush, DeleteObject, ExcludeClipRect, HBRUSH, HDC, InvalidateRect, SRCCOPY,
+            ScreenToClient, WindowFromDC,
+        },
         System::Threading::GetCurrentThreadId,
         UI::{
             Accessibility::{MSAA_MENU_SIG, MSAAMENUINFO},
@@ -15,12 +18,13 @@ use windows::{
             Input::KeyboardAndMouse::VK_RETURN,
             WindowsAndMessaging::{
                 CallNextHookEx, CreatePopupMenu, DestroyMenu, EnumThreadWindows, GetClassNameW, GetCursorPos,
-                GetMenuItemCount, GetMenuItemInfoW, HMENU, InsertMenuItemW, MENU_ITEM_STATE, MENU_ITEM_TYPE, MENUINFO,
-                MENUITEMINFOW, MFS_DISABLED, MFS_ENABLED, MFS_HILITE, MFT_OWNERDRAW, MFT_SEPARATOR, MIIM_DATA,
-                MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_SUBMENU, MIM_BACKGROUND, MN_GETHMENU, MSG, MSGF_MENU,
-                PostMessageW, SendMessageW, SetForegroundWindow, SetMenuInfo, SetMenuItemInfoW, SetWindowsHookExW,
-                TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, UnhookWindowsHookEx, WH_MSGFILTER, WM_COMMAND,
-                WM_KEYDOWN, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
+                GetMenuItemCount, GetMenuItemInfoW, GetMenuItemRect, HMENU, InsertMenuItemW, MENU_ITEM_STATE,
+                MENU_ITEM_TYPE, MENUINFO, MENUITEMINFOW, MFS_DISABLED, MFS_ENABLED, MFS_HILITE, MFT_OWNERDRAW,
+                MFT_SEPARATOR, MIIM_DATA, MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_SUBMENU, MIM_BACKGROUND, MN_GETHMENU,
+                MSG, MSGF_MENU, MenuItemFromPoint, PostMessageW, SendMessageW, SetForegroundWindow, SetMenuInfo,
+                SetMenuItemInfoW, SetWindowsHookExW, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+                UnhookWindowsHookEx, WH_MSGFILTER, WM_COMMAND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+                WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_RBUTTONDOWN, WM_RBUTTONUP,
             },
         },
     },
@@ -65,6 +69,8 @@ const RIGHT_PADDING: i32 = 10;
 const HOVER_INSET: i32 = 2;
 const HOVER_RADIUS: f32 = 6.0;
 const MINIMUM_WIDTH: i32 = 200;
+const STEPS: usize = 3;
+const MIDDLE_STEP: usize = 1;
 const MENU_CLASS: &str = "#32768";
 const CLASS_NAME_ROOM: usize = 16;
 
@@ -108,6 +114,7 @@ pub enum Entry {
     Staying { id: i32, label: String, icon: Icon },
     Note { id: i32, label: String, icon: Option<Icon> },
     Submenu { label: String, icon: Icon, entries: Vec<Entry> },
+    Steps { ids: [i32; STEPS], label: String },
 }
 
 impl Entry {
@@ -118,7 +125,7 @@ impl Entry {
     fn has_icon(&self) -> bool {
         match self {
             Entry::Command { icon, .. } | Entry::Note { icon, .. } => icon.is_some(),
-            Entry::Staying { .. } | Entry::Submenu { .. } => true,
+            Entry::Staying { .. } | Entry::Submenu { .. } | Entry::Steps { .. } => true,
         }
     }
 }
@@ -197,6 +204,14 @@ trait Piece {
     fn width(&self, style: &Style) -> i32;
     fn height(&self) -> i32;
     fn paint(&self, frame: &mut Frame, style: &Style, ink: Color);
+
+    fn hover_band(&self, row: Rect, _pointer: Option<Point>) -> Rect {
+        row
+    }
+
+    fn steps(&self) -> Option<[u32; STEPS]> {
+        None
+    }
 }
 
 struct Divider;
@@ -296,6 +311,64 @@ impl Piece for Command {
     }
 }
 
+struct Stepper {
+    label: String,
+    commands: [u32; STEPS],
+}
+
+impl Piece for Stepper {
+    fn width(&self, style: &Style) -> i32 {
+        STEPS as i32 * (style.text_width(&self.label, LABEL_TEXT) + 2 * style.scale.px(PLAIN_LABEL_LEFT))
+    }
+
+    fn height(&self) -> i32 {
+        ROW_HEIGHT
+    }
+
+    fn paint(&self, frame: &mut Frame, style: &Style, ink: Color) {
+        let [less, middle, more] = thirds(frame.bounds());
+        let side = style.scale.px(ICON_SIDE);
+        let mut canvas = ChromeCanvas::new(frame, Point::default());
+        canvas.icon(icons::MINUS, square_in(less, side), Tint::opaque(ink));
+        canvas.icon(icons::PLUS, square_in(more, side), Tint::opaque(ink));
+        let font = Font { color: ink, height: style.scale.px(LABEL_TEXT) };
+        let width = style.fonts.measure(&self.label, font.height).width;
+
+        style.write_centered(frame, middle.left + (middle.width() - width) / 2, &self.label, font);
+    }
+
+    fn hover_band(&self, row: Rect, pointer: Option<Point>) -> Rect {
+        let step = pointer.filter(|at| row.contains(*at)).map_or(MIDDLE_STEP, |at| step_at(row, at.x));
+
+        thirds(row)[step]
+    }
+
+    fn steps(&self) -> Option<[u32; STEPS]> {
+        Some(self.commands)
+    }
+}
+
+fn thirds(row: Rect) -> [Rect; STEPS] {
+    let edge = |index: usize| row.left + row.width() * index as i32 / STEPS as i32;
+
+    [0, 1, 2].map(|index| Rect { left: edge(index), right: edge(index + 1), ..row })
+}
+
+fn step_at(row: Rect, x: i32) -> usize {
+    let step = (x - row.left) * STEPS as i32 / row.width().max(1);
+
+    step.clamp(0, MIDDLE_STEP as i32 * 2) as usize
+}
+
+fn square_in(area: Rect, side: i32) -> Rect {
+    let corner = Point {
+        x: area.left + (area.width() - side) / 2,
+        y: area.top + (area.height() - side) / 2,
+    };
+
+    Rect::sized(corner, Size { width: side, height: side })
+}
+
 struct Opener {
     label: Label,
 }
@@ -361,7 +434,7 @@ impl Row {
         }
     }
 
-    fn painted(&self, size: Size, state: ODS_FLAGS) -> Result<Frame> {
+    fn painted(&self, size: Size, state: ODS_FLAGS, pointer: Option<Point>) -> Result<Frame> {
         let (palette, scale) = (self.style.palette, self.style.scale);
         let is_disabled = has(state, ODS_DISABLED);
         let mut frame = Frame::blank(size)?;
@@ -370,10 +443,12 @@ impl Row {
         canvas.fill_rounded(whole, 0.0, Tint::opaque(palette.background));
 
         if has(state, ODS_SELECTED) && !is_disabled {
+            let lit = self.piece.hover_band(whole, pointer);
+
             let band = Rect {
-                left: whole.left + scale.px(HOVER_INSET),
-                right: whole.right - scale.px(HOVER_INSET),
-                ..whole
+                left: lit.left + scale.px(HOVER_INSET),
+                right: lit.right - scale.px(HOVER_INSET),
+                ..lit
             };
 
             canvas.fill_rounded(band, scale.exact_px(HOVER_RADIUS), Tint::opaque(palette.hover));
@@ -394,10 +469,6 @@ pub struct Menu {
     rows: RefCell<Vec<Pin<Box<Row>>>>,
 }
 
-pub fn show(window: HWND, groups: &[&[Entry]]) -> Result<i32> {
-    Ok(Menu::with(window, groups)?.pick())
-}
-
 pub fn measure(lparam: LPARAM) -> Option<LRESULT> {
     let measured = unsafe { (lparam.0 as *mut MEASUREITEMSTRUCT).as_mut() }?;
     let row = row_of(measured.CtlType, measured.itemData)?;
@@ -414,13 +485,21 @@ pub fn draw(lparam: LPARAM) -> Option<LRESULT> {
     let area = from_win_rect(drawn.rcItem);
     let RECT { left, top, right, bottom } = drawn.rcItem;
 
-    if let Ok(frame) = row.painted(area.size(), drawn.itemState) {
+    if let Ok(frame) = row.painted(area.size(), drawn.itemState, pointer_on(drawn.hDC, area)) {
         let _ = unsafe { BitBlt(drawn.hDC, left, top, area.width(), area.height(), Some(frame.dc()), 0, 0, SRCCOPY) };
     }
 
     unsafe { ExcludeClipRect(drawn.hDC, left, top, right, bottom) };
 
     HANDLED
+}
+
+fn pointer_on(dc: HDC, item: Rect) -> Option<Point> {
+    let mut cursor = POINT::default();
+    unsafe { GetCursorPos(&mut cursor) }.ok()?;
+    unsafe { ScreenToClient(WindowFromDC(dc), &mut cursor) }.as_bool().then_some(())?;
+
+    Some(Point { x: cursor.x - item.left, y: cursor.y - item.top })
 }
 
 pub fn frame_open_menus() -> Option<LRESULT> {
@@ -611,6 +690,11 @@ fn made_of(entry: &Entry, left: i32) -> (Item<'_>, Box<dyn Piece>) {
             (Item::staying(label, *id), Box::new(Command::new(label, Some(*icon), left)))
         }
         Entry::Note { id, label, icon } => (Item::disabled(label, *id), Box::new(Command::new(label, *icon, left))),
+        Entry::Steps { ids, label } => {
+            let stepper = Stepper { label: label.clone(), commands: ids.map(|id| id as u32) };
+
+            (Item::staying(label, ids[MIDDLE_STEP]), Box::new(stepper))
+        }
         Entry::Submenu { label, icon, .. } => {
             let label_piece = Label { text: label.clone(), icon: Some(*icon), left };
 
@@ -621,6 +705,10 @@ fn made_of(entry: &Entry, left: i32) -> (Item<'_>, Box<dyn Piece>) {
 
 unsafe extern "system" fn keep_open(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let message = unsafe { (lparam.0 as *const MSG).as_ref() }.filter(|_| code == MSGF_MENU as i32);
+
+    if let Some(answer) = message.and_then(step) {
+        return answer;
+    }
 
     let chosen = message.filter(|message| is_choice(message)).and_then(|message| Some((message, lit_choice()?)));
 
@@ -635,6 +723,53 @@ unsafe extern "system" fn keep_open(code: i32, wparam: WPARAM, lparam: LPARAM) -
     }
 
     LEFT_TO_THE_MENU
+}
+
+struct StepsUnder {
+    window: HWND,
+    area: Rect,
+    owner: HWND,
+    commands: [u32; STEPS],
+}
+
+fn step(message: &MSG) -> Option<LRESULT> {
+    let steps = steps_under(message.pt)?;
+
+    match message.message {
+        WM_MOUSEMOVE => steps.repaint(),
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN => Some(TAKEN_FROM_THE_MENU),
+        WM_LBUTTONUP | WM_RBUTTONUP => Some(steps.press(message.pt.x)),
+        _ => None,
+    }
+}
+
+impl StepsUnder {
+    fn repaint(&self) -> Option<LRESULT> {
+        let _ = unsafe { InvalidateRect(Some(self.window), None, false) };
+
+        None
+    }
+
+    fn press(&self, x: i32) -> LRESULT {
+        let command = self.commands[step_at(self.area, x)];
+        unsafe { SendMessageW(self.owner, WM_COMMAND, Some(WPARAM(command as usize)), None) };
+
+        TAKEN_FROM_THE_MENU
+    }
+}
+
+fn steps_under(point: POINT) -> Option<StepsUnder> {
+    open_menus().into_iter().find_map(|(window, menu)| steps_at(window, menu, point))
+}
+
+fn steps_at(window: HWND, menu: HMENU, point: POINT) -> Option<StepsUnder> {
+    let place = u32::try_from(unsafe { MenuItemFromPoint(Some(window), menu, point) }).ok()?;
+    let row = row_of(ODT_MENU, item_at(menu, place).ok()?.dwItemData)?;
+    let (commands, owner) = (row.piece.steps()?, row.staying?.owner);
+    let mut area = RECT::default();
+    unsafe { GetMenuItemRect(Some(window), menu, place, &mut area) }.ok()?;
+
+    Some(StepsUnder { window, area: from_win_rect(area), owner, commands })
 }
 
 fn is_choice(message: &MSG) -> bool {
@@ -827,8 +962,8 @@ mod tests {
     #[test]
     fn a_selected_row_lights_a_band_inset_from_both_sides() {
         let row = Row::new("Sair", &style(96), Box::new(Command::new("Sair", None, PLAIN_LABEL_LEFT)), None);
-        let lit = row.painted(ROW, ODS_SELECTED).unwrap();
-        let idle = row.painted(ROW, ODS_FLAGS(0)).unwrap();
+        let lit = row.painted(ROW, ODS_SELECTED, None).unwrap();
+        let idle = row.painted(ROW, ODS_FLAGS(0), None).unwrap();
 
         assert_eq!(at(&lit, 1, 16), pixel(DARK.background));
         assert_eq!(at(&lit, 10, 16), pixel(DARK.hover));
@@ -837,9 +972,24 @@ mod tests {
     }
 
     #[test]
+    fn a_row_of_steps_lights_only_the_third_under_the_pointer_and_the_middle_one_from_the_keyboard() {
+        let stepper = Stepper { label: "Ajustar".into(), commands: [1, 2, 3] };
+        let row = Row::new("Ajustar", &style(96), Box::new(stepper), None);
+        let on_the_right = row.painted(ROW, ODS_SELECTED, Some(Point { x: ROW.width - 20, y: 16 })).unwrap();
+        let from_the_keyboard = row.painted(ROW, ODS_SELECTED, None).unwrap();
+        let [left, middle, right] = [10, ROW.width / 2, ROW.width - 10];
+        let [idle, lit] = [pixel(DARK.background), pixel(DARK.hover)];
+        let thirds = Rect::sized(Point::default(), Size { width: 300, height: 32 });
+
+        assert_eq!([left, middle, right].map(|x| at(&on_the_right, x, 3)), [idle, idle, lit]);
+        assert_eq!([left, middle, right].map(|x| at(&from_the_keyboard, x, 3)), [idle, lit, idle]);
+        assert_eq!([0, 150, 299].map(|x| step_at(thirds, x)), [0, 1, 2]);
+    }
+
+    #[test]
     fn a_disabled_row_never_lights_and_writes_in_the_muted_color() {
         let row = Row::new("Versão", &style(96), Box::new(Command::new("Versão", None, PLAIN_LABEL_LEFT)), None);
-        let note = row.painted(ROW, ODS_FLAGS(ODS_SELECTED.0 | ODS_DISABLED.0)).unwrap();
+        let note = row.painted(ROW, ODS_FLAGS(ODS_SELECTED.0 | ODS_DISABLED.0), None).unwrap();
         let brightest = note.pixels().iter().map(|pixel| pixel & BLUE).max().unwrap();
 
         assert_eq!(at(&note, 10, 16), pixel(DARK.background));
@@ -855,7 +1005,7 @@ mod tests {
         };
 
         let row = Row::new("Capturas recentes", &style(96), Box::new(Opener { label }), None);
-        let frame = row.painted(ROW, ODS_FLAGS(0)).unwrap();
+        let frame = row.painted(ROW, ODS_FLAGS(0), None).unwrap();
         let arrow = (ROW.width - RIGHT_PADDING - ICON_SIDE)..(ROW.width - RIGHT_PADDING);
         let mut inked = arrow.flat_map(|x| (0..ROW.height).map(move |y| (x, y)));
 
@@ -866,7 +1016,7 @@ mod tests {
     fn a_divider_is_a_thin_line_across_the_middle_of_its_row() {
         let row = Row::new("", &style(96), Box::new(Divider), None);
         let size = row.size();
-        let frame = row.painted(size, ODS_FLAGS(0)).unwrap();
+        let frame = row.painted(size, ODS_FLAGS(0), None).unwrap();
 
         assert_eq!(size.height, DIVIDER_HEIGHT);
         assert_eq!(at(&frame, 0, 3), pixel(DARK.background));
