@@ -71,6 +71,7 @@ pub struct CaptionButton {
     pub area: Rect,
     pub is_hovered: bool,
     pub is_lit: bool,
+    pub is_done: bool,
     pub text: Option<Label>,
 }
 
@@ -90,6 +91,7 @@ pub struct TitleBar {
 pub struct CaptionState {
     pub hovered: Option<CaptionAction>,
     pub lit: Option<CaptionAction>,
+    pub done: Option<CaptionAction>,
     pub is_tip_shown: bool,
 }
 
@@ -143,6 +145,7 @@ impl<'a> TitleRow<'a> {
             area,
             is_hovered: state.hovered == Some(action),
             is_lit: state.lit == Some(action),
+            is_done: state.done == Some(action),
             text: words(action).map(|text| Label { text, area: self.dropped(area), text_height }),
         };
 

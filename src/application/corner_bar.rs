@@ -18,12 +18,17 @@ pub struct CornerButtons {
 
 pub struct CornerBar {
     hovered: Option<CaptionAction>,
+    done: Option<CaptionAction>,
     scale: Scale,
 }
 
 impl CornerBar {
     pub fn new(scale: Scale) -> CornerBar {
-        CornerBar { hovered: None, scale }
+        CornerBar { hovered: None, done: None, scale }
+    }
+
+    pub fn confirm(&mut self, done: Option<CaptionAction>) {
+        self.done = done;
     }
 
     pub fn hover(&mut self, room: Rect, at: Option<Point>) -> bool {
@@ -42,6 +47,7 @@ impl CornerBar {
             area,
             is_hovered: self.hovered == Some(action),
             is_lit: false,
+            is_done: self.done == Some(action),
             text: None,
         };
 
@@ -167,6 +173,15 @@ mod tests {
         assert!(bar.hover(ROOM, Some(Point { x: 300, y: 200 })));
         assert!(!bar.hover(ROOM, None));
         assert_eq!(bar.action_at(ROOM, Point { x: 300, y: 200 }), None);
+    }
+
+    #[test]
+    fn a_copy_that_just_worked_shows_as_done_on_the_copy_button_only() {
+        let mut bar = CornerBar::new(Scale::from_dpi(96));
+        bar.confirm(Some(CaptionAction::Copy));
+        let done: Vec<bool> = bar.buttons(ROOM).buttons.iter().map(|button| button.is_done).collect();
+
+        assert_eq!(done, [false, true, false, false, false]);
     }
 
     #[test]

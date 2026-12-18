@@ -73,7 +73,15 @@ impl WindowBar {
     pub fn stretch(&mut self, width: i32, state: WindowState) {
         self.width = width;
         self.state = state;
-        self.caption = CaptionState { lit: self.caption.lit, ..CaptionState::default() };
+        self.caption = CaptionState {
+            lit: self.caption.lit,
+            done: self.caption.done,
+            ..CaptionState::default()
+        };
+    }
+
+    pub fn confirm(&mut self, done: Option<CaptionAction>) {
+        self.caption.done = done;
     }
 
     pub fn light(&mut self, is_active: bool) {
@@ -359,6 +367,28 @@ mod tests {
         assert_eq!(actions, [ZOOM.as_slice(), PIN_ACTIONS[0][0]].concat());
         assert_eq!(area_of(&title_bar, CaptionAction::Draw), row(618, 654));
         assert!(title_bar.buttons.iter().all(|button| !button.is_lit));
+    }
+
+    #[test]
+    fn an_action_that_just_worked_shows_as_done_on_its_button_until_it_is_cleared() {
+        let mut bar = pin_bar(792).while_drawing();
+        let done = |bar: &WindowBar| {
+            bar.title_bar()
+                .buttons
+                .iter()
+                .filter(|button| button.is_done)
+                .map(|button| button.action)
+                .collect::<Vec<_>>()
+        };
+
+        bar.confirm(Some(CaptionAction::Save));
+        bar.stretch(900, WindowState::Restored);
+
+        assert_eq!(done(&bar), [CaptionAction::Save]);
+
+        bar.confirm(None);
+
+        assert!(done(&bar).is_empty());
     }
 
     #[test]

@@ -499,9 +499,9 @@ impl ChromePainter {
 
         background.iter().for_each(|tint| canvas.fill_rounded(button.area, pill_radius(button.area), *tint));
 
-        if let Some(icon) = caption_icon(button.action) {
+        if let Some((icon, tint)) = shown_icon(button, icon_tint) {
             let area = centered_square(button.area, self.scale.px(CAPTION_ICON_SIZE));
-            canvas.icon_lined(icon, area, icon_tint, self.scale.exact_px(CAPTION_LINE));
+            canvas.icon_lined(icon, area, tint, self.scale.exact_px(CAPTION_LINE));
         }
     }
 
@@ -563,9 +563,9 @@ impl ChromePainter {
             write_centered(dc, &text.text, text.area, self.fonts.font(text.text_height), colorref(color));
         }
 
-        if let Some(icon) = caption_icon(button.action) {
+        if let Some((icon, tint)) = shown_icon(button, Tint::opaque(color)) {
             let area = centered_square(button.area, self.scale.px(CAPTION_ICON_SIZE));
-            canvas.icon_lined(icon, area, Tint::opaque(color), self.scale.exact_px(CAPTION_LINE));
+            canvas.icon_lined(icon, area, tint, self.scale.exact_px(CAPTION_LINE));
         }
     }
 
@@ -1028,6 +1028,12 @@ struct ButtonLook {
     strong: Color,
 }
 
+fn shown_icon(button: &CaptionButton, tint: Tint) -> Option<(Icon, Tint)> {
+    let done = Some((icons::CHECK, Tint::opaque(REPORT_MARK)));
+
+    [caption_icon(button.action).map(|icon| (icon, tint)), done][usize::from(button.is_done)]
+}
+
 fn caption_icon(action: CaptionAction) -> Option<Icon> {
     match action {
         CaptionAction::ActualSize => None,
@@ -1277,7 +1283,14 @@ mod tests {
     const BESIDE_THE_PENCIL: Point = Point { x: 123, y: 17 };
 
     fn caption(action: CaptionAction, area: Rect) -> CaptionButton {
-        CaptionButton { action, area, is_hovered: false, is_lit: false, text: None }
+        CaptionButton {
+            action,
+            area,
+            is_hovered: false,
+            is_lit: false,
+            is_done: false,
+            text: None,
+        }
     }
 
     fn title_bar(kind: PinKind) -> TitleBar {
@@ -1380,6 +1393,24 @@ mod tests {
             assert!((center(icon).y - center(PENCIL).y).abs() <= 1, "{action:?} {icon:?}");
             assert_eq!((beside(&still), beside(&hovered)), (DARK_WINDOW.bar, DARK_WINDOW.hover));
         }
+    }
+
+    #[test]
+    fn a_button_whose_action_just_worked_shows_a_green_check_instead_of_its_icon() {
+        let greenest = |is_done: bool| {
+            let button = CaptionButton { is_done, ..caption(CaptionAction::Copy, PENCIL) };
+            let scene = painted_bar(title_bar_with(PinKind::Capture, vec![button]));
+            let spots = (PENCIL.left..PENCIL.right).flat_map(|x| (PENCIL.top..PENCIL.bottom).map(move |y| (x, y)));
+
+            spots
+                .map(|(x, y)| Color::from_bgra(pixel_at(&scene, Point { x, y })))
+                .max_by_key(|pixel| i32::from(pixel.green) - i32::from(pixel.red))
+                .unwrap()
+        };
+        let greenness = |pixel: Color| i32::from(pixel.green) - i32::from(pixel.red);
+
+        assert_eq!(greenest(true), REPORT_MARK);
+        assert!(greenness(greenest(false)) < greenness(REPORT_MARK) / 2, "{:?}", greenest(false));
     }
 
     #[test]

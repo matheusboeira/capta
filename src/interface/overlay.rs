@@ -83,8 +83,8 @@ const ELEMENT_TIMER: usize = 2;
 const ELEMENT_POLL_MS: u32 = 10;
 const WORDS_TIMER: usize = 4;
 const WORDS_POLL_MS: u32 = 30;
-const REPORT_TIMER: usize = 5;
-const REPORT_SHOWN_MS: u32 = 2500;
+pub const REPORT_TIMER: usize = 5;
+pub const REPORT_SHOWN_MS: u32 = 2500;
 
 fn start_polling_element(window: HWND) {
     unsafe { SetTimer(Some(window), ELEMENT_TIMER, ELEMENT_POLL_MS, None) };
@@ -292,6 +292,7 @@ trait Header {
     fn stretch(&self, width: i32, state: WindowState);
     fn light(&self, is_active: bool) -> Option<Rect>;
     fn show_tip(&self) -> Option<Rect>;
+    fn confirm(&self, done: Option<CaptionAction>) -> Option<Rect>;
     fn paint(&self, painter: &ChromePainter, scene: &mut Frame, area: Rect);
 }
 
@@ -480,6 +481,10 @@ impl Header for NoHeader {
         None
     }
 
+    fn confirm(&self, _done: Option<CaptionAction>) -> Option<Rect> {
+        None
+    }
+
     fn paint(&self, _painter: &ChromePainter, _scene: &mut Frame, _area: Rect) {}
 }
 
@@ -527,6 +532,13 @@ impl Header for TitledHeader {
 
     fn show_tip(&self) -> Option<Rect> {
         self.bar.borrow_mut().show_tip()
+    }
+
+    fn confirm(&self, done: Option<CaptionAction>) -> Option<Rect> {
+        let mut bar = self.bar.borrow_mut();
+        bar.confirm(done);
+
+        Some(bar.painted_area())
     }
 
     fn paint(&self, painter: &ChromePainter, scene: &mut Frame, area: Rect) {
@@ -1188,11 +1200,13 @@ impl Overlay {
         app_window::remember(self.app_window, receipt);
         let text = done_text(ending, receipt, self.kit.texts());
         self.change(window, |session| session.report_done(text));
+        self.header.confirm(confirmed_by(ending)).into_iter().for_each(|area| repaint(window, area));
         unsafe { SetTimer(Some(window), REPORT_TIMER, REPORT_SHOWN_MS, None) };
     }
 
     fn end_report(&self, window: HWND) -> Outcome {
         let _ = unsafe { KillTimer(Some(window), REPORT_TIMER) };
+        self.header.confirm(None).into_iter().for_each(|area| repaint(window, area));
 
         self.change(window, CaptureSession::hide_report)
     }
@@ -1237,6 +1251,15 @@ fn ask_to_stop_drawing(window: HWND) -> Outcome {
     let _ = unsafe { PostMessageW(Some(window), PIN_RESTORED, WPARAM(0), LPARAM(0)) };
 
     Outcome::Handled
+}
+
+fn confirmed_by(ending: Ending) -> Option<CaptionAction> {
+    match ending {
+        Ending::Copy => Some(CaptionAction::Copy),
+        Ending::CopyText => Some(CaptionAction::CopyText),
+        Ending::Save => Some(CaptionAction::Save),
+        Ending::Cancel | Ending::Pin | Ending::Scroll | Ending::CopyColor => None,
+    }
 }
 
 fn repaint(window: HWND, area: Rect) {

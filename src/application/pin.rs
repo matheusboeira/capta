@@ -398,6 +398,11 @@ impl Pin {
         self.bar.light(is_active);
     }
 
+    pub fn confirm(&mut self, done: Option<CaptionAction>) {
+        self.bar.confirm(done);
+        self.corner.confirm(done);
+    }
+
     pub fn action_at(&self, at: Point) -> Option<CaptionAction> {
         match self.header() {
             Header::Hidden => None,

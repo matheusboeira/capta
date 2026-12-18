@@ -10,11 +10,12 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
             WindowsAndMessaging::{
-                HTCAPTION, PostMessageW, SHOW_WINDOW_CMD, SIZE_MINIMIZED, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
-                ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_DRAWITEM,
-                WM_ENTERIDLE, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-                WM_LBUTTONUP, WM_MEASUREITEM, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST,
-                WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SIZING,
+                HTCAPTION, KillTimer, PostMessageW, SHOW_WINDOW_CMD, SIZE_MINIMIZED, SW_MAXIMIZE, SW_MINIMIZE,
+                SW_RESTORE, SetTimer, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CLOSE,
+                WM_COMMAND, WM_DRAWITEM, WM_ENTERIDLE, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDBLCLK,
+                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MEASUREITEM, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+                WM_NCHITTEST, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE,
+                WM_SIZING, WM_TIMER,
             },
         },
     },
@@ -324,6 +325,7 @@ impl PinnedCapture {
             }
             WM_EXITSIZEMOVE => self.let_go_of_the_edge(),
             WM_CLOSE => self.warn_before_closing(window),
+            WM_TIMER if wparam.0 == overlay::REPORT_TIMER => self.end_confirmation(window),
             _ => None,
         }
     }
@@ -594,19 +596,33 @@ impl PinnedCapture {
 
     fn act(&self, window: HWND, action: PinAction) -> Option<LRESULT> {
         match action {
-            PinAction::Copy => self.deliver_to(window, self.kit.clipboard.as_ref()),
-            PinAction::CopyText => self.deliver_to(window, self.kit.text.as_ref()),
-            PinAction::Save => self.deliver_to(window, self.kit.file.as_ref()),
+            PinAction::Copy => self.deliver_to(window, self.kit.clipboard.as_ref(), CaptionAction::Copy),
+            PinAction::CopyText => self.deliver_to(window, self.kit.text.as_ref(), CaptionAction::CopyText),
+            PinAction::Save => self.deliver_to(window, self.kit.file.as_ref(), CaptionAction::Save),
             PinAction::Close => close(window),
         }
     }
 
-    fn deliver_to(&self, window: HWND, destination: &dyn Destination) -> Option<LRESULT> {
+    fn deliver_to(&self, window: HWND, destination: &dyn Destination, action: CaptionAction) -> Option<LRESULT> {
         let delivery = destination.deliver(&self.picture.shown().image(), editor_window::area_of(window));
         self.picture.is_saved.set(self.picture.is_saved.get() || matches!(delivery, Ok(Receipt::Saved(_))));
         app_window::announce(self.kit.app_window, &delivery, self.kit.words());
 
-        HANDLED
+        if delivery.is_err() {
+            return HANDLED;
+        }
+
+        self.pin.borrow_mut().confirm(Some(action));
+        unsafe { SetTimer(Some(window), overlay::REPORT_TIMER, overlay::REPORT_SHOWN_MS, None) };
+
+        repaint(window)
+    }
+
+    fn end_confirmation(&self, window: HWND) -> Option<LRESULT> {
+        let _ = unsafe { KillTimer(Some(window), overlay::REPORT_TIMER) };
+        self.pin.borrow_mut().confirm(None);
+
+        repaint(window)
     }
 
     fn paint(&self, window: HWND) -> Option<LRESULT> {

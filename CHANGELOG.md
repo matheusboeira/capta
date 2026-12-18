@@ -7,6 +7,7 @@
 - **A thin line parts the colors, the thicknesses and the other choices** in the editors' tool column, as one already parted the tools from the colors.
 - **A double click on a pin maximizes it**, ready to draw on, instead of closing it. The X, Esc and Close in the menu still close it.
 - **Leaving a maximized pin being drawn on brings back the plain pin** in its place. The X there used to leave a maximized pin that looked the same, and the next click on the X closed it.
+- **Copy, copy the text and save show a green check on their button** for a moment, in the editors beside "Copiada" or "Salva em". In a plain pin the copy button in its corner shows it, so a copy there no longer goes by with nothing on the screen.
 
 ## 0.10.0 — 2026-12-18
 
