@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### App
+
+- **A thin line parts the colors, the thicknesses and the other choices** in the editors' tool column, as one already parted the tools from the colors.
+
 ## 0.10.0 — 2026-12-18
 
 ### App

@@ -8,6 +8,7 @@ const END: i32 = 8;
 const BEFORE_THE_DIVIDER: i32 = 9;
 const AFTER_THE_DIVIDER: i32 = 5;
 const BETWEEN_PARTS: i32 = 4;
+const AROUND_A_DIVIDER: i32 = 6;
 const DIVIDER: Grid = Grid { columns: 1, cell: Size { width: 26, height: 1 }, gap: 0 };
 const HIDE_DATA: Grid = Grid { columns: 1, cell: Size { width: 56, height: 40 }, gap: 0 };
 const COLORS: Grid = Grid { columns: 2, cell: Size { width: 24, height: 24 }, gap: 0 };
@@ -39,6 +40,8 @@ struct Grid {
     gap: i32,
 }
 
+type OptionPart = (Vec<Button>, Grid, Point);
+
 #[derive(Clone, Copy)]
 struct Stack {
     tools: Grid,
@@ -60,6 +63,14 @@ pub fn roomy_height(scale: Scale) -> i32 {
 
 pub fn compact_height(scale: Scale) -> i32 {
     scale.px(COMPACT.height())
+}
+
+fn divider_room() -> i32 {
+    2 * AROUND_A_DIVIDER + DIVIDER.cell.height
+}
+
+fn has_buttons(parts: Option<&[OptionPart]>) -> bool {
+    parts.is_some_and(|parts| parts.iter().any(|(buttons, ..)| !buttons.is_empty()))
 }
 
 impl Grid {
@@ -97,11 +108,17 @@ impl Stack {
     }
 
     fn sizes(self) -> i32 {
-        self.colors() + COLORS.height(COLOR_COUNT) + BETWEEN_PARTS
+        self.colors() + COLORS.height(COLOR_COUNT) + divider_room()
     }
 
     fn choices(self) -> i32 {
-        self.sizes() + self.sizes.height(SIZE_COUNT) + BETWEEN_PARTS
+        self.sizes() + self.sizes.height(SIZE_COUNT) + divider_room()
+    }
+
+    fn divider_tops(self) -> [i32; 3] {
+        let above = |part: i32| part - AROUND_A_DIVIDER - DIVIDER.cell.height;
+
+        [self.divider(), above(self.sizes()), above(self.choices())]
     }
 
     fn height(self) -> i32 {
@@ -149,7 +166,7 @@ impl Spine {
         [(stack.tools, self.down(panel, END)), (stack.history, history)]
     }
 
-    fn option_parts(&self, options: &Options, stack: Stack, panel: Rect) -> Vec<(Vec<Button>, Grid, Point)> {
+    fn option_parts(&self, options: &Options, stack: Stack, panel: Rect) -> Vec<OptionPart> {
         let offered = options.slots.concat();
         let (colors, others): (Vec<_>, Vec<_>) = offered.into_iter().partition(|one| matches!(one, Button::Color(_)));
         let (sizes, choices): (Vec<_>, Vec<_>) = others.into_iter().partition(|one| matches!(one, Button::Size(_)));
@@ -162,6 +179,21 @@ impl Spine {
             (sizes, stack.sizes, down(stack.sizes())),
             (choices, CHOICES, down(stack.choices())),
         ]
+    }
+
+    fn dividers(&self, parts: &[OptionPart], stack: Stack, panel: Rect) -> Vec<Rect> {
+        let shown = [
+            !parts.is_empty(),
+            has_buttons(parts.get(0..2)) && has_buttons(parts.get(2..3)),
+            has_buttons(parts.get(0..3)) && has_buttons(parts.get(3..4)),
+        ];
+
+        let tops = shown.into_iter().zip(stack.divider_tops()).filter(|(is_shown, _)| *is_shown);
+
+        tops.flat_map(|(_, top)| {
+            DIVIDER.places(1).map(move |place| self.scaled(place).translated(self.down(panel, top)))
+        })
+        .collect()
     }
 
     fn scaled(&self, place: Rect) -> Rect {
@@ -193,13 +225,12 @@ impl Placement for Spine {
         let fixed = groups.flat_map(|(buttons, (grid, corner))| self.placed(buttons, grid, corner));
         let parts = options.map(|options| self.option_parts(options, stack, panel)).unwrap_or_default();
         let chosen = parts.iter().flat_map(|(buttons, grid, corner)| self.placed(buttons, *grid, *corner));
-        let divider = DIVIDER.places(1).map(|place| self.scaled(place).translated(self.down(panel, stack.divider())));
 
         Layout {
             panel,
             title: None,
             buttons: fixed.chain(chosen).collect(),
-            dividers: divider.filter(|_| options.is_some()).collect(),
+            dividers: self.dividers(&parts, stack, panel),
         }
     }
 
@@ -275,12 +306,35 @@ mod tests {
 
         assert_eq!(layout.panel, Rect { left: 0, top: 36, right: 56, bottom: 760 });
         assert_eq!(area_of(&layout, Button::Tool(PEN)), Rect { left: 9, top: 44, right: 47, bottom: 82 });
-        assert_eq!(layout.dividers, [Rect { left: 15, top: 331, right: 41, bottom: 332 }]);
+        assert_eq!(layout.dividers[0], Rect { left: 15, top: 331, right: 41, bottom: 332 });
         assert_eq!(area_of(&layout, Button::Color(0)).center(), Point { x: 16, y: 349 });
         assert_eq!(area_of(&layout, Button::Color(1)).center(), Point { x: 40, y: 349 });
-        assert_eq!(area_of(&layout, Button::Size(0)).center(), Point { x: 28, y: 449 });
+        assert_eq!(area_of(&layout, Button::Size(0)).center(), Point { x: 28, y: 458 });
         assert_eq!(area_of(&layout, Button::Redo), Rect { left: 11, top: 718, right: 45, bottom: 752 });
         assert_eq!(layout.title, None);
+    }
+
+    #[test]
+    fn a_line_parts_the_colors_from_the_sizes_and_the_sizes_from_the_other_choices() {
+        let rectangle = spine(760, in_hand(Tool::Stroke(Stroke::Rectangle)));
+        let pen = spine(760, in_hand(PEN));
+        let tops: Vec<i32> = rectangle.dividers.iter().map(|divider| divider.top).collect();
+        let last_color = area_of(&rectangle, Button::Color(6));
+        let first_size = area_of(&rectangle, Button::Size(0));
+        let last_size = area_of(&rectangle, Button::Size(2));
+
+        assert_eq!(tops.len(), 3);
+        assert!(last_color.bottom < tops[1] && tops[1] < first_size.top);
+        assert!(last_size.bottom < tops[2] && rectangle.buttons.iter().any(|(_, area)| area.top > tops[2]));
+        assert_eq!(pen.dividers, rectangle.dividers[..2]);
+    }
+
+    #[test]
+    fn no_line_stands_alone_where_a_tool_has_no_colors() {
+        let pixelate = spine(760, in_hand(PIXELATE));
+        let rectangle = spine(760, in_hand(Tool::Stroke(Stroke::Rectangle)));
+
+        assert_eq!(pixelate.dividers, [rectangle.dividers[0], rectangle.dividers[2]]);
     }
 
     #[test]
