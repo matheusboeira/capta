@@ -60,7 +60,6 @@ impl PageEditor {
             room: Box::new(page),
             layers: Vec::new(),
             selecting: CaptureSession::draw_on_a_page,
-            stays_open_after: |_| false,
             pinning,
         }
     }

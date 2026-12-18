@@ -106,10 +106,9 @@ impl Selecting for Croppable {
     }
 
     fn drag_from(&self, selection: Option<Rect>, at: Point, reach: i32) -> Option<Drag> {
-        let start = selection?;
-        let handle = handle_at(start, at, reach).filter(|handle| *handle != Handle::BODY)?;
+        let area = selection.filter(|area| handle_at(*area, at, reach).is_some())?;
 
-        Some(Drag::Resize { handle, start })
+        Some(Drag::begin(Some(area), at, reach))
     }
 
     fn kept(&self, current: Option<Rect>, wanted: Option<Rect>) -> Option<Rect> {
@@ -253,13 +252,16 @@ mod tests {
     }
 
     #[test]
-    fn a_croppable_selection_only_resizes_from_its_edges_and_never_lets_go_of_its_area() {
+    fn a_croppable_selection_resizes_from_its_edges_moves_from_inside_and_never_lets_go_of_its_area() {
         let edge = point(AREA.right, AREA.top);
         let corner = Handle { horizontal: Some(Side::End), vertical: Some(Side::Start) };
         let smaller = Rect { right: 250, ..AREA };
 
         assert_eq!(Croppable.drag_from(Some(AREA), edge, REACH), Some(Drag::Resize { handle: corner, start: AREA }));
-        assert_eq!(Croppable.drag_from(Some(AREA), point(200, 150), REACH), None);
+        assert_eq!(
+            Croppable.drag_from(Some(AREA), point(200, 150), REACH),
+            Some(Drag::Move { grab: point(200, 150), start: AREA })
+        );
         assert_eq!(Croppable.drag_from(Some(AREA), point(500, 500), REACH), None);
         assert_eq!(
             (Croppable.kept(Some(AREA), None), Croppable.kept(Some(AREA), Some(smaller))),

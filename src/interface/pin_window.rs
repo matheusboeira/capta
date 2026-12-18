@@ -39,7 +39,7 @@ use crate::{
         caption::{CaptionAction, WindowState},
         pin::{PIN_MENU, Pin, PinAction, PinKind, PinLook},
         ports::{DeliveryFailure, Destination, Receipt, SettingsStore},
-        session::{CaptureSession, Ending},
+        session::CaptureSession,
     },
     domain::{
         geometry::{Point, Rect},
@@ -256,7 +256,6 @@ fn drawing_on(mut pin: Pin, kit: Rc<PinKit>, layers: Vec<Layer>) -> Editing {
         viewport: pin.viewport(),
         layers,
         selecting: CaptureSession::draw_on_a_pin,
-        stays_open_after: |ending| matches!(ending, Ending::Copy | Ending::CopyText | Ending::Save),
         pinning: Box::new(move |window, picture, viewport| {
             let standing = editor_window::standing_of(window);
 

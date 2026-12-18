@@ -211,7 +211,6 @@ impl CaptureSession {
         self.is_on_a_pin = true;
         self.draw_on_a_page();
         self.selecting = Box::new(Croppable);
-        self.choose_tool(self.choices.tool());
     }
 
     pub fn keep_windows(&mut self, windows: impl IntoIterator<Item = Rect>) {
@@ -451,7 +450,7 @@ impl CaptureSession {
         match (key, modifiers.is_control, modifiers.is_shift) {
             (Key::Escape, _, _) => self.escape(),
             (Key::Delete, _, _) => self.delete_picked(),
-            (Key::Enter, _, _) => self.push(Button::Copy),
+            (Key::Enter, _, _) => self.push([Button::Copy, Button::Pin][usize::from(self.is_on_a_pin)]),
             (Key::C, true, false) => self.push(Button::Copy),
             (Key::C, true, true) => self.push(Button::CopyText),
             (Key::S, true, _) => self.push(Button::Save),
@@ -2251,6 +2250,7 @@ mod tests {
     fn escape_puts_the_tool_of_a_pin_down_then_goes_back_to_it_and_only_the_cross_asks() {
         let mut session = editing(actual_size());
         session.draw_on_a_pin();
+        session.key(Key::R, NO_MODIFIERS);
         drag(&mut session, point(300, 200), point(380, 260));
 
         assert_eq!(session.key(Key::Escape, NO_MODIFIERS), Reaction::Continue);
@@ -3391,7 +3391,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pin_being_drawn_on_shows_its_grips_with_no_size_label_and_starts_with_the_last_tool() {
+    fn a_pin_being_drawn_on_shows_its_grips_with_no_size_label_and_starts_with_no_tool_in_hand() {
         let arrow = Tool::Stroke(Stroke::Arrow);
         let mut session = editing(actual_size());
         session.keep_choices(LastChoices::default().using(arrow));
@@ -3399,24 +3399,35 @@ mod tests {
         let chrome = session.chrome().unwrap();
 
         assert_eq!((chrome.grips.is_some(), chrome.label.is_some()), (true, false));
-        assert_eq!(session.tool, Some(arrow));
+        assert_eq!(session.tool, None);
     }
 
     #[test]
-    fn a_pin_being_drawn_on_is_cropped_from_its_edges_and_keeps_the_crop_under_drags_inside_and_right_clicks() {
+    fn a_pin_being_drawn_on_is_cropped_from_its_edges_moved_from_inside_with_no_tool_and_kept_by_right_clicks() {
         let mut session = editing(actual_size());
         session.draw_on_a_pin();
         let shown = session.chrome().and_then(|chrome| chrome.grips).unwrap();
         drag(&mut session, shown.origin(), point(shown.left + 80, shown.top + 40));
+        session.key(Key::R, NO_MODIFIERS);
         drag(&mut session, point(shown.left + 200, shown.top + 200), point(shown.left + 300, shown.top + 260));
         session.key(Key::Escape, NO_MODIFIERS);
-        drag(&mut session, point(shown.left + 400, shown.top + 100), point(shown.left + 500, shown.top + 150));
+        drag(&mut session, point(shown.left + 400, shown.top + 100), point(shown.left + 340, shown.top + 80));
         session.step_back();
-        let cropped = Rect { left: 80, top: 40, ..SHORT_PICTURE };
+        let moved = Rect { left: 20, top: 20, right: 900, bottom: 580 };
 
         assert_eq!(session.shapes().count(), 1);
-        assert_eq!((session.selection(), session.exported_area(Ending::Copy)), (Some(cropped), Some(cropped)));
+        assert_eq!((session.selection(), session.exported_area(Ending::Copy)), (Some(moved), Some(moved)));
         assert!(session.drag.is_none());
+    }
+
+    #[test]
+    fn enter_takes_a_pin_being_drawn_on_back_to_the_pin_with_its_crop() {
+        let mut session = editing(actual_size());
+        session.draw_on_a_pin();
+        session.key(Key::Left, SHIFT);
+
+        assert_eq!(session.key(Key::Enter, NO_MODIFIERS), Reaction::Finish(Ending::Pin));
+        assert_eq!(session.exported_area(Ending::Pin), Some(Rect { right: SHORT_PICTURE.right - 1, ..SHORT_PICTURE }));
     }
 
     #[test]

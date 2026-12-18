@@ -155,22 +155,12 @@ pub struct Editing {
     pub viewport: Viewport,
     pub layers: Vec<Layer>,
     pub selecting: fn(&mut CaptureSession),
-    pub stays_open_after: fn(Ending) -> bool,
     pub pinning: Pinning,
 }
 
 impl Editing {
     fn stage_in(self, window: HWND, picture: &Frame) -> Stage {
-        let Editing {
-            kit,
-            area,
-            mut bar,
-            room,
-            viewport,
-            stays_open_after,
-            pinning,
-            ..
-        } = self;
+        let Editing { kit, area, mut bar, room, viewport, pinning, .. } = self;
 
         let (size, state) = (editor_window::size_when_placed(window, area), editor_window::state_of(window));
         let viewport = room.settled(viewport, size, state);
@@ -180,7 +170,7 @@ impl Editing {
         Stage {
             viewport,
             started_as: state,
-            exit: Box::new(EditorExit { kit, stays_open_after }),
+            exit: Box::new(EditorExit { kit }),
             header: Box::new(TitledHeader { bar: RefCell::new(bar) }),
             rail: room.map(size).and_then(|map| MapRail::new(map, picture).ok()),
             room: Some(room),
@@ -281,7 +271,6 @@ struct ScreenExit;
 
 struct EditorExit {
     kit: Rc<PinKit>,
-    stays_open_after: fn(Ending) -> bool,
 }
 
 trait Header {
@@ -427,7 +416,7 @@ impl Exit for ScreenExit {
 
 impl Exit for EditorExit {
     fn stays_open_after(&self, ending: Ending) -> bool {
-        (self.stays_open_after)(ending)
+        matches!(ending, Ending::Copy | Ending::CopyText | Ending::Save)
     }
 
     fn destination(&self, kit: &CaptureKit, ending: Ending) -> Option<Rc<dyn Destination>> {
