@@ -1,0 +1,171 @@
+use super::caption::{CaptionAction, CaptionButton};
+use crate::domain::geometry::{Point, Rect, Scale, Size};
+
+const BUTTON: Size = Size { width: 34, height: 30 };
+const PADDING: i32 = 3;
+const MARGIN: i32 = 10;
+const DIVIDER: Size = Size { width: 1, height: 18 };
+const DIVIDER_GAP: i32 = 3;
+pub const CORNER_ROUNDING: i32 = 10;
+pub const BUTTON_ROUNDING: i32 = 8;
+
+const TOOLS: [CaptionAction; 4] = [CaptionAction::Draw, CaptionAction::Save, CaptionAction::Copy, CaptionAction::More];
+
+pub struct CornerButtons {
+    pub panel: Rect,
+    pub divider: Rect,
+    pub buttons: Vec<CaptionButton>,
+}
+
+pub struct CornerBar {
+    hovered: Option<CaptionAction>,
+    scale: Scale,
+}
+
+impl CornerBar {
+    pub fn new(scale: Scale) -> CornerBar {
+        CornerBar { hovered: None, scale }
+    }
+
+    pub fn hover(&mut self, room: Rect, at: Option<Point>) -> bool {
+        let hovered = at.and_then(|at| self.action_at(room, at));
+
+        std::mem::replace(&mut self.hovered, hovered) != hovered
+    }
+
+    pub fn action_at(&self, room: Rect, at: Point) -> Option<CaptionAction> {
+        self.places(room).into_iter().find(|(_, area)| area.contains(at)).map(|(action, _)| action)
+    }
+
+    pub fn buttons(&self, room: Rect) -> CornerButtons {
+        let button = |(action, area)| CaptionButton {
+            action,
+            area,
+            is_hovered: self.hovered == Some(action),
+            is_lit: false,
+            text: None,
+        };
+
+        CornerButtons {
+            panel: self.panel(room),
+            divider: self.divider(room),
+            buttons: self.places(room).into_iter().map(button).collect(),
+        }
+    }
+
+    pub fn least_room(&self) -> Size {
+        let (panel, margin) = (self.panel_size(), self.scale.px(MARGIN));
+
+        Size {
+            width: panel.width + 2 * margin,
+            height: panel.height + 2 * margin,
+        }
+    }
+
+    fn panel(&self, room: Rect) -> Rect {
+        let size = self.panel_size();
+        let margin = self.scale.px(MARGIN);
+
+        let origin = Point {
+            x: (room.right - margin - size.width).max(room.left),
+            y: room.top + margin,
+        };
+
+        Rect::sized(origin, size)
+    }
+
+    fn panel_size(&self) -> Size {
+        let padding = self.scale.px(PADDING);
+        let button = self.button();
+        let width = 2 * padding + (TOOLS.len() as i32 + 1) * button.width + self.divider_room();
+
+        Size { width, height: 2 * padding + button.height }
+    }
+
+    fn places(&self, room: Rect) -> Vec<(CaptionAction, Rect)> {
+        let panel = self.panel(room);
+        let padding = self.scale.px(PADDING);
+        let button = self.button();
+        let corner = Point { x: panel.left + padding, y: panel.top + padding };
+        let at = |index: i32| Rect::sized(Point { x: corner.x + index * button.width, ..corner }, button);
+        let tools = TOOLS.iter().enumerate().map(|(index, action)| (*action, at(index as i32)));
+        let close = Rect::sized(Point { x: panel.right - padding - button.width, ..corner }, button);
+
+        tools.chain(std::iter::once((CaptionAction::Close, close))).collect()
+    }
+
+    fn divider(&self, room: Rect) -> Rect {
+        let panel = self.panel(room);
+        let size = Size {
+            width: self.scale.px(DIVIDER.width),
+            height: self.scale.px(DIVIDER.height),
+        };
+        let close_left = panel.right - self.scale.px(PADDING) - self.button().width;
+
+        let origin = Point {
+            x: close_left - self.scale.px(DIVIDER_GAP) - size.width,
+            y: panel.top + (panel.height() - size.height) / 2,
+        };
+
+        Rect::sized(origin, size)
+    }
+
+    fn divider_room(&self) -> i32 {
+        2 * self.scale.px(DIVIDER_GAP) + self.scale.px(DIVIDER.width)
+    }
+
+    fn button(&self) -> Size {
+        Size {
+            width: self.scale.px(BUTTON.width),
+            height: self.scale.px(BUTTON.height),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ROOM: Rect = Rect { left: 100, top: 0, right: 700, bottom: 330 };
+
+    fn actions(bar: &CornerBar) -> Vec<CaptionAction> {
+        bar.buttons(ROOM).buttons.iter().map(|button| button.action).collect()
+    }
+
+    #[test]
+    fn the_corner_holds_draw_save_copy_more_and_close_at_the_top_right_of_the_picture() {
+        let bar = CornerBar::new(Scale::from_dpi(96));
+        let buttons = bar.buttons(ROOM);
+        let close = buttons.buttons[4].area;
+
+        assert_eq!(
+            actions(&bar),
+            [CaptionAction::Draw, CaptionAction::Save, CaptionAction::Copy, CaptionAction::More, CaptionAction::Close]
+        );
+        assert_eq!((buttons.panel.right, buttons.panel.top), (690, 10));
+        assert_eq!(buttons.panel.size(), Size { width: 6 + 5 * 34 + 7, height: 36 });
+        assert_eq!((close.right, close.top), (687, 13));
+        assert!(buttons.divider.left >= buttons.buttons[3].area.right && buttons.divider.right <= close.left);
+    }
+
+    #[test]
+    fn a_pointer_on_a_button_lights_it_and_one_off_the_buttons_lights_none() {
+        let mut bar = CornerBar::new(Scale::from_dpi(96));
+        let save = bar.buttons(ROOM).buttons[1].area;
+
+        assert!(bar.hover(ROOM, Some(save.center())));
+        assert_eq!(bar.action_at(ROOM, save.center()), Some(CaptionAction::Save));
+        assert!(bar.buttons(ROOM).buttons[1].is_hovered);
+        assert!(bar.hover(ROOM, Some(Point { x: 300, y: 200 })));
+        assert!(!bar.hover(ROOM, None));
+        assert_eq!(bar.action_at(ROOM, Point { x: 300, y: 200 }), None);
+    }
+
+    #[test]
+    fn a_picture_narrower_than_the_corner_keeps_it_from_its_left_edge() {
+        let bar = CornerBar::new(Scale::from_dpi(96));
+        let narrow = Rect { right: ROOM.left + 120, ..ROOM };
+
+        assert_eq!(bar.buttons(narrow).panel.left, narrow.left);
+    }
+}

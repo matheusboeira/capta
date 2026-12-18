@@ -48,6 +48,7 @@ pub const POWER: Icon = Icon(power);
 pub const SLIDERS: Icon = Icon(sliders);
 pub const KEYBOARD: Icon = Icon(keyboard);
 pub const FOLDER: Icon = Icon(folder);
+pub const MORE: Icon = Icon(more);
 pub const DIGITS: [Icon; 5] = [Icon(one), Icon(two), Icon(three), Icon(four), Icon(five)];
 
 const QUARTER_TURN: f32 = 90.0;
@@ -232,6 +233,12 @@ fn restore(path: &mut PathBuilder) {
 fn close(path: &mut PathBuilder) {
     lines(path, &[at(6.0, 6.0), at(18.0, 18.0)]);
     lines(path, &[at(18.0, 6.0), at(6.0, 18.0)]);
+}
+
+fn more(path: &mut PathBuilder) {
+    path.push_circle(6.0, 12.0, 1.0);
+    path.push_circle(12.0, 12.0, 1.0);
+    path.push_circle(18.0, 12.0, 1.0);
 }
 
 fn viewfinder(path: &mut PathBuilder) {

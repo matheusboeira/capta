@@ -24,6 +24,7 @@ pub enum CaptionAction {
     Pin,
     Save,
     Copy,
+    More,
     Minimize,
     Maximize,
     Restore,

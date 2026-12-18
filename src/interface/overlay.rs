@@ -749,6 +749,7 @@ impl Overlay {
             CaptionAction::Maximize => show_as(window, SW_MAXIMIZE),
             CaptionAction::Restore => show_as(window, SW_RESTORE),
             CaptionAction::Close => self.react(window, CaptureSession::close),
+            CaptionAction::More => Outcome::Handled,
         }
     }
 

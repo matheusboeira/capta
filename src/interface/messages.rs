@@ -4,9 +4,9 @@ use windows::{
         Graphics::Gdi::{ClientToScreen, ScreenToClient},
         UI::{
             Input::KeyboardAndMouse::{
-                GetKeyState, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_A, VK_C, VK_CONTROL,
-                VK_DELETE, VK_DOWN, VK_E, VK_ESCAPE, VK_F, VK_L, VK_LEFT, VK_M, VK_MENU, VK_N, VK_P, VK_R, VK_RETURN,
-                VK_RIGHT, VK_S, VK_SHIFT, VK_T, VK_U, VK_UP, VK_X, VK_Y, VK_Z,
+                GetKeyState, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TRACKMOUSEEVENT_FLAGS, TrackMouseEvent,
+                VIRTUAL_KEY, VK_A, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_E, VK_ESCAPE, VK_F, VK_L, VK_LEFT, VK_M,
+                VK_MENU, VK_N, VK_P, VK_R, VK_RETURN, VK_RIGHT, VK_S, VK_SHIFT, VK_T, VK_U, VK_UP, VK_X, VK_Y, VK_Z,
             },
             WindowsAndMessaging::{
                 GetCursorPos, IDC_ARROW, IDC_CROSS, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE,
@@ -129,9 +129,17 @@ fn is_held(key: VIRTUAL_KEY) -> bool {
 }
 
 pub fn ask_for_leave_notice(window: HWND) -> Result<()> {
+    track_leaving(window, TME_LEAVE)
+}
+
+pub fn ask_for_leave_notice_from_the_frame(window: HWND) -> Result<()> {
+    track_leaving(window, TME_LEAVE | TME_NONCLIENT)
+}
+
+fn track_leaving(window: HWND, flags: TRACKMOUSEEVENT_FLAGS) -> Result<()> {
     let mut tracking = TRACKMOUSEEVENT {
         cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-        dwFlags: TME_LEAVE,
+        dwFlags: flags,
         hwndTrack: window,
         ..Default::default()
     };

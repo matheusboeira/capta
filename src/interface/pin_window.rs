@@ -13,8 +13,8 @@ use windows::{
                 HTCAPTION, PostMessageW, SHOW_WINDOW_CMD, SIZE_MINIMIZED, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
                 ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_DRAWITEM, WM_ENTERIDLE,
                 WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MEASUREITEM,
-                WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR,
-                WM_SIZE,
+                WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT,
+                WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE,
             },
         },
     },
@@ -26,8 +26,9 @@ use super::{
     chrome_painter::ChromePainter,
     editor_window,
     messages::{
-        WM_MOUSELEAVE, ask_for_leave_notice, client_origin, cursor_position, held_modifiers, is_held_down,
-        is_modifier_key, key_from, low_word, point_from, show_cursor, wheel_delta, whole_notches,
+        WM_MOUSELEAVE, ask_for_leave_notice, ask_for_leave_notice_from_the_frame, client_origin, cursor_position,
+        held_modifiers, is_held_down, is_modifier_key, key_from, low_word, point_from, show_cursor, wheel_delta,
+        whole_notches,
     },
     overlay::{self, Editing},
     picture_scene::{PictureScene, WINDOW_BACKDROP, part_of, show},
@@ -62,6 +63,15 @@ const HANDLED: Option<LRESULT> = Some(LRESULT(0));
 const CURSOR_WAS_SET: Option<LRESULT> = Some(LRESULT(1));
 const PENCIL_PRESSED: u32 = WM_APP + 2;
 const PIN_MENU_ICONS: [Icon; 4] = [icons::COPY, icons::COPY_TEXT, icons::SAVE, icons::CLOSE];
+const MORE_ACTIONS: [CaptionAction; 5] = [
+    CaptionAction::ZoomOut,
+    CaptionAction::ZoomIn,
+    CaptionAction::CopyText,
+    CaptionAction::Minimize,
+    CaptionAction::Maximize,
+];
+const MORE_ICONS: [Icon; 5] = [icons::MINUS, icons::PLUS, icons::COPY_TEXT, icons::MINUS, icons::MAXIMIZE];
+const MORE_GROUPS: [usize; 3] = [2, 1, 2];
 
 pub struct PinKit {
     pub app_window: HWND,
@@ -169,6 +179,7 @@ pub fn show_in(window: HWND, kit: Rc<PinKit>, mut pin: Pin, picture: PinnedPictu
         pin: RefCell::new(pin),
         grab: Cell::new(None),
         wheel_rest: Cell::new(0),
+        is_showing_a_menu: Cell::new(false),
     };
 
     window_state::become_window_of(window, pinned, pin_proc);
@@ -183,6 +194,7 @@ struct PinnedCapture {
     pin: RefCell<Pin>,
     grab: Cell<Option<Point>>,
     wheel_rest: Cell<i32>,
+    is_showing_a_menu: Cell<bool>,
 }
 
 unsafe extern "system" fn pin_proc(window: HWND, id: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -249,7 +261,8 @@ impl PinnedCapture {
             WM_MOUSEMOVE => self.move_pointer(window, point_from(lparam)),
             WM_LBUTTONUP => self.release(),
             WM_CAPTURECHANGED => self.let_go(),
-            WM_MOUSELEAVE => self.hover(window, None),
+            WM_NCMOUSEMOVE => self.hover_the_frame(window),
+            WM_MOUSELEAVE | WM_NCMOUSELEAVE => self.leave(window),
             WM_MOUSEWHEEL => self.turn_wheel(window, wheel_delta(wparam)),
             WM_MOUSEHWHEEL => self.tilt_wheel(window, wheel_delta(wparam)),
             WM_RBUTTONUP => self.show_menu(window),
@@ -298,6 +311,7 @@ impl PinnedCapture {
 
     fn resize(&self, window: HWND, wparam: WPARAM) -> Option<LRESULT> {
         if wparam.0 as u32 == SIZE_MINIMIZED {
+            self.pin.borrow_mut().tuck_away();
             return self.hover(window, None);
         }
 
@@ -354,6 +368,7 @@ impl PinnedCapture {
             CaptionAction::Pin => HANDLED,
             CaptionAction::Save => self.act(window, PinAction::Save),
             CaptionAction::Copy => self.act(window, PinAction::Copy),
+            CaptionAction::More => self.show_more(window),
             CaptionAction::Minimize => show_as(window, SW_MINIMIZE),
             CaptionAction::Maximize => show_as(window, SW_MAXIMIZE),
             CaptionAction::Restore => show_as(window, SW_RESTORE),
@@ -395,11 +410,49 @@ impl PinnedCapture {
             let _ = ask_for_leave_notice(window);
         }
 
-        if self.pin.borrow_mut().hover(pointer) {
+        let has_appeared = pointer.is_some() && self.pin.borrow_mut().reveal();
+        let has_changed = self.pin.borrow_mut().hover(pointer);
+
+        if has_appeared || has_changed {
             repaint(window);
         }
 
         HANDLED
+    }
+
+    fn hover_the_frame(&self, window: HWND) -> Option<LRESULT> {
+        let _ = ask_for_leave_notice_from_the_frame(window);
+        self.hover(window, None);
+
+        None
+    }
+
+    fn leave(&self, window: HWND) -> Option<LRESULT> {
+        let is_away = !self.is_showing_a_menu.get() && !is_under_the_pointer(window);
+
+        if is_away && self.pin.borrow_mut().tuck_away() {
+            repaint(window);
+        }
+
+        self.hover(window, None)
+    }
+
+    fn pick_from(&self, window: HWND, groups: &[&[Entry]]) -> Option<usize> {
+        self.is_showing_a_menu.set(true);
+        let picked = popup_menu::show(window, groups).ok().and_then(popup_menu::index_of);
+        self.is_showing_a_menu.set(false);
+        self.follow_the_pointer(window);
+
+        picked
+    }
+
+    fn follow_the_pointer(&self, window: HWND) {
+        if is_under_the_pointer(window) {
+            let _ = ask_for_leave_notice(window);
+            return;
+        }
+
+        self.leave(window);
     }
 
     fn turn_wheel(&self, window: HWND, delta: i32) -> Option<LRESULT> {
@@ -445,10 +498,27 @@ impl PinnedCapture {
         let entries = pin_menu(self.kit.words().pin_menu);
         let closing = PIN_MENU.iter().position(|action| *action == PinAction::Close).unwrap_or(entries.len());
         let (acting, leaving) = entries.split_at(closing);
-        let picked = popup_menu::show(window, &[acting, leaving]).ok().and_then(popup_menu::index_of);
+        let picked = self.pick_from(window, &[acting, leaving]);
         let action = picked.and_then(|index| PIN_MENU.get(index).copied());
 
         action.and_then(|action| self.act(window, action)).or(HANDLED)
+    }
+
+    fn show_more(&self, window: HWND) -> Option<LRESULT> {
+        let words = self.kit.words();
+        let summary = Entry::Note {
+            id: popup_menu::NO_COMMAND,
+            label: self.pin.borrow().summary(),
+            icon: None,
+        };
+        let labels = [words.pin_more[0], words.pin_more[1], words.pin_menu[1], words.pin_more[2], words.pin_more[3]];
+        let entries = more_menu(labels);
+        let (zoom, rest) = entries.split_at(MORE_GROUPS[0]);
+        let (reading, window_ones) = rest.split_at(MORE_GROUPS[1]);
+        let picked = self.pick_from(window, &[&[summary], zoom, reading, window_ones]);
+        let action = picked.and_then(|index| MORE_ACTIONS.get(index).copied());
+
+        action.and_then(|action| self.press_caption(window, action)).or(HANDLED)
     }
 
     fn act(&self, window: HWND, action: PinAction) -> Option<LRESULT> {
@@ -493,7 +563,13 @@ impl PinnedCapture {
             self.painter.paint_scroll_bar(&mut scene, dirty.origin(), bar);
         }
 
-        self.painter.paint_window_bar(&mut scene, dirty.origin(), &pin.title_bar());
+        if let Some(bar) = pin.title_bar() {
+            self.painter.paint_window_bar(&mut scene, dirty.origin(), &bar);
+        }
+
+        if let Some(corner) = pin.corner_buttons() {
+            self.painter.paint_corner_bar(&mut scene, dirty.origin(), &corner);
+        }
 
         if let Some(notice) = pin.notice() {
             self.painter.paint_notice(&mut scene, dirty.origin(), notice);
@@ -505,6 +581,16 @@ impl PinnedCapture {
 
 fn pin_menu(labels: [&str; 4]) -> Vec<Entry> {
     let items = labels.into_iter().zip(PIN_MENU_ICONS).enumerate();
+
+    items.map(|(index, (label, icon))| Entry::command(popup_menu::command_at(index), label, icon)).collect()
+}
+
+fn is_under_the_pointer(window: HWND) -> bool {
+    Rect::sized(Point::default(), editor_window::size_of_client(window)).contains(cursor_position(window))
+}
+
+fn more_menu(labels: [&str; 5]) -> Vec<Entry> {
+    let items = labels.into_iter().zip(MORE_ICONS).enumerate();
 
     items.map(|(index, (label, icon))| Entry::command(popup_menu::command_at(index), label, icon)).collect()
 }

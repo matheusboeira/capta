@@ -100,6 +100,10 @@ impl WindowBar {
         self.row().narrowest()
     }
 
+    pub fn summary(&self) -> String {
+        format!("{} · {}%", size_text(self.picture, self.look.words.digit_group), self.percent)
+    }
+
     pub fn hover(&mut self, at: Option<Point>) -> bool {
         let hovered = at.and_then(|at| self.action_at(at));
         let has_changed = std::mem::replace(&mut self.caption.hovered, hovered) != hovered;
@@ -175,6 +179,7 @@ impl WindowBar {
             CaptionAction::ZoomOut
             | CaptionAction::ZoomIn
             | CaptionAction::Draw
+            | CaptionAction::More
             | CaptionAction::Minimize
             | CaptionAction::Maximize
             | CaptionAction::Restore

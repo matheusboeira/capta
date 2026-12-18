@@ -17,6 +17,7 @@ use crate::{
         caption::{CaptionAction, CaptionButton, TitleBar},
         chrome::{Chrome, Label, Loupe, OptionsTitle, ToolbarChrome, ToolbarItem},
         copied_card::{CARD_ACTIONS, CardAction, CopiedCard},
+        corner_bar::{BUTTON_ROUNDING, CORNER_ROUNDING, CornerButtons},
         scroll_panel::ScrollPanel,
         scrolling::Phase,
     },
@@ -372,8 +373,10 @@ impl ChromePainter {
             canvas.fill_rounded(*divider, 0.0, Tint::opaque(TITLE_DIVIDER));
         }
 
+        let look = ButtonLook { still: colors.button, rounding: 0.0 };
+
         for button in &bar.buttons {
-            self.paint_caption_button(dc, canvas, button, colors.button);
+            self.paint_caption_button(dc, canvas, button, look);
         }
 
         if let Some(tip) = &bar.tip {
@@ -381,15 +384,34 @@ impl ChromePainter {
         }
     }
 
-    fn paint_caption_button(&self, dc: HDC, canvas: &mut ChromeCanvas, button: &CaptionButton, still: Color) {
+    pub fn paint_corner_bar(&self, scene: &mut Frame, origin: Point, corner: &CornerButtons) {
+        let dc = scene.dc();
+        let mut canvas = ChromeCanvas::new(scene, origin);
+        let look = ButtonLook {
+            still: TITLE_COLORS[usize::from(true)].button,
+            rounding: self.scale.px(BUTTON_ROUNDING) as f32,
+        };
+        let rounding = self.scale.px(CORNER_ROUNDING) as f32;
+
+        with_viewport(dc, origin, || {
+            fill_with_light_edge(&mut canvas, corner.panel, rounding, Tint::opaque(PANEL));
+            canvas.fill_rounded(corner.divider, 0.0, Tint::opaque(TITLE_DIVIDER));
+
+            for button in &corner.buttons {
+                self.paint_caption_button(dc, &mut canvas, button, look);
+            }
+        });
+    }
+
+    fn paint_caption_button(&self, dc: HDC, canvas: &mut ChromeCanvas, button: &CaptionButton, look: ButtonLook) {
         let (background, color) = match (button.action, button.is_lit, button.is_hovered) {
             (_, true, _) => (DARK_TOOLBAR.chosen, DARK_TOOLBAR.chosen_icon),
             (CaptionAction::Close, _, true) => (CLOSE_HOVER, WHITE),
             (_, _, true) => (CAPTION_HOVER, WHITE),
-            (_, _, false) => (PANEL, still),
+            (_, _, false) => (PANEL, look.still),
         };
 
-        canvas.fill_rounded(button.area, 0.0, Tint::opaque(background));
+        canvas.fill_rounded(button.area, look.rounding, Tint::opaque(background));
 
         if let Some(text) = &button.text {
             write_centered(dc, &text.text, text.area, self.fonts.font(text.text_height), colorref(color));
@@ -803,6 +825,12 @@ fn tool_icon(tool: Tool) -> Icon {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ButtonLook {
+    still: Color,
+    rounding: f32,
+}
+
 fn caption_icon(action: CaptionAction) -> Option<Icon> {
     match action {
         CaptionAction::ActualSize => None,
@@ -813,6 +841,7 @@ fn caption_icon(action: CaptionAction) -> Option<Icon> {
         CaptionAction::Pin => Some(icons::PIN),
         CaptionAction::Save => Some(icons::SAVE),
         CaptionAction::Copy => Some(icons::COPY),
+        CaptionAction::More => Some(icons::MORE),
         CaptionAction::Maximize => Some(icons::MAXIMIZE),
         CaptionAction::Restore => Some(icons::RESTORE),
         CaptionAction::Close => Some(icons::CLOSE),

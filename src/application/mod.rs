@@ -3,6 +3,7 @@ pub mod caption;
 pub mod captures_page;
 pub mod chrome;
 pub mod copied_card;
+pub mod corner_bar;
 pub mod delivery;
 pub mod element_search;
 pub mod hotkey_recording;
