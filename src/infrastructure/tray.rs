@@ -22,7 +22,7 @@ use crate::{
         update::UpdateFailure,
     },
     domain::{
-        release::{BUILD_NAME, UpdateStatus, Version},
+        release::{BUILD_NAME, UpdateStatus},
         texts::{PLACEHOLDER, Texts},
     },
 };
@@ -152,18 +152,6 @@ pub fn announce(window: HWND, delivery: &std::result::Result<Receipt, DeliveryFa
 
 pub fn announce_failure(window: HWND, title: &'static str, texts: &'static Texts) {
     show(window, Balloon { title, text: texts.try_again.into(), flags: NIIF_ERROR });
-}
-
-pub fn announce_update(window: HWND, version: Version, texts: &'static Texts) {
-    let title = texts.update_available.replace(PLACEHOLDER, &version.to_string());
-    show(
-        window,
-        Balloon {
-            title: &title,
-            text: texts.update_hint.into(),
-            flags: NIIF_INFO,
-        },
-    );
 }
 
 pub fn announce_up_to_date(window: HWND, texts: &'static Texts) {
@@ -342,6 +330,7 @@ mod tests {
     use crate::{
         domain::{
             geometry::{Point, Size},
+            release::Version,
             shapes::Color,
             texts::PORTUGUESE,
         },

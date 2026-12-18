@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Updates
+
+- **A new version no longer pops up a Windows notification.** The tray menu already offers "Atualizar para a versão …" and the settings already say whether capta is up to date, so the notification only repeated them.
+
 ### Fixes
 
 - **Quitting from the tray or installing an update no longer throws away drawings that were never saved.** Each pin or editor holding them comes forward with the same warning as its X, and capta stays open until they are saved or closed. Before, they vanished with the app.

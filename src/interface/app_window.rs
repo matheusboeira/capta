@@ -80,13 +80,6 @@ pub const CHECKS_UPDATES_IN_THIS_BUILD: bool = !cfg!(debug_assertions);
 
 type Delivery = std::result::Result<Receipt, DeliveryFailure>;
 
-#[derive(Clone)]
-enum Announcement {
-    Nothing,
-    File(PathBuf),
-    Update,
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Asker {
     Schedule,
@@ -105,7 +98,7 @@ struct App {
     tray_icon: RefCell<Option<AppIcon>>,
     countdown: Cell<usize>,
     count_icon: RefCell<Option<AppIcon>>,
-    announced: RefCell<Announcement>,
+    announced_file: RefCell<Option<PathBuf>>,
     updates: Arc<Updates>,
     update_events: Sender<UpdateEvent>,
     update_inbox: Receiver<UpdateEvent>,
@@ -155,7 +148,7 @@ pub fn start(window: HWND, kit: CaptureKit, updates: Updates) {
         tray_icon: RefCell::new(AppIcon::for_window(window).ok()),
         countdown: Cell::new(0),
         count_icon: RefCell::new(None),
-        announced: RefCell::new(Announcement::Nothing),
+        announced_file: RefCell::new(None),
         updates: Arc::new(updates),
         update_events,
         update_inbox,
@@ -222,7 +215,7 @@ pub fn announce(window: HWND, delivery: &std::result::Result<Receipt, DeliveryFa
         return;
     }
 
-    app.announced.replace(file.map_or(Announcement::Nothing, |saved| Announcement::File(saved.to_path_buf())));
+    app.announced_file.replace(file.map(Path::to_path_buf));
 }
 
 pub fn remember(window: HWND, receipt: &Receipt) {
@@ -238,7 +231,7 @@ pub fn announce_failure(window: HWND, title: &'static str, texts: &'static Texts
     tray::announce_failure(window, title, texts);
 
     if let Some(app) = window_state::state_of::<App>(window) {
-        app.announced.replace(Announcement::Nothing);
+        app.announced_file.replace(None);
     }
 }
 
@@ -385,21 +378,17 @@ impl App {
         match event {
             WM_LBUTTONUP => self.click_tray(window),
             WM_RBUTTONUP => self.show_menu(window),
-            tray::BALLOON_CLICK => self.follow_announcement(window),
+            tray::BALLOON_CLICK => self.follow_announcement(),
             _ => {}
         }
     }
 
-    fn follow_announcement(&self, window: HWND) {
-        let announced = self.announced.borrow().clone();
+    fn follow_announcement(&self) {
+        let Some(file) = self.announced_file.borrow().clone() else {
+            return;
+        };
 
-        match announced {
-            Announcement::File(file) => {
-                let _ = explorer::select_in_folder(&file);
-            }
-            Announcement::Update => self.install_update(window),
-            Announcement::Nothing => {}
-        }
+        let _ = explorer::select_in_folder(&file);
     }
 
     fn show_menu(&self, window: HWND) {
@@ -582,7 +571,7 @@ impl App {
     fn receive_update_events(&self, window: HWND) {
         for event in self.update_inbox.try_iter() {
             match event {
-                UpdateEvent::Found(Lookup::Newer(release), _) => self.offer(window, release),
+                UpdateEvent::Found(Lookup::Newer(release), _) => self.offer(release),
                 UpdateEvent::Found(Lookup::Current, asker) => {
                     self.settle(window, asker, UpdateStatus::Current, tray::announce_up_to_date)
                 }
@@ -604,26 +593,19 @@ impl App {
 
         if asker == Asker::Tray && !is_in_the_menu {
             announce(window, self.kit.texts());
-            self.announced.replace(Announcement::Nothing);
+            self.announced_file.replace(None);
         }
     }
 
-    fn offer(&self, window: HWND, release: Release) {
+    fn offer(&self, release: Release) {
         self.show_update_status(UpdateStatus::Available(release.version));
-
-        if self.available.borrow().as_ref().is_some_and(|known| known.version == release.version) {
-            return;
-        }
-
-        tray::announce_update(window, release.version, self.kit.texts());
-        self.announced.replace(Announcement::Update);
         self.available.replace(Some(release));
     }
 
     fn fail_update(&self, window: HWND, failure: UpdateFailure) {
         self.is_installing.set(false);
         tray::announce_update_failure(window, failure, self.kit.texts());
-        self.announced.replace(Announcement::Nothing);
+        self.announced_file.replace(None);
     }
 
     fn fit_tray_icon(&self, window: HWND, dpi: u32) {
