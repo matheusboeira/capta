@@ -28,6 +28,7 @@ pub mod settings_input;
 pub mod settings_page;
 pub mod text_editing;
 pub mod tips;
+pub mod toolbar_view;
 pub mod update;
 pub mod viewport;
 pub mod welcome_page;

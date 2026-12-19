@@ -1,0 +1,152 @@
+use super::{
+    bar::Bar,
+    bar_hover::Hovered,
+    chrome::{ToolbarChrome, ToolbarItem},
+};
+use crate::domain::{
+    drawing_sizes::nearest_preset,
+    geometry::Rect,
+    layers::Layers,
+    shapes::{Backing, Color, PALETTE, Shape, Tool},
+    styles::Style,
+    toolbar::{Button, EFFECTS, LastChoices, Layout, Place, Subject},
+};
+
+pub struct ToolbarView<'a> {
+    pub bar: &'a Bar,
+    pub choices: LastChoices,
+    pub tool: Option<Tool>,
+    pub subject: Option<Subject>,
+    pub style: Style,
+    pub restyled: Option<&'a dyn Shape>,
+    pub layers: &'a Layers,
+    pub to_hide: usize,
+    pub hovered: Option<Hovered>,
+}
+
+impl ToolbarView<'_> {
+    pub fn layout(&self, place: &Place) -> Layout {
+        match self.subject.filter(|_| self.to_hide > 0) {
+            Some(subject) => self.bar.layout_hiding(self.to_hide, self.choices, subject, place),
+            None => self.bar.layout(self.choices, self.subject, place),
+        }
+    }
+
+    pub fn chrome(&self, place: &Place) -> ToolbarChrome {
+        let layout = self.layout(place);
+        let title = self.subject.zip(layout.title).map(|(subject, area)| self.bar.title(subject, area));
+
+        ToolbarChrome {
+            look: self.bar.look(),
+            panel: layout.panel,
+            title,
+            items: layout.buttons.iter().map(|(button, area)| self.item(*button, *area)).collect(),
+            dividers: layout.dividers,
+        }
+    }
+
+    pub fn is_enabled(&self, button: Button) -> bool {
+        match button {
+            Button::Undo => self.layers.can_undo(),
+            Button::Redo => self.layers.can_redo(),
+            Button::Scroll => self.layers.shapes().is_empty(),
+            _ => true,
+        }
+    }
+
+    pub fn shown_backing(&self) -> Backing {
+        self.restyled.and_then(Shape::editable_text).map_or(self.style.backing, |text| text.backing())
+    }
+
+    fn item(&self, button: Button, area: Rect) -> ToolbarItem {
+        ToolbarItem {
+            button,
+            area,
+            is_active: self.is_active(button),
+            is_enabled: self.is_enabled(button),
+            is_hovered: self.hovered == Some((button, area)),
+            color: self.item_color(button),
+            text: match button {
+                Button::HideData => self.bar.text_hiding(self.to_hide),
+                _ => self.bar.text_on(button),
+            },
+        }
+    }
+
+    fn item_color(&self, button: Button) -> Option<Color> {
+        let (tool, color) = match button {
+            Button::Tool(tool) => (tool, self.choices.style_of(tool).color),
+            Button::Size(_) => (self.subject?.tool, self.shown_color()),
+            _ => return None,
+        };
+
+        (!EFFECTS.contains(&tool)).then_some(color)
+    }
+
+    pub fn is_active(&self, button: Button) -> bool {
+        match button {
+            Button::Tool(tool) | Button::Variant(tool) => self.tool == Some(tool),
+            Button::Color(index) => PALETTE.get(index) == Some(&self.shown_color()),
+            Button::Backing => self.shown_backing() == Backing::Plate,
+            Button::Size(index) => nearest_preset(self.style.thickness) == Some(index),
+            _ => false,
+        }
+    }
+
+    fn shown_color(&self) -> Color {
+        self.restyled.and_then(Shape::color).unwrap_or(self.style.color)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use super::*;
+    use crate::{
+        application::{chrome::ChromeText, ports::TextMeasure},
+        domain::{
+            geometry::{Point, Scale, Size},
+            shapes::Badge,
+            texts::PORTUGUESE,
+        },
+    };
+
+    struct NoWidth;
+
+    impl TextMeasure for NoWidth {
+        fn measure(&self, _text: &str, height: i32) -> Size {
+            Size { width: 0, height }
+        }
+    }
+
+    fn view<'a>(bar: &'a Bar, restyled: Option<&'a dyn Shape>, layers: &'a Layers) -> ToolbarView<'a> {
+        let choices = LastChoices::default();
+
+        ToolbarView {
+            bar,
+            choices,
+            tool: None,
+            subject: None,
+            style: choices.style_of(Tool::Badge),
+            restyled,
+            layers,
+            to_hide: 0,
+            hovered: None,
+        }
+    }
+
+    #[test]
+    fn the_picked_shape_shows_its_own_color_and_undo_waits_for_a_drawing() {
+        let bar = Bar::new(Scale::from_dpi(96), &ChromeText { measure: Rc::new(NoWidth), texts: &PORTUGUESE });
+        let badge = Badge::new(Point::default(), 1, PALETTE[4], 20);
+        let picked: &dyn Shape = &badge;
+        let (empty, drawn) = (Layers::default(), Layers::starting_with(vec![Rc::new(badge.clone())], None));
+
+        assert!(view(&bar, Some(picked), &drawn).is_active(Button::Color(4)));
+        assert!(!view(&bar, None, &drawn).is_active(Button::Color(4)));
+        assert!(!view(&bar, None, &empty).is_enabled(Button::Undo));
+        assert!(view(&bar, None, &empty).is_enabled(Button::Scroll));
+        assert!(!view(&bar, None, &drawn).is_enabled(Button::Scroll));
+    }
+}

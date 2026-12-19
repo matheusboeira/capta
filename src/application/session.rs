@@ -3,7 +3,7 @@ use std::rc::Rc;
 use super::{
     bar::Bar,
     bar_hover::{BarHover, Hovered},
-    chrome::{self, Chrome, ChromeText, LABEL_TEXT_HEIGHT, Label, Loupe, ToolbarChrome, ToolbarItem},
+    chrome::{self, Chrome, ChromeText, LABEL_TEXT_HEIGHT, Label, Loupe},
     element_search::ElementSearch,
     loupe::loupe_at,
     notice::{Notices, discard_notice, report_saying},
@@ -14,11 +14,12 @@ use super::{
     recent_areas::{Recalled, RecentAreas, on_screen},
     text_editing::TextEditing,
     tips::{blocked_tip, tip_text},
+    toolbar_view::ToolbarView,
     viewport::Viewport,
     window_targets::WindowTargets,
 };
 use crate::domain::{
-    drawing_sizes::{self, badge_diameter, nearest_preset, preset_thickness, wheeled_thickness},
+    drawing_sizes::{self, badge_diameter, preset_thickness, wheeled_thickness},
     gaps::gaps,
     geometry::{Point, Rect, Scale, Size},
     input::{Cursor, Key, Modifiers},
@@ -28,11 +29,11 @@ use crate::domain::{
     selection::{
         Adjustable, Croppable, Drag, Handle, Selecting, handle_at, handle_squares, label_origin, square_around,
     },
-    shapes::{Backing, Badge, Color, Font, Ink, Measures, PALETTE, Shape, Stroke, Text, Thickening, Tool},
+    shapes::{Backing, Badge, Font, Ink, Measures, PALETTE, Shape, Stroke, Text, Thickening, Tool},
     spine::Spine,
     styles::{MINIMUM_THICKNESS, Style, StyleChange},
     texts::Texts,
-    toolbar::{Anchor, Button, EFFECTS, LastChoices, Layout, Place, Subject},
+    toolbar::{Anchor, Button, LastChoices, Layout, Place, Subject},
 };
 
 type DraggedArea = fn(Drag, Point, Rect) -> Rect;
@@ -677,7 +678,7 @@ impl CaptureSession {
             outlined: self.outlined(area),
             grips: self.grips(area),
             label: self.labeled(area).map(|area| self.label(area)),
-            toolbar: Some(self.toolbar_chrome(area)),
+            toolbar: Some(self.toolbar().chrome(&self.place_of(area))),
             tip: self.tip(area),
             picked_outline: self.picked_frame().map(|frame| self.shown(frame)),
             picked_handles: self.picked_handles(),
@@ -1011,14 +1012,14 @@ impl CaptureSession {
     }
 
     fn push(&mut self, button: Button) -> Reaction {
-        if !self.is_enabled(button) {
+        if !self.toolbar().is_enabled(button) {
             return Reaction::Continue;
         }
 
         match button {
             Button::Tool(tool) => self.choose_tool(tool),
             Button::Variant(tool) => self.choose_variant(tool),
-            Button::Backing => self.choose_backing(self.shown_backing().other()),
+            Button::Backing => self.choose_backing(self.toolbar().shown_backing().other()),
             Button::Color(index) => self.choose_color(index),
             Button::Size(index) => self.choose_size(index),
             Button::HideData => self.hide_all(),
@@ -1556,14 +1557,22 @@ impl CaptureSession {
         self.toolbar_layout(self.chosen_area()?).control_at(at)
     }
 
-    fn toolbar_layout(&self, area: Rect) -> Layout {
-        let (place, subject) = (self.place_of(area), self.subject());
-        let to_hide = self.to_hide().len();
-
-        match subject.filter(|_| to_hide > 0) {
-            Some(subject) => self.bar.layout_hiding(to_hide, self.choices, subject, &place),
-            None => self.bar.layout(self.choices, subject, &place),
+    fn toolbar(&self) -> ToolbarView<'_> {
+        ToolbarView {
+            bar: &self.bar,
+            choices: self.choices,
+            tool: self.tool,
+            subject: self.subject(),
+            style: self.style(),
+            restyled: self.restyled(),
+            layers: &self.layers,
+            to_hide: self.to_hide().len(),
+            hovered: self.bar_hover.hovered(),
         }
+    }
+
+    fn toolbar_layout(&self, area: Rect) -> Layout {
+        self.toolbar().layout(&self.place_of(area))
     }
 
     fn place_of(&self, area: Rect) -> Place {
@@ -1581,7 +1590,7 @@ impl CaptureSession {
     fn tip(&self, area: Rect) -> Option<Label> {
         let (button, place) = self.bar_hover.tip_on()?;
         let anchor = Anchor { button: place, panel: self.panel_around(area, place) };
-        let told = if self.is_enabled(button) { tip_text } else { blocked_tip };
+        let told = if self.toolbar().is_enabled(button) { tip_text } else { blocked_tip };
         let text = told(button, self.texts).to_string();
         let size = self.label_size(&text);
         let origin = self.bar.tip_origin(anchor, size, self.stage());
@@ -1599,79 +1608,10 @@ impl CaptureSession {
         Some(toolbar).filter(|panel| panel.contains(place.origin())).unwrap_or(place)
     }
 
-    fn toolbar_chrome(&self, area: Rect) -> ToolbarChrome {
-        let layout = self.toolbar_layout(area);
-        let title = self.subject().zip(layout.title).map(|(subject, area)| self.bar.title(subject, area));
-
-        ToolbarChrome {
-            look: self.bar.look(),
-            panel: layout.panel,
-            title,
-            items: layout.buttons.iter().map(|(button, place)| self.toolbar_item(*button, *place)).collect(),
-            dividers: layout.dividers,
-        }
-    }
-
-    fn toolbar_item(&self, button: Button, area: Rect) -> ToolbarItem {
-        ToolbarItem {
-            button,
-            area,
-            is_active: self.is_active(button),
-            is_enabled: self.is_enabled(button),
-            is_hovered: self.bar_hover.hovered() == Some((button, area)),
-            color: self.item_color(button),
-            text: match button {
-                Button::HideData => self.bar.text_hiding(self.to_hide().len()),
-                _ => self.bar.text_on(button),
-            },
-        }
-    }
-
-    fn item_color(&self, button: Button) -> Option<Color> {
-        let (tool, color) = match button {
-            Button::Tool(tool) => (tool, self.choices.style_of(tool).color),
-            Button::Size(_) => (self.subject()?.tool, self.shown_color()),
-            _ => return None,
-        };
-
-        (!EFFECTS.contains(&tool)).then_some(color)
-    }
-
-    fn is_active(&self, button: Button) -> bool {
-        match button {
-            Button::Tool(tool) | Button::Variant(tool) => self.tool == Some(tool),
-            Button::Color(index) => PALETTE.get(index) == Some(&self.shown_color()),
-            Button::Backing => self.shown_backing() == Backing::Plate,
-            Button::Size(index) => self.shown_size() == Some(index),
-            _ => false,
-        }
-    }
-
-    fn shown_size(&self) -> Option<usize> {
-        nearest_preset(self.style().thickness)
-    }
-
-    fn shown_color(&self) -> Color {
-        self.restyled().and_then(Shape::color).unwrap_or(self.style().color)
-    }
-
-    fn shown_backing(&self) -> Backing {
-        self.restyled().and_then(Shape::editable_text).map_or(self.style().backing, |text| text.backing())
-    }
-
     fn restyled(&self) -> Option<&dyn Shape> {
         let typing = self.typing.text().map(|text| text as &dyn Shape);
 
         typing.or(self.picking.picked().map(Rc::as_ref))
-    }
-
-    fn is_enabled(&self, button: Button) -> bool {
-        match button {
-            Button::Undo => self.layers.can_undo(),
-            Button::Redo => self.layers.can_redo(),
-            Button::Scroll => self.layers.shapes().is_empty(),
-            _ => true,
-        }
     }
 
     fn label(&self, area: Rect) -> Label {
@@ -1765,12 +1705,15 @@ mod tests {
     use super::*;
     use crate::{
         application::{
-            chrome::TIP_GAP,
+            chrome::{TIP_GAP, ToolbarChrome},
             ports::FoundElement,
             viewport::{ACTUAL_SIZE, Viewport},
         },
         domain::{
-            shapes::tests::{Drawn, colors_of, drawing_of},
+            shapes::{
+                Color,
+                tests::{Drawn, colors_of, drawing_of},
+            },
             texts::PORTUGUESE,
             toolbar::{self, BarLook},
         },
@@ -3070,7 +3013,7 @@ mod tests {
     fn the_scroll_button_is_off_while_there_are_drawings_and_its_tip_says_why() {
         let mut session = with_line();
 
-        assert!(!session.is_enabled(Button::Scroll));
+        assert!(!session.toolbar().is_enabled(Button::Scroll));
         assert_eq!(click(&mut session, Button::Scroll), Reaction::Continue);
 
         session.move_to(center_of(&session, Button::Scroll), NO_MODIFIERS);
@@ -3098,7 +3041,7 @@ mod tests {
         again.keep_drawings(kept.clone());
 
         assert_eq!(shape_bounds(&again), shape_bounds(&first));
-        assert!(!again.is_enabled(Button::Undo));
+        assert!(!again.toolbar().is_enabled(Button::Undo));
 
         again.key(Key::Z, CONTROL);
 
@@ -3674,7 +3617,7 @@ mod tests {
     }
 
     fn is_active(session: &CaptureSession, button: Button) -> bool {
-        session.is_active(button)
+        session.toolbar().is_active(button)
     }
 
     #[test]
