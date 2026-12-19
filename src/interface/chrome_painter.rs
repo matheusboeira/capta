@@ -40,15 +40,14 @@ use crate::{
 };
 
 const ACCENT: Color = Color { red: 0x3B, green: 0x82, blue: 0xF6 };
-const GATHERING: Color = Color { red: 0xF9, green: 0x73, blue: 0x16 };
-const GATHERED_OUTLINE: Tint = Tint { color: GATHERING, opacity: 0x99 };
+const PICKING: Color = Color { red: 0xF9, green: 0x73, blue: 0x16 };
+const FAINT_PICKING: Tint = Tint { color: PICKING, opacity: 0x99 };
 const PANEL: Color = Color { red: 0x1F, green: 0x1F, blue: 0x1F };
 const WHITE: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
 const BLACK: Color = Color { red: 0x00, green: 0x00, blue: 0x00 };
 const PRIMARY: Color = Color { red: 0x25, green: 0x63, blue: 0xEB };
 const COPY_FILLS: [Color; 2] = [ACCENT, Color { red: 0x5B, green: 0x95, blue: 0xF7 }];
 const EDGE: Tint = Tint { color: WHITE, opacity: 0x0A };
-const HOVERED_OUTLINE: Tint = Tint { color: ACCENT, opacity: 0x99 };
 const KEY_RADIUS: f32 = 4.0;
 const LABEL_RADIUS: f32 = 6.0;
 const SHADOW_STEPS: i32 = 6;
@@ -735,23 +734,23 @@ impl ChromePainter {
         }
 
         if let Some(area) = chrome.marquee {
-            self.paint_detected_line(canvas, area, GATHERING);
+            self.paint_detected_line(canvas, area, PICKING);
         }
 
         if let Some(area) = chrome.hovered_outline {
-            canvas.outline_rounded(area, radius, HOVERED_OUTLINE, self.scale.exact_px(HOVERED_OUTLINE_WIDTH));
+            canvas.outline_rounded(area, radius, FAINT_PICKING, self.scale.exact_px(HOVERED_OUTLINE_WIDTH));
         }
 
         for area in &chrome.gathered_outlines {
-            canvas.outline_rounded(*area, radius, GATHERED_OUTLINE, self.scale.exact_px(HOVERED_OUTLINE_WIDTH));
+            canvas.outline_rounded(*area, radius, FAINT_PICKING, self.scale.exact_px(HOVERED_OUTLINE_WIDTH));
         }
 
         if let Some(area) = chrome.gathered_frame {
-            canvas.outline_rounded(area, radius, Tint::opaque(GATHERING), self.scale.exact_px(PICKED_OUTLINE_WIDTH));
+            canvas.outline_rounded(area, radius, Tint::opaque(PICKING), self.scale.exact_px(PICKED_OUTLINE_WIDTH));
         }
 
         if let Some(area) = chrome.picked_outline {
-            canvas.outline_rounded(area, radius, Tint::opaque(ACCENT), self.scale.exact_px(PICKED_OUTLINE_WIDTH));
+            canvas.outline_rounded(area, radius, Tint::opaque(PICKING), self.scale.exact_px(PICKED_OUTLINE_WIDTH));
         }
 
         for handle in &chrome.picked_handles {
@@ -800,7 +799,7 @@ impl ChromePainter {
 
     fn paint_handle(&self, canvas: &mut ChromeCanvas, handle: Rect) {
         canvas.fill_rounded(handle, CIRCLE, Tint::opaque(WHITE));
-        canvas.outline_rounded(handle, CIRCLE, Tint::opaque(ACCENT), self.scale.exact_px(HANDLE_EDGE));
+        canvas.outline_rounded(handle, CIRCLE, Tint::opaque(PICKING), self.scale.exact_px(HANDLE_EDGE));
     }
 
     fn paint_label(&self, dc: HDC, canvas: &mut ChromeCanvas, label: &Label) {
@@ -1555,6 +1554,30 @@ mod tests {
             assert!((icon.left + icon.right - 30).abs() <= 2, "{button:?} {icon:?}");
             assert!((icon.top + icon.bottom - 30).abs() <= 2, "{button:?} {icon:?}");
         }
+    }
+
+    #[test]
+    fn a_picked_drawing_its_handles_and_a_drawing_under_the_pointer_are_outlined_in_orange() {
+        let picked = Rect { left: 10, top: 10, right: 50, bottom: 40 };
+        let handle = Rect { left: 60, top: 10, right: 70, bottom: 20 };
+        let hovered = Rect { left: 10, top: 50, right: 50, bottom: 70 };
+        let painter = ChromePainter::new(Rc::new(Fonts::new(TEXT_FACE).unwrap()), Scale::from_dpi(96), Theme::Dark);
+        let mut scene = Frame::blank(Size { width: 80, height: 80 }).unwrap();
+
+        let chrome = Chrome {
+            picked_outline: Some(picked),
+            picked_handles: vec![handle],
+            hovered_outline: Some(hovered),
+            ..chrome_with(Vec::new())
+        };
+
+        painter.paint(&mut scene, Point::default(), &chrome);
+        let hue = |at: Point| Color::from_bgra(pixel_at(&scene, at));
+        let is_orange = |color: Color| color.red > 0x80 && color.red > color.blue + 0x40;
+
+        assert!(is_orange(hue(Point { x: 30, y: 10 })), "{:?}", hue(Point { x: 30, y: 10 }));
+        assert!(is_orange(hue(Point { x: 60, y: 15 })), "{:?}", hue(Point { x: 60, y: 15 }));
+        assert!(is_orange(hue(Point { x: 30, y: 50 })), "{:?}", hue(Point { x: 30, y: 50 }));
     }
 
     #[test]
