@@ -45,7 +45,7 @@ const WHITE: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
 const BLACK: Color = Color { red: 0x00, green: 0x00, blue: 0x00 };
 const PRIMARY: Color = Color { red: 0x25, green: 0x63, blue: 0xEB };
 const COPY_FILLS: [Color; 2] = [ACCENT, Color { red: 0x5B, green: 0x95, blue: 0xF7 }];
-const EDGE: Tint = Tint { color: WHITE, opacity: 0x1F };
+const EDGE: Tint = Tint { color: WHITE, opacity: 0x0A };
 const HOVERED_OUTLINE: Tint = Tint { color: ACCENT, opacity: 0x99 };
 const KEY_RADIUS: f32 = 4.0;
 const LABEL_RADIUS: f32 = 6.0;
@@ -70,7 +70,9 @@ const GRIP_SHADOW: Tint = Tint { color: BLACK, opacity: 0x66 };
 const SELECTION_SHADOW: Tint = Tint { color: BLACK, opacity: 0x99 };
 const SELECTION_LINE_PIXELS: i32 = 1;
 const SELECTION_SHADOW_PIXELS: i32 = 1;
-const DETECTED_DASH: f32 = 4.0;
+const DETECTED_DASH: f32 = 2.0;
+const DETECTED_LINE: i32 = 2;
+const DETECTED_FILL: Tint = Tint { color: ACCENT, opacity: 0x0A };
 const OUTLINE_RADIUS: f32 = 4.0;
 const PRIVATE: Color = PALETTE[4];
 const PRIVATE_OUTLINE_WIDTH: f32 = 1.6;
@@ -759,11 +761,15 @@ impl ChromePainter {
     }
 
     fn paint_detected_line(&self, canvas: &mut ChromeCanvas, area: Rect) {
-        let (line, shadow) = (SELECTION_LINE_PIXELS, SELECTION_SHADOW_PIXELS);
-        let dash = self.scale.exact_px(DETECTED_DASH);
-        canvas.outline_rounded(area.inflated(line + shadow), 0.0, SELECTION_SHADOW, (line + 2 * shadow) as f32);
-        let dashes = Dashes { width: line as f32, length: dash };
-        canvas.outline_dashed(area.inflated(line), 0.0, Tint::opaque(WHITE), dashes);
+        let line = self.scale.px(DETECTED_LINE);
+        canvas.fill_rounded(area, 0.0, DETECTED_FILL);
+
+        let dashes = Dashes {
+            width: line as f32,
+            length: self.scale.exact_px(DETECTED_DASH),
+        };
+
+        canvas.outline_dashed(area.inflated(line / 2), 0.0, Tint::opaque(ACCENT), dashes);
     }
 
     fn paint_grips(&self, canvas: &mut ChromeCanvas, selection: Rect) {
