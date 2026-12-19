@@ -3,6 +3,36 @@ const SMALLEST_SIDE: i32 = 1;
 const NATURAL_SIZE: f32 = 1.0;
 const JOINED_GROWTH_LIMIT: i64 = 2;
 
+#[derive(Clone, Copy)]
+struct Patch {
+    area: Rect,
+    covered: i64,
+}
+
+impl Patch {
+    fn joined(self, other: Patch) -> Patch {
+        Patch {
+            area: self.area.union(other.area),
+            covered: self.covered + other.covered,
+        }
+    }
+
+    fn is_compact(self) -> bool {
+        self.area.pixel_count() <= JOINED_GROWTH_LIMIT * self.covered
+    }
+}
+
+fn joined_with(mut patches: Vec<Patch>, patch: Patch) -> Vec<Patch> {
+    let Some(index) = patches.iter().position(|other| other.joined(patch).is_compact()) else {
+        patches.push(patch);
+        return patches;
+    };
+
+    let other = patches.remove(index);
+
+    joined_with(patches, other.joined(patch))
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Point {
     pub x: i32,
@@ -218,17 +248,9 @@ impl Rect {
     }
 
     pub fn joined_when_compact(pieces: &[Rect]) -> Vec<Rect> {
-        let Some(bounds) = pieces.iter().copied().reduce(Rect::union) else {
-            return Vec::new();
-        };
+        let patches = pieces.iter().map(|piece| Patch { area: *piece, covered: piece.pixel_count() });
 
-        let covered: i64 = pieces.iter().map(|piece| piece.pixel_count()).sum();
-
-        if bounds.pixel_count() <= JOINED_GROWTH_LIMIT * covered {
-            return vec![bounds];
-        }
-
-        pieces.to_vec()
+        patches.fold(Vec::new(), joined_with).into_iter().map(|patch| patch.area).collect()
     }
 
     pub fn pixel_count(self) -> i64 {
@@ -365,6 +387,21 @@ mod tests {
         assert_eq!(Rect::joined_when_compact(&bands), [old_loupe.union(new_loupe)]);
         assert_eq!(Rect::joined_when_compact(&selection_edges), selection_edges);
         assert_eq!(Rect::joined_when_compact(&[]), []);
+    }
+
+    #[test]
+    fn the_bands_of_a_dragged_outline_are_painted_as_one_piece_per_side() {
+        let chunks =
+            |left: i32| (100..400).step_by(30).map(move |top| Rect { left, top, right: left + 6, bottom: top + 30 });
+        let pieces: Vec<Rect> = [100, 102, 600, 602].into_iter().flat_map(chunks).collect();
+
+        assert_eq!(
+            Rect::joined_when_compact(&pieces),
+            [
+                Rect { left: 100, top: 100, right: 108, bottom: 400 },
+                Rect { left: 600, top: 100, right: 608, bottom: 400 }
+            ]
+        );
     }
 
     #[test]
