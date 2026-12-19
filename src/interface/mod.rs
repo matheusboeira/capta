@@ -14,6 +14,7 @@ pub mod pin_window;
 pub mod scroll_window;
 mod settings_painter;
 pub mod settings_window;
+mod shimmering_reading;
 mod text_field;
 pub mod welcome_window;
 mod window_state;

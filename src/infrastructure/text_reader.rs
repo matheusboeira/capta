@@ -2,7 +2,7 @@ use std::{
     rc::Rc,
     sync::{
         Arc,
-        mpsc::{self, Receiver, Sender},
+        mpsc::{self, Receiver, Sender, TryRecvError},
     },
     thread,
 };
@@ -49,6 +49,18 @@ enum Reading {
     NotRebuilt,
 }
 
+pub struct ReadingText(Receiver<std::result::Result<String, DeliveryFailure>>);
+
+impl ReadingText {
+    pub fn read(&self) -> Option<std::result::Result<String, DeliveryFailure>> {
+        match self.0.try_recv() {
+            Ok(read) => Some(read),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Err(DeliveryFailure::NotRead)),
+        }
+    }
+}
+
 pub struct TextCopy {
     owner: HWND,
     settings: Rc<dyn SettingsStore>,
@@ -60,22 +72,48 @@ impl TextCopy {
     }
 }
 
-impl Destination for TextCopy {
-    fn deliver(&self, image: &Image, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
-        let largest = largest_side().map_err(|_| DeliveryFailure::NotRead)?;
+impl TextCopy {
+    pub fn start_reading(&self, image: Image) -> ReadingText {
+        let (read, reading) = mpsc::channel();
+        let language = self.settings.load().language;
 
-        if image.width > largest {
-            return Err(DeliveryFailure::TooWideToRead(largest));
-        }
+        thread::spawn(move || {
+            let _ = read.send(readable_text(&image, language));
+        });
 
-        let text = read_as_on_screen(image, self.settings.load().language).map_err(|_| DeliveryFailure::NotRead)?;
+        ReadingText(reading)
+    }
 
-        if text.is_empty() {
-            return Err(DeliveryFailure::NoText);
-        }
+    pub fn copy(
+        &self,
+        read: std::result::Result<String, DeliveryFailure>,
+    ) -> std::result::Result<Receipt, DeliveryFailure> {
+        let text = read?;
 
         copy_text(self.owner, &text).map(|_| Receipt::Copied).map_err(|_| DeliveryFailure::ClipboardBusy)
     }
+}
+
+impl Destination for TextCopy {
+    fn deliver(&self, image: &Image, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
+        self.copy(readable_text(image, self.settings.load().language))
+    }
+}
+
+fn readable_text(image: &Image, language: Language) -> std::result::Result<String, DeliveryFailure> {
+    let largest = largest_side().map_err(|_| DeliveryFailure::NotRead)?;
+
+    if image.width > largest {
+        return Err(DeliveryFailure::TooWideToRead(largest));
+    }
+
+    let text = read_as_on_screen(image, language).map_err(|_| DeliveryFailure::NotRead)?;
+
+    if text.is_empty() {
+        return Err(DeliveryFailure::NoText);
+    }
+
+    Ok(text)
 }
 
 fn read_as_on_screen(image: &Image, language: Language) -> Result<String> {
@@ -330,8 +368,10 @@ fn bitmap(image: &Image) -> Result<SoftwareBitmap> {
 mod tests {
     use super::*;
     use crate::{
+        application::ports::SettingsNotSaved,
         domain::{
             geometry::{Point, Size},
+            settings::Settings,
             shapes::{Canvas, Font, PALETTE},
         },
         infrastructure::{
@@ -398,6 +438,37 @@ mod tests {
         assert_eq!(heights(&striped(&[0; 10], 2)), [7, 3]);
         assert_eq!(heights(&striped(&[0; 3], 2)), [3]);
         assert!(bands(&Image { width: 0, height: 0, bgra_pixels: Vec::new() }, 7).is_empty());
+    }
+
+    struct DefaultSettings;
+
+    impl SettingsStore for DefaultSettings {
+        fn load(&self) -> Settings {
+            Settings::default()
+        }
+
+        fn save(&self, _settings: &Settings) -> std::result::Result<(), SettingsNotSaved> {
+            Ok(())
+        }
+    }
+
+    fn sleep_briefly<T>() -> Option<T> {
+        thread::sleep(std::time::Duration::from_millis(5));
+        None
+    }
+
+    #[test]
+    fn a_reading_started_in_the_background_arrives_later_with_its_failure() {
+        let largest = largest_side().unwrap();
+        let too_wide = Image {
+            width: largest + 1,
+            height: 1,
+            bgra_pixels: vec![0; largest as usize + 1],
+        };
+        let reading = TextCopy::new(HWND::default(), Rc::new(DefaultSettings)).start_reading(too_wide);
+        let read = std::iter::repeat_with(|| reading.read()).find_map(|read| read.or_else(sleep_briefly));
+
+        assert_eq!(read, Some(Err(DeliveryFailure::TooWideToRead(largest))));
     }
 
     #[test]

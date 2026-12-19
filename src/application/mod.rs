@@ -18,6 +18,7 @@ pub mod pin;
 pub mod ports;
 pub mod press;
 pub mod private_spots;
+pub mod reading_shimmer;
 pub mod recent_areas;
 pub mod same_file;
 pub mod scroll_bars;

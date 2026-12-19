@@ -37,6 +37,7 @@ use super::{
     },
     picture_scene::{PictureScene, show},
     pin_window::{DrawnPicture, PinKit, PinnedPicture},
+    shimmering_reading::{SHIMMER_TIMER, ShimmeringReading, Step, shown_picture},
     window_state::{self, Message, Procedure},
 };
 use crate::{
@@ -67,7 +68,9 @@ use crate::{
         gdi::{from_win_rect, update_areas, win_rect},
         process,
         renderer::FrameCanvas,
-        screen_areas, theme,
+        screen_areas,
+        text_reader::TextCopy,
+        theme,
         window_frame::wait_for_the_next_frame,
     },
 };
@@ -235,6 +238,7 @@ struct Overlay {
     text_fonts: FontsInUse,
     screen: Frame,
     painter: ChromePainter,
+    reading: ShimmeringReading,
     session: RefCell<CaptureSession>,
     viewport: Cell<Viewport>,
     started_as: WindowState,
@@ -275,6 +279,7 @@ trait Exit {
     fn stays_open_after(&self, ending: Ending) -> bool;
     fn destination(&self, kit: &CaptureKit, ending: Ending) -> Option<Rc<dyn Destination>>;
     fn remember(&self, kit: &CaptureKit, area: Rect);
+    fn text_copy(&self) -> Option<Rc<TextCopy>>;
 }
 
 struct ScreenExit;
@@ -355,14 +360,7 @@ fn end_capture(window: HWND, ending: Ending) {
     };
 
     if let Some(overlay) = overlay.filter(|overlay| overlay.exit.stays_open_after(ending)) {
-        let delivery = handover.deliver();
-        overlay.note_saving(&delivery);
-
-        match delivery {
-            Some(Ok(receipt)) => overlay.report_done(window, ending, &receipt),
-            failed => handover.announce(failed),
-        }
-
+        overlay.deliver_staying_open(window, ending, handover);
         return;
     }
 
@@ -430,6 +428,10 @@ impl Exit for ScreenExit {
     fn remember(&self, kit: &CaptureKit, area: Rect) {
         kit.recent_areas.remember(area);
     }
+
+    fn text_copy(&self) -> Option<Rc<TextCopy>> {
+        None
+    }
 }
 
 impl Exit for EditorExit {
@@ -440,13 +442,17 @@ impl Exit for EditorExit {
     fn destination(&self, kit: &CaptureKit, ending: Ending) -> Option<Rc<dyn Destination>> {
         match ending {
             Ending::Copy => Some(Rc::clone(&self.kit.clipboard)),
-            Ending::CopyText => Some(Rc::clone(&self.kit.text)),
+            Ending::CopyText => Some(self.kit.text.clone()),
             Ending::Save => Some(Rc::clone(&self.kit.file)),
             Ending::Cancel | Ending::Pin | Ending::Scroll | Ending::CopyColor => kit.destinations.for_ending(ending),
         }
     }
 
     fn remember(&self, _kit: &CaptureKit, _area: Rect) {}
+
+    fn text_copy(&self) -> Option<Rc<TextCopy>> {
+        Some(Rc::clone(&self.kit.text))
+    }
 }
 
 impl Header for NoHeader {
@@ -582,6 +588,7 @@ impl Overlay {
             kit,
             screen,
             painter,
+            reading: ShimmeringReading::default(),
             session: RefCell::new(session),
             viewport: Cell::new(stage.viewport),
             started_as: stage.started_as,
@@ -609,6 +616,7 @@ impl Overlay {
             WM_TIMER if wparam.0 == ELEMENT_TIMER => self.change(window, CaptureSession::receive_element),
             WM_TIMER if wparam.0 == WORDS_TIMER => self.receive_words(window),
             WM_TIMER if wparam.0 == REPORT_TIMER => self.end_report(window),
+            WM_TIMER if wparam.0 == SHIMMER_TIMER => self.take_reading_step(window),
             WM_TIMER => self.show_tip(window),
             WM_LBUTTONUP => self.release(window),
             WM_CAPTURECHANGED => self.lose_capture(),
@@ -1041,6 +1049,7 @@ impl Overlay {
         let under = PictureScene { viewport: self.viewport.get(), backdrop: self.backdrop };
 
         let mut scene = under.compose(dirty, |area| self.picture_part(area, session))?;
+        self.reading.paint(&mut scene, dirty.origin(), self.viewport.get());
         self.paint_scroll_bars(&mut scene, dirty);
 
         if let Some(chrome) = chrome {
@@ -1211,6 +1220,60 @@ impl Overlay {
         let drawn = (!is_as_it_came).then(|| self.flattened(area, &session)).transpose()?;
 
         Ok(drawn.map(|frame| DrawnPicture { frame, corner: area.origin() }))
+    }
+
+    fn deliver_staying_open(&self, window: HWND, ending: Ending, handover: Handover) {
+        if let Some(copy) = self.exit.text_copy().filter(|_| ending == Ending::CopyText) {
+            self.read_text(window, &copy, handover);
+            return;
+        }
+
+        let delivery = handover.deliver();
+        self.note_saving(&delivery);
+
+        match delivery {
+            Some(Ok(receipt)) => self.report_done(window, ending, &receipt),
+            failed => handover.announce(failed),
+        }
+    }
+
+    fn read_text(&self, window: HWND, copy: &TextCopy, handover: Handover) {
+        let Ok(image) = handover.image else {
+            app_window::announce_failure(self.app_window, self.kit.texts().capture_failed, self.kit.texts());
+            return;
+        };
+
+        self.reading.start(window, copy, image);
+    }
+
+    fn take_reading_step(&self, window: HWND) -> Outcome {
+        let Some(copy) = self.exit.text_copy() else {
+            return Outcome::Handled;
+        };
+
+        match self.reading.step(window, &copy) {
+            Step::Wait => {}
+            Step::Paint => self.repaint_the_picture(window),
+            Step::Done(delivery) => {
+                self.repaint_the_picture(window);
+                self.report_reading(window, delivery);
+            }
+        }
+
+        Outcome::Handled
+    }
+
+    fn report_reading(&self, window: HWND, delivery: std::result::Result<Receipt, DeliveryFailure>) {
+        match delivery {
+            Ok(receipt) => self.report_done(window, Ending::CopyText, &receipt),
+            failed => app_window::announce(self.app_window, &failed, self.kit.texts()),
+        }
+    }
+
+    fn repaint_the_picture(&self, window: HWND) {
+        if let Some(picture) = shown_picture(self.viewport.get()) {
+            repaint(window, picture);
+        }
     }
 
     fn note_saving(&self, delivery: &Option<std::result::Result<Receipt, DeliveryFailure>>) {

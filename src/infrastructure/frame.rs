@@ -188,6 +188,18 @@ impl Frame {
         }
     }
 
+    pub fn tone(&mut self, area: Rect, origin: Point, tone: impl Fn(Point) -> f32) {
+        let width = self.size.width;
+        let pixels = self.pixels_mut();
+
+        for y in area.top..area.bottom {
+            for x in area.left..area.right {
+                let index = ((y - origin.y) * width + x - origin.x) as usize;
+                pixels[index] = toned(pixels[index], tone(Point { x, y }));
+            }
+        }
+    }
+
     pub fn cut_to(&mut self, shape: &Frame) {
         for (pixel, kept) in self.pixels_mut().iter_mut().zip(shape.pixels()) {
             let coverage = kept >> ALPHA_SHIFT;
@@ -351,6 +363,16 @@ fn shaded(pixel: u32, kept: f32) -> u32 {
     (pixel & OPAQUE) | COLOR_SHIFTS.iter().map(channel).sum::<u32>()
 }
 
+fn toned(pixel: u32, tone: f32) -> u32 {
+    let toward = f32::from(u8::from(tone > 0.0)) * CHANNEL as f32;
+    let channel = |shift: &u32| {
+        let value = ((pixel >> shift) & CHANNEL) as f32;
+        ((value + (toward - value) * tone.abs()).round() as u32) << shift
+    };
+
+    (pixel & OPAQUE) | COLOR_SHIFTS.iter().map(channel).sum::<u32>()
+}
+
 fn added(sums: [u64; 3], pixel: u32) -> [u64; 3] {
     let channel = |index: usize| u64::from((pixel >> (8 * index)) & 0xFF);
 
@@ -417,6 +439,17 @@ pub mod tests {
         target.blend(&layer, Point { x: 2, y: 0 }, Point::default());
 
         assert_eq!(target.pixels(), &[grey, grey, OPAQUE | 0x003F_3F7F]);
+    }
+
+    #[test]
+    fn toning_goes_toward_black_below_zero_and_toward_white_above_it() {
+        let grey = OPAQUE | 0x0080_8080;
+        let mut frame = frame_of(3, &[grey; 3]);
+        frame.tone(Rect { left: 0, top: 0, right: 3, bottom: 1 }, Point::default(), |at| {
+            [-0.5, 0.0, 0.5][at.x as usize]
+        });
+
+        assert_eq!(frame.pixels(), &[OPAQUE | 0x0040_4040, grey, OPAQUE | 0x00C0_C0C0]);
     }
 
     #[test]

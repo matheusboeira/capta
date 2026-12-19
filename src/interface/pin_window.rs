@@ -33,6 +33,7 @@ use super::{
     },
     overlay::{self, Editing},
     picture_scene::{PictureScene, part_of, show},
+    shimmering_reading::{SHIMMER_TIMER, ShimmeringReading, Step},
     window_state::{self, Message},
 };
 use crate::{
@@ -57,6 +58,7 @@ use crate::{
         icons::{self, Icon},
         popup_menu::{self, Entry, Menu},
         screen_areas::work_area_around,
+        text_reader::TextCopy,
         theme::system_theme,
     },
 };
@@ -83,7 +85,7 @@ pub struct PinKit {
     pub app_window: HWND,
     pub settings: Rc<dyn SettingsStore>,
     pub clipboard: Rc<dyn Destination>,
-    pub text: Rc<dyn Destination>,
+    pub text: Rc<TextCopy>,
     pub file: Rc<dyn Destination>,
     pub new_file: Rc<dyn Fn() -> Rc<dyn Destination>>,
     pub fonts: Rc<Fonts>,
@@ -215,6 +217,7 @@ pub fn show_in(window: HWND, kit: Rc<PinKit>, mut pin: Pin, picture: PinnedPictu
         grab: Cell::new(None),
         wheel_rest: Cell::new(0),
         open_menu: RefCell::new(Weak::new()),
+        reading: ShimmeringReading::default(),
     };
 
     window_state::become_window_of(window, pinned, pin_proc);
@@ -230,6 +233,7 @@ struct PinnedCapture {
     grab: Cell<Option<Point>>,
     wheel_rest: Cell<i32>,
     open_menu: RefCell<Weak<Menu>>,
+    reading: ShimmeringReading,
 }
 
 unsafe extern "system" fn pin_proc(window: HWND, id: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -329,6 +333,7 @@ impl PinnedCapture {
             WM_QUERYENDSESSION => self.hold_ending(window),
             WM_ENDSESSION => Some(editor_window::ending_settled(window, wparam)),
             WM_TIMER if wparam.0 == overlay::REPORT_TIMER => self.end_confirmation(window),
+            WM_TIMER if wparam.0 == SHIMMER_TIMER => self.take_reading_step(window),
             _ => None,
         }
     }
@@ -617,7 +622,7 @@ impl PinnedCapture {
     fn act(&self, window: HWND, action: PinAction) -> Option<LRESULT> {
         match action {
             PinAction::Copy => self.deliver_to(window, self.kit.clipboard.as_ref(), CaptionAction::Copy),
-            PinAction::CopyText => self.deliver_to(window, self.kit.text.as_ref(), CaptionAction::CopyText),
+            PinAction::CopyText => self.read_text(window),
             PinAction::Save => self.deliver_to(window, self.kit.file.as_ref(), CaptionAction::Save),
             PinAction::Close => close(window),
         }
@@ -625,6 +630,33 @@ impl PinnedCapture {
 
     fn deliver_to(&self, window: HWND, destination: &dyn Destination, action: CaptionAction) -> Option<LRESULT> {
         let delivery = destination.deliver(&self.picture.shown().image(), editor_window::area_of(window));
+
+        self.report(window, delivery, action)
+    }
+
+    fn read_text(&self, window: HWND) -> Option<LRESULT> {
+        self.reading.start(window, &self.kit.text, self.picture.shown().image());
+
+        HANDLED
+    }
+
+    fn take_reading_step(&self, window: HWND) -> Option<LRESULT> {
+        match self.reading.step(window, &self.kit.text) {
+            Step::Wait => HANDLED,
+            Step::Paint => repaint(window),
+            Step::Done(delivery) => {
+                repaint(window);
+                self.report(window, delivery, CaptionAction::CopyText)
+            }
+        }
+    }
+
+    fn report(
+        &self,
+        window: HWND,
+        delivery: std::result::Result<Receipt, DeliveryFailure>,
+        action: CaptionAction,
+    ) -> Option<LRESULT> {
         self.picture.is_saved.set(self.picture.is_saved.get() || matches!(delivery, Ok(Receipt::Saved(_))));
         app_window::announce(self.kit.app_window, &delivery, self.kit.words());
 
@@ -666,6 +698,7 @@ impl PinnedCapture {
         let under = PictureScene { viewport: pin.viewport(), backdrop: self.painter.desk() };
 
         let mut scene = under.compose(dirty, |area| part_of(picture, area.translated(from_the_corner)))?;
+        self.reading.paint(&mut scene, dirty.origin(), pin.viewport());
 
         for bar in pin.scroll_bars() {
             self.painter.paint_scroll_bar(&mut scene, dirty.origin(), bar);

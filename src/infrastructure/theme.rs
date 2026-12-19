@@ -1,6 +1,11 @@
 use windows::{
-    Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW},
-    core::{PCSTR, PCWSTR, w},
+    Win32::{
+        System::LibraryLoader::{GetProcAddress, LoadLibraryW},
+        UI::WindowsAndMessaging::{
+            SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+        },
+    },
+    core::{BOOL, PCSTR, PCWSTR, w},
 };
 
 use super::registry;
@@ -22,6 +27,20 @@ type FlushMenuThemes = unsafe extern "system" fn();
 pub enum Theme {
     Dark,
     Light,
+}
+
+pub fn animations_are_on() -> bool {
+    let mut is_on = BOOL::from(true);
+    let asked = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut is_on).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+
+    asked.is_err() || is_on.as_bool()
 }
 
 pub fn system_theme() -> Theme {

@@ -9,6 +9,7 @@
 
 ### Speed
 
+- **Copying the text no longer freezes the pin or the editor while it reads.** The window keeps answering, and a read that takes a moment shows a light sheen passing over the picture until the text is on the clipboard; a quick one shows only "Texto copiado".
 - **Copying no longer stalls while the kept copy is written.** The copy's PNG, which can take more than a second for a 4K screen, is now written in the background.
 - **Long pen and marker strokes stay smooth.** Each move redraws only the part of the stroke near the pointer instead of the whole stroke, about eight times faster on a 2,000-point scribble.
 
