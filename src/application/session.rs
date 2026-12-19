@@ -11,6 +11,7 @@ use super::{
     ports::{ElementFinder, TextMeasure},
     private_spots::{HIDING, PrivateSpots, spot_clicked},
     recent_areas::{Recalled, RecentAreas, on_screen},
+    text_editing::TextEditing,
     tips::{blocked_tip, tip_text},
     viewport::Viewport,
     window_targets::WindowTargets,
@@ -20,7 +21,7 @@ use crate::domain::{
     gaps::gaps,
     geometry::{Point, Rect, Scale, Size},
     input::{Cursor, Key, Modifiers},
-    layers::{Layer, Layers, is_same},
+    layers::{Layer, Layers},
     paper::paper_around,
     private_data::Word,
     selection::{
@@ -118,8 +119,7 @@ pub struct CaptureSession {
     layers: Layers,
     picking: Picking,
     stroke: Option<Box<dyn Shape>>,
-    editing: Option<Text>,
-    reopened: Option<Layer>,
+    typing: TextEditing,
     hovered: Option<(Button, Rect)>,
     choices: LastChoices,
     is_tip_shown: bool,
@@ -140,7 +140,7 @@ impl CaptureSession {
             bounds,
             viewport: Viewport::new(bounds.size(), bounds, scale),
             scale,
-            text_measure,
+            text_measure: Rc::clone(&text_measure),
             chrome_measure: chrome.measure,
             texts: chrome.texts,
             selection: None,
@@ -161,8 +161,7 @@ impl CaptureSession {
             layers: Layers::default(),
             picking: Picking::default(),
             stroke: None,
-            editing: None,
-            reopened: None,
+            typing: TextEditing::new(text_measure),
             hovered: None,
             choices: LastChoices::default(),
             is_tip_shown: false,
@@ -294,7 +293,7 @@ impl CaptureSession {
     }
 
     pub fn takes_the_wheel(&self) -> bool {
-        self.picking.picked().is_some() || self.editing.is_some()
+        self.picking.picked().is_some() || self.typing.is_typing()
     }
 
     pub fn keep_recent_areas(&mut self, areas: Vec<Rect>) {
@@ -417,7 +416,7 @@ impl CaptureSession {
             self.show_notice(None);
         }
 
-        if self.editing.is_some() && !modifiers.is_control {
+        if self.typing.is_typing() && !modifiers.is_control {
             return self.key_while_editing(key);
         }
 
@@ -474,7 +473,7 @@ impl CaptureSession {
     }
 
     fn let_go(&mut self) -> bool {
-        if self.editing.is_some() {
+        if self.typing.is_typing() {
             self.finish_editing();
             return true;
         }
@@ -548,7 +547,7 @@ impl CaptureSession {
             return;
         }
 
-        if self.editing.is_none() {
+        if !self.typing.is_typing() {
             self.climb(steps);
             return;
         }
@@ -655,9 +654,9 @@ impl CaptureSession {
     }
 
     pub fn shapes(&self) -> impl Iterator<Item = &(dyn Shape + 'static)> {
-        let shown = self.layers.shapes().iter().filter(|layer| !is_same(Some(layer), self.reopened.as_ref()));
+        let shown = self.layers.shapes().iter().filter(|layer| !self.typing.is_reopened(layer));
         let kept = shown.map(|layer| self.picking.shown(layer));
-        let editing = self.editing.iter().map(|text| text as &(dyn Shape + 'static));
+        let editing = self.typing.text().into_iter().map(|text| text as &(dyn Shape + 'static));
 
         kept.chain(self.stroke.as_deref()).chain(editing)
     }
@@ -684,7 +683,7 @@ impl CaptureSession {
             picked_outline: self.picked_frame().map(|frame| self.shown(frame)),
             picked_handles: self.picked_handles(),
             hovered_outline: self.picking.hovered_bounds().map(|bounds| self.shown(self.outline(bounds))),
-            editing_box: self.editing.as_ref().map(|text| self.shown(text.editing_box())),
+            editing_box: self.typing.text().map(|text| self.shown(text.editing_box())),
             window_outline: self.hovered_window.map(|window| self.shown(window)),
             measured_outline: self.measured_element(),
             private_outlines: self.private_outlines(),
@@ -938,31 +937,23 @@ impl CaptureSession {
     }
 
     fn start_text(&mut self, at: Point) {
-        let mut text = Text::new(at, self.font()).on(self.style().backing);
-        text.set_extent(measured(self.text_measure.as_ref(), &text));
-        self.dirty.push(text.editing_box());
-        self.editing = Some(text);
+        let editing_box = self.typing.start(Text::new(at, self.font()).on(self.style().backing));
+        self.dirty.push(editing_box);
     }
 
     fn edit_text(&mut self, change: impl FnOnce(&mut Text)) {
-        let Some(text) = self.editing.as_mut() else {
-            return;
-        };
-
-        let before = text.editing_box();
-        change(text);
-        text.set_extent(measured(self.text_measure.as_ref(), text));
-        self.dirty.push(before.union(text.editing_box()));
+        let changed = self.typing.edit(change);
+        self.dirty.extend(changed);
     }
 
     fn finish_editing(&mut self) {
-        let Some(text) = self.editing.take() else {
+        let Some((text, reopened)) = self.typing.finish() else {
             return;
         };
 
         self.dirty.push(text.editing_box());
 
-        let Some(original) = self.reopened.take() else {
+        let Some(original) = reopened else {
             self.keep(Box::new(text));
             return;
         };
@@ -972,9 +963,8 @@ impl CaptureSession {
 
     fn reopen(&mut self, layer: Layer, text: Text) {
         self.clear_picking();
-        self.dirty.extend([layer.bounds(), text.editing_box()]);
-        self.editing = Some(text);
-        self.reopened = Some(layer);
+        let changed = self.typing.reopen(layer, text);
+        self.dirty.extend(changed);
     }
 
     fn put_back(&mut self, original: &Layer, text: Text) {
@@ -1248,7 +1238,7 @@ impl CaptureSession {
 
     fn hover(&mut self, at: Point, modifiers: Modifiers) {
         let is_pointer_free =
-            self.drag.is_none() && self.stroke.is_none() && self.editing.is_none() && !self.picking.is_editing();
+            self.drag.is_none() && self.stroke.is_none() && !self.typing.is_typing() && !self.picking.is_editing();
         let hovered = self.control_at(at).filter(|_| is_pointer_free);
         let layer = self.shape_at(self.on_picture(at), modifiers).filter(|_| is_pointer_free && hovered.is_none());
         let changed = self.picking.hover(layer);
@@ -1478,7 +1468,7 @@ impl CaptureSession {
     }
 
     fn innermost_of(&self, elements: &[Rect], area: Rect) -> Option<Rect> {
-        let is_busy = self.drag.is_some() || self.stroke.is_some() || self.editing.is_some();
+        let is_busy = self.drag.is_some() || self.stroke.is_some() || self.typing.is_typing();
         let pointer = self.pointer.filter(|at| !is_busy && !self.is_on_toolbar(*at))?;
         let at = self.on_picture(pointer);
         let inside = elements.iter().filter(|element| element.contains(at) && element.union(area) == area);
@@ -1585,7 +1575,7 @@ impl CaptureSession {
     }
 
     fn subject(&self) -> Option<Subject> {
-        let typing = self.editing.as_ref().map(|text| Subject { tool: text.tool(), is_picked: false });
+        let typing = self.typing.text().map(|text| Subject { tool: text.tool(), is_picked: false });
         let picked = self.picking.picked().map(|layer| Subject { tool: layer.tool(), is_picked: true });
         let in_hand = self.tool.map(|tool| Subject { tool, is_picked: false });
 
@@ -1674,7 +1664,7 @@ impl CaptureSession {
     }
 
     fn restyled(&self) -> Option<&dyn Shape> {
-        let typing = self.editing.as_ref().map(|text| text as &dyn Shape);
+        let typing = self.typing.text().map(|text| text as &dyn Shape);
 
         typing.or(self.picking.picked().map(Rc::as_ref))
     }
@@ -1770,10 +1760,6 @@ fn with_end_at(layer: &Layer, end: usize, to: Point) -> Layer {
 
 fn is_same_text(before: &Text, after: &Text) -> bool {
     before.content() == after.content() && before.font() == after.font() && before.backing() == after.backing()
-}
-
-fn measured(text_measure: &dyn TextMeasure, text: &Text) -> Size {
-    text_measure.measure(text.content(), text.font().height)
 }
 
 #[cfg(test)]
@@ -2244,12 +2230,12 @@ mod tests {
     fn a_color_a_size_and_a_background_chosen_while_typing_change_the_text_and_keep_it_open() {
         for tool in [None, Some(Key::P)] {
             let mut session = with_a_text_open_again(tool);
-            let before = session.editing.clone().unwrap();
+            let before = session.typing.text().cloned().unwrap();
 
             for button in [Button::Color(3), Button::Size(2), Button::Backing] {
                 click(&mut session, button);
 
-                assert!(session.editing.is_some() && is_active(&session, button), "{button:?}");
+                assert!(session.typing.is_typing() && is_active(&session, button), "{button:?}");
             }
 
             let area = session.selection();
@@ -2866,7 +2852,7 @@ mod tests {
         session.type_unit(u16::from(b'a'));
 
         assert_eq!(session.step_back(), Reaction::Continue);
-        assert_eq!((session.editing.is_some(), session.shapes().count()), (false, 1));
+        assert_eq!((session.typing.is_typing(), session.shapes().count()), (false, 1));
         assert!(session.tool.is_some());
 
         session.step_back();
