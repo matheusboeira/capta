@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use super::{
     bar::Bar,
+    bar_hover::{BarHover, Hovered},
     chrome::{self, Chrome, ChromeText, LABEL_TEXT_HEIGHT, Label, Loupe, ToolbarChrome, ToolbarItem},
     element_search::ElementSearch,
     loupe::loupe_at,
@@ -120,9 +121,8 @@ pub struct CaptureSession {
     picking: Picking,
     stroke: Option<Box<dyn Shape>>,
     typing: TextEditing,
-    hovered: Option<(Button, Rect)>,
     choices: LastChoices,
-    is_tip_shown: bool,
+    bar_hover: BarHover,
     notices: Notices,
     is_on_a_pin: bool,
     is_whole_size_told: bool,
@@ -162,9 +162,8 @@ impl CaptureSession {
             picking: Picking::default(),
             stroke: None,
             typing: TextEditing::new(text_measure),
-            hovered: None,
             choices: LastChoices::default(),
-            is_tip_shown: false,
+            bar_hover: BarHover::default(),
             notices: Notices::default(),
             is_on_a_pin: false,
             is_whole_size_told: false,
@@ -566,7 +565,7 @@ impl CaptureSession {
     }
 
     pub fn show_tip(&mut self) {
-        self.is_tip_shown = self.hovered.is_some() && self.notices.notice().is_none();
+        self.bar_hover.show_tip(self.notices.notice().is_none());
         self.refresh_tip();
     }
 
@@ -1245,20 +1244,17 @@ impl CaptureSession {
         self.extend_outlines(changed);
         self.hover_window(at, modifiers);
 
-        if hovered == self.hovered {
+        if hovered == self.bar_hover.hovered() {
             return;
         }
 
         self.set_hover(hovered);
     }
 
-    fn set_hover(&mut self, hovered: Option<(Button, Rect)>) {
-        let keeps_tip = self.is_tip_shown && hovered.is_some();
-        self.hide_tip();
-        let changed = [self.hovered, hovered].into_iter().flatten().map(|(_, area)| area);
+    fn set_hover(&mut self, hovered: Option<Hovered>) {
+        self.refresh_tip();
+        let changed = self.bar_hover.point_at(hovered);
         self.dirty_on_window.extend(changed);
-        self.hovered = hovered;
-        self.is_tip_shown = keeps_tip;
         self.refresh_tip();
     }
 
@@ -1293,7 +1289,7 @@ impl CaptureSession {
 
     fn hide_tip(&mut self) {
         self.refresh_tip();
-        self.is_tip_shown = false;
+        self.bar_hover.hide_tip();
     }
 
     fn refresh_tip(&mut self) {
@@ -1556,7 +1552,7 @@ impl CaptureSession {
         self.control_at(at).map(|(button, _)| button)
     }
 
-    fn control_at(&self, at: Point) -> Option<(Button, Rect)> {
+    fn control_at(&self, at: Point) -> Option<Hovered> {
         self.toolbar_layout(self.chosen_area()?).control_at(at)
     }
 
@@ -1583,7 +1579,7 @@ impl CaptureSession {
     }
 
     fn tip(&self, area: Rect) -> Option<Label> {
-        let (button, place) = self.hovered.filter(|(button, _)| self.is_tip_shown && *button != Button::HideData)?;
+        let (button, place) = self.bar_hover.tip_on()?;
         let anchor = Anchor { button: place, panel: self.panel_around(area, place) };
         let told = if self.is_enabled(button) { tip_text } else { blocked_tip };
         let text = told(button, self.texts).to_string();
@@ -1622,7 +1618,7 @@ impl CaptureSession {
             area,
             is_active: self.is_active(button),
             is_enabled: self.is_enabled(button),
-            is_hovered: self.hovered == Some((button, area)),
+            is_hovered: self.bar_hover.hovered() == Some((button, area)),
             color: self.item_color(button),
             text: match button {
                 Button::HideData => self.bar.text_hiding(self.to_hide().len()),

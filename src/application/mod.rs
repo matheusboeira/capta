@@ -1,4 +1,5 @@
 pub mod bar;
+pub mod bar_hover;
 pub mod caption;
 pub mod captures_page;
 pub mod chrome;
