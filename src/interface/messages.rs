@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, POINT, WPARAM},
@@ -10,8 +12,8 @@ use windows::{
                 VK_Y, VK_Z,
             },
             WindowsAndMessaging::{
-                GetCursorPos, IDC_ARROW, IDC_CROSS, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE,
-                IDC_SIZEWE, LoadCursorW, SetCursor,
+                GetCursorPos, GetMessageTime, IDC_ARROW, IDC_CROSS, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS,
+                IDC_SIZENWSE, IDC_SIZEWE, LoadCursorW, SetCursor,
             },
         },
     },
@@ -25,12 +27,32 @@ use crate::domain::{
 
 pub const WM_MOUSELEAVE: u32 = 0x02A3;
 const WAS_ALREADY_DOWN: isize = 1 << 30;
+const ACCIDENTAL_SECOND_CLICK_MS: i32 = 200;
 const LOW_WORD: usize = 0xFFFF;
 const HIGH_WORD_SHIFT: usize = 16;
 const POINTER_SHIFT: usize = 0x0004;
 const POINTER_CONTROL: usize = 0x0008;
 const WHEEL_NOTCH: i32 = 120;
 const THEME_CHANGE: &str = "ImmersiveColorSet";
+
+#[derive(Default)]
+pub struct LastPress {
+    time: Cell<i32>,
+}
+
+impl LastPress {
+    pub fn note(&self) {
+        self.time.set(unsafe { GetMessageTime() });
+    }
+
+    pub fn is_close_behind(&self) -> bool {
+        is_accidental_second_click(self.time.get(), unsafe { GetMessageTime() })
+    }
+}
+
+fn is_accidental_second_click(first: i32, second: i32) -> bool {
+    second.wrapping_sub(first) < ACCIDENTAL_SECOND_CLICK_MS
+}
 
 pub fn is_held_down(lparam: LPARAM) -> bool {
     lparam.0 & WAS_ALREADY_DOWN != 0
@@ -196,6 +218,13 @@ mod tests {
         let packed = LPARAM(((-5i16 as u16 as isize) << 16) | (-3i16 as u16 as isize));
 
         assert_eq!(point_from(packed), Point { x: -3, y: -5 });
+    }
+
+    #[test]
+    fn only_a_second_click_quicker_than_a_person_reading_is_taken_for_an_accident() {
+        assert!(is_accidental_second_click(1_000, 1_150));
+        assert!(!is_accidental_second_click(1_000, 1_250));
+        assert!(is_accidental_second_click(i32::MAX - 50, i32::MIN + 50));
     }
 
     #[test]

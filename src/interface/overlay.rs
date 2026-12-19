@@ -31,9 +31,9 @@ use super::{
     copied_card, editor_window,
     map_rail::MapRail,
     messages::{
-        WM_MOUSELEAVE, ask_for_leave_notice, client_origin, cursor_position, held_modifiers, is_alt_held, is_alt_key,
-        is_held_down, is_modifier_key, key_from, low_word, point_from, pointer_modifiers, show_cursor, wheel_delta,
-        whole_notches,
+        LastPress, WM_MOUSELEAVE, ask_for_leave_notice, client_origin, cursor_position, held_modifiers, is_alt_held,
+        is_alt_key, is_held_down, is_modifier_key, key_from, low_word, point_from, pointer_modifiers, show_cursor,
+        wheel_delta, whole_notches,
     },
     picture_scene::{PictureScene, show},
     pin_window::{DrawnPicture, PinKit, PinnedPicture},
@@ -252,6 +252,7 @@ struct Overlay {
     paper_color: u32,
     wheel_rest: Cell<i32>,
     is_polling_element: Cell<bool>,
+    last_press: LastPress,
     coming_words: RefCell<Option<Receiver<Lines>>>,
 }
 
@@ -602,6 +603,7 @@ impl Overlay {
             paper_color: stage.paper_color,
             wheel_rest: Cell::new(0),
             is_polling_element: Cell::new(false),
+            last_press: LastPress::default(),
             coming_words: RefCell::new(None),
         }
     }
@@ -610,7 +612,8 @@ impl Overlay {
         match message {
             WM_PAINT => self.paint(window),
             WM_LBUTTONDOWN => self.press(window, lparam, pointer_modifiers(wparam)),
-            WM_LBUTTONDBLCLK if self.is_warning() => Outcome::Handled,
+            WM_LBUTTONDBLCLK if self.is_warning() && self.last_press.is_close_behind() => Outcome::Handled,
+            WM_LBUTTONDBLCLK if self.is_warning() => self.press(window, lparam, pointer_modifiers(wparam)),
             WM_LBUTTONDBLCLK => self.double_press(window, lparam, pointer_modifiers(wparam)),
             WM_MOUSEMOVE => self.move_pointer(window, lparam, pointer_modifiers(wparam)),
             WM_TIMER if wparam.0 == ELEMENT_TIMER => self.change(window, CaptureSession::receive_element),
@@ -755,6 +758,7 @@ impl Overlay {
     }
 
     fn press(&self, window: HWND, lparam: LPARAM, modifiers: Modifiers) -> Outcome {
+        self.last_press.note();
         self.past_the_header(window, lparam, |at| self.react(window, |session| session.press(at, modifiers)))
     }
 

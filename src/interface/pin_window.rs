@@ -27,9 +27,9 @@ use super::{
     chrome_painter::ChromePainter,
     editor_window,
     messages::{
-        WM_MOUSELEAVE, ask_for_leave_notice, ask_for_leave_notice_from_the_frame, client_origin, cursor_position,
-        held_modifiers, is_held_down, is_modifier_key, key_from, low_word, point_from, show_cursor, wheel_delta,
-        whole_notches,
+        LastPress, WM_MOUSELEAVE, ask_for_leave_notice, ask_for_leave_notice_from_the_frame, client_origin,
+        cursor_position, held_modifiers, is_held_down, is_modifier_key, key_from, low_word, point_from, show_cursor,
+        wheel_delta, whole_notches,
     },
     overlay::{self, Editing},
     picture_scene::{PictureScene, part_of, show},
@@ -218,6 +218,7 @@ pub fn show_in(window: HWND, kit: Rc<PinKit>, mut pin: Pin, picture: PinnedPictu
         wheel_rest: Cell::new(0),
         open_menu: RefCell::new(Weak::new()),
         reading: ShimmeringReading::default(),
+        last_press: LastPress::default(),
     };
 
     window_state::become_window_of(window, pinned, pin_proc);
@@ -234,6 +235,7 @@ struct PinnedCapture {
     wheel_rest: Cell<i32>,
     open_menu: RefCell<Weak<Menu>>,
     reading: ShimmeringReading,
+    last_press: LastPress,
 }
 
 unsafe extern "system" fn pin_proc(window: HWND, id: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -302,7 +304,8 @@ impl PinnedCapture {
         match id {
             WM_PAINT => self.paint(window),
             WM_LBUTTONDOWN => self.press(window, point_from(lparam)),
-            WM_LBUTTONDBLCLK if self.is_warning() => HANDLED,
+            WM_LBUTTONDBLCLK if self.is_warning() && self.last_press.is_close_behind() => HANDLED,
+            WM_LBUTTONDBLCLK if self.is_warning() => self.press(window, point_from(lparam)),
             WM_LBUTTONDBLCLK => self.double_click(window, point_from(lparam)),
             WM_MOUSEMOVE => self.move_pointer(window, point_from(lparam)),
             WM_LBUTTONUP => self.release(),
@@ -426,6 +429,7 @@ impl PinnedCapture {
     }
 
     fn press(&self, window: HWND, at: Point) -> Option<LRESULT> {
+        self.last_press.note();
         let action = self.pin.borrow().action_at(at);
 
         if action != Some(CaptionAction::Close) {
