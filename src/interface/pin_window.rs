@@ -12,10 +12,10 @@ use windows::{
             WindowsAndMessaging::{
                 HTCAPTION, KillTimer, PostMessageW, SHOW_WINDOW_CMD, SIZE_MINIMIZED, SW_MAXIMIZE, SW_MINIMIZE,
                 SW_RESTORE, SetTimer, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CLOSE,
-                WM_COMMAND, WM_DRAWITEM, WM_ENTERIDLE, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDBLCLK,
-                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MEASUREITEM, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-                WM_NCHITTEST, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE,
-                WM_SIZING, WM_TIMER,
+                WM_COMMAND, WM_DRAWITEM, WM_ENDSESSION, WM_ENTERIDLE, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN,
+                WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MEASUREITEM, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
+                WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT, WM_QUERYENDSESSION,
+                WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SIZING, WM_TIMER,
             },
         },
     },
@@ -326,6 +326,8 @@ impl PinnedCapture {
             WM_EXITSIZEMOVE => self.let_go_of_the_edge(),
             WM_CLOSE => self.warn_before_closing(window),
             editor_window::WARN_BEFORE_QUITTING => self.warn_before_quitting(window),
+            WM_QUERYENDSESSION => self.hold_ending(window),
+            WM_ENDSESSION => Some(editor_window::ending_settled(window, wparam)),
             WM_TIMER if wparam.0 == overlay::REPORT_TIMER => self.end_confirmation(window),
             _ => None,
         }
@@ -354,6 +356,12 @@ impl PinnedCapture {
         editor_window::bring_forward(window);
 
         Some(editor_window::HAS_UNSAVED_DRAWINGS)
+    }
+
+    fn hold_ending(&self, window: HWND) -> Option<LRESULT> {
+        let warned = self.warn_before_quitting(window)?;
+
+        Some(editor_window::hold_ending_for(window, warned, self.kit.words().unsaved_drawings))
     }
 
     fn withdraw_the_warning(&self, window: HWND) {

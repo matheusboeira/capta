@@ -2,7 +2,10 @@ use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Gdi::{InvalidateRect, UpdateWindow},
-        System::LibraryLoader::GetModuleHandleW,
+        System::{
+            LibraryLoader::GetModuleHandleW,
+            Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockReasonDestroy},
+        },
         UI::{
             HiDpi::GetDpiForWindow,
             WindowsAndMessaging::{
@@ -46,6 +49,8 @@ const CLASS: &str = "capta.editor";
 pub const WARN_BEFORE_QUITTING: u32 = WM_APP + 10;
 pub const HAS_UNSAVED_DRAWINGS: LRESULT = LRESULT(1);
 pub const HAS_NOTHING_TO_LOSE: LRESULT = LRESULT(0);
+const ALLOWS_ENDING: LRESULT = LRESULT(1);
+const HOLDS_ENDING: LRESULT = LRESULT(0);
 const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0);
 const ORDER_ONLY: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(SWP_NOMOVE.0 | SWP_NOSIZE.0 | SWP_NOACTIVATE.0);
 const MOVE_AND_RESIZE: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(SWP_NOZORDER.0 | SWP_NOACTIVATE.0);
@@ -92,6 +97,24 @@ pub fn warn_before_quitting() -> bool {
     let answers = editors.map(|window| unsafe { SendMessageW(window, WARN_BEFORE_QUITTING, None, None) });
 
     answers.filter(|answer| *answer == HAS_UNSAVED_DRAWINGS).count() > 0
+}
+
+pub fn hold_ending_for(window: HWND, warned: LRESULT, reason: &str) -> LRESULT {
+    if warned != HAS_UNSAVED_DRAWINGS {
+        return ALLOWS_ENDING;
+    }
+
+    let _ = unsafe { ShutdownBlockReasonCreate(window, &HSTRING::from(reason)) };
+
+    HOLDS_ENDING
+}
+
+pub fn ending_settled(window: HWND, is_ending: WPARAM) -> LRESULT {
+    if is_ending.0 == 0 {
+        let _ = unsafe { ShutdownBlockReasonDestroy(window) };
+    }
+
+    LRESULT(0)
 }
 
 pub fn show_at(window: HWND, area: Rect) {
@@ -320,8 +343,14 @@ fn placement_of(window: HWND) -> Option<WINDOWPLACEMENT> {
 
 #[cfg(test)]
 mod tests {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        DestroyWindow, HTCAPTION, WMSZ_BOTTOM, WMSZ_BOTTOMRIGHT, WMSZ_TOP, WMSZ_TOPLEFT,
+    use windows::{
+        Win32::{
+            System::Shutdown::ShutdownBlockReasonQuery,
+            UI::WindowsAndMessaging::{
+                DestroyWindow, HTCAPTION, WMSZ_BOTTOM, WMSZ_BOTTOMRIGHT, WMSZ_TOP, WMSZ_TOPLEFT,
+            },
+        },
+        core::PWSTR,
     };
 
     use super::*;
@@ -350,6 +379,30 @@ mod tests {
 
         assert!(!is_held_back_by_plain_editors && is_held_back);
         assert!(!warn_before_quitting());
+    }
+
+    #[test]
+    fn windows_is_held_from_shutting_down_only_by_unsaved_drawings_and_let_go_once_it_gives_up() {
+        let _ = register_class();
+        let window = create(EDITOR_AREA, "ending").unwrap();
+        let reason = || {
+            let mut room = [0u16; 64];
+            let mut length = room.len() as u32;
+            let is_held = unsafe { ShutdownBlockReasonQuery(window, Some(PWSTR(room.as_mut_ptr())), &mut length) };
+
+            is_held
+                .is_ok()
+                .then(|| String::from_utf16_lossy(&room[..length as usize]).trim_end_matches('\0').to_string())
+        };
+        let free = hold_ending_for(window, HAS_NOTHING_TO_LOSE, "unsaved");
+        let held = hold_ending_for(window, HAS_UNSAVED_DRAWINGS, "unsaved");
+        let told = reason();
+        ending_settled(window, WPARAM(0));
+        let after = reason();
+        unsafe { DestroyWindow(window) }.unwrap();
+
+        assert_eq!((free, held), (ALLOWS_ENDING, HOLDS_ENDING));
+        assert_eq!((told.as_deref(), after), (Some("unsaved"), None));
     }
 
     #[test]

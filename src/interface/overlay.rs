@@ -15,9 +15,10 @@ use windows::{
                 CS_DBLCLKS, CreateWindowExW, DestroyWindow, FindWindowW, GW_OWNER, GetWindow, HTCAPTION, IDC_CROSS,
                 KillTimer, LoadCursorW, PostMessageW, SHOW_WINDOW_CMD, SIZE_MINIMIZED, SW_MAXIMIZE, SW_MINIMIZE,
                 SW_RESTORE, SetTimer, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR,
-                WM_CLOSE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-                WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR,
-                WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                WM_CLOSE, WM_ENDSESSION, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+                WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_QUERYENDSESSION,
+                WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW,
+                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -630,7 +631,9 @@ impl Overlay {
             PIN_RESTORED => self.act(window, CaptionAction::Draw),
             WM_RBUTTONUP => self.react(window, CaptureSession::step_back),
             WM_CLOSE => self.ask_to_close(window),
-            editor_window::WARN_BEFORE_QUITTING => self.warn_before_quitting(window),
+            editor_window::WARN_BEFORE_QUITTING => Outcome::Value(self.warn_before_quitting(window)),
+            WM_QUERYENDSESSION => Outcome::Value(self.hold_ending(window)),
+            WM_ENDSESSION => Outcome::Value(editor_window::ending_settled(window, wparam)),
             _ => Outcome::Default,
         }
     }
@@ -726,17 +729,23 @@ impl Overlay {
         outcome
     }
 
-    fn warn_before_quitting(&self, window: HWND) -> Outcome {
+    fn warn_before_quitting(&self, window: HWND) -> LRESULT {
         let mut has_unsaved_drawings = false;
         self.change(window, |session| has_unsaved_drawings = session.warn_of_unsaved_drawings());
 
         if !has_unsaved_drawings {
-            return Outcome::Value(editor_window::HAS_NOTHING_TO_LOSE);
+            return editor_window::HAS_NOTHING_TO_LOSE;
         }
 
         editor_window::bring_forward(window);
 
-        Outcome::Value(editor_window::HAS_UNSAVED_DRAWINGS)
+        editor_window::HAS_UNSAVED_DRAWINGS
+    }
+
+    fn hold_ending(&self, window: HWND) -> LRESULT {
+        let warned = self.warn_before_quitting(window);
+
+        editor_window::hold_ending_for(window, warned, self.kit.texts().unsaved_drawings)
     }
 
     fn press(&self, window: HWND, lparam: LPARAM, modifiers: Modifiers) -> Outcome {

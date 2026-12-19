@@ -15,6 +15,7 @@
 ### Fixes
 
 - **Quitting from the tray or installing an update no longer throws away drawings that were never saved.** Each pin or editor holding them comes forward with the same warning as its X, and capta stays open until they are saved or closed. Before, they vanished with the app.
+- **Shutting down or signing out of Windows waits for drawings that were never saved.** Each pin or editor holding them comes forward with its warning, and Windows lists capta among the apps holding it back, saying there are unsaved drawings; "Shut down anyway" still closes them.
 - **A save that fails while writing over a file keeps the file that was there.** The picture is written beside it first and takes its place only once whole, so a full disk or a dropped network folder no longer leaves an empty file behind.
 
 ## 0.10.1 — 2026-12-18
