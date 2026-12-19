@@ -728,7 +728,7 @@ impl ChromePainter {
     fn paint_outlines(&self, canvas: &mut ChromeCanvas, chrome: &Chrome) {
         let radius = self.scale.exact_px(OUTLINE_RADIUS);
 
-        if let Some(area) = chrome.window_outline {
+        for area in [chrome.window_outline, chrome.measured_outline].into_iter().flatten() {
             self.paint_detected_line(canvas, area);
         }
 
@@ -736,7 +736,7 @@ impl ChromePainter {
             canvas.outline_rounded(area, radius, HOVERED_OUTLINE, self.scale.exact_px(HOVERED_OUTLINE_WIDTH));
         }
 
-        for area in [chrome.picked_outline, chrome.measured_outline].into_iter().flatten() {
+        if let Some(area) = chrome.picked_outline {
             canvas.outline_rounded(area, radius, Tint::opaque(ACCENT), self.scale.exact_px(PICKED_OUTLINE_WIDTH));
         }
 
