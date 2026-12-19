@@ -75,7 +75,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 - One `capta.exe` of about 1.5 MB, installed or as a single file
 - About 2 MB of memory while it waits in the tray
 - Light and dark, following Windows, in English and Brazilian Portuguese
-- Updates itself and checks each download's signature first (it can be turned off). The tray menu and the settings can also check right away
+- Updates itself and checks each download's signature first (it can be turned off). The tray menu and the settings can also check right away. An opt-in setting installs new versions on its own, waiting until no capta window is open
 - Keeps its copies in step: an older `capta.exe` left in another folder switches to the updated one when you open it
 
 ## Shortcuts

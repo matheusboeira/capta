@@ -28,10 +28,11 @@ const IMAGE_FORMAT: PCWSTR = w!("ImageFormat");
 const JPEG_QUALITY: PCWSTR = w!("JpegQuality");
 const COLOR_FORMAT: PCWSTR = w!("ColorFormat");
 const HOTKEYS: [PCWSTR; 3] = [w!("AreaHotkey"), w!("ScreenHotkey"), w!("WindowHotkey")];
-const SWITCHES: [(Switch, PCWSTR); 10] = [
+const SWITCHES: [(Switch, PCWSTR); 11] = [
     (Switch::ShowsCopy, w!("ShowsCopy")),
     (Switch::Notifies, w!("Notifies")),
     (Switch::ChecksUpdates, w!("ChecksUpdates")),
+    (Switch::InstallsUpdates, w!("InstallsUpdates")),
     (Switch::RemembersArea, w!("RemembersArea")),
     (Switch::ShowsLoupe, w!("ShowsLoupe")),
     (Switch::AsksWhereToSave, w!("AsksWhereToSave")),
@@ -318,6 +319,7 @@ mod tests {
             shows_copy: false,
             notifies: false,
             checks_updates: false,
+            installs_updates: true,
             remembers_area: true,
             shows_loupe: true,
             asks_where_to_save: false,

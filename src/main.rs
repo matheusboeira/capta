@@ -79,7 +79,7 @@ fn run() -> Result<()> {
     captures_window::register_class()?;
     let window = app_window::create()?;
     let is_first_run = RegistrySettings::new().is_first_run();
-    app_window::start(window, capture_kit(window)?, updates_from(PublishedReleases));
+    app_window::start(window, capture_kit(window)?, updates_from(PublishedReleases), has_just_been_replaced);
 
     if is_first_run {
         app_window::welcome(window);

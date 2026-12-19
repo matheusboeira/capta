@@ -402,11 +402,16 @@ impl Page<'_> {
     }
 
     fn about(&mut self, state: &PageState, texts: &Texts) {
-        let updates = self.rows(self.px(PANEL_TOP), UPDATE_ROWS);
+        let settings = &state.settings;
+        let updates = self.rows(self.px(PANEL_TOP), UPDATE_ROWS + i32::from(settings.checks_updates));
         self.version_row(self.row_at(updates, 0), state, texts);
-        let checks = state.settings.checks_updates;
-        let toggle = (texts.checks_updates, texts.checks_updates_hint, Switch::ChecksUpdates, checks);
-        self.toggle(self.row_at(updates, 1), &toggle);
+
+        let toggles = [
+            (texts.checks_updates, texts.checks_updates_hint, Switch::ChecksUpdates, settings.checks_updates),
+            (texts.installs_updates, texts.installs_updates_hint, Switch::InstallsUpdates, settings.installs_updates),
+        ];
+
+        self.toggles(updates, 1, &toggles[..1 + usize::from(settings.checks_updates)]);
         let news = self.news(self.next_group_top(updates), texts);
         self.copies(self.next_group_top(news), state.about, texts);
     }
@@ -1368,7 +1373,18 @@ mod tests {
         assert!(looks(&alone).contains(&&place("C:\\capta.exe")) && looks(&alone).contains(&&show));
         assert_eq!(area_of(&alone, Control::UpdateOlderCopy), None);
         assert!(looks(&both).contains(&&place("0.8.3 em D:\\capta.exe")));
-        assert_eq!(controls(&both)[TABS.len() + 2..], [Control::ShowThisCopy, Control::UpdateOlderCopy]);
+        assert_eq!(controls(&both)[TABS.len() + 3..], [Control::ShowThisCopy, Control::UpdateOlderCopy]);
+    }
+
+    #[test]
+    fn installing_by_itself_shows_only_while_capta_checks_for_updates() {
+        let checking = page_of(Tab::About, &Settings::default());
+        let not_checking = page_of(Tab::About, &Settings { checks_updates: false, ..Settings::default() });
+        let install = Control::Switch(Switch::InstallsUpdates);
+        let check = area_of(&checking, Control::Switch(Switch::ChecksUpdates)).unwrap();
+
+        assert!(area_of(&checking, install).is_some_and(|area| area.top > check.bottom));
+        assert_eq!(area_of(&not_checking, install), None);
     }
 
     #[test]

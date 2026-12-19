@@ -18,11 +18,11 @@ use windows::{
             Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey},
             WindowsAndMessaging::{
                 ASFW_ANY, AllowSetForegroundWindow, CreateWindowExW, DestroyWindow, DispatchMessageW, FindWindowW,
-                GetMessageW, KillTimer, MB_ICONERROR, MB_ICONWARNING, MSG, MessageBoxW, PostMessageW, PostQuitMessage,
-                RegisterWindowMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, SetTimer, TranslateMessage,
-                WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE,
-                WM_DPICHANGED, WM_DRAWITEM, WM_ENTERIDLE, WM_HOTKEY, WM_LBUTTONUP, WM_MEASUREITEM, WM_RBUTTONUP,
-                WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW,
+                GetMessageW, IsWindowVisible, KillTimer, MB_ICONERROR, MB_ICONWARNING, MSG, MessageBoxW, PostMessageW,
+                PostQuitMessage, RegisterWindowMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, SetTimer,
+                TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY,
+                WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DRAWITEM, WM_ENTERIDLE, WM_HOTKEY, WM_LBUTTONUP, WM_MEASUREITEM,
+                WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW,
             },
         },
     },
@@ -46,7 +46,7 @@ use crate::{
         geometry::{Point, Rect, Size},
         image::Image,
         recent::{CAPTURES_IN_THE_MENU, capture_label},
-        release::{Release, UpdateStatus, Version},
+        release::{Arrival, Release, UpdateStatus, Version},
         settings::{Hotkey, Moment, PRINT_SCREEN_HOTKEYS},
         texts::Texts,
     },
@@ -89,6 +89,8 @@ const COUNTDOWN_STEP_MS: u32 = 1000;
 const UPDATE_TIMER: usize = 3;
 const FIRST_UPDATE_CHECK_MS: u32 = 60 * 1000;
 const UPDATE_CHECK_INTERVAL_MS: u32 = 24 * 60 * 60 * 1000;
+const INSTALL_RETRY_TIMER: usize = 4;
+const INSTALL_RETRY_MS: u32 = 5 * 60 * 1000;
 pub const CHECKS_UPDATES_IN_THIS_BUILD: bool = !cfg!(debug_assertions);
 
 type Delivery = std::result::Result<Receipt, DeliveryFailure>;
@@ -149,7 +151,7 @@ pub fn create() -> Result<HWND> {
     }
 }
 
-pub fn start(window: HWND, kit: CaptureKit, updates: Updates) {
+pub fn start(window: HWND, kit: CaptureKit, updates: Updates, is_just_updated: bool) {
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     let settings = kit.settings.load();
     let texts = kit.texts();
@@ -174,6 +176,10 @@ pub fn start(window: HWND, kit: CaptureKit, updates: Updates) {
 
     if app.show_tray_icon(window).is_err() {
         unsafe { SetTimer(Some(window), TRAY_RETRY_TIMER, TRAY_RETRY_MS, None) };
+    }
+
+    if is_just_updated {
+        tray::announce_updated(window, texts);
     }
 
     if CHECKS_UPDATES_IN_THIS_BUILD {
@@ -395,6 +401,7 @@ impl App {
             WM_TIMER if wparam.0 == TRAY_RETRY_TIMER => self.retry_tray_icon(window),
             WM_TIMER if wparam.0 == COUNTDOWN_TIMER => self.count_down(window),
             WM_TIMER if wparam.0 == UPDATE_TIMER => self.check_for_update(window),
+            WM_TIMER if wparam.0 == INSTALL_RETRY_TIMER => self.install_by_itself(window),
             UPDATE_EVENT => self.receive_update_events(window),
             WM_DESTROY => quit(window),
             _ if message == self.taskbar_created => self.retry_tray_icon(window),
@@ -631,7 +638,7 @@ impl App {
     fn receive_update_events(&self, window: HWND) {
         for event in self.update_inbox.try_iter() {
             match event {
-                UpdateEvent::Found(Lookup::Newer(release), _) => self.offer(release),
+                UpdateEvent::Found(Lookup::Newer(release), asker) => self.offer(window, release, asker),
                 UpdateEvent::Found(Lookup::Current, asker) => {
                     self.settle(window, asker, UpdateStatus::Current, tray::announce_up_to_date)
                 }
@@ -657,9 +664,30 @@ impl App {
         }
     }
 
-    fn offer(&self, release: Release) {
+    fn offer(&self, window: HWND, release: Release, asker: Asker) {
         self.show_update_status(UpdateStatus::Available(release.version));
         self.available.replace(Some(release));
+
+        if asker == Asker::Schedule {
+            self.install_by_itself(window);
+        }
+    }
+
+    fn install_by_itself(&self, window: HWND) {
+        let _ = unsafe { KillTimer(Some(window), INSTALL_RETRY_TIMER) };
+        let settings = self.kit.settings.load();
+
+        match Arrival::of(settings.checks_updates && settings.installs_updates, self.is_idle()) {
+            Arrival::Offer => {}
+            Arrival::Wait => _ = unsafe { SetTimer(Some(window), INSTALL_RETRY_TIMER, INSTALL_RETRY_MS, None) },
+            Arrival::Install => self.install_update(window),
+        }
+    }
+
+    fn is_idle(&self) -> bool {
+        let is_shown = |window: &HWND| unsafe { IsWindowVisible(*window) }.as_bool();
+
+        self.countdown.get() == 0 && !screen_areas::thread_windows().iter().any(is_shown)
     }
 
     fn fail_update(&self, window: HWND, failure: UpdateFailure) {

@@ -61,6 +61,21 @@ impl UpdateStatus {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrival {
+    Offer,
+    Wait,
+    Install,
+}
+
+const ARRIVALS: [[Arrival; 2]; 2] = [[Arrival::Offer, Arrival::Offer], [Arrival::Wait, Arrival::Install]];
+
+impl Arrival {
+    pub fn of(installs_by_itself: bool, is_idle: bool) -> Arrival {
+        ARRIVALS[usize::from(installs_by_itself)][usize::from(is_idle)]
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OlderCopy {
     pub path: String,
@@ -114,6 +129,14 @@ mod tests {
 
     const MANIFEST: &str =
         "version=0.7.0\nurl=https://example.com/capta/0.7.0/capta.exe\nsignature=11\nrelease_signature=00ff7a\n";
+
+    #[test]
+    fn an_update_installs_by_itself_only_when_asked_to_and_waits_while_capta_is_in_use() {
+        assert_eq!(Arrival::of(false, true), Arrival::Offer);
+        assert_eq!(Arrival::of(false, false), Arrival::Offer);
+        assert_eq!(Arrival::of(true, false), Arrival::Wait);
+        assert_eq!(Arrival::of(true, true), Arrival::Install);
+    }
 
     #[test]
     fn a_version_survives_being_packed_into_a_window_answer_and_no_answer_is_no_version() {

@@ -159,6 +159,11 @@ pub fn announce_up_to_date(window: HWND, texts: &'static Texts) {
     show(window, Balloon { title: texts.up_to_date_title, text, flags: NIIF_INFO });
 }
 
+pub fn announce_updated(window: HWND, texts: &'static Texts) {
+    let text = texts.updated.replace(PLACEHOLDER, VERSION);
+    show(window, Balloon { title: texts.updated_title, text, flags: NIIF_INFO });
+}
+
 pub fn announce_check_failure(window: HWND, texts: &'static Texts) {
     let text = texts.update_not_downloaded.into();
     show(window, Balloon { title: texts.check_failed_title, text, flags: NIIF_ERROR });
