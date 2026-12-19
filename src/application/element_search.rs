@@ -1,12 +1,15 @@
 use std::rc::Rc;
 
 use super::ports::ElementFinder;
-use crate::domain::geometry::{Point, Rect};
+use crate::domain::{
+    elements::Element,
+    geometry::{Point, Rect},
+};
 
 pub struct ElementSearch {
     finder: Rc<dyn ElementFinder>,
     to_screen: Point,
-    known: Vec<(Rect, Rect)>,
+    known: Vec<(Rect, Element)>,
     asked: Option<Point>,
 }
 
@@ -33,8 +36,8 @@ impl ElementSearch {
         let to_overlay = self.to_screen.opposite();
         let window = found.window.translated(to_overlay);
         let at = found.at.translated(to_overlay);
-        let elements = found.elements.iter().filter_map(|element| element.translated(to_overlay).intersection(window));
-        let mut fresh: Vec<(Rect, Rect)> = elements.map(|element| (window, element)).collect();
+        let elements = found.elements.iter().filter_map(|element| on_overlay(*element, to_overlay, window));
+        let mut fresh: Vec<(Rect, Element)> = elements.map(|element| (window, element)).collect();
         fresh.retain(|known| !self.known.contains(known));
         self.known.extend(fresh);
         self.asked = self.asked.filter(|asked| *asked != at);
@@ -51,15 +54,21 @@ impl ElementSearch {
         touching.into_iter().map(|element| element.translated(to_overlay)).collect()
     }
 
-    pub fn elements_at(&self, at: Point, window: Rect) -> Vec<Rect> {
+    pub fn elements_at(&self, at: Point, window: Rect) -> Vec<Element> {
         let in_window = self.known.iter().filter(|(known_window, _)| *known_window == window);
-        let is_inside = |element: &Rect| element.contains(at) && *element != window;
+        let is_inside = |element: &Element| element.area.contains(at) && element.area != window;
         let under_pointer = in_window.map(|(_, element)| *element).filter(is_inside);
-        let mut innermost_first: Vec<Rect> = under_pointer.collect();
-        innermost_first.sort_unstable_by_key(|element| element.pixel_count());
+        let mut innermost_first: Vec<Element> = under_pointer.collect();
+        innermost_first.sort_unstable_by_key(|element| element.area.pixel_count());
 
         innermost_first
     }
+}
+
+fn on_overlay(element: Element, to_overlay: Point, window: Rect) -> Option<Element> {
+    let area = element.area.translated(to_overlay).intersection(window)?;
+
+    Some(Element { area, ..element })
 }
 
 #[cfg(test)]
@@ -90,7 +99,7 @@ mod tests {
     }
 
     fn answer(at: Point, element: Rect) -> FoundElement {
-        FoundElement { at, window: WINDOW, elements: vec![element] }
+        FoundElement { at, window: WINDOW, elements: vec![Element::plain(element)] }
     }
 
     #[test]
@@ -102,9 +111,13 @@ mod tests {
         search.receive();
         search.receive();
 
-        assert_eq!(search.elements_at(Point { x: 130, y: 140 }, WINDOW), vec![BUTTON, CARD]);
-        assert_eq!(search.elements_at(Point { x: 290, y: 110 }, WINDOW), vec![CARD]);
-        assert_eq!(search.elements_at(Point { x: 500, y: 500 }, WINDOW), Vec::<Rect>::new());
-        assert_eq!(search.elements_at(Point { x: 130, y: 140 }, CARD), Vec::<Rect>::new());
+        let areas_at = |at: Point, window: Rect| -> Vec<Rect> {
+            search.elements_at(at, window).iter().map(|element| element.area).collect()
+        };
+
+        assert_eq!(areas_at(Point { x: 130, y: 140 }, WINDOW), vec![BUTTON, CARD]);
+        assert_eq!(areas_at(Point { x: 290, y: 110 }, WINDOW), vec![CARD]);
+        assert_eq!(areas_at(Point { x: 500, y: 500 }, WINDOW), Vec::<Rect>::new());
+        assert_eq!(areas_at(Point { x: 130, y: 140 }, CARD), Vec::<Rect>::new());
     }
 }

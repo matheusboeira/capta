@@ -4,6 +4,7 @@ use std::{
 };
 
 use crate::domain::{
+    elements::Element,
     geometry::{Point, Rect, Size},
     image::Image,
     private_data::Word,
@@ -79,7 +80,7 @@ pub trait AreaCamera {
 pub struct FoundElement {
     pub at: Point,
     pub window: Rect,
-    pub elements: Vec<Rect>,
+    pub elements: Vec<Element>,
 }
 
 pub trait ElementFinder {

@@ -4,6 +4,7 @@
 
 ### App
 
+- **Element detection finds buttons and cards barely apart from their background**, such as a #1e1e1e card on #181818, by the faint step along their sides. A button holding only text and icons lights before its label, and the wheel turned back reaches the label. Finding them takes about 17% less processor time than before, but on a screen full of photos the area can light up to 7 ms later.
 - **Blur (B) softens the part you mark.** It sits beside pixelate and spotlight, its three sizes blur with a radius of 4, 8 and 16 pixels, and nothing outside the marked part bleeds into it. A picked pixelate, blur or spotlight shows all three, and a click turns it into another over the same area. Hiding an e-mail or a phone number still uses pixelate, as a blur can leave large text readable.
 - **The buttons in a pin's corner show what they do.** Held under the pointer for half a second, each shows its name and key below it, as the capture bar does; on a pin too short for that, beside the corner.
 - **⋯ in a pin's corner opens its menu under the button**, instead of wherever the pointer was.

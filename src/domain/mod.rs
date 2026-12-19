@@ -1,4 +1,5 @@
 pub mod drawing_sizes;
+pub mod elements;
 pub mod gaps;
 pub mod geometry;
 pub mod groups;

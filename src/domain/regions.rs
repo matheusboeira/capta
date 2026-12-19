@@ -1,6 +1,10 @@
 use std::{collections::HashMap, ops::Range, thread};
 
-use super::{geometry::Rect, groups::groups};
+use super::{
+    elements::{Element, elements},
+    geometry::Rect,
+    groups::groups,
+};
 
 const CHANNEL_TOLERANCE: u32 = 6;
 const COLOR_TOLERANCE: u32 = 12;
@@ -20,6 +24,7 @@ const FILLED_PERCENT: i64 = 80;
 const MOST_BANDS: usize = 8;
 const FEWEST_BAND_ROWS: usize = 64;
 const NO_SLOT: u32 = u32::MAX;
+const EQUAL_CHUNK: usize = 16;
 const PAPER: u8 = 0;
 const SPECK: u8 = 1;
 const INK: u8 = 2;
@@ -35,21 +40,26 @@ const SHORT_RUN: u32 = 3;
 const COARSE_SHIFT: u32 = 3;
 const COARSE_BITS: u32 = 5;
 const COARSE_COLORS: usize = 1 << (3 * COARSE_BITS);
+const SHADE_TOLERANCE: u32 = 1;
+const FAINT_STEP: u32 = 3;
+const CLEAR_SIDE_PERCENT: usize = 80;
+const SIDE_ENDS_SHARE: i32 = 8;
 
 pub struct Regions {
     pub boxes: Vec<Rect>,
     pub lines: Vec<Rect>,
+    pub screen: Rect,
 }
 
 impl Regions {
-    pub fn elements(self) -> Vec<Rect> {
+    pub fn elements(self) -> Vec<Element> {
         let groups = groups(&self.boxes, &self.lines);
         let mut lines = self.lines;
         lines.sort_unstable_by_key(|line| line.top);
         let is_told = told_by_their_box(&self.boxes, &lines);
         let kept = lines.into_iter().zip(is_told).filter(|(_, is_told)| !is_told).map(|(line, _)| line);
 
-        self.boxes.into_iter().chain(kept).chain(groups).collect()
+        elements(&self.boxes, kept.chain(groups).collect(), self.screen)
     }
 }
 
@@ -114,22 +124,41 @@ impl<T: Copy> Labeling<T> {
         self.row_starts[row]..self.row_starts[row + 1]
     }
 
-    fn add_row(&mut self, pixels: &[T], y: i32, is_alike: impl Fn(T, T) -> bool + Copy) {
-        let mut left = 0;
+    fn add_row(&mut self, pixels: &[T], y: i32, is_alike: impl Fn(T, T) -> bool + Copy)
+    where
+        T: PartialEq,
+    {
+        self.add_runs(pixels, y, 0..pixels.len(), is_alike);
+        self.end_row();
+    }
 
-        for x in 1..=pixels.len() {
-            if x < pixels.len() && is_alike(pixels[left], pixels[x]) {
-                continue;
-            }
+    fn add_runs(&mut self, pixels: &[T], y: i32, columns: Range<usize>, is_alike: impl Fn(T, T) -> bool + Copy)
+    where
+        T: PartialEq,
+    {
+        let mut left = columns.start;
 
-            let label = self.parents.len() as u32;
-            self.parents.push(label);
-            self.areas.push(Rect { left: left as i32, top: y, right: x as i32, bottom: y + 1 });
-            self.values.push(pixels[left]);
-            self.runs.push(Run { left: left as u32, right: x as u32, label });
-            left = x;
+        while left < columns.end {
+            let right = run_end(&pixels[..columns.end], left, is_alike);
+            self.add_run(left..right, y, pixels[left]);
+            left = right;
         }
+    }
 
+    fn add_run(&mut self, columns: Range<usize>, y: i32, value: T) {
+        let label = self.parents.len() as u32;
+        self.parents.push(label);
+        self.areas.push(Rect {
+            left: columns.start as i32,
+            top: y,
+            right: columns.end as i32,
+            bottom: y + 1,
+        });
+        self.values.push(value);
+        self.runs.push(Run { left: columns.start as u32, right: columns.end as u32, label });
+    }
+
+    fn end_row(&mut self) {
         self.row_starts.push(self.runs.len());
     }
 
@@ -247,7 +276,7 @@ pub fn regions(pixels: &[u32], width: i32) -> Regions {
     let width = width.max(1) as usize;
     let mut colors = label(pixels, width);
     let roots = colors.roots();
-    let is_box = filled_labels(&colors, &roots, |label| is_large_enough(&colors.areas[label]));
+    let is_box = filled_labels(&colors, &roots, |label| is_large_enough(&colors.areas[label]), Rect::pixel_count);
     let marking = Marking { colors: &colors, roots: &roots, is_box: &is_box, width };
 
     let (pictures, lines) = thread::scope(|scope| {
@@ -257,29 +286,203 @@ pub fn regions(pixels: &[u32], width: i32) -> Regions {
         (pictures.join().unwrap_or_default(), lines)
     });
 
-    let boxes: Vec<Rect> = (0..roots.len()).filter(|label| is_box[*label]).map(|label| colors.areas[label]).collect();
     let photos: Vec<Rect> = pictures.iter().filter(|picture| picture.is_photo).map(|picture| picture.area).collect();
-    let new_pictures = pictures
-        .iter()
-        .map(|picture| picture.area)
-        .filter(|area| !boxes.iter().any(|known| is_same_box(*known, *area)));
-    let boxes: Vec<Rect> =
-        boxes.iter().copied().chain(new_pictures).filter(|area| !is_inside_any(*area, &photos)).collect();
+
+    let room = Room {
+        colors: &colors,
+        may_hold_a_box: roots.iter().map(|root| is_large_enough(&colors.areas[*root as usize])).collect(),
+        cuts: photos.iter().chain(&lines).copied().collect(),
+    };
+
+    let faint = faint_boxes(&room, (pixels, width));
+    let boxes: Vec<Rect> = (0..roots.len()).filter(|label| is_box[*label]).map(|label| colors.areas[label]).collect();
+    let others = pictures.iter().map(|picture| picture.area).chain(faint);
+    let boxes = others.fold(boxes, with_new_box);
+    let boxes: Vec<Rect> = boxes.into_iter().filter(|area| !is_inside_any(*area, &photos)).collect();
     let lines = lines.into_iter().filter(|line| !is_inside_any(*line, &photos));
 
-    Regions { boxes: distinct(boxes), lines: distinct(lines.collect()) }
+    let screen = Rect {
+        left: 0,
+        top: 0,
+        right: width as i32,
+        bottom: (pixels.len() / width) as i32,
+    };
+
+    Regions {
+        boxes: distinct(boxes),
+        lines: distinct(lines.collect()),
+        screen,
+    }
 }
 
 fn is_inside_any(area: Rect, photos: &[Rect]) -> bool {
     photos.iter().any(|photo| *photo != area && photo.union(area) == *photo)
 }
 
+fn with_new_box(mut known: Vec<Rect>, area: Rect) -> Vec<Rect> {
+    if !known.iter().any(|other| is_same_box(*other, area)) {
+        known.push(area);
+    }
+
+    known
+}
+
 fn label(pixels: &[u32], width: usize) -> Labeling<u32> {
+    label_alike(pixels, width, is_similar)
+}
+
+fn label_alike(pixels: &[u32], width: usize, is_alike: impl Fn(u32, u32) -> bool + Copy + Sync) -> Labeling<u32> {
     let bands = bands_of(pixels.len() / width);
     let band_pixels = |rows: &Range<usize>| &pixels[rows.start * width..rows.end * width];
-    let parts = in_parallel(&bands, |rows| label_band(band_pixels(&rows), width, rows.start, is_similar));
+    let parts = in_parallel(&bands, |rows| label_band(band_pixels(&rows), width, rows.start, is_alike));
 
-    stitched(parts, &bands, |whole, row| join_to_row_above(whole, pixels, (width, row, row), is_similar))
+    stitched(parts, &bands, |whole, row| join_to_row_above(whole, pixels, (width, row, row), is_alike))
+}
+
+struct Room<'a> {
+    colors: &'a Labeling<u32>,
+    may_hold_a_box: Vec<bool>,
+    cuts: Vec<Rect>,
+}
+
+impl Room<'_> {
+    fn uncut_pixels(&self, area: Rect) -> i64 {
+        let cut = self.cuts.iter().filter_map(|cut| cut.intersection(area)).map(Rect::pixel_count).sum::<i64>();
+
+        (area.pixel_count() - cut).max(1)
+    }
+
+    fn cuts_in(&self, rows: &Range<usize>) -> Vec<Rect> {
+        let is_crossing = |cut: &&Rect| cut.top < rows.end as i32 && cut.bottom > rows.start as i32;
+
+        self.cuts.iter().filter(is_crossing).copied().collect()
+    }
+
+    fn spans_in(&self, row: usize, cuts: &[Rect]) -> Vec<Range<usize>> {
+        let runs =
+            self.colors.runs[self.colors.row_runs(row)].iter().filter(|run| self.may_hold_a_box[run.label as usize]);
+
+        let crossing = cuts.iter().filter(|cut| (cut.top..cut.bottom).contains(&(row as i32)));
+        let mut cuts: Vec<Range<usize>> = crossing.map(|cut| cut.left as usize..cut.right as usize).collect();
+        cuts.sort_unstable_by_key(|cut| cut.start);
+        let spans = runs.map(|run| run.left as usize..run.right as usize);
+
+        spans.flat_map(|span| outside(span, &cuts)).collect()
+    }
+}
+
+fn outside(span: Range<usize>, cuts: &[Range<usize>]) -> Vec<Range<usize>> {
+    let mut kept = Vec::new();
+    let mut start = span.start;
+
+    for cut in cuts.iter().filter(|cut| cut.start < span.end && cut.end > span.start) {
+        if cut.start > start {
+            kept.push(start..cut.start);
+        }
+
+        start = start.max(cut.end);
+    }
+
+    if start < span.end {
+        kept.push(start..span.end);
+    }
+
+    kept
+}
+
+fn faint_boxes(room: &Room, (pixels, width): (&[u32], usize)) -> Vec<Rect> {
+    let mut shades = label_shades(room, (pixels, width));
+    let roots = shades.roots();
+
+    let is_box =
+        filled_labels(&shades, &roots, |label| is_large_enough(&shades.areas[label]), |area| room.uncut_pixels(area));
+
+    let filled = (0..roots.len()).filter(|label| is_box[*label]).map(|label| shades.areas[label]);
+
+    let image = Shades {
+        pixels,
+        width: width as i32,
+        height: (pixels.len() / width) as i32,
+    };
+
+    filled.filter(|area| image.has_clear_sides(*area)).collect()
+}
+
+fn label_shades(room: &Room, (pixels, width): (&[u32], usize)) -> Labeling<u32> {
+    let bands = bands_of(pixels.len() / width);
+    let parts = in_parallel(&bands, |rows| shades_in_band(room, (pixels, width), rows));
+
+    stitched(parts, &bands, |whole, row| join_to_row_above(whole, pixels, (width, row, row), is_same_shade))
+}
+
+fn shades_in_band(room: &Room, (pixels, width): (&[u32], usize), rows: Range<usize>) -> Labeling<u32> {
+    let mut labeling = Labeling::new();
+    let cuts = room.cuts_in(&rows);
+
+    for (row, y) in rows.enumerate() {
+        let line = &pixels[y * width..(y + 1) * width];
+        let spans = room.spans_in(y, &cuts);
+        spans.into_iter().for_each(|span| labeling.add_runs(line, y as i32, span, is_same_shade));
+        labeling.end_row();
+        join_to_row_above(&mut labeling, pixels, (width, row, y), is_same_shade);
+    }
+
+    labeling
+}
+
+struct Shades<'a> {
+    pixels: &'a [u32],
+    width: i32,
+    height: i32,
+}
+
+impl Shades<'_> {
+    fn has_clear_sides(&self, area: Rect) -> bool {
+        let columns = || without_ends(area.left, area.right);
+        let rows = || without_ends(area.top, area.bottom);
+
+        self.is_clear(columns().map(|x| ((x, area.top), (x, area.top - 1))))
+            && self.is_clear(columns().map(|x| ((x, area.bottom - 1), (x, area.bottom))))
+            && self.is_clear(rows().map(|y| ((area.left, y), (area.left - 1, y))))
+            && self.is_clear(rows().map(|y| ((area.right - 1, y), (area.right, y))))
+    }
+
+    fn is_clear(&self, side: impl Iterator<Item = ((i32, i32), (i32, i32))>) -> bool {
+        let steps: Vec<bool> = side.map(|(inside, outside)| self.is_step(inside, outside)).collect();
+        let clear = steps.iter().filter(|is_step| **is_step).count();
+
+        clear * 100 >= steps.len() * CLEAR_SIDE_PERCENT
+    }
+
+    fn is_step(&self, inside: (i32, i32), outside: (i32, i32)) -> bool {
+        let Some(beyond) = self.at(outside) else {
+            return true;
+        };
+
+        self.at(inside).is_some_and(|within| difference(within, beyond) >= FAINT_STEP)
+    }
+
+    fn at(&self, (x, y): (i32, i32)) -> Option<u32> {
+        let is_on_screen = (0..self.width).contains(&x) && (0..self.height).contains(&y);
+
+        is_on_screen.then(|| self.pixels[(y * self.width + x) as usize])
+    }
+}
+
+fn without_ends(start: i32, end: i32) -> Range<i32> {
+    let end_size = (end - start) / SIDE_ENDS_SHARE;
+
+    start + end_size..end - end_size
+}
+
+fn difference(first: u32, second: u32) -> u32 {
+    COLOR_SHIFTS.map(|shift| ((first >> shift) & CHANNEL).abs_diff((second >> shift) & CHANNEL)).iter().sum()
+}
+
+fn is_same_shade(first: u32, second: u32) -> bool {
+    COLOR_SHIFTS
+        .iter()
+        .all(|shift| ((first >> shift) & CHANNEL).abs_diff((second >> shift) & CHANNEL) <= SHADE_TOLERANCE)
 }
 
 fn label_drawn<P: FnMut(usize, &mut [u8])>(
@@ -317,7 +520,7 @@ fn stitched<T: Copy + Send + Sync>(
     whole
 }
 
-fn label_band<T: Copy>(
+fn label_band<T: Copy + PartialEq>(
     band: &[T],
     width: usize,
     first_row: usize,
@@ -333,7 +536,34 @@ fn label_band<T: Copy>(
     labeling
 }
 
-fn join_to_row_above<T: Copy>(
+fn run_end<T: Copy + PartialEq>(pixels: &[T], left: usize, is_alike: impl Fn(T, T) -> bool) -> usize {
+    let first = pixels[left];
+    let mut right = left + 1;
+
+    loop {
+        right += equal_count(&pixels[right..], first);
+
+        if right == pixels.len() || !is_alike(first, pixels[right]) {
+            return right;
+        }
+
+        right += 1;
+    }
+}
+
+fn equal_count<T: Copy + PartialEq>(pixels: &[T], value: T) -> usize {
+    if pixels.first() != Some(&value) {
+        return 0;
+    }
+
+    let is_all_equal = |chunk: &&[T; EQUAL_CHUNK]| chunk.iter().fold(true, |all, pixel| all & (*pixel == value));
+    let whole = pixels.as_chunks::<EQUAL_CHUNK>().0.iter().take_while(is_all_equal).count() * EQUAL_CHUNK;
+    let rest = &pixels[whole..];
+
+    whole + rest.iter().position(|pixel| *pixel != value).unwrap_or(rest.len())
+}
+
+fn join_to_row_above<T: Copy + PartialEq>(
     labeling: &mut Labeling<T>,
     pixels: &[T],
     (width, row, y): (usize, usize, usize),
@@ -346,7 +576,7 @@ fn join_to_row_above<T: Copy>(
     let rows = (labeling.row_runs(row - 1), labeling.row_runs(row));
     let above = &pixels[(y - 1) * width..y * width];
     let below = &pixels[y * width..(y + 1) * width];
-    labeling.join_rows(rows, |_, _, mut overlap| overlap.any(|x| is_alike(above[x], below[x])));
+    labeling.join_rows(rows, |_, _, mut overlap| overlap.any(|x| above[x] == below[x] || is_alike(above[x], below[x])));
 }
 
 fn in_parallel<R: Send>(ranges: &[Range<usize>], work: impl Fn(Range<usize>) -> R + Sync) -> Vec<R> {
@@ -398,7 +628,12 @@ impl RowSpan {
     }
 }
 
-fn filled_labels<T: Copy>(labeling: &Labeling<T>, roots: &[u32], is_candidate: impl Fn(usize) -> bool) -> Vec<bool> {
+fn filled_labels<T: Copy>(
+    labeling: &Labeling<T>,
+    roots: &[u32],
+    is_candidate: impl Fn(usize) -> bool,
+    room: impl Fn(Rect) -> i64,
+) -> Vec<bool> {
     let mut slots = vec![NO_SLOT; roots.len()];
     let is_candidate_root = |label: &usize| roots[*label] as usize == *label && is_candidate(*label);
     let candidates: Vec<usize> = (0..roots.len()).filter(is_candidate_root).collect();
@@ -416,7 +651,7 @@ fn filled_labels<T: Copy>(labeling: &Labeling<T>, roots: &[u32], is_candidate: i
     }
 
     let mut is_filled_root = vec![false; roots.len()];
-    let filled = candidates.iter().zip(&spans).filter(|(label, span)| is_filled(labeling.areas[**label], span));
+    let filled = candidates.iter().zip(&spans).filter(|(label, span)| is_filled(room(labeling.areas[**label]), span));
     filled.for_each(|(label, _)| is_filled_root[*label] = true);
 
     is_filled_root
@@ -434,7 +669,7 @@ fn pictures(colors: &Labeling<u32>, roots: &[u32], (pixels, width): (&[u32], usi
     let mut figures = label_drawn(width, height, |_| |row, line: &mut [u8]| backdrop.paint(row, line));
     let roots = figures.roots();
     let is_picture_sized = |label: usize| figures.values[label] == FIGURE && is_picture_sized(&figures.areas[label]);
-    let is_picture = filled_labels(&figures, &roots, is_picture_sized);
+    let is_picture = filled_labels(&figures, &roots, is_picture_sized, Rect::pixel_count);
     let areas: Vec<Rect> =
         (0..roots.len()).filter(|label| is_picture[*label]).map(|label| figures.areas[label]).collect();
     let photos = Scene { colors, figures: &figures, pixels, width }.photos_among(&areas);
@@ -602,9 +837,15 @@ impl Backdrop<'_> {
                 continue;
             };
 
-            let span = run.left as usize..run.right as usize;
-            let marks = line[span.clone()].iter_mut().zip(&colors_in_row[span]);
-            marks.filter(|(_, color)| ground.colors.contains(color)).for_each(|(mark, _)| *mark = GROUND);
+            let mut left = run.left as usize;
+
+            for stretch in colors_in_row[left..run.right as usize].chunk_by(|one, other| one == other) {
+                if ground.colors.contains(&stretch[0]) {
+                    line[left..left + stretch.len()].fill(GROUND);
+                }
+
+                left += stretch.len();
+            }
         }
     }
 }
@@ -613,8 +854,8 @@ fn is_picture_sized(area: &Rect) -> bool {
     area.width() > TALLEST_LINE_HEIGHT && area.height() > TALLEST_LINE_HEIGHT
 }
 
-fn is_filled(area: Rect, span: &RowSpan) -> bool {
-    span.filled() * 100 >= area.pixel_count() * FILLED_PERCENT
+fn is_filled(room: i64, span: &RowSpan) -> bool {
+    span.filled() * 100 >= room * FILLED_PERCENT
 }
 
 struct Marking<'a> {
@@ -640,11 +881,11 @@ impl Marking<'_> {
 
         move |row, line| {
             self.mark(row, &mut recent);
-            line.fill(PAPER);
-
-            for source in recent.chunks(self.width) {
-                line.iter_mut().zip(source).filter(|(_, mark)| **mark == INK).for_each(|(pixel, _)| *pixel = INK);
-            }
+            let (first, rest) = recent.split_at(self.width);
+            let (second, third) = rest.split_at(self.width);
+            let sources = first.iter().zip(second).zip(third);
+            let is_inked = |((one, two), three): ((&u8, &u8), &u8)| (*one == INK) | (*two == INK) | (*three == INK);
+            line.iter_mut().zip(sources).for_each(|(pixel, marks)| *pixel = if is_inked(marks) { INK } else { PAPER });
         }
     }
 
@@ -652,28 +893,20 @@ impl Marking<'_> {
         let slot = row % GROWN_ROWS;
         let line = &mut recent[slot * self.width..(slot + 1) * self.width];
 
+        let mut last_mark: Option<usize> = None;
+
         for run in &self.colors.runs[self.colors.row_runs(row)] {
             let root = self.roots[run.label as usize] as usize;
-            line[run.left as usize..run.right as usize].fill(mark_of(&self.colors.areas[root], self.is_box[root]));
+            let (left, right) = (run.left as usize, run.right as usize);
+            let mark = mark_of(&self.colors.areas[root], self.is_box[root]);
+            line[left..right].fill(mark);
+
+            if mark != PAPER {
+                let joined = last_mark.filter(|previous| left - previous - 1 <= WORD_GAP).unwrap_or(left);
+                line[joined..right].fill(if right - joined > 1 { INK } else { mark });
+                last_mark = Some(right - 1);
+            }
         }
-
-        close_word_gaps(line);
-    }
-}
-
-fn close_word_gaps(row: &mut [u8]) {
-    let mut last_mark: Option<usize> = None;
-
-    for x in 0..row.len() {
-        if row[x] == PAPER {
-            continue;
-        }
-
-        if let Some(previous) = last_mark.filter(|previous| x - previous - 1 <= WORD_GAP) {
-            row[previous..=x].fill(INK);
-        }
-
-        last_mark = Some(x);
     }
 }
 
@@ -816,6 +1049,32 @@ mod tests {
     }
 
     #[test]
+    fn a_button_too_faint_to_tell_from_its_background_by_color_is_found_by_its_sides() {
+        let mut image = Image { bgra_pixels: vec![0xFF1C_1C1C; 300 * 200], ..blank(300, 200) };
+        let button = Rect { left: 40, top: 40, right: 180, bottom: 72 };
+        paint(&mut image, button, 0xFF20_2020);
+
+        assert!(found(&image).boxes.contains(&button));
+    }
+
+    #[test]
+    fn a_gradient_never_splits_into_faint_boxes() {
+        let mut image = blank(300, 200);
+
+        for row in 0..image.height {
+            let shade = 0x40 + (row / 3) as u32;
+
+            paint(
+                &mut image,
+                Rect { left: 0, top: row, right: 300, bottom: row + 1 },
+                0xFF00_0000 | (shade * 0x01_0101),
+            );
+        }
+
+        assert!(found(&image).boxes.iter().all(|area| area.width() == image.width && area.height() == image.height));
+    }
+
+    #[test]
     fn a_fill_whose_color_slides_in_one_channel_stays_one_box() {
         let mut image = Image { bgra_pixels: vec![0xFF28_000B; 80 * 60], ..blank(80, 60) };
         let icon = Rect { left: 10, top: 10, right: 40, bottom: 40 };
@@ -943,8 +1202,15 @@ mod tests {
         let label = Rect { left: 10, top: 6, right: 50, bottom: 16 };
         let title = Rect { left: 10, top: 50, right: 90, bottom: 60 };
         let body = Rect { left: 10, top: 70, right: 150, bottom: 80 };
-        let regions = Regions { boxes: vec![button, card], lines: vec![body, label, title] };
+        let screen = Rect { left: 0, top: 0, right: 800, bottom: 600 };
+        let regions = Regions {
+            boxes: vec![button, card],
+            lines: vec![body, label, title],
+            screen,
+        };
 
-        assert_eq!(regions.elements(), vec![button, card, title, body]);
+        let areas: Vec<Rect> = regions.elements().iter().map(|element| element.area).collect();
+
+        assert_eq!(areas, vec![button, card, title, body]);
     }
 }

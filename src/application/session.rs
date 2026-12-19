@@ -1735,6 +1735,7 @@ mod tests {
             viewport::{ACTUAL_SIZE, Viewport},
         },
         domain::{
+            elements::Element,
             shapes::{
                 Color,
                 tests::{Drawn, colors_of, drawing_of},
@@ -2438,7 +2439,7 @@ mod tests {
 
         fn look_for(&self, at: Point, window: Rect) {
             let is_on_button = window == SMALL_WINDOW.translated(SCREEN_OFFSET) && BUTTON_ON_SCREEN.contains(at);
-            let elements = is_on_button.then_some(BUTTON_ON_SCREEN).into_iter().collect();
+            let elements = is_on_button.then_some(Element::plain(BUTTON_ON_SCREEN)).into_iter().collect();
             self.answer.set(Some(FoundElement { at, window, elements }));
             self.is_due.set(self.answers_at_once);
         }
@@ -2472,7 +2473,8 @@ mod tests {
 
         fn look_for(&self, at: Point, window: Rect) {
             let elements = [BUTTON_ON_SCREEN, PANEL_ON_SCREEN].into_iter().filter(|element| element.contains(at));
-            *self.answer.borrow_mut() = Some(FoundElement { at, window, elements: elements.collect() });
+            let elements = elements.map(Element::plain).collect();
+            *self.answer.borrow_mut() = Some(FoundElement { at, window, elements });
         }
 
         fn found(&self) -> Option<FoundElement> {

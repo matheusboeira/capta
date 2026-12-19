@@ -7,6 +7,7 @@ use std::{
 use crate::{
     application::ports::{ElementFinder, FoundElement},
     domain::{
+        elements::Element,
         geometry::{Point, Rect},
         regions::regions,
     },
@@ -19,8 +20,8 @@ pub struct Blueprint {
 
 #[derive(Default)]
 struct Seen {
-    coming: Option<Receiver<Vec<Rect>>>,
-    elements: Vec<Rect>,
+    coming: Option<Receiver<Vec<Element>>>,
+    elements: Vec<Element>,
     question: Option<(Point, Rect)>,
 }
 
@@ -32,7 +33,8 @@ impl ElementFinder for Blueprint {
         thread::spawn(move || {
             let elements = regions(&pixels, area.width()).elements();
             drop(pixels);
-            let _ = found.send(elements.into_iter().map(|element| element.translated(area.origin())).collect());
+            let on_screen = |element: Element| Element { area: element.area.translated(area.origin()), ..element };
+            let _ = found.send(elements.into_iter().map(on_screen).collect());
         });
 
         *self.seen.borrow_mut() = Seen { coming: Some(coming), ..Seen::default() };
@@ -59,7 +61,9 @@ impl ElementFinder for Blueprint {
         let mut seen = self.seen.borrow_mut();
         seen.receive();
 
-        seen.elements.iter().copied().filter(|element| element.intersection(area).is_some()).collect()
+        let areas = seen.elements.iter().map(|element| element.area);
+
+        areas.filter(|element| element.intersection(area).is_some()).collect()
     }
 }
 
@@ -78,10 +82,11 @@ impl Seen {
         self.coming = None;
     }
 
-    fn under(&self, at: Point, window: Rect) -> Vec<Rect> {
-        let under = self.elements.iter().filter(|element| element.contains(at));
+    fn under(&self, at: Point, window: Rect) -> Vec<Element> {
+        let under = self.elements.iter().filter(|element| element.area.contains(at));
+        let inside = |element: &Element| Some(Element { area: element.area.intersection(window)?, ..*element });
 
-        under.filter_map(|element| element.intersection(window)).collect()
+        under.filter_map(inside).collect()
     }
 }
 
@@ -126,7 +131,7 @@ mod tests {
         let at = button.center();
         blueprint.look_for(at, SCREEN);
 
-        assert!(answer(&blueprint).elements.contains(&button));
+        assert!(answer(&blueprint).elements.iter().any(|element| element.area == button));
     }
 
     #[test]
@@ -152,6 +157,8 @@ mod tests {
         let at = button.center();
         blueprint.look_for(at, window);
 
-        assert!(answer(&blueprint).elements.contains(&Rect { left: button.left + 10, ..button }));
+        let cut = Rect { left: button.left + 10, ..button };
+
+        assert!(answer(&blueprint).elements.iter().any(|element| element.area == cut));
     }
 }
