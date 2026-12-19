@@ -5,6 +5,7 @@ use super::{
     bar_hover::{BarHover, Hovered},
     chrome::{self, Chrome, ChromeText, LABEL_TEXT_HEIGHT, Label, Loupe},
     element_search::ElementSearch,
+    gathering::{Gathering, toggled, touched_by},
     loupe::loupe_at,
     notice::{Notices, discard_notice, report_saying},
     picking::{Grab, Picking},
@@ -54,7 +55,8 @@ const PICKED_ENDS: [PickedEnd; 2] = [|_, _, at| at, |shape, end, at| shape.const
 const PICKED_NUDGES: [i32; 2] = [1, 10];
 const ONE_PIXEL: Size = Size { width: 1, height: 1 };
 
-const TOOL_KEYS: [(Key, Tool); 11] = [
+const TOOL_KEYS: [(Key, Tool); 12] = [
+    (Key::V, Tool::Select),
     (Key::P, Tool::Stroke(Stroke::Pen)),
     (Key::L, Tool::Stroke(Stroke::Line)),
     (Key::A, Tool::Stroke(Stroke::Arrow)),
@@ -121,6 +123,7 @@ pub struct CaptureSession {
     tool: Option<Tool>,
     layers: Layers,
     picking: Picking,
+    gathering: Gathering,
     stroke: Option<Box<dyn Shape>>,
     typing: TextEditing,
     choices: LastChoices,
@@ -162,6 +165,7 @@ impl CaptureSession {
             tool: None,
             layers: Layers::default(),
             picking: Picking::default(),
+            gathering: Gathering::default(),
             stroke: None,
             typing: TextEditing::new(text_measure),
             choices: LastChoices::default(),
@@ -289,12 +293,11 @@ impl CaptureSession {
     pub fn lose_pointer(&mut self) {
         self.pointer = None;
         self.set_hover(None);
-        let changed = self.picking.hover(None);
-        self.extend_outlines(changed);
+        self.forget_hover();
     }
 
     pub fn takes_the_wheel(&self) -> bool {
-        self.picking.picked().is_some() || self.typing.is_typing()
+        self.picking.picked().is_some() || !self.gathering.is_empty() || self.typing.is_typing()
     }
 
     pub fn keep_recent_areas(&mut self, areas: Vec<Rect>) {
@@ -343,6 +346,7 @@ impl CaptureSession {
         let pixel = self.on_picture(at);
 
         match (self.tool, self.chosen_area()) {
+            (Some(Tool::Select), Some(area)) => self.press_to_select(area, pixel, modifiers),
             (Some(tool), Some(area)) => self.press_with_tool(tool, area, pixel, modifiers),
             (None, Some(_)) => self.press_without_tool(pixel, modifiers),
             _ => self.begin_drag(pixel),
@@ -377,6 +381,9 @@ impl CaptureSession {
             return;
         }
 
+        let stretched = self.gathering.stretch_to(pixel);
+        self.extend_outlines(stretched);
+        self.drag_gathered(pixel);
         self.drag_picked(pixel, dragged_area, PICKED_ENDS[usize::from(modifiers.is_shift)]);
         let stroke_end = STROKE_ENDS[usize::from(modifiers.is_shift)];
         let pixel = self.kept_on_paper(pixel);
@@ -393,6 +400,20 @@ impl CaptureSession {
         if let Some(drag) = self.drag.take() {
             self.settle_selection(drag);
             self.keep_area();
+            return;
+        }
+
+        if let Some(area) = self.gathering.close_marquee() {
+            self.extend_outlines(vec![area]);
+            let is_a_click = area.width() <= CLICK_SLOP && area.height() <= CLICK_SLOP;
+            self.gather(touched_by(area, self.layers.shapes()).into_iter().filter(|_| !is_a_click).collect());
+            return;
+        }
+
+        if let Some(pairs) = self.gathering.drop() {
+            self.layers.replace_all(pairs);
+            self.forget_hover();
+            self.refresh_toolbar();
             return;
         }
 
@@ -479,7 +500,7 @@ impl CaptureSession {
             return true;
         }
 
-        if self.picking.picked().is_some() {
+        if self.picking.picked().is_some() || !self.gathering.is_empty() {
             self.clear_picking();
             return true;
         }
@@ -543,6 +564,11 @@ impl CaptureSession {
     }
 
     pub fn wheel(&mut self, steps: i32) {
+        if !self.gathering.is_empty() {
+            self.thicken_gathered(steps);
+            return;
+        }
+
         if self.picking.picked().is_some() {
             self.thicken_picked(steps);
             return;
@@ -608,6 +634,10 @@ impl CaptureSession {
             return cursor;
         }
 
+        if self.gathering.is_moving() {
+            return Cursor::Move;
+        }
+
         if self.stroke.is_some() {
             return Cursor::Crosshair;
         }
@@ -620,6 +650,10 @@ impl CaptureSession {
 
         if let Some(grab) = self.grab_at(pixel, modifiers) {
             return grab.cursor();
+        }
+
+        if self.is_on_the_group(pixel) {
+            return Cursor::Move;
         }
 
         if self.shape_at(pixel, modifiers).is_some() {
@@ -635,6 +669,7 @@ impl CaptureSession {
             (None, Some(handle)) => handle.cursor(),
             (Some(_), None) => Cursor::Arrow,
             (Some(Tool::Text), Some(Handle::BODY)) => Cursor::TextBeam,
+            (Some(Tool::Select), Some(Handle::BODY)) => Cursor::Arrow,
             (Some(_), Some(Handle::BODY)) => Cursor::Crosshair,
             (Some(_), Some(handle)) => handle.cursor(),
         }
@@ -656,7 +691,7 @@ impl CaptureSession {
 
     pub fn shapes(&self) -> impl Iterator<Item = &(dyn Shape + 'static)> {
         let shown = self.layers.shapes().iter().filter(|layer| !self.typing.is_reopened(layer));
-        let kept = shown.map(|layer| self.picking.shown(layer));
+        let kept = shown.map(|layer| self.picking.shown(self.gathering.shown(layer)));
         let editing = self.typing.text().into_iter().map(|text| text as &(dyn Shape + 'static));
 
         kept.chain(self.stroke.as_deref()).chain(editing)
@@ -682,12 +717,20 @@ impl CaptureSession {
             toolbar: Some(self.toolbar().chrome(&self.place_of(area))),
             tip: self.tip(area),
             picked_outline: self.picked_frame().map(|frame| self.shown(frame)),
+            gathered_frame: self.gathered_frame().map(|frame| self.shown(frame)),
             picked_handles: self.picked_handles(),
             hovered_outline: self.picking.hovered_bounds().map(|bounds| self.shown(self.outline(bounds))),
             editing_box: self.typing.text().map(|text| self.shown(text.editing_box())),
             window_outline: self.hovered_window.map(|window| self.shown(window)),
             measured_outline: self.measured_element(),
             private_outlines: self.private_outlines(),
+            gathered_outlines: self
+                .gathering
+                .each()
+                .into_iter()
+                .map(|bounds| self.shown(self.outline(bounds)))
+                .collect(),
+            marquee: self.gathering.marquee().map(|area| self.shown(area)),
         })
     }
 
@@ -725,6 +768,9 @@ impl CaptureSession {
             window_outline: self.measures.is_none().then_some(self.shown(window)),
             measured_outline: self.measured_element(),
             private_outlines: Vec::new(),
+            gathered_frame: None,
+            gathered_outlines: Vec::new(),
+            marquee: None,
         }
     }
 
@@ -748,8 +794,118 @@ impl CaptureSession {
             Tool::Text => self.start_text(at),
             Tool::Stroke(stroke) => self.start_stroke(stroke, at),
             Tool::Badge => self.start_badge(at),
-            Tool::Measure => {}
+            Tool::Measure | Tool::Select => {}
         }
+    }
+
+    fn press_to_select(&mut self, area: Rect, at: Point, modifiers: Modifiers) {
+        if let Some(shape) = self.shape_at(at, modifiers).filter(|_| modifiers.is_shift) {
+            self.gather(toggled(&self.chosen_shapes(), shape));
+            return;
+        }
+
+        if !modifiers.is_shift && self.is_on_the_group(at) {
+            self.gathering.grab(at);
+            return;
+        }
+
+        if self.grabs_shape(at, modifiers) {
+            self.gathering.clear();
+            return;
+        }
+
+        let Some(handle) = self.place_under(area, at) else {
+            return;
+        };
+
+        self.clear_picking();
+
+        if handle != Handle::BODY {
+            self.begin_drag(at);
+            return;
+        }
+
+        self.gathering.start_marquee(at);
+    }
+
+    fn gather(&mut self, layers: Vec<Layer>) {
+        self.clear_picking();
+
+        if let [only] = layers.as_slice() {
+            let changed = self.picking.pick(Rc::clone(only));
+            self.extend_outlines(changed);
+            self.refresh_toolbar();
+            return;
+        }
+
+        let changed = self.gathering.gather(layers);
+        self.extend_outlines(changed);
+        self.refresh_toolbar();
+    }
+
+    fn chosen_shapes(&self) -> Vec<Layer> {
+        let picked = self.picking.picked().cloned();
+
+        picked.into_iter().chain(self.gathering.group().iter().cloned()).collect()
+    }
+
+    fn is_on_the_group(&self, at: Point) -> bool {
+        self.gathered_frame().is_some_and(|frame| frame.contains(at))
+    }
+
+    fn gathered_frame(&self) -> Option<Rect> {
+        self.gathering.bounds().map(|bounds| self.outline(bounds))
+    }
+
+    fn drag_gathered(&mut self, at: Point) {
+        let (Some(grab), Some(start)) = (self.gathering.grabbed_at(), self.gathering.start()) else {
+            return;
+        };
+
+        let moved = Drag::Move { grab, start }.selection(at, self.room_to_draw());
+        let offset = shift_between(start, moved);
+        let text_measure = Rc::clone(&self.text_measure);
+        let shifted = |layer: &Layer| refit(layer, layer.bounds().translated(offset), text_measure.as_ref());
+        let previews = self.gathering.group().iter().map(shifted).collect();
+        let changed = self.gathering.show_moved(previews);
+        self.extend_outlines(changed);
+    }
+
+    fn nudge_gathered(&mut self, by: Point) {
+        let Some(bounds) = self.gathering.bounds() else {
+            return;
+        };
+
+        let offset = shift_between(bounds, bounds.nudged(by, self.room_to_draw()));
+        let text_measure = Rc::clone(&self.text_measure);
+        self.change_gathered(|layer| refit(layer, layer.bounds().translated(offset), text_measure.as_ref()));
+    }
+
+    fn thicken_gathered(&mut self, steps: i32) {
+        let (by, text_measure) = (self.thickening(steps), Rc::clone(&self.text_measure));
+        let measure = |text: &str, height: i32| text_measure.measure(text, height);
+        self.change_gathered(|layer| Rc::from(layer.thickened(by, &measure)));
+    }
+
+    fn change_gathered(&mut self, change: impl Fn(&Layer) -> Layer) {
+        let group = self.gathering.group().to_vec();
+        let changed: Vec<Layer> = group.iter().map(&change).collect();
+        let pairs = group.into_iter().zip(changed.iter().cloned());
+        let replaced: Vec<(Layer, Layer)> = pairs.filter(|(before, after)| !Rc::ptr_eq(before, after)).collect();
+
+        if replaced.is_empty() || self.gathering.is_moving() {
+            return;
+        }
+
+        self.layers.replace_all(replaced);
+        let outlines = self.gathering.gather(changed);
+        self.extend_outlines(outlines);
+        self.forget_hover();
+    }
+
+    fn forget_hover(&mut self) {
+        let changed = self.picking.hover(None);
+        self.extend_outlines(changed);
     }
 
     fn press_without_tool(&mut self, at: Point, modifiers: Modifiers) {
@@ -825,7 +981,7 @@ impl CaptureSession {
     }
 
     fn clear_picking(&mut self) -> Reaction {
-        let changed = self.picking.clear();
+        let changed = [self.picking.clear(), self.gathering.clear()].concat();
         self.extend_outlines(changed);
         self.refresh_toolbar();
 
@@ -833,12 +989,14 @@ impl CaptureSession {
     }
 
     fn delete_picked(&mut self) -> Reaction {
-        let Some(layer) = self.picking.picked().cloned() else {
+        let doomed = self.chosen_shapes();
+
+        if doomed.is_empty() {
             return Reaction::Continue;
-        };
+        }
 
         self.clear_picking();
-        let renumbered = self.layers.remove(&layer);
+        let renumbered = self.layers.remove_all(&doomed);
         self.dirty.extend(renumbered);
         self.refresh_toolbar();
 
@@ -1100,7 +1258,12 @@ impl CaptureSession {
         let chosen = self.thickening(self.style().thickness - MINIMUM_THICKNESS);
         let text_measure = Rc::clone(&self.text_measure);
         let measure = |text: &str, height: i32| text_measure.measure(text, height);
-        self.change_picked(|layer| Rc::from(layer.thickened(thinnest, &measure).thickened(chosen, &measure)));
+
+        let resized =
+            |layer: &Layer| -> Layer { Rc::from(layer.thickened(thinnest, &measure).thickened(chosen, &measure)) };
+
+        self.change_picked(resized);
+        self.change_gathered(resized);
     }
 
     fn choose_color(&mut self, index: usize) -> Reaction {
@@ -1137,12 +1300,16 @@ impl CaptureSession {
     }
 
     fn styled_tool(&self) -> Tool {
-        self.subject().map_or(self.choices.tool(), |subject| subject.tool)
+        let subject = self.subject().map(|subject| subject.tool).filter(|tool| *tool != Tool::Select);
+        let gathered = self.gathering.group().first().map(|layer| layer.tool());
+
+        subject.or(gathered).unwrap_or(self.choices.tool())
     }
 
     fn recolor_picked(&mut self) {
         let color = self.style().color;
         self.change_picked(|layer| Rc::from(layer.recolored(color)));
+        self.change_gathered(|layer| Rc::from(layer.recolored(color)));
     }
 
     fn thicken_picked(&mut self, steps: i32) {
@@ -1198,6 +1365,12 @@ impl CaptureSession {
     }
 
     fn step(&mut self, by: Point, modifiers: Modifiers) {
+        if !self.gathering.is_empty() {
+            let distance = PICKED_NUDGES[usize::from(modifiers.is_shift)];
+            self.nudge_gathered(Point { x: by.x * distance, y: by.y * distance });
+            return;
+        }
+
         if self.picking.picked().is_some() {
             let distance = PICKED_NUDGES[usize::from(modifiers.is_shift)];
             self.nudge_picked(Point { x: by.x * distance, y: by.y * distance });
@@ -1254,8 +1427,11 @@ impl CaptureSession {
     }
 
     fn hover(&mut self, at: Point, modifiers: Modifiers) {
-        let is_pointer_free =
-            self.drag.is_none() && self.stroke.is_none() && !self.typing.is_typing() && !self.picking.is_editing();
+        let is_pointer_free = self.drag.is_none()
+            && self.stroke.is_none()
+            && !self.typing.is_typing()
+            && !self.picking.is_editing()
+            && !self.gathering.is_moving();
         let hovered = self.control_at(at).filter(|_| is_pointer_free);
         let layer = self.shape_at(self.on_picture(at), modifiers).filter(|_| is_pointer_free && hovered.is_none());
         let changed = self.picking.hover(layer);
@@ -1599,9 +1775,10 @@ impl CaptureSession {
     fn subject(&self) -> Option<Subject> {
         let typing = self.typing.text().map(|text| Subject { tool: text.tool(), is_picked: false });
         let picked = self.picking.picked().map(|layer| Subject { tool: layer.tool(), is_picked: true });
+        let gathered = (!self.gathering.is_empty()).then_some(Subject { tool: Tool::Select, is_picked: true });
         let in_hand = self.tool.map(|tool| Subject { tool, is_picked: false });
 
-        typing.or(picked).or(in_hand)
+        typing.or(picked).or(gathered).or(in_hand)
     }
 
     fn tip(&self, area: Rect) -> Option<Label> {
@@ -1628,7 +1805,9 @@ impl CaptureSession {
     fn restyled(&self) -> Option<&dyn Shape> {
         let typing = self.typing.text().map(|text| text as &dyn Shape);
 
-        typing.or(self.picking.picked().map(Rc::as_ref))
+        let gathered = self.gathering.group().first();
+
+        typing.or(self.picking.picked().or(gathered).map(Rc::as_ref))
     }
 
     fn label(&self, area: Rect) -> Label {
@@ -1697,6 +1876,10 @@ fn changed_band(before: Rect, after: Rect, reach: i32) -> Vec<Rect> {
     let kept = before.intersection(after).map(|kept| kept.inflated(-reach)).filter(|kept| !kept.is_empty());
 
     kept.map_or_else(|| vec![outer], |kept| outer.around_hole(kept))
+}
+
+fn shift_between(from: Rect, to: Rect) -> Point {
+    to.origin().translated(from.origin().opposite())
 }
 
 fn refit(layer: &Layer, bounds: Rect, text_measure: &dyn TextMeasure) -> Layer {
@@ -1897,6 +2080,120 @@ mod tests {
         assert!(session.layers.shapes().is_empty());
         assert_eq!(session.key(Key::Y, CONTROL), Reaction::Continue);
         assert_eq!(session.shapes().count(), 1);
+    }
+
+    fn three_lines_and_the_select_tool() -> CaptureSession {
+        let mut session = selected();
+        session.key(Key::L, NO_MODIFIERS);
+        drag(&mut session, point(450, 150), point(500, 150));
+        drag(&mut session, point(450, 200), point(500, 200));
+        drag(&mut session, point(800, 400), point(900, 400));
+        session.key(Key::V, NO_MODIFIERS);
+
+        session
+    }
+
+    fn bounds_of_shapes(session: &CaptureSession) -> Vec<Rect> {
+        session.layers.shapes().iter().map(|layer| layer.bounds()).collect()
+    }
+
+    #[test]
+    fn a_marquee_picks_the_shapes_wholly_inside_it_and_they_move_together_in_one_undo_step() {
+        let mut session = three_lines_and_the_select_tool();
+        let before = bounds_of_shapes(&session);
+        drag(&mut session, point(420, 120), point(600, 260));
+
+        assert_eq!(session.gathering.group().len(), 2);
+        assert_eq!(session.chrome().unwrap().gathered_outlines.len(), 2);
+
+        drag(&mut session, point(475, 150), point(475, 190));
+        let after = bounds_of_shapes(&session);
+
+        assert_eq!(after[..2], before[..2].iter().map(|bounds| bounds.translated(point(0, 40))).collect::<Vec<_>>());
+        assert_eq!(after[2], before[2]);
+
+        session.key(Key::Z, CONTROL);
+
+        assert_eq!(bounds_of_shapes(&session), before);
+    }
+
+    #[test]
+    fn a_moving_group_lights_no_shape_left_where_it_was() {
+        let mut session = three_lines_and_the_select_tool();
+        drag(&mut session, point(420, 120), point(600, 260));
+        session.press(point(475, 150), NO_MODIFIERS);
+        session.move_to(point(475, 152), NO_MODIFIERS);
+
+        assert_eq!(session.chrome().unwrap().hovered_outline, None);
+
+        session.release();
+        session.key(Key::Down, NO_MODIFIERS);
+
+        assert_eq!(session.chrome().unwrap().hovered_outline, None);
+    }
+
+    #[test]
+    fn a_marquee_over_part_of_a_shape_takes_it_and_a_click_on_nothing_takes_none() {
+        let mut session = three_lines_and_the_select_tool();
+        drag(&mut session, point(420, 120), point(470, 210));
+
+        assert_eq!(session.gathering.group().len(), 2);
+
+        drag(&mut session, point(700, 300), point(701, 301));
+
+        assert!(session.gathering.is_empty() && session.picking.picked().is_none());
+    }
+
+    #[test]
+    fn the_group_moves_from_anywhere_inside_its_frame() {
+        let mut session = three_lines_and_the_select_tool();
+        let before = bounds_of_shapes(&session);
+        drag(&mut session, point(420, 120), point(600, 260));
+
+        assert_eq!(session.cursor_at(point(475, 175), NO_MODIFIERS), Cursor::Move);
+
+        drag(&mut session, point(475, 175), point(475, 215));
+
+        assert_eq!(bounds_of_shapes(&session)[1], before[1].translated(point(0, 40)));
+    }
+
+    #[test]
+    fn shift_click_adds_a_shape_to_the_one_picked_and_delete_removes_both_in_one_step() {
+        let mut session = three_lines_and_the_select_tool();
+        session.press(point(475, 150), NO_MODIFIERS);
+        session.release();
+        session.press(point(850, 400), SHIFT);
+        session.release();
+
+        assert_eq!(session.gathering.group().len(), 2);
+
+        session.key(Key::Delete, NO_MODIFIERS);
+
+        assert_eq!(session.layers.shapes().len(), 1);
+
+        session.key(Key::Z, CONTROL);
+
+        assert_eq!(session.layers.shapes().len(), 3);
+    }
+
+    #[test]
+    fn a_marquee_around_one_shape_picks_it_alone_with_its_handles() {
+        let mut session = three_lines_and_the_select_tool();
+        drag(&mut session, point(780, 380), point(920, 420));
+
+        assert!(session.gathering.is_empty());
+        assert!(session.picking.picked().is_some());
+    }
+
+    #[test]
+    fn a_color_chosen_for_a_group_paints_every_shape_in_it() {
+        let mut session = three_lines_and_the_select_tool();
+        drag(&mut session, point(420, 120), point(600, 260));
+        click(&mut session, Button::Color(3));
+        let colors: Vec<_> = session.layers.shapes().iter().map(|layer| layer.color()).collect();
+
+        assert_eq!(colors[..2], [Some(PALETTE[3]); 2]);
+        assert_ne!(colors[2], Some(PALETTE[3]));
     }
 
     #[test]

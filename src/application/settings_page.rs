@@ -75,7 +75,7 @@ const SLIDER_TRACK_HEIGHT: i32 = 4;
 const WIDEST_QUALITY: &str = "100";
 const FORMAT_LABELS: [&str; 2] = ["PNG", "JPEG"];
 const COLOR_FORMAT_LABELS: [&str; 3] = ["HEX", "RGB", "HSL"];
-const DRAWING_TOOLS: [Tool; 11] = [
+const DRAWING_TOOLS: [Tool; 12] = [
     Tool::Stroke(Stroke::Pen),
     Tool::Stroke(Stroke::Marker),
     Tool::Stroke(Stroke::Arrow),
@@ -87,6 +87,7 @@ const DRAWING_TOOLS: [Tool; 11] = [
     Tool::Stroke(Stroke::Pixelate),
     Tool::Stroke(Stroke::Blur),
     Tool::Stroke(Stroke::Spotlight),
+    Tool::Select,
 ];
 const EXAMPLE_COLOR: Color = Color { red: 0xF9, green: 0x73, blue: 0x16 };
 

@@ -44,6 +44,7 @@ pub fn tool_tip(tool: Tool, texts: &Texts) -> &'static str {
         Tool::Text => texts.text,
         Tool::Badge => texts.badge,
         Tool::Measure => texts.measures,
+        Tool::Select => texts.select,
     }
 }
 

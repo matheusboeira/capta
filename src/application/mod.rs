@@ -7,6 +7,7 @@ pub mod copied_card;
 pub mod corner_bar;
 pub mod delivery;
 pub mod element_search;
+pub mod gathering;
 pub mod hotkey_recording;
 pub mod loupe;
 pub mod notice;

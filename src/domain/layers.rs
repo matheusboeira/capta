@@ -110,6 +110,14 @@ impl Layers {
         self.edit(replacing(layer, by));
     }
 
+    pub fn replace_all(&mut self, pairs: Vec<(Layer, Layer)>) {
+        self.edit(|layers| pairs.into_iter().for_each(|(layer, by)| replacing(&layer, by)(layers)));
+    }
+
+    pub fn remove_all(&mut self, doomed: &[Layer]) -> Vec<Rect> {
+        self.edit(|layers| layers.retain(|kept| !holds(doomed, kept)))
+    }
+
     pub fn nudge(&mut self, layer: &Layer, by: Layer) {
         self.adjust(layer, by, Nudged::Moved);
     }

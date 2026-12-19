@@ -961,10 +961,10 @@ mod tests {
 
     #[test]
     fn drawing_opens_in_the_middle_of_the_screen_with_the_column_at_the_left_and_a_margin_around() {
-        let place = Rect { bottom: 900, ..PLACE };
+        let place = Rect { bottom: 940, ..PLACE };
         let mut pin = pin_over(place);
         let (window, viewport) = drawn_on(&mut pin, standing(&pin_over(place)));
-        let size = Size { width: 56 + 20 + 800 + 20, height: 36 + 28 + 600 + 28 };
+        let size = Size { width: 56 + 20 + 800 + 20, height: 36 + 28 + 640 + 28 };
 
         assert_eq!(window, Rect::sized(point((1920 - size.width) / 2, (1032 - size.height) / 2), size));
         assert_eq!(pin.window_for_viewing(Standing { window, work: WORK }), place);
@@ -1150,10 +1150,10 @@ mod tests {
 
     #[test]
     fn the_column_and_the_margin_go_around_a_pulled_pin_and_it_comes_back_where_it_was() {
-        let (mut pin, larger) = pulled(pin_over(PLACE), RIGHT, Rect { right: 1700, ..PLACE });
+        let (mut pin, larger) = pulled(pin_over(PLACE), RIGHT, Rect { right: 1800, ..PLACE });
         let (window, _) = drawn_on(&mut pin, Standing { window: larger, work: WORK });
 
-        assert_eq!(window.size(), Size { width: 76 + 1200 + 20, height: 36 + 28 + 600 + 28 });
+        assert_eq!(window.size(), Size { width: 76 + 1300 + 20, height: 36 + 28 + 650 + 28 });
         assert_eq!(pin.window_for_viewing(Standing { window, work: WORK }), larger);
     }
 

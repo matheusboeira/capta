@@ -59,6 +59,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 - Numbered steps that renumber themselves when one is deleted
 - Spotlight darkens everything except the parts you mark, pixelate covers what you mark with a mosaic, and blur softens it
 - Pick pixelate and what looks like an e-mail, a phone, a card or a CPF number gets an outline: click one to hide it, or hide them all with one button. It can miss some, so look before you send
+- Select (V) several drawings at once by dragging a box around them or with Shift+click, then move, recolor, resize or delete them together
 - Undo and redo, with Shift for squares, circles and 45° lines
 
 **Keep**
@@ -101,6 +102,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 | E                     | Ellipse                                                  |
 | S                     | Spotlight                                                |
 | B                     | Blur                                                     |
+| V                     | Select drawings: drag a box, Shift+click to add or drop  |
 | N                     | Numbered steps (1, 2, 3...)                              |
 | U / Shift+U           | Older / newer of the last 10 areas copied, saved, pinned |
 | C while picking       | Copy the color under the pointer (HEX, RGB or HSL)       |

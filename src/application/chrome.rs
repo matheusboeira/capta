@@ -30,6 +30,9 @@ pub struct Chrome {
     pub window_outline: Option<Rect>,
     pub measured_outline: Option<Rect>,
     pub private_outlines: Vec<Rect>,
+    pub gathered_frame: Option<Rect>,
+    pub gathered_outlines: Vec<Rect>,
+    pub marquee: Option<Rect>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

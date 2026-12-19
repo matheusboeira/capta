@@ -40,6 +40,8 @@ use crate::{
 };
 
 const ACCENT: Color = Color { red: 0x3B, green: 0x82, blue: 0xF6 };
+const GATHERING: Color = Color { red: 0xF9, green: 0x73, blue: 0x16 };
+const GATHERED_OUTLINE: Tint = Tint { color: GATHERING, opacity: 0x99 };
 const PANEL: Color = Color { red: 0x1F, green: 0x1F, blue: 0x1F };
 const WHITE: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
 const BLACK: Color = Color { red: 0x00, green: 0x00, blue: 0x00 };
@@ -72,7 +74,7 @@ const SELECTION_LINE_PIXELS: i32 = 1;
 const SELECTION_SHADOW_PIXELS: i32 = 1;
 const DETECTED_DASH: f32 = 2.0;
 const DETECTED_LINE: i32 = 2;
-const DETECTED_FILL: Tint = Tint { color: ACCENT, opacity: 0x0A };
+const DETECTED_FILL_OPACITY: u8 = 0x0A;
 const OUTLINE_RADIUS: f32 = 4.0;
 const PRIVATE: Color = PALETTE[4];
 const PRIVATE_OUTLINE_WIDTH: f32 = 1.6;
@@ -729,11 +731,23 @@ impl ChromePainter {
         let radius = self.scale.exact_px(OUTLINE_RADIUS);
 
         for area in [chrome.window_outline, chrome.measured_outline].into_iter().flatten() {
-            self.paint_detected_line(canvas, area);
+            self.paint_detected_line(canvas, area, ACCENT);
+        }
+
+        if let Some(area) = chrome.marquee {
+            self.paint_detected_line(canvas, area, GATHERING);
         }
 
         if let Some(area) = chrome.hovered_outline {
             canvas.outline_rounded(area, radius, HOVERED_OUTLINE, self.scale.exact_px(HOVERED_OUTLINE_WIDTH));
+        }
+
+        for area in &chrome.gathered_outlines {
+            canvas.outline_rounded(*area, radius, GATHERED_OUTLINE, self.scale.exact_px(HOVERED_OUTLINE_WIDTH));
+        }
+
+        if let Some(area) = chrome.gathered_frame {
+            canvas.outline_rounded(area, radius, Tint::opaque(GATHERING), self.scale.exact_px(PICKED_OUTLINE_WIDTH));
         }
 
         if let Some(area) = chrome.picked_outline {
@@ -760,16 +774,16 @@ impl ChromePainter {
         canvas.outline_rounded(area.inflated(line), 0.0, Tint::opaque(ACCENT), line as f32);
     }
 
-    fn paint_detected_line(&self, canvas: &mut ChromeCanvas, area: Rect) {
+    fn paint_detected_line(&self, canvas: &mut ChromeCanvas, area: Rect, color: Color) {
         let line = self.scale.px(DETECTED_LINE);
-        canvas.fill_rounded(area, 0.0, DETECTED_FILL);
+        canvas.fill_rounded(area, 0.0, Tint { color, opacity: DETECTED_FILL_OPACITY });
 
         let dashes = Dashes {
             width: line as f32,
             length: self.scale.exact_px(DETECTED_DASH),
         };
 
-        canvas.outline_dashed(area.inflated(line / 2), 0.0, Tint::opaque(ACCENT), dashes);
+        canvas.outline_dashed(area.inflated(line / 2), 0.0, Tint::opaque(color), dashes);
     }
 
     fn paint_grips(&self, canvas: &mut ChromeCanvas, selection: Rect) {
@@ -1031,6 +1045,7 @@ fn tool_icon(tool: Tool) -> Icon {
         Tool::Text => icons::TEXT,
         Tool::Badge => icons::BADGE,
         Tool::Measure => icons::LINE,
+        Tool::Select => icons::POINTER,
     }
 }
 
@@ -1254,6 +1269,9 @@ mod tests {
             window_outline: None,
             measured_outline: None,
             private_outlines: Vec::new(),
+            gathered_frame: None,
+            gathered_outlines: Vec::new(),
+            marquee: None,
         }
     }
 

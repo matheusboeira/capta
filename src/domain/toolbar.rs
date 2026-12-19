@@ -388,7 +388,7 @@ impl Options {
 }
 
 pub fn tool_groups(choices: LastChoices) -> Groups {
-    vec![choices.faces(), HISTORY.to_vec()]
+    vec![vec![Button::Tool(Tool::Select)], choices.faces(), HISTORY.to_vec()]
 }
 
 pub fn option_slots(subject: Subject) -> Slots {
@@ -396,6 +396,10 @@ pub fn option_slots(subject: Subject) -> Slots {
 
     if tool == Tool::Measure {
         return [Vec::new(), Vec::new(), vec![Button::Delete]];
+    }
+
+    if tool == Tool::Select {
+        return group_options(is_picked);
     }
 
     let family = FAMILIES_WITH_VARIANTS.iter().find(|family| family.contains(&tool));
@@ -410,6 +414,18 @@ pub fn option_slots(subject: Subject) -> Slots {
         (true, false) => [variants, sizes, Vec::new()],
         (true, true) => [variants, sizes, vec![Button::Delete]],
     }
+}
+
+fn group_options(is_picked: bool) -> Slots {
+    if !is_picked {
+        return Slots::default();
+    }
+
+    [COLORS.to_vec(), SIZES.to_vec(), vec![Button::Delete]]
+}
+
+pub fn has_color(tool: Tool) -> bool {
+    !EFFECTS.contains(&tool) && tool != Tool::Select
 }
 
 pub fn width_of(contents: &Contents, metrics: &Metrics) -> i32 {
@@ -558,7 +574,7 @@ pub mod tests {
         distance: 10,
     };
 
-    const MAIN_WIDTH: i32 = 15 * 30 + 3 * 9 + 2 * 3;
+    const MAIN_WIDTH: i32 = 16 * 30 + 4 * 9 + 2 * 3;
 
     fn contents(placement: &dyn Placement, subject: Option<Subject>) -> Contents {
         Contents {
@@ -594,9 +610,9 @@ pub mod tests {
         assert_eq!(layout.panel, Rect { left, top: 510, right: 1000, bottom: 546 });
         assert_eq!(
             layout.buttons[0],
-            (Button::Tool(PEN), Rect { left: left + 3, top: 513, right: left + 33, bottom: 543 })
+            (Button::Tool(Tool::Select), Rect { left: left + 3, top: 513, right: left + 33, bottom: 543 })
         );
-        assert_eq!(layout.dividers.len(), 3);
+        assert_eq!(layout.dividers.len(), 4);
         assert_eq!(layout.title, None);
     }
 
@@ -641,11 +657,13 @@ pub mod tests {
         let left = 1000 - MAIN_WIDTH + 3;
         let button_at = |x: i32| layout.control_at(Point { x, y: 520 }).map(|(button, _)| button);
 
-        assert_eq!(button_at(left + 1), Some(Button::Tool(PEN)));
-        assert_eq!(button_at(left + 31), Some(Button::Tool(ARROW)));
-        assert_eq!(button_at(left + 7 * 30 + 4), None);
-        assert_eq!(button_at(left + 7 * 30 + 9), Some(Button::Undo));
-        assert_eq!(button_at(left + 9 * 30 + 2 * 9), Some(Button::Scroll));
+        assert_eq!(button_at(left + 1), Some(Button::Tool(Tool::Select)));
+        assert_eq!(button_at(left + 30 + 4), None);
+        assert_eq!(button_at(left + 30 + 9 + 1), Some(Button::Tool(PEN)));
+        assert_eq!(button_at(left + 2 * 30 + 9 + 1), Some(Button::Tool(ARROW)));
+        assert_eq!(button_at(left + 8 * 30 + 9 + 4), None);
+        assert_eq!(button_at(left + 8 * 30 + 2 * 9), Some(Button::Undo));
+        assert_eq!(button_at(left + 10 * 30 + 3 * 9), Some(Button::Scroll));
         assert_eq!(button_at(996), Some(Button::Close));
         assert_eq!(button_at(998), None);
     }
@@ -708,7 +726,7 @@ pub mod tests {
 
         assert_eq!(layout.panel.width(), 600);
         assert_eq!(area_of(&layout, Button::Close).right, layout.panel.right - 3);
-        assert_eq!(area_of(&layout, Button::Tool(PEN)).left, layout.panel.left + 3);
+        assert_eq!(area_of(&layout, Button::Tool(Tool::Select)).left, layout.panel.left + 3);
     }
 
     fn wide(placement: &dyn Placement) -> Layout {

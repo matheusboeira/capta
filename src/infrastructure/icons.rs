@@ -10,6 +10,7 @@ pub const STROKE_WIDTH: f32 = 2.0;
 pub struct Icon(fn(&mut PathBuilder));
 
 pub const PEN: Icon = Icon(pen);
+pub const POINTER: Icon = Icon(pointer);
 pub const LINE: Icon = Icon(line);
 pub const ARROW: Icon = Icon(arrow);
 pub const RECTANGLE: Icon = Icon(rectangle);
@@ -63,6 +64,13 @@ impl Icon {
 
         path.finish()
     }
+}
+
+fn pointer(path: &mut PathBuilder) {
+    closed(
+        path,
+        &[at(6.0, 3.5), at(6.0, 19.0), at(10.0, 15.0), at(12.8, 21.0), at(15.4, 19.8), at(12.6, 14.0), at(18.0, 14.0)],
+    );
 }
 
 fn pen(path: &mut PathBuilder) {

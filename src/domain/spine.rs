@@ -13,7 +13,7 @@ const DIVIDER: Grid = Grid { columns: 1, cell: Size { width: 26, height: 1 }, ga
 const HIDE_DATA: Grid = Grid { columns: 1, cell: Size { width: 56, height: 40 }, gap: 0 };
 const COLORS: Grid = Grid { columns: 2, cell: Size { width: 24, height: 24 }, gap: 0 };
 const CHOICES: Grid = Grid { columns: 2, cell: Size { width: 26, height: 28 }, gap: 0 };
-const TOOL_COUNT: usize = 7;
+const TOOL_COUNT: usize = 8;
 const COLOR_COUNT: usize = 7;
 const SIZE_COUNT: usize = 3;
 const MOST_CHOICES: usize = EFFECTS.len() + 1;
@@ -67,6 +67,14 @@ pub fn compact_height(scale: Scale) -> i32 {
 
 fn divider_room() -> i32 {
     2 * AROUND_A_DIVIDER + DIVIDER.cell.height
+}
+
+fn in_a_column(groups: &[Vec<Button>]) -> [Vec<Button>; 2] {
+    let Some((history, tools)) = groups.split_last() else {
+        return Default::default();
+    };
+
+    [tools.concat(), history.clone()]
 }
 
 fn has_buttons(parts: Option<&[OptionPart]>) -> bool {
@@ -221,7 +229,8 @@ impl Placement for Spine {
         let panel = self.panel(place.bounds);
         let stack = self.stack_in(panel);
         let options = contents.options.as_ref();
-        let groups = contents.tools.iter().zip(self.fixed_parts(stack, panel));
+        let columns = in_a_column(&contents.tools);
+        let groups = columns.iter().zip(self.fixed_parts(stack, panel));
         let fixed = groups.flat_map(|(buttons, (grid, corner))| self.placed(buttons, grid, corner));
         let parts = options.map(|options| self.option_parts(options, stack, panel)).unwrap_or_default();
         let chosen = parts.iter().flat_map(|(buttons, grid, corner)| self.placed(buttons, *grid, *corner));
@@ -272,7 +281,7 @@ mod tests {
         toolbar::{LastChoices, Options, Subject, option_slots, tests::METRICS, tool_groups},
     };
 
-    const STAGE: Rect = Rect { left: 56, top: 36, right: 900, bottom: 700 };
+    const STAGE: Rect = Rect { left: 56, top: 36, right: 900, bottom: 740 };
     const PEN: Tool = Tool::Stroke(Stroke::Pen);
     const PIXELATE: Tool = Tool::Stroke(Stroke::Pixelate);
 
@@ -305,11 +314,12 @@ mod tests {
         let layout = spine(760, in_hand(PEN));
 
         assert_eq!(layout.panel, Rect { left: 0, top: 36, right: 56, bottom: 760 });
-        assert_eq!(area_of(&layout, Button::Tool(PEN)), Rect { left: 9, top: 44, right: 47, bottom: 82 });
-        assert_eq!(layout.dividers[0], Rect { left: 15, top: 331, right: 41, bottom: 332 });
-        assert_eq!(area_of(&layout, Button::Color(0)).center(), Point { x: 16, y: 349 });
-        assert_eq!(area_of(&layout, Button::Color(1)).center(), Point { x: 40, y: 349 });
-        assert_eq!(area_of(&layout, Button::Size(0)).center(), Point { x: 28, y: 458 });
+        assert_eq!(area_of(&layout, Button::Tool(Tool::Select)), Rect { left: 9, top: 44, right: 47, bottom: 82 });
+        assert_eq!(area_of(&layout, Button::Tool(PEN)), Rect { left: 9, top: 84, right: 47, bottom: 122 });
+        assert_eq!(layout.dividers[0], Rect { left: 15, top: 371, right: 41, bottom: 372 });
+        assert_eq!(area_of(&layout, Button::Color(0)).center(), Point { x: 16, y: 389 });
+        assert_eq!(area_of(&layout, Button::Color(1)).center(), Point { x: 40, y: 389 });
+        assert_eq!(area_of(&layout, Button::Size(0)).center(), Point { x: 28, y: 498 });
         assert_eq!(area_of(&layout, Button::Redo), Rect { left: 11, top: 718, right: 45, bottom: 752 });
         assert_eq!(layout.title, None);
     }
@@ -341,7 +351,7 @@ mod tests {
     fn no_tool_in_hand_leaves_only_the_tools_and_the_history() {
         let layout = spine(760, None);
 
-        assert_eq!(layout.buttons.len(), 7 + 2);
+        assert_eq!(layout.buttons.len(), 8 + 2);
         assert!(layout.dividers.is_empty());
     }
 
@@ -388,8 +398,8 @@ mod tests {
         let layout = spine_at(Scale::from_dpi(96), STAGE, &contents(in_hand(PIXELATE), OptionsEnd::HideData));
         let words = spine.phrased(Button::HideData, "Esconder os 3 dados".into());
 
-        assert_eq!(area_of(&layout, Button::HideData), Rect { left: 0, top: 337, right: 56, bottom: 377 });
-        assert!(area_of(&layout, Button::Size(0)).top > 377);
+        assert_eq!(area_of(&layout, Button::HideData), Rect { left: 0, top: 377, right: 56, bottom: 417 });
+        assert!(area_of(&layout, Button::Size(0)).top > 417);
         assert_eq!(words.as_deref(), Some("Esconder\nos 3 dados"));
         assert_eq!(spine.phrased(Button::Variant(PIXELATE), "Pixelar".into()), None);
     }
@@ -405,7 +415,7 @@ mod tests {
             Spine::new(Scale::from_dpi(96)).tip_origin(anchor, tip, 6, bounds)
         };
 
-        assert_eq!(beside(Button::Tool(PEN)), Point { x: 62, y: 51 });
+        assert_eq!(beside(Button::Tool(PEN)), Point { x: 62, y: 91 });
         assert!(beside(Button::Redo).y + 24 <= 760);
     }
 }

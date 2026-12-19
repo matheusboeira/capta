@@ -218,6 +218,7 @@ pub enum Tool {
     Text,
     Badge,
     Measure,
+    Select,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

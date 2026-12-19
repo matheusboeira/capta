@@ -9,7 +9,7 @@ use crate::domain::{
     layers::Layers,
     shapes::{Backing, Color, PALETTE, Shape, Tool},
     styles::Style,
-    toolbar::{Button, EFFECTS, LastChoices, Layout, Place, Subject},
+    toolbar::{Button, LastChoices, Layout, Place, Subject, has_color},
 };
 
 pub struct ToolbarView<'a> {
@@ -80,7 +80,7 @@ impl ToolbarView<'_> {
             _ => return None,
         };
 
-        (!EFFECTS.contains(&tool)).then_some(color)
+        has_color(tool).then_some(color)
     }
 
     pub fn is_active(&self, button: Button) -> bool {
