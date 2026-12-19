@@ -8,6 +8,8 @@ const SIGNATURE_KEY: &str = "release_signature";
 const KEY_SEPARATOR: char = '=';
 const HEX_RADIX: u32 = 16;
 const HEX_DIGITS_PER_BYTE: usize = 2;
+const PACKED_PART_BITS: u32 = 21;
+const PACKED_PART_MAX: u32 = (1 << PACKED_PART_BITS) - 1;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version([u32; 3]);
@@ -22,6 +24,16 @@ impl Version {
 
     pub fn of_this_build() -> Version {
         Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or_default()
+    }
+
+    pub fn packed(self) -> u64 {
+        self.0.iter().fold(0, |packed, part| (packed << PACKED_PART_BITS) | u64::from((*part).min(PACKED_PART_MAX)))
+    }
+
+    pub fn from_packed(packed: u64) -> Option<Version> {
+        let part = |place: u32| (packed >> (place * PACKED_PART_BITS)) as u32 & PACKED_PART_MAX;
+
+        (packed != 0).then(|| Version([part(2), part(1), part(0)]))
     }
 }
 
@@ -102,6 +114,16 @@ mod tests {
 
     const MANIFEST: &str =
         "version=0.7.0\nurl=https://example.com/capta/0.7.0/capta.exe\nsignature=11\nrelease_signature=00ff7a\n";
+
+    #[test]
+    fn a_version_survives_being_packed_into_a_window_answer_and_no_answer_is_no_version() {
+        let versions = ["0.10.2", "1.0.0", "12.345.6789"].map(|text| Version::parse(text).unwrap());
+        let packed = versions.map(Version::packed);
+
+        assert_eq!(packed.map(Version::from_packed), versions.map(Some));
+        assert!(packed[0] < packed[1] && packed[1] < packed[2]);
+        assert_eq!(Version::from_packed(0), None);
+    }
 
     #[test]
     fn versions_compare_by_number_not_by_text() {

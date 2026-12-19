@@ -4,6 +4,7 @@
 
 ### Updates
 
+- **Opening a newer capta while an older one runs replaces it.** The older one closes and the newer one takes its place, unless the older one holds unsaved drawings (it shows their warning and stays) or is in the middle of a capture. Copies up to 0.10.1 cannot be asked, so they are only closed when no pin, editor or capture is open; otherwise, as before, the newer one starts a capture in them.
 - **A new version no longer pops up a Windows notification.** The tray menu already offers "Atualizar para a versão …" and the settings already say whether capta is up to date, so the notification only repeated them.
 
 ### Speed

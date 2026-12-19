@@ -41,7 +41,7 @@ use crate::{
     infrastructure::{chrome_canvas::CIRCLE, fonts::Fonts, screen_areas, theme::system_theme},
 };
 
-const PANEL_CLASS: PCWSTR = w!("capta.scroll");
+pub const PANEL_CLASS: PCWSTR = w!("capta.scroll");
 const RING_CLASS: PCWSTR = w!("capta.scroll.ring");
 const NO_CLASS_STYLE: WNDCLASS_STYLES = WNDCLASS_STYLES(0);
 const TICK_TIMER: usize = 1;

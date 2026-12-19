@@ -72,7 +72,7 @@ use crate::{
     },
 };
 
-const CLASS_NAME: PCWSTR = w!("capta.overlay");
+pub const CLASS_NAME: PCWSTR = w!("capta.overlay");
 const CURSOR_WAS_SET: LRESULT = LRESULT(1);
 const OTHER_WINDOW_ACTIVATED: u32 = WM_APP + 1;
 const PIN_RESTORED: u32 = WM_APP + 3;

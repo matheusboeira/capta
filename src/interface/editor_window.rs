@@ -44,7 +44,7 @@ use crate::{
     },
 };
 
-const CLASS_NAME: PCWSTR = w!("capta.editor");
+pub const CLASS_NAME: PCWSTR = w!("capta.editor");
 const CLASS: &str = "capta.editor";
 pub const WARN_BEFORE_QUITTING: u32 = WM_APP + 10;
 pub const HAS_UNSAVED_DRAWINGS: LRESULT = LRESULT(1);

@@ -38,12 +38,16 @@ use infrastructure::{
     wheel::PostedWheel,
 };
 use interface::{
-    CaptureKit, app_window, captures_window, copied_card, editor_window, overlay,
+    CaptureKit,
+    app_window::{self, MakingWay},
+    captures_window, copied_card, editor_window, overlay,
     page_editor::PageEditor,
     pin_window::{PinKit, ScreenPins},
     scroll_window::{self, ScrollKit, ScrollingCaptures},
     settings_window, welcome_window,
 };
+
+const TAKE_OVER_TRIES: u32 = 50;
 
 fn main() {
     if let Err(error) = run() {
@@ -58,8 +62,7 @@ fn run() -> Result<()> {
         return Ok(());
     }
 
-    let Some(_instance) = SingleInstance::claim()? else {
-        app_window::ask_running_to_capture();
+    let Some(_instance) = claim_or_take_over()? else {
         return Ok(());
     };
 
@@ -85,6 +88,21 @@ fn run() -> Result<()> {
     app_window::pump_messages();
 
     Ok(())
+}
+
+fn claim_or_take_over() -> Result<Option<SingleInstance>> {
+    if let Some(instance) = SingleInstance::claim()? {
+        return Ok(Some(instance));
+    }
+
+    match app_window::ask_running_to_make_way() {
+        MakingWay::Left => SingleInstance::claim_within(TAKE_OVER_TRIES),
+        MakingWay::Stayed => Ok(None),
+        MakingWay::NotAsked => {
+            app_window::ask_running_to_capture();
+            Ok(None)
+        }
+    }
 }
 
 fn updates_from(feed: impl ReleaseFeed + 'static) -> Updates {

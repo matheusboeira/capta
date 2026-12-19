@@ -19,9 +19,10 @@ use windows::{
             WindowsAndMessaging::{
                 ASFW_ANY, AllowSetForegroundWindow, CreateWindowExW, DestroyWindow, DispatchMessageW, FindWindowW,
                 GetMessageW, KillTimer, MB_ICONERROR, MB_ICONWARNING, MSG, MessageBoxW, PostMessageW, PostQuitMessage,
-                RegisterWindowMessageW, SetTimer, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE,
-                WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DRAWITEM, WM_ENTERIDLE, WM_HOTKEY,
-                WM_LBUTTONUP, WM_MEASUREITEM, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW,
+                RegisterWindowMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, SetTimer, TranslateMessage,
+                WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE,
+                WM_DPICHANGED, WM_DRAWITEM, WM_ENTERIDLE, WM_HOTKEY, WM_LBUTTONUP, WM_MEASUREITEM, WM_RBUTTONUP,
+                WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW,
             },
         },
     },
@@ -31,7 +32,7 @@ use windows::{
 use super::{
     AREA_HOTKEY, CaptureKit, PLACEHOLDER, captures_window, copied_card, editor_window,
     messages::{is_theme_change, low_word},
-    overlay, settings_window, welcome_window,
+    overlay, scroll_window, settings_window, welcome_window,
     window_state::{self, Message},
 };
 use crate::{
@@ -45,7 +46,7 @@ use crate::{
         geometry::{Point, Rect, Size},
         image::Image,
         recent::{CAPTURES_IN_THE_MENU, capture_label},
-        release::{Release, UpdateStatus},
+        release::{Release, UpdateStatus, Version},
         settings::{Hotkey, Moment, PRINT_SCREEN_HOTKEYS},
         texts::Texts,
     },
@@ -62,6 +63,18 @@ pub const PAUSE_HOTKEYS: u32 = WM_APP + 2;
 pub const RESUME_HOTKEYS: u32 = WM_APP + 3;
 const CAPTURE_REQUEST: u32 = WM_APP + 4;
 const UPDATE_EVENT: u32 = WM_APP + 5;
+const VERSION_QUERY: u32 = WM_APP + 20;
+const MAKE_WAY: u32 = WM_APP + 21;
+const MADE_WAY: LRESULT = LRESULT(1);
+const KEEPS_ITS_PLACE: LRESULT = LRESULT(0);
+const ANSWER_WAIT_MS: u32 = 5_000;
+const CAPTURE_CLASSES: [PCWSTR; 2] = [overlay::CLASS_NAME, scroll_window::PANEL_CLASS];
+
+pub enum MakingWay {
+    Left,
+    Stayed,
+    NotAsked,
+}
 
 const CLASS_NAME: PCWSTR = w!("capta.app");
 const TITLE: PCWSTR = w!("capta");
@@ -190,6 +203,51 @@ pub fn welcome(window: HWND) {
     if let Err(error) = welcome_window::open(window, kit) {
         show_error(&error);
     }
+}
+
+pub fn ask_running_to_make_way() -> MakingWay {
+    let Ok(running) = (unsafe { FindWindowW(CLASS_NAME, PCWSTR::null()) }) else {
+        return MakingWay::NotAsked;
+    };
+
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+
+    let Some(version) = answer_of(running, VERSION_QUERY).and_then(|packed| Version::from_packed(packed as u64)) else {
+        return close_when_idle(running);
+    };
+
+    if version >= Version::of_this_build() {
+        return MakingWay::NotAsked;
+    }
+
+    if answer_of(running, MAKE_WAY) != Some(MADE_WAY.0 as usize) {
+        return MakingWay::Stayed;
+    }
+
+    MakingWay::Left
+}
+
+fn close_when_idle(running: HWND) -> MakingWay {
+    let is_busy = [editor_window::CLASS_NAME].iter().chain(&CAPTURE_CLASSES).any(|class| has_window_of(*class));
+
+    if is_busy || unsafe { PostMessageW(Some(running), WM_CLOSE, WPARAM(0), LPARAM(0)) }.is_err() {
+        return MakingWay::NotAsked;
+    }
+
+    MakingWay::Left
+}
+
+fn answer_of(window: HWND, message: u32) -> Option<usize> {
+    let mut answer = 0;
+    let sent = unsafe {
+        SendMessageTimeoutW(window, message, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, ANSWER_WAIT_MS, Some(&mut answer))
+    };
+
+    (sent.0 != 0).then_some(answer)
+}
+
+fn has_window_of(class: PCWSTR) -> bool {
+    unsafe { FindWindowW(class, PCWSTR::null()) }.is_ok()
 }
 
 pub fn ask_running_to_capture() {
@@ -328,6 +386,8 @@ impl App {
             CAPTURE_REQUEST => self.capture(window, None),
             PAUSE_HOTKEYS => unregister_hotkeys(window),
             RESUME_HOTKEYS => return Some(LRESULT(self.resume_hotkeys(window) as isize)),
+            VERSION_QUERY => return Some(LRESULT(Version::of_this_build().packed() as isize)),
+            MAKE_WAY => return Some(make_way(window)),
             WM_MEASUREITEM => return popup_menu::measure(lparam),
             WM_DRAWITEM => return popup_menu::draw(lparam),
             WM_ENTERIDLE => return popup_menu::frame_open_menus(),
@@ -645,6 +705,18 @@ fn unregister_hotkeys(window: HWND) {
     for id in HOTKEY_IDS {
         let _ = unsafe { UnregisterHotKey(Some(window), id) };
     }
+}
+
+fn make_way(window: HWND) -> LRESULT {
+    let is_capturing = CAPTURE_CLASSES.iter().any(|class| has_window_of(*class));
+
+    if is_capturing || editor_window::warn_before_quitting() {
+        return KEEPS_ITS_PLACE;
+    }
+
+    let _ = unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+
+    MADE_WAY
 }
 
 fn quit_unless_drawings_would_be_lost(window: HWND) {

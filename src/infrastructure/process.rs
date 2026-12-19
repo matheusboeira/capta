@@ -4,7 +4,7 @@ use windows::{
         System::{
             Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
             Memory::{HeapOptimizeResources, HeapSetInformation},
-            Threading::CreateMutexW,
+            Threading::{CreateMutexW, Sleep},
         },
         UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
     },
@@ -12,6 +12,7 @@ use windows::{
 };
 
 const SINGLE_INSTANCE_NAME: PCWSTR = w!("Local\\capta.single-instance");
+const CLAIM_RETRY_MS: u32 = 100;
 const HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION: u32 = 1;
 
 #[repr(C)]
@@ -35,6 +36,18 @@ impl SingleInstance {
         }
 
         Ok(Some(SingleInstance { mutex }))
+    }
+
+    pub fn claim_within(tries: u32) -> Result<Option<SingleInstance>> {
+        for _ in 0..tries {
+            if let Some(instance) = SingleInstance::claim()? {
+                return Ok(Some(instance));
+            }
+
+            unsafe { Sleep(CLAIM_RETRY_MS) };
+        }
+
+        Ok(None)
     }
 }
 
