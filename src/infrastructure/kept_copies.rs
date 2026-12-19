@@ -1,8 +1,12 @@
 use std::{
+    cell::RefCell,
     fs,
     path::{Path, PathBuf},
     rc::Rc,
+    thread::{self, JoinHandle},
 };
+
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 
 use super::screenshots;
 use crate::{
@@ -16,6 +20,7 @@ pub struct KeptCopies {
     folder: PathBuf,
     memory: Rc<dyn CaptureMemory>,
     settings: Rc<dyn SettingsStore>,
+    writing: RefCell<Vec<JoinHandle<()>>>,
 }
 
 impl KeptCopies {
@@ -24,6 +29,7 @@ impl KeptCopies {
             folder: screenshots::app_data_folder().join(COPIES_FOLDER),
             memory,
             settings,
+            writing: RefCell::new(Vec::new()),
         }
     }
 
@@ -38,8 +44,11 @@ impl KeptCopies {
 
         let listed = self.listed_copies();
         let files = entries.filter_map(|entry| entry.ok().map(|entry| entry.path()));
+        let is_kept = |file: &PathBuf| {
+            listed.contains(file) || screenshots::finished_path_of(file).is_some_and(|done| listed.contains(&done))
+        };
 
-        for stale in files.filter(|file| !listed.contains(file)) {
+        for stale in files.filter(|file| !is_kept(file)) {
             let _ = fs::remove_file(stale);
         }
     }
@@ -51,15 +60,46 @@ impl KeptCopies {
         }
     }
 
+    pub fn finish_writing(&self) {
+        for writing in self.writing.take() {
+            let _ = writing.join();
+        }
+    }
+
     fn keep(&self, image: &Image) {
         if !self.settings.load().keeps_copies {
             return;
         }
 
-        if let Ok(file) = screenshots::write_png_in(image, &self.folder) {
-            self.remember_capture(&file);
-        }
+        let listed = self.memory.recall_captures();
+
+        let Ok(file) = screenshots::free_png_path(&self.folder, |path| listed.iter().any(|listed| listed == path))
+        else {
+            return;
+        };
+
+        self.remember_capture(&file);
+        let copy = Image {
+            width: image.width,
+            height: image.height,
+            bgra_pixels: image.bgra_pixels.clone(),
+        };
+        let mut writing = self.writing.borrow_mut();
+        writing.retain(|writing| !writing.is_finished());
+        writing.push(thread::spawn(move || write_in_the_background(&copy, &file)));
     }
+}
+
+impl Drop for KeptCopies {
+    fn drop(&mut self) {
+        self.finish_writing();
+    }
+}
+
+fn write_in_the_background(image: &Image, file: &Path) {
+    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    let _ = screenshots::write_png(image, file);
+    unsafe { CoUninitialize() };
 }
 
 impl CaptureMemory for KeptCopies {
@@ -100,8 +140,6 @@ impl Destination for KeepingCopy {
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell, RefCell};
-
-    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 
     use super::*;
     use crate::{
@@ -167,12 +205,18 @@ mod tests {
                 folder: folder.clone(),
                 memory: memory.clone(),
                 settings: settings.clone(),
+                writing: RefCell::new(Vec::new()),
             });
 
             Bench { folder, memory, settings, copies }
         }
 
         fn copy(&self, clipboard: Result<Receipt, DeliveryFailure>) {
+            self.copy_without_waiting(clipboard);
+            self.copies.finish_writing();
+        }
+
+        fn copy_without_waiting(&self, clipboard: Result<Receipt, DeliveryFailure>) {
             let destination = KeepingCopy::new(Rc::new(FixedClipboard(clipboard)), self.copies.clone());
             let _ = destination.deliver(&pixel(), Rect::default());
         }
@@ -201,6 +245,34 @@ mod tests {
         assert_eq!(listed.len(), 1);
         assert!(listed[0].exists() && bench.copies.is_copy(&listed[0]));
         assert_eq!(listed[0].extension().unwrap(), "png");
+    }
+
+    #[test]
+    fn copies_taken_while_the_first_is_still_being_written_each_get_their_own_file() {
+        let bench = Bench::new("quick");
+        bench.copy_without_waiting(Ok(Receipt::Copied));
+        bench.copy_without_waiting(Ok(Receipt::Copied));
+        bench.copies.finish_writing();
+        let listed = bench.memory.recall_captures();
+
+        assert_eq!(listed.len(), 2);
+        assert_ne!(listed[0], listed[1]);
+        assert!(listed.iter().all(|file| file.exists()));
+        assert_eq!(bench.files(), 2);
+    }
+
+    #[test]
+    fn tidying_spares_a_listed_copy_still_being_written_and_removes_a_forgotten_one() {
+        let bench = Bench::new("unfinished");
+        let listed = bench.folder.join("listed.png");
+        let (writing, forgotten) = (bench.folder.join("listed.png.capta-tmp"), bench.folder.join("gone.png.capta-tmp"));
+        fs::create_dir_all(&bench.folder).unwrap();
+        fs::write(&writing, b"half").unwrap();
+        fs::write(&forgotten, b"half").unwrap();
+        bench.copies.remember_capture(&listed);
+
+        assert!(writing.exists());
+        assert!(!forgotten.exists());
     }
 
     #[test]

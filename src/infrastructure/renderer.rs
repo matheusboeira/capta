@@ -5,7 +5,7 @@ use crate::{
     application::ports::TextMeasure,
     domain::{
         geometry::{Point, Rect, Vector},
-        shapes::{Canvas, Color, FULL_OPACITY, Font, Ink},
+        shapes::{Canvas, Color, FULL_OPACITY, Font, Ink, runs_touching},
     },
 };
 
@@ -59,7 +59,9 @@ impl<'a> FrameCanvas<'a> {
 
 impl Canvas for FrameCanvas<'_> {
     fn stroke(&mut self, points: &[Point], ink: Ink) {
-        let Some(path) = polyline(points.iter().map(|point| Vector::from(*point))) else {
+        let painted = Rect::sized(self.origin, self.frame.size());
+
+        let Some(path) = polylines(runs_touching(points, ink, painted)) else {
             return;
         };
 
@@ -162,24 +164,36 @@ pub(super) fn in_bgra_order(color: Color, opacity: u8) -> tiny_skia::Color {
 }
 
 pub(super) fn traced(points: impl IntoIterator<Item = Vector>) -> Option<PathBuilder> {
+    let mut builder = PathBuilder::new();
+    trace_onto(&mut builder, points)?;
+
+    Some(builder)
+}
+
+fn trace_onto(builder: &mut PathBuilder, points: impl IntoIterator<Item = Vector>) -> Option<()> {
     let mut points = points.into_iter();
     let first = points.next()?;
-    let mut builder = PathBuilder::new();
     builder.move_to(first.x, first.y);
 
     for point in points {
         builder.line_to(point.x, point.y);
     }
 
-    Some(builder)
+    Some(())
 }
 
 fn oval(area: Rect) -> Option<tiny_skia::Rect> {
     tiny_skia::Rect::from_ltrb(area.left as f32, area.top as f32, area.right as f32, area.bottom as f32)
 }
 
-fn polyline(points: impl IntoIterator<Item = Vector>) -> Option<Path> {
-    traced(points)?.finish()
+fn polylines(runs: Vec<&[Point]>) -> Option<Path> {
+    let mut builder = PathBuilder::new();
+
+    for run in runs {
+        trace_onto(&mut builder, run.iter().map(|point| Vector::from(*point)));
+    }
+
+    builder.finish()
 }
 
 fn polygon<const CORNERS: usize>(corners: [Vector; CORNERS]) -> Option<Path> {
@@ -305,6 +319,31 @@ mod tests {
 
         assert_eq!(pixel_at(&frame, Point { x: 10, y: 10 }), BGRA_RED);
         assert_eq!(pixel_at(&frame, Point { x: 2, y: 2 }), WHITE);
+    }
+
+    #[test]
+    fn a_long_marker_painted_in_one_small_piece_matches_that_piece_of_the_whole_stroke() {
+        let fonts = Fonts::new(TEXT_FACE).unwrap();
+        let screen = white_frame();
+        let zigzag = (0..60).map(|step| Point { x: step * 5, y: 40 + (step % 2) * 30 + step / 3 });
+        let mut marker =
+            Stroke::Marker.start(Point { x: 0, y: 40 }, Ink { color: RED, width: 3, opacity: FULL_OPACITY });
+
+        for at in zigzag {
+            marker.extend(at);
+        }
+
+        let piece = Rect { left: 140, top: 50, right: 160, bottom: 70 };
+        let mut whole = frame_of(300, &[WHITE; 300 * 120]);
+        let mut part = white_frame();
+        marker.draw(&mut FrameCanvas::new(&mut whole, Point::default(), &screen, &fonts));
+        marker.draw(&mut FrameCanvas::new(&mut part, piece.origin(), &screen, &fonts));
+        let inside = (0..20).flat_map(|y| (0..20).map(move |x| Point { x, y }));
+        let differing: Vec<Point> =
+            inside.filter(|at| pixel_at(&part, *at) != pixel_at(&whole, at.translated(piece.origin()))).collect();
+
+        assert!(differing.is_empty(), "{differing:?}");
+        assert_ne!(pixel_at(&part, Point { x: 10, y: 10 }), WHITE);
     }
 
     #[test]

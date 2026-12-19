@@ -253,6 +253,17 @@ fn reach(ink: Ink) -> i32 {
     ink.width / 2 + ANTIALIAS_MARGIN
 }
 
+pub fn runs_touching(points: &[Point], ink: Ink, area: Rect) -> Vec<&[Point]> {
+    let touches = |pair: &[Point]| Rect::spanning(pair[0], pair[1]).inflated(reach(ink)).intersection(area).is_some();
+    let segments: Vec<(usize, bool)> = points.windows(2).map(touches).enumerate().collect();
+
+    segments
+        .chunk_by(|before, after| before.1 == after.1)
+        .filter(|run| run[0].1)
+        .map(|run| &points[run[0].0..run[run.len() - 1].0 + 2])
+        .collect()
+}
+
 fn is_near_path(points: &[Point], at: Point, distance: i32) -> bool {
     let single = points.iter().take(1).map(|point| (*point, *point));
     let segments = points.windows(2).map(|pair| (pair[0], pair[1]));
@@ -291,6 +302,18 @@ pub mod tests {
         assert_eq!(Color::from_bgra(0xFF00_FF00).hsl(), "hsl(120, 100%, 50%)");
         assert_eq!(Color::from_bgra(0xFFFF_0080).hsl(), "hsl(330, 100%, 50%)");
         assert_eq!(Color::from_bgra(0xFFFF_00FF).hsl(), "hsl(300, 100%, 50%)");
+    }
+
+    #[test]
+    fn only_the_runs_of_a_stroke_near_the_painted_area_are_drawn() {
+        let points = [(0, 0), (100, 0), (100, 100), (0, 100), (0, 10)].map(|(x, y)| Point { x, y });
+        let ink = Ink { color: RED, width: 4, opacity: FULL_OPACITY };
+        let near_the_left = Rect { left: -5, top: 40, right: 5, bottom: 60 };
+        let near_the_top_left = Rect { left: -5, top: -5, right: 5, bottom: 15 };
+
+        assert_eq!(runs_touching(&points, ink, near_the_left), vec![&points[3..5]]);
+        assert_eq!(runs_touching(&points, ink, near_the_top_left), vec![&points[0..2], &points[3..5]]);
+        assert!(runs_touching(&points, ink, Rect { left: 40, top: 40, right: 60, bottom: 60 }).is_empty());
     }
 
     #[derive(Debug, PartialEq)]

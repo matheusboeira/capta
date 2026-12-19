@@ -106,7 +106,7 @@ struct FileToWrite<'a> {
 }
 
 fn save_in(image: &Image, folder: &Path, file: &FileToWrite) -> Result<PathBuf> {
-    let path = free_path(folder, &file.stem, file.settings.format);
+    let path = free_path(folder, &file.stem, file.settings.format, |_| false);
 
     write_without_leftovers(image, &path, file.settings).map(|_| path)
 }
@@ -157,10 +157,25 @@ impl Overwrite for ScreenshotsFolder {
 }
 
 pub fn write_png_in(image: &Image, folder: &Path) -> Result<PathBuf> {
-    std::fs::create_dir_all(folder).map_err(|_| Error::empty())?;
-    let path = free_path(folder, &file_name(DEFAULT_FILE_NAME, now()), ImageFormat::Png);
+    let path = free_png_path(folder, |_| false)?;
 
-    write_whole(image, &path, &PNG).map(|_| path)
+    write_png(image, &path).map(|_| path)
+}
+
+pub fn free_png_path(folder: &Path, is_taken: impl Fn(&Path) -> bool) -> Result<PathBuf> {
+    std::fs::create_dir_all(folder).map_err(|_| Error::empty())?;
+
+    Ok(free_path(folder, &file_name(DEFAULT_FILE_NAME, now()), ImageFormat::Png, is_taken))
+}
+
+pub fn write_png(image: &Image, path: &Path) -> Result<()> {
+    write_whole(image, path, &PNG)
+}
+
+pub fn finished_path_of(unfinished: &Path) -> Option<PathBuf> {
+    let name = unfinished.to_str()?.strip_suffix(UNFINISHED_SUFFIX)?;
+
+    Some(PathBuf::from(name))
 }
 
 pub fn app_data_folder() -> PathBuf {
@@ -196,12 +211,12 @@ pub fn moment_of(time: SYSTEMTIME) -> Moment {
     }
 }
 
-fn free_path(folder: &Path, stem: &str, format: ImageFormat) -> PathBuf {
+fn free_path(folder: &Path, stem: &str, format: ImageFormat, is_taken: impl Fn(&Path) -> bool) -> PathBuf {
     let extension = format.extension();
     let mut path = folder.join(format!("{stem}.{extension}"));
     let mut number = 1;
 
-    while path.exists() {
+    while path.exists() || is_taken(&path) {
         number += 1;
         path = folder.join(format!("{stem} ({number}).{extension}"));
     }
@@ -305,13 +320,15 @@ pub mod tests {
     #[test]
     fn a_taken_name_gets_the_next_number() {
         let folder = scratch_folder("names");
-        let first = free_path(&folder, "shot", ImageFormat::Png);
+        let first = free_path(&folder, "shot", ImageFormat::Png, |_| false);
         std::fs::write(folder.join("shot.png"), b"").unwrap();
         std::fs::write(folder.join("shot (2).png"), b"").unwrap();
+        let is_taken = |path: &Path| path == folder.join("shot (3).png");
 
         assert_eq!(first, folder.join("shot.png"));
-        assert_eq!(free_path(&folder, "shot", ImageFormat::Png), folder.join("shot (3).png"));
-        assert_eq!(free_path(&folder, "shot", ImageFormat::Jpeg), folder.join("shot.jpg"));
+        assert_eq!(free_path(&folder, "shot", ImageFormat::Png, |_| false), folder.join("shot (3).png"));
+        assert_eq!(free_path(&folder, "shot", ImageFormat::Jpeg, |_| false), folder.join("shot.jpg"));
+        assert_eq!(free_path(&folder, "shot", ImageFormat::Png, is_taken), folder.join("shot (4).png"));
         std::fs::remove_dir_all(folder).unwrap();
     }
 

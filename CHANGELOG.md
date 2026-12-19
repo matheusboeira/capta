@@ -6,6 +6,12 @@
 
 - **A new version no longer pops up a Windows notification.** The tray menu already offers "Atualizar para a versão …" and the settings already say whether capta is up to date, so the notification only repeated them.
 
+### Speed
+
+- **Copying no longer stalls while the kept copy is written.** The copy's PNG, which can take more than a second for a 4K screen, is now written in the background.
+- **Long pen and marker strokes stay smooth.** Each move redraws only the part of the stroke near the pointer instead of the whole stroke, about eight times faster on a 2,000-point scribble.
+- **Repainting a large area during a capture is a little quicker.** The capture reuses its drawing surface from one repaint to the next instead of making a new one each time.
+
 ### Fixes
 
 - **Quitting from the tray or installing an update no longer throws away drawings that were never saved.** Each pin or editor holding them comes forward with the same warning as its X, and capta stays open until they are saved or closed. Before, they vanished with the app.
