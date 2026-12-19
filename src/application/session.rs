@@ -466,6 +466,10 @@ impl CaptureSession {
     }
 
     fn escape(&mut self) -> Reaction {
+        if self.is_moving_drawings() {
+            return Reaction::Continue;
+        }
+
         if self.let_go() {
             return Reaction::Continue;
         }
@@ -474,7 +478,7 @@ impl CaptureSession {
     }
 
     pub fn step_back(&mut self) -> Reaction {
-        if self.drag.is_some() || self.stroke.is_some() {
+        if self.drag.is_some() || self.stroke.is_some() || self.is_moving_drawings() {
             return Reaction::Continue;
         }
 
@@ -492,6 +496,10 @@ impl CaptureSession {
         self.keep_area();
 
         Reaction::Continue
+    }
+
+    fn is_moving_drawings(&self) -> bool {
+        self.picking.is_editing() || self.gathering.is_moving()
     }
 
     fn let_go(&mut self) -> bool {
@@ -3140,6 +3148,24 @@ mod tests {
 
         assert_eq!(session.step_back(), Reaction::Continue);
         assert!(session.selection().is_some());
+    }
+
+    #[test]
+    fn the_right_button_and_escape_leave_a_drawing_being_moved_alone() {
+        for let_go in [CaptureSession::step_back, |session: &mut CaptureSession| session.key(Key::Escape, NO_MODIFIERS)]
+        {
+            let mut session = page_with_paper(Key::R);
+            drag(&mut session, point(200, 200), point(320, 260));
+            let drawn = session.shapes().next().unwrap().bounds();
+            session.press(point(200, 230), NO_MODIFIERS);
+            session.move_to(point(240, 230), NO_MODIFIERS);
+
+            assert_eq!(let_go(&mut session), Reaction::Continue);
+
+            session.release();
+
+            assert_eq!(session.shapes().next().unwrap().bounds(), drawn.translated(point(40, 0)));
+        }
     }
 
     const OLDER: Rect = Rect { left: 100, top: 100, right: 300, bottom: 250 };
