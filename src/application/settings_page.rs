@@ -42,7 +42,7 @@ const NEWS_PADDING: i32 = 8;
 const MARK_GAP: i32 = 10;
 const HOTKEY_ROWS: i32 = 3;
 const KEY_GROUPS: i32 = 2;
-const KEY_ROWS: i32 = 8;
+const KEY_ROWS: i32 = 9;
 const PANEL_HEIGHT: i32 = HOTKEY_ROWS * HOTKEY_ROW_HEIGHT
     + KEY_GROUPS * (GROUP_GAP + GROUP_LABEL_HEIGHT + GROUP_LABEL_GAP + 2 * KEY_CARD_PADDING)
     + KEY_ROWS * KEY_ROW_HEIGHT;
@@ -75,7 +75,7 @@ const SLIDER_TRACK_HEIGHT: i32 = 4;
 const WIDEST_QUALITY: &str = "100";
 const FORMAT_LABELS: [&str; 2] = ["PNG", "JPEG"];
 const COLOR_FORMAT_LABELS: [&str; 3] = ["HEX", "RGB", "HSL"];
-const DRAWING_TOOLS: [Tool; 10] = [
+const DRAWING_TOOLS: [Tool; 11] = [
     Tool::Stroke(Stroke::Pen),
     Tool::Stroke(Stroke::Marker),
     Tool::Stroke(Stroke::Arrow),
@@ -85,6 +85,7 @@ const DRAWING_TOOLS: [Tool; 10] = [
     Tool::Text,
     Tool::Badge,
     Tool::Stroke(Stroke::Pixelate),
+    Tool::Stroke(Stroke::Blur),
     Tool::Stroke(Stroke::Spotlight),
 ];
 const EXAMPLE_COLOR: Color = Color { red: 0xF9, green: 0x73, blue: 0x16 };

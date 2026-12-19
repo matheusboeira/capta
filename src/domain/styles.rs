@@ -6,7 +6,7 @@ pub const BACKINGS: [Backing; 2] = [Backing::Bare, Backing::Plate];
 const FIRST_STYLE: Style = Style { color: PALETTE[0], thickness: 4, backing: Backing::Bare };
 const FIRST_MARKER_STYLE: Style = Style { color: PALETTE[1], ..FIRST_STYLE };
 
-pub const TOOL_ORDER: [Tool; 10] = [
+pub const TOOL_ORDER: [Tool; 11] = [
     Tool::Stroke(Stroke::Pen),
     Tool::Stroke(Stroke::Line),
     Tool::Stroke(Stroke::Arrow),
@@ -17,6 +17,7 @@ pub const TOOL_ORDER: [Tool; 10] = [
     Tool::Stroke(Stroke::Spotlight),
     Tool::Text,
     Tool::Badge,
+    Tool::Stroke(Stroke::Blur),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

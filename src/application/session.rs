@@ -54,7 +54,7 @@ const PICKED_ENDS: [PickedEnd; 2] = [|_, _, at| at, |shape, end, at| shape.const
 const PICKED_NUDGES: [i32; 2] = [1, 10];
 const ONE_PIXEL: Size = Size { width: 1, height: 1 };
 
-const TOOL_KEYS: [(Key, Tool); 10] = [
+const TOOL_KEYS: [(Key, Tool); 11] = [
     (Key::P, Tool::Stroke(Stroke::Pen)),
     (Key::L, Tool::Stroke(Stroke::Line)),
     (Key::A, Tool::Stroke(Stroke::Arrow)),
@@ -63,6 +63,7 @@ const TOOL_KEYS: [(Key, Tool); 10] = [
     (Key::M, Tool::Stroke(Stroke::Marker)),
     (Key::X, Tool::Stroke(Stroke::Pixelate)),
     (Key::S, Tool::Stroke(Stroke::Spotlight)),
+    (Key::B, Tool::Stroke(Stroke::Blur)),
     (Key::T, Tool::Text),
     (Key::N, Tool::Badge),
 ];
@@ -1045,11 +1046,27 @@ impl CaptureSession {
     }
 
     fn choose_variant(&mut self, tool: Tool) -> Reaction {
+        if self.picking.picked().is_some() {
+            return self.turn_picked_into(tool);
+        }
+
         if self.tool == Some(tool) {
             return Reaction::Continue;
         }
 
         self.choose_tool(tool)
+    }
+
+    fn turn_picked_into(&mut self, tool: Tool) -> Reaction {
+        let Tool::Stroke(stroke) = tool else {
+            return Reaction::Continue;
+        };
+
+        let ink = drawing_sizes::ink(self.choices.style_of(tool), self.scale);
+        self.change_picked(|layer| Rc::from(redrawn(stroke, layer.bounds(), ink)));
+        self.refresh_toolbar();
+
+        Reaction::Continue
     }
 
     fn choose_tool_by_key(&mut self, key: Key) -> Reaction {
@@ -1665,6 +1682,14 @@ impl CaptureSession {
     fn font(&self) -> Font {
         drawing_sizes::font(self.style(), self.scale)
     }
+}
+
+fn redrawn(stroke: Stroke, area: Rect, ink: Ink) -> Box<dyn Shape> {
+    let [from, _, to, _] = area.corners();
+    let mut shape = stroke.start(from, ink);
+    shape.extend(to);
+
+    shape
 }
 
 fn changed_band(before: Rect, after: Rect, reach: i32) -> Vec<Rect> {
@@ -3784,6 +3809,43 @@ mod tests {
         assert!(!toolbar_buttons(&session).contains(&Button::Tool(Tool::Stroke(Stroke::Rectangle))));
         assert!(toolbar_buttons(&session).contains(&LINE));
         assert!(is_active(&session, LINE));
+    }
+
+    #[test]
+    fn a_picked_blur_turns_into_another_effect_over_the_same_area_and_undo_brings_it_back() {
+        let area = Rect { left: 700, top: 300, right: 800, bottom: 350 };
+        let pixelate = Button::Variant(Tool::Stroke(Stroke::Pixelate));
+        let mut session = selected();
+        session.key(Key::B, NO_MODIFIERS);
+        drag(&mut session, area.origin(), point(area.right, area.bottom));
+        session.key(Key::Escape, NO_MODIFIERS);
+        drag(&mut session, area.center(), area.center());
+        let tools = |session: &CaptureSession| session.shapes().map(|shape| shape.tool()).collect::<Vec<_>>();
+
+        assert!(toolbar_buttons(&session).contains(&pixelate));
+
+        click(&mut session, pixelate);
+
+        assert_eq!(tools(&session), [Tool::Stroke(Stroke::Pixelate)]);
+        assert_eq!(shape_bounds(&session), [area]);
+        assert!(is_active(&session, pixelate) && session.picking.picked().is_some());
+
+        session.key(Key::Z, CONTROL);
+
+        assert_eq!(tools(&session), [Tool::Stroke(Stroke::Blur)]);
+    }
+
+    #[test]
+    fn b_takes_the_blur_and_a_drag_blurs_the_dragged_part_without_reading_the_text() {
+        let blur = Button::Tool(Tool::Stroke(Stroke::Blur));
+        let mut session = selected();
+        session.key(Key::B, NO_MODIFIERS);
+        drag(&mut session, point(700, 300), point(800, 350));
+        let drawn = session.shapes().last().map(drawing_of);
+
+        assert!(toolbar_buttons(&session).contains(&blur) && is_active(&session, blur));
+        assert_eq!(drawn, Some(vec![Drawn::Blurred(Rect { left: 700, top: 300, right: 800, bottom: 350 }, 8)]));
+        assert_eq!(session.area_to_read(), None);
     }
 
     #[test]

@@ -35,9 +35,10 @@ const PEN: Tool = Tool::Stroke(Stroke::Pen);
 const MARKER: Tool = Tool::Stroke(Stroke::Marker);
 const PIXELATE: Tool = Tool::Stroke(Stroke::Pixelate);
 const SPOTLIGHT: Tool = Tool::Stroke(Stroke::Spotlight);
+const BLUR: Tool = Tool::Stroke(Stroke::Blur);
 const LINES: [Tool; 2] = [Tool::Stroke(Stroke::Arrow), Tool::Stroke(Stroke::Line)];
 const BOXES: [Tool; 2] = [Tool::Stroke(Stroke::Rectangle), Tool::Stroke(Stroke::Ellipse)];
-pub const EFFECTS: [Tool; 2] = [PIXELATE, SPOTLIGHT];
+pub const EFFECTS: [Tool; 3] = [PIXELATE, SPOTLIGHT, BLUR];
 const FAMILIES: [&[Tool]; 7] = [&[PEN], &LINES, &BOXES, &[MARKER], &[Tool::Text], &[Tool::Badge], &EFFECTS];
 const FAMILIES_WITH_VARIANTS: [&[Tool]; 3] = [&LINES, &BOXES, &EFFECTS];
 
@@ -407,7 +408,7 @@ pub fn option_slots(subject: Subject) -> Slots {
         (false, false) => [COLORS.to_vec(), sizes, [variants, backing].concat()],
         (false, true) => [COLORS.to_vec(), sizes, [backing, vec![Button::Delete]].concat()],
         (true, false) => [variants, sizes, Vec::new()],
-        (true, true) => [Vec::new(), sizes, vec![Button::Delete]],
+        (true, true) => [variants, sizes, vec![Button::Delete]],
     }
 }
 
@@ -544,7 +545,7 @@ pub mod tests {
         option: 28,
         color: 26,
         size: 25,
-        effects: [60, 70],
+        effects: [60, 70, 50],
         group_gap: 9,
         option_gap: 15,
         title_gap: 8,
@@ -656,7 +657,7 @@ pub mod tests {
 
         assert_eq!(count(PEN), 7 + 3);
         assert_eq!(count(ARROW), 2 + 7 + 3);
-        assert_eq!(count(PIXELATE), 2 + 3);
+        assert_eq!(count(PIXELATE), 3 + 3);
         assert_eq!(offered(SPOTLIGHT), EFFECTS.map(Button::Variant));
     }
 
@@ -718,6 +719,15 @@ pub mod tests {
     }
 
     #[test]
+    fn a_picked_effect_offers_the_other_effects_it_can_turn_into() {
+        let offered = |tool: Tool| option_slots(Subject { tool, is_picked: true }).concat();
+        let variants = EFFECTS.map(Button::Variant).to_vec();
+
+        assert_eq!(offered(BLUR), [variants.clone(), SIZES.to_vec(), vec![Button::Delete]].concat());
+        assert_eq!(offered(SPOTLIGHT), [variants, vec![Button::Delete]].concat());
+    }
+
+    #[test]
     fn a_picked_drawing_offers_the_bin_and_no_other_kind_of_drawing() {
         let buttons = option_slots(Subject { tool: ARROW, is_picked: true }).concat();
 
@@ -732,7 +742,7 @@ pub mod tests {
         assert_eq!(LastChoices::default().tool(), PEN);
         assert_eq!(choices.tool(), Tool::Badge);
         assert_eq!(LastChoices::default().with_tool_at(choices.tool_position()).tool(), Tool::Badge);
-        assert_eq!(LastChoices::default().with_tool_at(99).tool(), Tool::Badge);
+        assert_eq!(LastChoices::default().with_tool_at(99).tool(), BLUR);
     }
 
     #[test]
@@ -748,8 +758,8 @@ pub mod tests {
     fn stored_choices_past_the_last_variant_fall_back_to_it() {
         let choices = LastChoices::from_positions([5, 1, 9]);
 
-        assert_eq!(choices.positions(), [1, 1, 1]);
-        assert!([LINE, ELLIPSE, SPOTLIGHT].iter().all(|tool| choices.faces().contains(&Button::Tool(*tool))));
+        assert_eq!(choices.positions(), [1, 1, 2]);
+        assert!([LINE, ELLIPSE, BLUR].iter().all(|tool| choices.faces().contains(&Button::Tool(*tool))));
     }
 
     #[test]

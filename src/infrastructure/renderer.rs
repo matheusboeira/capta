@@ -1,6 +1,10 @@
 use tiny_skia::{FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Shader, Stroke, Transform};
 
-use super::{fonts::Fonts, frame::Frame};
+use super::{
+    blurring::{Blurring, Source, blurred},
+    fonts::Fonts,
+    frame::Frame,
+};
 use crate::{
     application::ports::TextMeasure,
     domain::{
@@ -148,6 +152,25 @@ impl Canvas for FrameCanvas<'_> {
 
             self.frame.fill(shown, self.origin, color);
         }
+    }
+
+    fn blur(&mut self, area: Rect, radius: i32) {
+        let painted = Rect::sized(self.origin, self.frame.size());
+
+        let Some(sampled) = area.intersection(self.screen.bounds()) else {
+            return;
+        };
+
+        let Some(shown) = painted.intersection(sampled) else {
+            return;
+        };
+
+        let source = Source {
+            pixels: self.screen.pixels(),
+            width: self.screen.size().width,
+        };
+        let pixels = blurred(source, Blurring { area: sampled, radius }, shown);
+        self.frame.paste(shown, self.origin, &pixels);
     }
 }
 
@@ -366,6 +389,39 @@ mod tests {
         let (first_block, second_block) = (0xFF00_0020, 0xFF00_0050);
 
         assert_eq!(scene.pixels(), &[first_block, second_block, first_block, second_block]);
+    }
+
+    #[test]
+    fn blurring_softens_the_screen_under_the_area_and_leaves_the_rest() {
+        let stripes: Vec<u32> = (0..400).map(|index| [0xFF00_0000, 0xFFFF_FFFF][index % 2]).collect();
+        let screen = frame_of(20, &stripes);
+        let mut scene = frame_of(20, &stripes);
+        let fonts = Fonts::new(TEXT_FACE).unwrap();
+        let area = Rect { left: 0, top: 0, right: 10, bottom: 20 };
+        FrameCanvas::new(&mut scene, Point::default(), &screen, &fonts).blur(area, 2);
+        let is_gray = |pixel: u32| (0x60..0xA0).contains(&(pixel & 0xFF));
+
+        assert!((2..8).all(|x| is_gray(pixel_at(&scene, Point { x, y: 10 }))));
+        assert_eq!(pixel_at(&scene, Point { x: 14, y: 10 }), 0xFF00_0000);
+        assert_eq!(pixel_at(&scene, Point { x: 15, y: 10 }), 0xFFFF_FFFF);
+    }
+
+    #[test]
+    fn blurring_in_a_small_piece_matches_that_piece_of_the_whole_blur() {
+        let gradient: Vec<u32> = (0..400u32).map(|index| 0xFF00_0000 | (index * 37 % 256) << 8).collect();
+        let screen = frame_of(20, &gradient);
+        let fonts = Fonts::new(TEXT_FACE).unwrap();
+        let area = Rect { left: 1, top: 1, right: 19, bottom: 19 };
+        let piece = Rect { left: 8, top: 6, right: 12, bottom: 10 };
+        let mut whole = frame_of(20, &gradient);
+        let mut part = Frame::blank(piece.size()).unwrap();
+        FrameCanvas::new(&mut whole, Point::default(), &screen, &fonts).blur(area, 3);
+        FrameCanvas::new(&mut part, piece.origin(), &screen, &fonts).blur(area, 3);
+        let inside = (0..4).flat_map(|y| (0..4).map(move |x| Point { x, y }));
+        let differing: Vec<Point> =
+            inside.filter(|at| pixel_at(&part, *at) != pixel_at(&whole, at.translated(piece.origin()))).collect();
+
+        assert!(differing.is_empty(), "{differing:?}");
     }
 
     #[test]

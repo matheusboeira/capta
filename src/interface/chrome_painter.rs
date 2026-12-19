@@ -1021,6 +1021,7 @@ fn tool_icon(tool: Tool) -> Icon {
         Tool::Stroke(Stroke::Marker) => icons::MARKER,
         Tool::Stroke(Stroke::Pixelate) => icons::PIXELATE,
         Tool::Stroke(Stroke::Spotlight) => icons::SPOTLIGHT,
+        Tool::Stroke(Stroke::Blur) => icons::BLUR,
         Tool::Text => icons::TEXT,
         Tool::Badge => icons::BADGE,
         Tool::Measure => icons::LINE,

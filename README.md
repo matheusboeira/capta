@@ -57,7 +57,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 - One bar with no menus: pick a tool and its seven colors and three sizes show in a row under it
 - Each tool keeps its own color and thickness, also in the next capture: a red arrow and a yellow highlighter stay that way
 - Numbered steps that renumber themselves when one is deleted
-- Spotlight darkens everything except the parts you mark, and pixelate covers what you mark with a mosaic
+- Spotlight darkens everything except the parts you mark, pixelate covers what you mark with a mosaic, and blur softens it
 - Pick pixelate and what looks like an e-mail, a phone, a card or a CPF number gets an outline: click one to hide it, or hide them all with one button. It can miss some, so look before you send
 - Undo and redo, with Shift for squares, circles and 45° lines
 
@@ -100,6 +100,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 | P L A R M X T         | Pen, line, arrow, rectangle, highlighter, pixelate, text |
 | E                     | Ellipse                                                  |
 | S                     | Spotlight                                                |
+| B                     | Blur                                                     |
 | N                     | Numbered steps (1, 2, 3...)                              |
 | U / Shift+U           | Older / newer of the last 10 areas copied, saved, pinned |
 | C while picking       | Copy the color under the pointer (HEX, RGB or HSL)       |

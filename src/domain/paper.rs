@@ -73,7 +73,7 @@ mod tests {
     fn what_only_changes_the_picture_adds_no_paper() {
         let around = |stroke| drawn(stroke, (-80, -80), (500, 500));
 
-        assert_eq!(paper_with(&[around(Stroke::Pixelate), around(Stroke::Spotlight)]), PICTURE);
+        assert_eq!(paper_with(&[around(Stroke::Pixelate), around(Stroke::Spotlight), around(Stroke::Blur)]), PICTURE);
     }
 
     #[test]

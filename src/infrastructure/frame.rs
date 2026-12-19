@@ -299,6 +299,17 @@ impl Frame {
         }
     }
 
+    pub fn paste(&mut self, area: Rect, origin: Point, pixels: &[u32]) {
+        let width = area.width() as usize;
+        let target_width = self.size.width;
+        let to = self.pixels_mut();
+
+        for (row, values) in (area.top..area.bottom).zip(pixels.chunks_exact(width.max(1))) {
+            let write = ((row - origin.y) * target_width + area.left - origin.x) as usize;
+            to[write..write + width].copy_from_slice(values);
+        }
+    }
+
     pub fn region(&self, area: Rect) -> Result<Frame> {
         let mut region = Frame::blank(area.size())?;
         region.copy_area(self, area, area.origin(), std::convert::identity);

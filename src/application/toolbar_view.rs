@@ -85,7 +85,8 @@ impl ToolbarView<'_> {
 
     pub fn is_active(&self, button: Button) -> bool {
         match button {
-            Button::Tool(tool) | Button::Variant(tool) => self.tool == Some(tool),
+            Button::Tool(tool) => self.tool == Some(tool),
+            Button::Variant(tool) => self.subject.map(|subject| subject.tool) == Some(tool),
             Button::Color(index) => PALETTE.get(index) == Some(&self.shown_color()),
             Button::Backing => self.shown_backing() == Backing::Plate,
             Button::Size(index) => nearest_preset(self.style.thickness) == Some(index),

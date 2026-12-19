@@ -40,6 +40,7 @@ pub fn tool_tip(tool: Tool, texts: &Texts) -> &'static str {
         Tool::Stroke(Stroke::Marker) => texts.marker,
         Tool::Stroke(Stroke::Pixelate) => texts.pixelate,
         Tool::Stroke(Stroke::Spotlight) => texts.spotlight,
+        Tool::Stroke(Stroke::Blur) => texts.blur,
         Tool::Text => texts.text,
         Tool::Badge => texts.badge,
         Tool::Measure => texts.measures,

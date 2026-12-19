@@ -1,5 +1,6 @@
 mod arrow;
 mod badge;
+mod blur;
 mod ellipse;
 mod freehand;
 mod line;
@@ -15,8 +16,8 @@ pub use measures::Measures;
 pub use text::{Backing, Text};
 
 use self::{
-    arrow::Arrow, ellipse::Ellipse, freehand::Freehand, line::Line, pixelation::Pixelation, rectangle::Rectangle,
-    spotlight::Spotlight,
+    arrow::Arrow, blur::Blur, ellipse::Ellipse, freehand::Freehand, line::Line, pixelation::Pixelation,
+    rectangle::Rectangle, spotlight::Spotlight,
 };
 use super::geometry::{Point, Rect, Size, Vector};
 
@@ -161,6 +162,7 @@ pub trait Canvas {
     fn write(&mut self, at: Point, text: &str, font: Font);
     fn write_centered(&mut self, area: Rect, text: &str, font: Font);
     fn pixelate(&mut self, area: Rect, block: i32);
+    fn blur(&mut self, area: Rect, radius: i32);
 }
 
 pub type Measure<'a> = &'a dyn Fn(&str, i32) -> Size;
@@ -228,6 +230,7 @@ pub enum Stroke {
     Marker,
     Pixelate,
     Spotlight,
+    Blur,
 }
 
 impl Stroke {
@@ -241,6 +244,7 @@ impl Stroke {
             Stroke::Ellipse => Box::new(Ellipse::new(at, ink)),
             Stroke::Pixelate => Box::new(Pixelation::new(at, ink)),
             Stroke::Spotlight => Box::new(Spotlight::new(at)),
+            Stroke::Blur => Box::new(Blur::new(at, ink)),
         }
     }
 }
@@ -327,6 +331,7 @@ pub mod tests {
         Text(Point, String, Font),
         CenteredText(Rect, String, Font),
         Pixelated(Rect, i32),
+        Blurred(Rect, i32),
     }
 
     #[derive(Default)]
@@ -370,6 +375,10 @@ pub mod tests {
         fn pixelate(&mut self, area: Rect, block: i32) {
             self.drawn.push(Drawn::Pixelated(area, block));
         }
+
+        fn blur(&mut self, area: Rect, radius: i32) {
+            self.drawn.push(Drawn::Blurred(area, radius));
+        }
     }
 
     pub fn ink(width: i32) -> Ink {
@@ -385,7 +394,7 @@ pub mod tests {
             Drawn::Stroke(_, ink) | Drawn::Rectangle(_, ink) | Drawn::Ellipse(_, ink) => Some(ink.color),
             Drawn::Triangle(_, color) | Drawn::Circle(_, color, _) | Drawn::Rounded(_, _, color) => Some(color),
             Drawn::Text(_, _, font) | Drawn::CenteredText(_, _, font) => Some(font.color),
-            Drawn::Pixelated(_, _) => None,
+            Drawn::Pixelated(_, _) | Drawn::Blurred(_, _) => None,
         });
 
         colors.collect()
@@ -427,6 +436,7 @@ pub mod tests {
             (Stroke::Marker, end),
             (Stroke::Pixelate, end),
             (Stroke::Spotlight, end),
+            (Stroke::Blur, end),
         ];
 
         for (tool, on_line) in tools {
@@ -454,6 +464,7 @@ pub mod tests {
             Stroke::Ellipse,
             Stroke::Marker,
             Stroke::Pixelate,
+            Stroke::Blur,
         ];
 
         for tool in tools {

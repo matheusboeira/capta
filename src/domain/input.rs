@@ -3,6 +3,7 @@ use super::geometry::Point;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
     A,
+    B,
     E,
     L,
     M,

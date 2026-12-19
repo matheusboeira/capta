@@ -17,6 +17,7 @@ pub const ELLIPSE: Icon = Icon(ellipse);
 pub const MARKER: Icon = Icon(marker);
 pub const PIXELATE: Icon = Icon(pixelate);
 pub const SPOTLIGHT: Icon = Icon(spotlight);
+pub const BLUR: Icon = Icon(blur);
 pub const TEXT: Icon = Icon(text);
 pub const TEXT_ON_PLATE: Icon = Icon(text_on_plate);
 pub const BADGE: Icon = Icon(badge);
@@ -118,6 +119,14 @@ fn spotlight(path: &mut PathBuilder) {
     lines(path, &[at(19.5, 4.5), at(18.5, 5.5)]);
     lines(path, &[at(4.5, 19.5), at(5.5, 18.5)]);
     lines(path, &[at(19.5, 19.5), at(18.5, 18.5)]);
+}
+
+fn blur(path: &mut PathBuilder) {
+    let center = at(12.0, 14.0);
+    arc(path, center, 6.0, -35.0, 215.0);
+    path.line_to(12.0, 3.5);
+    path.close();
+    arc(path, center, 3.0, 100.0, 170.0);
 }
 
 fn text(path: &mut PathBuilder) {
@@ -416,7 +425,7 @@ fn handle(center: Vector, radius: f32, degrees: f32, reach: f32) -> Vector {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 39] = [
+    const ALL: [Icon; 40] = [
         TEXT_ON_PLATE,
         CHECK,
         INFO,
@@ -431,6 +440,7 @@ mod tests {
         MARKER,
         PIXELATE,
         SPOTLIGHT,
+        BLUR,
         TEXT,
         BADGE,
         UNDO,

@@ -1,6 +1,6 @@
 use super::{
     geometry::{Point, Rect, Scale, Size},
-    toolbar::{Anchor, BarLook, Button, Contents, Layout, Metrics, Options, OptionsEnd, Place, Placement},
+    toolbar::{Anchor, BarLook, Button, Contents, EFFECTS, Layout, Metrics, Options, OptionsEnd, Place, Placement},
 };
 
 const WIDTH: i32 = 56;
@@ -16,7 +16,7 @@ const CHOICES: Grid = Grid { columns: 2, cell: Size { width: 26, height: 28 }, g
 const TOOL_COUNT: usize = 7;
 const COLOR_COUNT: usize = 7;
 const SIZE_COUNT: usize = 3;
-const MOST_CHOICES: usize = 2;
+const MOST_CHOICES: usize = EFFECTS.len() + 1;
 const HISTORY_COUNT: usize = 2;
 const NOTICE_LIFT: i32 = 3;
 const WORD_HEIGHT: i32 = 10;
@@ -349,7 +349,7 @@ mod tests {
     fn every_button_has_its_own_place_inside_the_spine_however_short_the_window_is() {
         for dpi in [96, 120, 144, 168, 192] {
             let scale = Scale::from_dpi(dpi);
-            let heights = [364, 400, roomy_height(scale) * 96 / dpi, 900];
+            let heights = [392, 400, roomy_height(scale) * 96 / dpi, 900];
             let subjects = TOOL_ORDER.into_iter().flat_map(|tool| [false, true].map(|is_picked| (tool, is_picked)));
 
             for ((tool, is_picked), height) in subjects.flat_map(|subject| heights.map(|height| (subject, height))) {

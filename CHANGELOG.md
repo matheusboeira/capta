@@ -4,6 +4,7 @@
 
 ### App
 
+- **Blur (B) softens the part you mark.** It sits beside pixelate and spotlight, its three sizes blur with a radius of 4, 8 and 16 pixels, and nothing outside the marked part bleeds into it. A picked pixelate, blur or spotlight shows all three, and a click turns it into another over the same area. Hiding an e-mail or a phone number still uses pixelate, as a blur can leave large text readable.
 - **The buttons in a pin's corner show what they do.** Held under the pointer for half a second, each shows its name and key below it, as the capture bar does; on a pin too short for that, beside the corner.
 - **⋯ in a pin's corner opens its menu under the button**, instead of wherever the pointer was.
 
