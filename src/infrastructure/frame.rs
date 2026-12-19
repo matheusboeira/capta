@@ -1,4 +1,4 @@
-use std::{cell::Cell, ffi::c_void, iter, ptr, slice};
+use std::{ffi::c_void, iter, ptr, slice};
 
 use tiny_skia::PixmapMut;
 use windows::{
@@ -42,25 +42,6 @@ pub struct Frame {
     previous: HGDIOBJ,
     pixels: *mut u32,
     size: Size,
-}
-
-#[derive(Default)]
-pub struct SpareFrame(Cell<Option<Frame>>);
-
-impl SpareFrame {
-    pub fn blank(&self, size: Size) -> Result<Frame> {
-        let Some(mut frame) = self.0.take().filter(|frame| frame.size == size) else {
-            return Frame::blank(size);
-        };
-
-        frame.pixels_mut().fill(0);
-
-        Ok(frame)
-    }
-
-    pub fn keep(&self, frame: Frame) {
-        self.0.set(Some(frame));
-    }
 }
 
 impl Frame {
@@ -399,24 +380,6 @@ pub mod tests {
 
     pub fn pixel_at(frame: &Frame, at: Point) -> u32 {
         frame.pixels()[(at.y * frame.size.width + at.x) as usize]
-    }
-
-    #[test]
-    fn a_spare_frame_comes_back_blank_and_is_reused_only_at_the_same_size() {
-        let spare = SpareFrame::default();
-        let size = Size { width: 3, height: 2 };
-        let mut used = Frame::blank(size).unwrap();
-        used.pixels_mut().fill(0xFF12_3456);
-        let used_pixels = used.pixels.cast_const();
-        spare.keep(used);
-        let reused = spare.blank(size).unwrap();
-        let (is_reused, reused_pixels) = (reused.pixels.cast_const() == used_pixels, reused.pixels().to_vec());
-        spare.keep(reused);
-        let other = spare.blank(Size { width: 2, height: 4 }).unwrap();
-
-        assert!(is_reused);
-        assert_eq!(reused_pixels, [0; 6]);
-        assert_eq!((other.size(), other.pixels()), (Size { width: 2, height: 4 }, &[0; 8][..]));
     }
 
     #[test]

@@ -11,7 +11,6 @@
 
 - **Copying no longer stalls while the kept copy is written.** The copy's PNG, which can take more than a second for a 4K screen, is now written in the background.
 - **Long pen and marker strokes stay smooth.** Each move redraws only the part of the stroke near the pointer instead of the whole stroke, about eight times faster on a 2,000-point scribble.
-- **Repainting a large area during a capture is a little quicker.** The capture reuses its drawing surface from one repaint to the next instead of making a new one each time.
 
 ### Fixes
 

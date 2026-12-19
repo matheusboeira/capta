@@ -30,29 +30,19 @@ pub struct PictureScene {
 }
 
 impl PictureScene {
-    pub fn compose(
-        &self,
-        dirty: Rect,
-        blank: impl Fn(Size) -> Result<Frame>,
-        part: impl Fn(Rect) -> Result<Frame>,
-    ) -> Result<Frame> {
-        let mut scene = self.picture_under(dirty, blank, part)?;
+    pub fn compose(&self, dirty: Rect, part: impl Fn(Rect) -> Result<Frame>) -> Result<Frame> {
+        let mut scene = self.picture_under(dirty, part)?;
         self.frame_the_picture(&mut scene, dirty);
 
         Ok(scene)
     }
 
-    fn picture_under(
-        &self,
-        dirty: Rect,
-        blank: impl Fn(Size) -> Result<Frame>,
-        part: impl Fn(Rect) -> Result<Frame>,
-    ) -> Result<Frame> {
+    fn picture_under(&self, dirty: Rect, part: impl Fn(Rect) -> Result<Frame>) -> Result<Frame> {
         if self.viewport.zoom() == ACTUAL_SIZE {
             return part(self.viewport.area_on_picture(dirty));
         }
 
-        let mut scene = blank(dirty.size())?;
+        let mut scene = Frame::blank(dirty.size())?;
         let shown = self.viewport.area_on_window(self.viewport.paper()).intersection(dirty);
 
         for band in shown.into_iter().flat_map(bands_of) {
@@ -192,7 +182,7 @@ mod tests {
         let viewport = Viewport::of_a_pin(PICTURE, stage, Scale::from_dpi(96)).framed_on(stage);
         let scene = PictureScene { viewport, backdrop: DESK };
 
-        let composed = scene.compose(stage, Frame::blank, |area| {
+        let composed = scene.compose(stage, |area| {
             let mut part = Frame::blank(area.size())?;
             part.fill(Rect::sized(Point::default(), area.size()), Point::default(), WHITE);
 

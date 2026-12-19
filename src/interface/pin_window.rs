@@ -665,8 +665,7 @@ impl PinnedCapture {
 
         let under = PictureScene { viewport: pin.viewport(), backdrop: self.painter.desk() };
 
-        let mut scene =
-            under.compose(dirty, Frame::blank, |area| part_of(picture, area.translated(from_the_corner)))?;
+        let mut scene = under.compose(dirty, |area| part_of(picture, area.translated(from_the_corner)))?;
 
         for bar in pin.scroll_bars() {
             self.painter.paint_scroll_bar(&mut scene, dirty.origin(), bar);

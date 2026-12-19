@@ -63,7 +63,7 @@ use crate::{
     infrastructure::{
         cursor,
         fonts::Fonts,
-        frame::{Frame, SpareFrame, dim},
+        frame::{Frame, dim},
         gdi::{from_win_rect, update_areas, win_rect},
         process,
         renderer::FrameCanvas,
@@ -234,7 +234,6 @@ struct Overlay {
     kit: Rc<CaptureKit>,
     text_fonts: FontsInUse,
     screen: Frame,
-    spare: SpareFrame,
     painter: ChromePainter,
     session: RefCell<CaptureSession>,
     viewport: Cell<Viewport>,
@@ -582,7 +581,6 @@ impl Overlay {
             text_fonts: FontsInUse(Rc::clone(&kit.text_fonts)),
             kit,
             screen,
-            spare: SpareFrame::default(),
             painter,
             session: RefCell::new(session),
             viewport: Cell::new(stage.viewport),
@@ -1017,7 +1015,6 @@ impl Overlay {
                 self.header.paint(&self.painter, &mut scene, *area);
                 self.paint_notice(&mut scene, *area, &session);
                 show(dc, &scene, *area);
-                self.spare.keep(scene);
             }
         }
     }
@@ -1043,7 +1040,7 @@ impl Overlay {
     ) -> Result<Frame> {
         let under = PictureScene { viewport: self.viewport.get(), backdrop: self.backdrop };
 
-        let mut scene = under.compose(dirty, |size| self.spare.blank(size), |area| self.picture_part(area, session))?;
+        let mut scene = under.compose(dirty, |area| self.picture_part(area, session))?;
         self.paint_scroll_bars(&mut scene, dirty);
 
         if let Some(chrome) = chrome {
@@ -1060,7 +1057,7 @@ impl Overlay {
     }
 
     fn picture_part(&self, area: Rect, session: &CaptureSession) -> Result<Frame> {
-        let mut part = self.spare.blank(area.size())?;
+        let mut part = Frame::blank(area.size())?;
         let nothing = Rect::sized(area.origin(), Size::default());
         let hole = session.lit_area().and_then(|lit| lit.intersection(area)).unwrap_or(nothing);
         self.lay(&mut part, area.origin(), hole, std::convert::identity);
