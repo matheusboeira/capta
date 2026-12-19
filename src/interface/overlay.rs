@@ -7,7 +7,7 @@ use std::{
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, WPARAM},
-        Graphics::Gdi::{BeginPaint, EndPaint, HDC, InvalidateRect, PAINTSTRUCT},
+        Graphics::Gdi::{BeginPaint, EndPaint, HDC, InvalidateRect, PAINTSTRUCT, UpdateWindow},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
@@ -835,7 +835,10 @@ impl Overlay {
         self.hover_title(window, at);
         self.hover_scroll_bars(window, Some(at));
 
-        self.change(window, |session| session.move_to(at, modifiers))
+        let outcome = self.change(window, |session| session.move_to(at, modifiers));
+        let _ = unsafe { UpdateWindow(window) };
+
+        outcome
     }
 
     fn show_tip(&self, window: HWND) -> Outcome {
