@@ -334,6 +334,7 @@ impl PinnedCapture {
             WM_ENDSESSION => Some(editor_window::ending_settled(window, wparam)),
             WM_TIMER if wparam.0 == overlay::REPORT_TIMER => self.end_confirmation(window),
             WM_TIMER if wparam.0 == SHIMMER_TIMER => self.take_reading_step(window),
+            WM_TIMER if wparam.0 == overlay::TIP_TIMER => self.show_tip(window),
             _ => None,
         }
     }
@@ -498,8 +499,22 @@ impl PinnedCapture {
         let has_appeared = pointer.is_some() && self.pin.borrow_mut().reveal();
         let has_changed = self.pin.borrow_mut().hover(pointer);
 
+        if has_changed {
+            unsafe { SetTimer(Some(window), overlay::TIP_TIMER, overlay::TIP_DELAY_MS, None) };
+        }
+
         if has_appeared || has_changed {
             repaint(window);
+        }
+
+        HANDLED
+    }
+
+    fn show_tip(&self, window: HWND) -> Option<LRESULT> {
+        let _ = unsafe { KillTimer(Some(window), overlay::TIP_TIMER) };
+
+        if self.pin.borrow_mut().show_tip() {
+            return repaint(window);
         }
 
         HANDLED
@@ -522,10 +537,11 @@ impl PinnedCapture {
         self.hover(window, None)
     }
 
-    fn pick_from(&self, window: HWND, groups: &[&[Entry]]) -> Option<usize> {
+    fn pick_from(&self, window: HWND, groups: &[&[Entry]], under: Option<Rect>) -> Option<usize> {
         let menu = Menu::with(window, groups).ok().map(Rc::new);
         self.open_menu.replace(menu.as_ref().map_or_else(Weak::new, Rc::downgrade));
-        let picked = menu.and_then(|menu| popup_menu::index_of(menu.pick()));
+        let pick = |menu: Rc<Menu>| under.map_or_else(|| menu.pick(), |button| menu.pick_under(button));
+        let picked = menu.and_then(|menu| popup_menu::index_of(pick(menu)));
         self.follow_the_pointer(window);
 
         picked
@@ -583,7 +599,7 @@ impl PinnedCapture {
         let entries = pin_menu(self.kit.words().pin_menu);
         let closing = PIN_MENU.iter().position(|action| *action == PinAction::Close).unwrap_or(entries.len());
         let (acting, leaving) = entries.split_at(closing);
-        let picked = self.pick_from(window, &[acting, leaving]);
+        let picked = self.pick_from(window, &[acting, leaving], None);
         let action = picked.and_then(|index| PIN_MENU.get(index).copied());
 
         action.and_then(|action| self.act(window, action)).or(HANDLED)
@@ -596,7 +612,10 @@ impl PinnedCapture {
             label: words.pin_more[0].into(),
         };
         let [save, copy_text, maximize] = more_commands([words.pin_menu[2], words.pin_menu[1], words.pin_more[1]]);
-        let picked = self.pick_from(window, &[&[self.summary()], &[steps], &[save, copy_text], &[maximize]]);
+        let groups: [&[Entry]; 4] = [&[self.summary()], &[steps], &[save, copy_text], &[maximize]];
+        let under =
+            self.pin.borrow().corner_button(CaptionAction::More).map(|area| area.translated(client_origin(window)));
+        let picked = self.pick_from(window, &groups, under);
         let action = picked.and_then(|index| MORE_ACTIONS.get(index).copied());
 
         action.and_then(|action| self.press_caption(window, action)).or(HANDLED)

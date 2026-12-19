@@ -1,4 +1,7 @@
-use super::caption::{CaptionAction, CaptionButton};
+use super::{
+    caption::{CaptionAction, CaptionButton},
+    chrome::Label,
+};
 use crate::domain::geometry::{Point, Rect, Scale, Size};
 
 const BUTTON: Size = Size { width: 30, height: 26 };
@@ -14,17 +17,19 @@ pub struct CornerButtons {
     pub panel: Rect,
     pub divider: Rect,
     pub buttons: Vec<CaptionButton>,
+    pub tip: Option<Label>,
 }
 
 pub struct CornerBar {
     hovered: Option<CaptionAction>,
+    is_tip_shown: bool,
     done: Option<CaptionAction>,
     scale: Scale,
 }
 
 impl CornerBar {
     pub fn new(scale: Scale) -> CornerBar {
-        CornerBar { hovered: None, done: None, scale }
+        CornerBar { hovered: None, is_tip_shown: false, done: None, scale }
     }
 
     pub fn confirm(&mut self, done: Option<CaptionAction>) {
@@ -33,8 +38,20 @@ impl CornerBar {
 
     pub fn hover(&mut self, room: Rect, at: Option<Point>) -> bool {
         let hovered = at.and_then(|at| self.action_at(room, at));
+        let has_changed = std::mem::replace(&mut self.hovered, hovered) != hovered;
+        self.is_tip_shown &= !has_changed;
 
-        std::mem::replace(&mut self.hovered, hovered) != hovered
+        has_changed
+    }
+
+    pub fn show_tip(&mut self) -> bool {
+        self.is_tip_shown = self.hovered.is_some();
+
+        self.is_tip_shown
+    }
+
+    pub fn tip_on(&self) -> Option<CaptionAction> {
+        self.hovered.filter(|_| self.is_tip_shown)
     }
 
     pub fn action_at(&self, room: Rect, at: Point) -> Option<CaptionAction> {
@@ -55,6 +72,7 @@ impl CornerBar {
             panel: self.panel(room),
             divider: self.divider(room),
             buttons: self.places(room).into_iter().map(button).collect(),
+            tip: None,
         }
     }
 

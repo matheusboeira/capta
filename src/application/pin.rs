@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use super::{
     caption::{CaptionAction, TitleBar, WindowState},
-    chrome::Label,
+    chrome::{LABEL_TEXT_HEIGHT, Label, TIP_GAP, label_size},
     corner_bar::{CornerBar, CornerButtons},
     notice::discard_notice,
     page_window::Room,
@@ -479,7 +479,23 @@ impl Pin {
     }
 
     pub fn corner_buttons(&self) -> Option<CornerButtons> {
-        self.is_in_the_corner().then(|| self.corner.buttons(self.viewport.stage()))
+        if !self.is_in_the_corner() {
+            return None;
+        }
+
+        let corner = self.corner.buttons(self.viewport.stage());
+
+        Some(CornerButtons { tip: self.corner_tip(&corner), ..corner })
+    }
+
+    pub fn corner_button(&self, action: CaptionAction) -> Option<Rect> {
+        let corner = self.corner_buttons()?;
+
+        corner.buttons.into_iter().find(|button| button.action == action).map(|button| button.area)
+    }
+
+    pub fn show_tip(&mut self) -> bool {
+        self.is_in_the_corner() && self.corner.show_tip()
     }
 
     pub fn summary(&self) -> String {
@@ -488,6 +504,31 @@ impl Pin {
 
     pub fn scroll_bars(&self) -> Vec<Rect> {
         self.scroll_bars.thumbs(self.viewport)
+    }
+
+    fn corner_tip(&self, corner: &CornerButtons) -> Option<Label> {
+        let action = self.corner.tip_on()?;
+        let text = corner_tip_text(action, self.look.words)?;
+        let button = corner.buttons.iter().find(|button| button.action == action)?.area;
+        let size = label_size(text, self.measure.as_ref(), self.scale);
+        let gap = self.scale.px(TIP_GAP);
+        let room = Rect::sized(Point::default(), self.window().size());
+
+        let below = Point {
+            x: (button.center().x - size.width / 2).min(room.right - gap - size.width).max(gap),
+            y: button.bottom + gap,
+        };
+        let beside = Point {
+            x: corner.panel.left - gap - size.width,
+            y: button.center().y - size.height / 2,
+        };
+        let fits_below = below.y + size.height <= room.bottom;
+
+        Some(Label {
+            text: text.into(),
+            area: Rect::sized([beside, below][usize::from(fits_below)], size),
+            text_height: self.scale.px(LABEL_TEXT_HEIGHT),
+        })
     }
 
     fn is_in_the_corner(&self) -> bool {
@@ -733,6 +774,24 @@ fn centered(spare: i32, view: i32, shown: i32) -> i32 {
     [spare / 2, 0][usize::from(shown > view)]
 }
 
+fn corner_tip_text(action: CaptionAction, words: &'static Texts) -> Option<&'static str> {
+    match action {
+        CaptionAction::Draw => Some(words.pin_corner[0]),
+        CaptionAction::Copy => Some(words.copy),
+        CaptionAction::More => Some(words.pin_corner[1]),
+        CaptionAction::Minimize => Some(words.pin_corner[2]),
+        CaptionAction::Close => Some(words.close),
+        CaptionAction::ZoomOut
+        | CaptionAction::ActualSize
+        | CaptionAction::ZoomIn
+        | CaptionAction::CopyText
+        | CaptionAction::Pin
+        | CaptionAction::Save
+        | CaptionAction::Maximize
+        | CaptionAction::Restore => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -819,6 +878,35 @@ mod tests {
     }
 
     #[test]
+    fn a_corner_button_held_under_the_pointer_shows_its_name_and_key_below_it() {
+        let mut pin = revealed(pin_over(PLACE));
+        let copy = pin.corner_buttons().unwrap().buttons[1].area;
+        pin.hover(Some(copy.center()));
+        let before = pin.corner_buttons().unwrap().tip;
+        let has_shown = pin.show_tip();
+        let tip = pin.corner_buttons().unwrap().tip.unwrap();
+        pin.hover(Some(point(10, 300)));
+
+        assert_eq!((before, has_shown), (None, true));
+        assert_eq!(tip.text, "Copiar (Ctrl+C)");
+        assert!(tip.area.top > copy.bottom && tip.area.right <= pin.window().width());
+        assert_eq!(pin.corner_buttons().unwrap().tip, None);
+    }
+
+    #[test]
+    fn on_a_pin_too_short_for_it_below_the_tip_sits_beside_the_corner() {
+        let mut pin = revealed(pin_over(Rect { bottom: 330, ..PLACE }));
+        let corner = pin.corner_buttons().unwrap();
+        let close = corner.buttons[4].area;
+        pin.hover(Some(close.center()));
+        pin.show_tip();
+        let tip = pin.corner_buttons().unwrap().tip.unwrap();
+
+        assert_eq!(tip.text, "Fechar (Esc)");
+        assert!(tip.area.right < corner.panel.left && tip.area.bottom <= pin.window().height());
+    }
+
+    #[test]
     fn a_narrow_picture_sits_in_the_middle_of_a_window_that_still_fits_its_corner() {
         let pin = revealed(pin_over(Rect { right: 600, bottom: 360, ..PLACE }));
         let corner = pin.corner_buttons().unwrap().panel;
@@ -837,6 +925,14 @@ mod tests {
         assert_eq!(pin.window(), Rect { top: 300 - 13, bottom: 320 + 13, ..line });
         assert_eq!(corner_on_screen(pin.window(), pin.viewport()), line.origin());
         assert!(corner.top >= 0 && corner.bottom <= pin.window().height());
+    }
+
+    #[test]
+    fn the_more_button_is_found_in_the_corner_only_while_the_corner_shows() {
+        let more = revealed(pin_over(PLACE)).corner_buttons().unwrap().buttons[2].area;
+
+        assert_eq!(revealed(pin_over(PLACE)).corner_button(CaptionAction::More), Some(more));
+        assert_eq!(pin_over(PLACE).corner_button(CaptionAction::More), None);
     }
 
     #[test]

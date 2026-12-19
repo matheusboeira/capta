@@ -22,8 +22,9 @@ use windows::{
                 MFS_DISABLED, MFS_ENABLED, MFS_HILITE, MFT_OWNERDRAW, MFT_SEPARATOR, MIIM_DATA, MIIM_FTYPE, MIIM_ID,
                 MIIM_STATE, MIIM_SUBMENU, MIM_BACKGROUND, MN_GETHMENU, MSG, MSGF_MENU, MenuItemFromPoint, PostMessageW,
                 SendMessageW, SetForegroundWindow, SetMenuInfo, SetMenuItemInfoW, SetWindowsHookExW, TPM_RETURNCMD,
-                TPM_RIGHTBUTTON, TrackPopupMenu, UnhookWindowsHookEx, WH_MSGFILTER, WM_COMMAND, WM_KEYDOWN,
-                WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_RBUTTONDOWN, WM_RBUTTONUP,
+                TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TPM_VERTICAL, TPMPARAMS, TrackPopupMenu, TrackPopupMenuEx,
+                UnhookWindowsHookEx, WH_MSGFILTER, WM_COMMAND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+                WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_RBUTTONDOWN, WM_RBUTTONUP,
             },
         },
     },
@@ -34,7 +35,7 @@ use super::{
     chrome_canvas::{CIRCLE, ChromeCanvas, Tint},
     fonts::{CHROME_FACE, Fonts},
     frame::Frame,
-    gdi::{colorref, from_win_rect},
+    gdi::{colorref, from_win_rect, win_rect},
     icons::{self, Icon},
     screen_areas::{class_of, thread_windows},
     theme::system_theme,
@@ -571,8 +572,16 @@ impl Menu {
     }
 
     pub fn pick(&self) -> i32 {
+        self.pick_with(track)
+    }
+
+    pub fn pick_under(&self, button: Rect) -> i32 {
+        self.pick_with(|window, menu| track_under(window, menu, button))
+    }
+
+    fn pick_with(&self, tracking: impl FnOnce(HWND, HMENU) -> i32) -> i32 {
         let hook = unsafe { SetWindowsHookExW(WH_MSGFILTER, Some(keep_open), None, GetCurrentThreadId()) };
-        let picked = track(self.owner, self.handle);
+        let picked = tracking(self.owner, self.handle);
 
         if let Ok(hook) = hook {
             let _ = unsafe { UnhookWindowsHookEx(hook) };
@@ -845,6 +854,22 @@ fn track(window: HWND, menu: HMENU) -> i32 {
         let _ = GetCursorPos(&mut cursor);
         let _ = SetForegroundWindow(window);
         let picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, cursor.x, cursor.y, None, window, None);
+        let _ = PostMessageW(Some(window), WM_NULL, WPARAM(0), LPARAM(0));
+
+        picked.0
+    }
+}
+
+fn track_under(window: HWND, menu: HMENU, button: Rect) -> i32 {
+    let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_RIGHTALIGN | TPM_VERTICAL;
+    let kept_clear = TPMPARAMS {
+        cbSize: size_of::<TPMPARAMS>() as u32,
+        rcExclude: win_rect(button),
+    };
+
+    unsafe {
+        let _ = SetForegroundWindow(window);
+        let picked = TrackPopupMenuEx(menu, flags.0, button.right, button.bottom, window, Some(&raw const kept_clear));
         let _ = PostMessageW(Some(window), WM_NULL, WPARAM(0), LPARAM(0));
 
         picked.0

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### App
+
+- **The buttons in a pin's corner show what they do.** Held under the pointer for half a second, each shows its name and key below it, as the capture bar does; on a pin too short for that, beside the corner.
+- **⋯ in a pin's corner opens its menu under the button**, instead of wherever the pointer was.
+
 ## 0.10.2 — 2026-12-18
 
 ### Updates

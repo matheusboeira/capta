@@ -479,6 +479,7 @@ impl ChromePainter {
     }
 
     pub fn paint_corner_bar(&self, scene: &mut Frame, origin: Point, corner: &CornerButtons) {
+        let dc = scene.dc();
         let mut canvas = ChromeCanvas::new(scene, origin);
         let (edge, panel) = (corner.panel.inflated(LIGHT_EDGE_WIDTH), corner.panel);
         canvas.fill_rounded(edge, pill_radius(edge), CORNER_EDGE);
@@ -487,6 +488,10 @@ impl ChromePainter {
 
         for button in &corner.buttons {
             self.paint_corner_button(&mut canvas, button);
+        }
+
+        if let Some(tip) = &corner.tip {
+            with_viewport(dc, origin, || self.paint_label(dc, &mut canvas, tip));
         }
     }
 
