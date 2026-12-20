@@ -80,6 +80,17 @@ impl WindowTargets {
         self.elements.as_ref().map(|search| search.elements_touching(area))
     }
 
+    pub fn magnet_targets(&self, near: Rect) -> Option<Vec<Rect>> {
+        let mut targets = self.elements_touching(near)?;
+        targets.extend(self.windows.iter().filter(|window| window.intersection(near).is_some()));
+
+        Some(targets)
+    }
+
+    pub fn shows(&self, target: Rect, at: Point) -> bool {
+        !self.windows.contains(&target) || self.window_under(at) == Some(target)
+    }
+
     fn window_under(&self, at: Point) -> Option<Rect> {
         self.windows.iter().copied().find(|window| window.contains(at))
     }

@@ -25,6 +25,7 @@ use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
     input::{Cursor, Key, Modifiers},
     layers::{Layer, Layers},
+    magnet::Magnet,
     paper::paper_around,
     private_data::Word,
     selection::{
@@ -38,10 +39,12 @@ use crate::domain::{
 };
 
 type DraggedArea = fn(Drag, Point, Rect) -> Rect;
+type PulledArea = fn(&CaptureSession, Drag, Rect) -> Rect;
 type PickedEnd = fn(&dyn Shape, usize, Point) -> Point;
 type ChosenPlace = fn(usize, usize) -> usize;
 
 const GRIP_REACH: i32 = 6;
+const MAGNET_REACH: i32 = 6;
 const HANDLE_SIZE: i32 = 8;
 const CLICK_SLOP: i32 = 4;
 const WINDOW_OUTLINE_REACH: i32 = 2;
@@ -51,6 +54,7 @@ const HIT_SLOP: i32 = 4;
 const OUTLINE_GAP: i32 = 4;
 const PRIVATE_GAP: i32 = 4;
 const DRAGGED_AREAS: [DraggedArea; 2] = [Drag::selection, Drag::proportional];
+const PULLED_AREAS: [PulledArea; 2] = [|_, _, area| area, CaptureSession::pulled];
 const STROKE_ENDS: [fn(&dyn Shape, Point) -> Point; 2] = [|_, at| at, |stroke, at| stroke.constrained(at)];
 const PICKED_ENDS: [PickedEnd; 2] = [|_, _, at| at, |shape, end, at| shape.constrained_end(end, at)];
 const PICKED_NUDGES: [i32; 2] = [1, 10];
@@ -382,7 +386,8 @@ impl CaptureSession {
         let dragged_area = DRAGGED_AREAS[usize::from(modifiers.is_shift)];
 
         if let Some(drag) = self.drag {
-            self.select(Some(dragged_area(drag, pixel, self.bounds)));
+            let pulled_area = PULLED_AREAS[usize::from(modifiers.is_control && !modifiers.is_shift)];
+            self.select(Some(pulled_area(self, drag, dragged_area(drag, pixel, self.bounds))));
             return;
         }
 
@@ -1587,6 +1592,24 @@ impl CaptureSession {
         };
 
         self.select(Some(window));
+    }
+
+    fn pulled(&self, drag: Drag, area: Rect) -> Rect {
+        let slop = self.picture_px(CLICK_SLOP);
+        let reach = self.picture_px(MAGNET_REACH);
+
+        if area.width() <= slop && area.height() <= slop {
+            return area;
+        }
+
+        let Some(mut targets) = self.targets.magnet_targets(area.inflated(reach)) else {
+            return area;
+        };
+
+        targets.push(self.bounds);
+        let shows = |target: Rect, at: Point| self.targets.shows(target, at);
+
+        Magnet::new(&targets, reach, &shows).pulled(area, drag).moved_inside(self.bounds)
     }
 
     fn clicked_window(&self, drag: Drag) -> Option<Rect> {
@@ -2962,6 +2985,63 @@ mod tests {
         session.find_elements_with(Rc::new(NestedButton::default()), SCREEN_OFFSET);
 
         session
+    }
+
+    fn drag_holding(session: &mut CaptureSession, from: Point, to: Point, modifiers: Modifiers) {
+        session.press(from, modifiers);
+        session.move_to(to, modifiers);
+        session.release();
+    }
+
+    #[test]
+    fn an_area_drawn_with_control_close_to_an_element_lands_on_its_edges() {
+        let mut session = with_one_button();
+        drag_holding(&mut session, point(537, 323), point(603, 347), CONTROL);
+
+        assert_eq!(session.selection(), Some(BUTTON));
+    }
+
+    #[test]
+    fn a_side_dragged_with_control_close_to_a_window_edge_lands_on_it_and_the_other_sides_stay() {
+        let mut session = with_one_button();
+        drag(&mut session, point(300, 320), point(450, 380));
+        drag_holding(&mut session, point(450, 350), point(503, 350), CONTROL);
+
+        assert_eq!(session.selection(), Some(Rect { left: 300, top: 320, right: 500, bottom: 380 }));
+    }
+
+    #[test]
+    fn control_let_go_in_the_middle_of_a_drag_frees_the_area_again() {
+        let mut session = with_one_button();
+        session.press(point(537, 323), NO_MODIFIERS);
+        session.move_to(point(603, 347), CONTROL);
+
+        assert_eq!(session.selection(), Some(BUTTON));
+
+        session.move_to(point(603, 347), NO_MODIFIERS);
+        session.release();
+
+        assert_eq!(session.selection(), Some(Rect::spanning(point(537, 323), point(603, 347))));
+    }
+
+    #[test]
+    fn without_control_or_with_shift_too_the_area_follows_the_pointer_exactly() {
+        let free = Some(Rect::spanning(point(537, 323), point(603, 347)));
+
+        for modifiers in [NO_MODIFIERS, CONTROL_SHIFT] {
+            let mut session = with_one_button();
+            drag_holding(&mut session, point(537, 323), point(603, 347), modifiers);
+
+            assert_eq!(session.selection(), free);
+        }
+    }
+
+    #[test]
+    fn with_no_element_search_control_leaves_the_area_where_the_pointer_is() {
+        let mut session = with_windows();
+        drag_holding(&mut session, point(497, 303), point(650, 350), CONTROL);
+
+        assert_eq!(session.selection(), Some(Rect::spanning(point(497, 303), point(650, 350))));
     }
 
     fn measured_words(session: &CaptureSession) -> Vec<String> {

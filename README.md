@@ -45,6 +45,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 - Freezes every monitor, so open menus and tooltips hold still while you pick
 - Drag an area, or click a window to take it whole
 - Boxes, pictures and lines of text light up under the pointer too: click to take one, or turn the wheel to climb to what is around it (it can be turned off)
+- Hold Ctrl while you drag the area and each side that comes within 6 pixels of a box or window edge sticks to it
 - Hold Alt over one of them to see its size and how many pixels it is from its neighbors. A click keeps the measures as a drawing
 - A magnifier, turned on in the settings, shows the pixel under the pointer, and C copies its color as HEX, RGB or HSL
 - A timer of 3 or 5 seconds, from the tray menu
@@ -88,6 +89,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 | Ctrl+Shift+W           | Capture the active window                                 |
 | Click                  | Select the lit window or element (desktop: the monitor)   |
 | Alt while picking      | Measure the lit element and the gaps around it            |
+| Ctrl while dragging    | Stick the area's sides to the box and window edges nearby |
 | Enter                  | Copy                                                      |
 | Ctrl+C                 | Copy                                                      |
 | Ctrl+S                 | Save                                                      |

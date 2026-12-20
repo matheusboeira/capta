@@ -7,6 +7,7 @@ pub mod history;
 pub mod image;
 pub mod input;
 pub mod layers;
+pub mod magnet;
 pub mod paper;
 pub mod private_data;
 pub mod recent;
