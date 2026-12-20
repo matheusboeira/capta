@@ -170,7 +170,7 @@ impl Bar {
         });
 
         Contents {
-            tools: toolbar::tool_groups(self.placement.leading(), choices),
+            tools: toolbar::tool_groups(choices),
             endings: self.placement.endings().iter().map(|group| group.to_vec()).collect(),
             options,
         }
