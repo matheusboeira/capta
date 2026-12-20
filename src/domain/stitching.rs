@@ -39,17 +39,32 @@ pub struct Strip {
     limit: usize,
     way: Way,
     origin: isize,
-    above: Vec<u32>,
-    below: Vec<u32>,
+    above: Lines,
+    below: Lines,
     view: isize,
     highest: isize,
     lowest: isize,
-    head: Option<Vec<u32>>,
-    tail: Option<Vec<u32>>,
+    head: Option<Lines>,
+    tail: Option<Lines>,
     last: Vec<u32>,
     spare: Vec<u32>,
     last_rows: Vec<u64>,
     shift: isize,
+}
+
+#[derive(Default)]
+struct Lines {
+    pixels: Vec<u32>,
+    hashes: Vec<u64>,
+}
+
+#[derive(Clone, Copy)]
+enum Place {
+    Head(isize),
+    Above(isize),
+    Below(isize),
+    Tail(isize),
+    Last(isize),
 }
 
 struct Band {
@@ -69,8 +84,8 @@ impl Strip {
             limit: limit.max(first.height) as usize,
             way,
             origin: middle as isize,
-            above: Vec::new(),
-            below: Vec::new(),
+            above: Lines::default(),
+            below: Lines::default(),
             view: 0,
             highest: 0,
             lowest: 0,
@@ -95,6 +110,14 @@ impl Strip {
         (self.view - self.highest) as i32
     }
 
+    pub fn view(&self) -> i32 {
+        self.view as i32
+    }
+
+    pub fn go_both_ways(&mut self) {
+        self.way = Way::Both;
+    }
+
     pub fn add(&mut self, frame: Image) -> Progress {
         if frame.width != self.width || frame.height as usize != self.frame_height {
             return Progress::Lost;
@@ -104,7 +127,9 @@ impl Strip {
         let band = self.moving_band(&rows);
 
         let shift_of = |band: &Band| {
-            self.best_shift(&rows, band).or_else(|| self.best_shift(&rows, &self.with_the_blank_around(band)))
+            self.best_shift(&rows, band)
+                .or_else(|| self.best_shift(&rows, &self.with_the_blank_around(band)))
+                .or_else(|| self.found_again(&rows, band).map(|view| view - self.view))
         };
 
         let Some(shift) = band.as_ref().map_or(Some(0), shift_of) else {
@@ -120,7 +145,7 @@ impl Strip {
 
         let stills = band.map_or((0, 0), |band| (band.top, self.frame_height - band.bottom));
         self.keep_the_ends(view);
-        self.settle(&frame.bgra_pixels, view, stills);
+        self.settle(&frame.bgra_pixels, &rows, view, stills);
         (self.view, self.highest, self.lowest) = (view, highest, lowest);
         self.spare = std::mem::replace(&mut self.last, frame.bgra_pixels);
         self.last_rows = rows;
@@ -138,11 +163,11 @@ impl Strip {
         let (width, height) = (self.width.max(1) as usize, self.height().max(1) as usize);
         let (columns, rows) = (size.width.max(1) as usize, size.height.max(1) as usize);
         let (across, down) = (spots(columns, width), spots(rows, height));
-        let (across, ends) = (&across, (self.lo(), self.hi()));
+        let (across, ends) = (&across, self.ends());
 
         let shrunk_row = |pair: &[usize]| {
             let lines: [&[u32]; SAMPLES] =
-                std::array::from_fn(|part| self.row(self.highest + pair[part] as isize, ends));
+                std::array::from_fn(|part| self.row(self.place(self.highest + pair[part] as isize, ends)));
             across.chunks(SAMPLES).map(move |xs| averaged(lines.iter().flat_map(|line| xs.iter().map(|x| line[*x]))))
         };
 
@@ -158,87 +183,123 @@ impl Strip {
     }
 
     pub fn into_image(self) -> Image {
-        let rows = self.highest..self.lowest + self.frame_height as isize;
+        let (rows, ends) = (self.highest..self.lowest + self.frame_height as isize, self.ends());
 
         Image {
             width: self.width,
             height: self.height(),
-            bgra_pixels: rows.flat_map(|row| self.row(row, (self.lo(), self.hi())).iter().copied()).collect(),
+            bgra_pixels: rows.flat_map(|row| self.row(self.place(row, ends)).iter().copied()).collect(),
         }
     }
 
-    fn lo(&self) -> isize {
-        self.origin - self.settled_rows(&self.above)
+    fn ends(&self) -> (isize, isize) {
+        (self.origin - self.above.count(), self.origin + self.below.count())
     }
 
-    fn hi(&self) -> isize {
-        self.origin + self.settled_rows(&self.below)
-    }
-
-    fn settled_rows(&self, pixels: &[u32]) -> isize {
-        (pixels.len() / self.width.max(1) as usize) as isize
-    }
-
-    fn row(&self, page_row: isize, (lo, hi): (isize, isize)) -> &[u32] {
+    fn place(&self, page_row: isize, (lo, hi): (isize, isize)) -> Place {
         match (page_row < lo, page_row < hi) {
-            (true, _) => line(self.head.as_deref().unwrap_or(&self.last), self.width, page_row - self.highest),
-            (false, true) if page_row < self.origin => line(&self.above, self.width, self.origin - 1 - page_row),
-            (false, true) => line(&self.below, self.width, page_row - self.origin),
-            (false, false) => match &self.tail {
-                Some(tail) => line(tail, self.width, page_row - hi),
-                None => line(&self.last, self.width, page_row - self.lowest),
-            },
+            (true, _) if self.head.is_some() => Place::Head(page_row - self.highest),
+            (true, _) => Place::Last(page_row - self.highest),
+            (false, true) if page_row < self.origin => Place::Above(self.origin - 1 - page_row),
+            (false, true) => Place::Below(page_row - self.origin),
+            (false, false) if self.tail.is_some() => Place::Tail(page_row - hi),
+            (false, false) => Place::Last(page_row - self.lowest),
+        }
+    }
+
+    fn row(&self, place: Place) -> &[u32] {
+        let (pixels, index) = self.source(place, |lines| &lines.pixels, &self.last);
+
+        line(pixels, self.width, index)
+    }
+
+    fn hash(&self, place: Place) -> u64 {
+        let (hashes, index) = self.source(place, |lines| &lines.hashes, &self.last_rows);
+
+        hashes[index.max(0) as usize]
+    }
+
+    fn source<'a, T>(&'a self, place: Place, part: fn(&Lines) -> &Vec<T>, last: &'a [T]) -> (&'a [T], isize) {
+        let kept = |lines: &'a Option<Lines>| lines.as_ref().map_or(last, |lines| part(lines).as_slice());
+
+        match place {
+            Place::Head(index) => (kept(&self.head), index),
+            Place::Above(index) => (part(&self.above), index),
+            Place::Below(index) => (part(&self.below), index),
+            Place::Tail(index) => (kept(&self.tail), index),
+            Place::Last(index) => (last, index),
         }
     }
 
     fn keep_the_ends(&mut self, view: isize) {
-        let (lo, hi, height) = (self.lo(), self.hi(), self.frame_height as isize);
+        let ((lo, hi), height) = (self.ends(), self.frame_height as isize);
         let (was_highest, was_lowest) = (self.view == self.highest, self.view == self.lowest);
-
-        if view <= self.highest {
-            self.head = None;
-        } else if was_highest {
-            self.head = Some(self.last_rows_between(0, lo - self.view));
-        }
-
-        if view >= self.lowest {
-            self.tail = None;
-        } else if was_lowest {
-            self.tail = Some(self.last_rows_between(hi - self.view, height));
-        }
-    }
-
-    fn last_rows_between(&self, from: isize, to: isize) -> Vec<u32> {
         let width = self.width as usize;
+        let kept = |from: isize, to: isize| Lines::taken(&self.last, &self.last_rows, width, from, to);
 
-        self.last[from.max(0) as usize * width..to.max(from).max(0) as usize * width].to_vec()
-    }
-
-    fn settle(&mut self, frame: &[u32], view: isize, (still_top, still_bottom): (usize, usize)) {
-        let (height, middle, width) = (self.frame_height as isize, self.middle as isize, self.width as usize);
-        let rows_of = |pixels: &[u32], from: isize, to: isize| match from < to {
-            true => pixels[from as usize * width..to as usize * width].to_vec(),
-            false => Vec::new(),
+        let head = match (view <= self.highest, was_highest) {
+            (true, _) => None,
+            (false, true) => Some(kept(0, lo - self.view)),
+            (false, false) => self.head.take(),
         };
 
-        let (lowest_line, hi) = (view + middle.min(height - still_bottom as isize), self.hi());
+        let tail = match (view >= self.lowest, was_lowest) {
+            (true, _) => None,
+            (false, true) => Some(kept(hi - self.view, height)),
+            (false, false) => self.tail.take(),
+        };
 
-        if view >= self.lowest && lowest_line > hi {
-            let start = (view + still_top as isize).max(hi).min(lowest_line).min(self.view + height).max(hi);
-            let bridged = rows_of(&self.last, hi - self.view, start - self.view);
-            let fresh = rows_of(frame, start - view, lowest_line - view);
-            self.below.extend(bridged.into_iter().chain(fresh));
+        (self.head, self.tail) = (head, tail);
+    }
+
+    fn settle(&mut self, frame: &[u32], rows: &[u64], view: isize, (still_top, still_bottom): (usize, usize)) {
+        let (height, middle, width) = (self.frame_height as isize, self.middle as isize, self.width as usize);
+        let ((lo, hi), (still_top, still_bottom)) = (self.ends(), (still_top as isize, still_bottom as isize));
+        let from_last = |from: isize, to: isize| Lines::taken(&self.last, &self.last_rows, width, from, to);
+        let from_frame = |from: isize, to: isize| Lines::taken(frame, rows, width, from, to);
+        let lowest_line = view + middle.min(height - still_bottom);
+
+        let below = (view >= self.lowest && lowest_line > hi).then(|| {
+            let start = (view + still_top).max(hi).min(lowest_line).min(self.view + height).max(hi);
+            [from_last(hi - self.view, start - self.view), from_frame(start - view, lowest_line - view)]
+        });
+
+        let highest_line = view + middle.max(still_top);
+
+        let above = (view <= self.highest && highest_line < lo).then(|| {
+            let cut = (view + height - still_bottom).min(lo).max(highest_line).max(self.view).min(lo);
+            [from_last(cut - self.view, lo - self.view), from_frame(highest_line - view, cut - view)]
+                .map(|lines| lines.upward(width))
+        });
+
+        below.into_iter().flatten().for_each(|lines| self.below.append(lines));
+        above.into_iter().flatten().for_each(|lines| self.above.append(lines));
+    }
+
+    fn found_again(&self, rows: &[u64], band: &Band) -> Option<isize> {
+        if self.way != Way::Both {
+            return None;
         }
 
-        let (highest_line, lo) = (view + middle.max(still_top as isize), self.lo());
+        let ends = self.ends();
+        let whole: Vec<u64> = (self.highest..self.lowest + self.frame_height as isize)
+            .map(|row| self.hash(self.place(row, ends)))
+            .collect();
+        let moving = &rows[band.top..band.bottom];
+        let tolerated = moving.len() / TOLERATED_MISMATCH_SHARE;
+        let view_of = |start: usize| self.highest + start as isize - band.top as isize;
 
-        if view <= self.highest && highest_line < lo {
-            let cut = (view + height - still_bottom as isize).min(lo).max(highest_line).max(self.view).min(lo);
-            let bridged = rows_of(&self.last, cut - self.view, lo - self.view);
-            let fresh = rows_of(frame, highest_line - view, cut - view);
-            let upward = |pixels: Vec<u32>| pixels.chunks(width).rev().flatten().copied().collect::<Vec<u32>>();
-            self.above.extend(upward(bridged).into_iter().chain(upward(fresh)));
-        }
+        let fitting = |start: usize| {
+            let differs = |(new, old): &(&u64, &u64)| new != old;
+            let missed = moving.iter().zip(&whole[start..]).filter(differs).take(tolerated + 1).count();
+
+            (missed <= tolerated).then_some((start, missed))
+        };
+
+        let closeness = |(start, missed): &(usize, usize)| (*missed, view_of(*start).abs_diff(self.view));
+        let best = (0..=whole.len().checked_sub(moving.len())?).filter_map(fitting).min_by_key(closeness)?;
+
+        Some(view_of(best.0))
     }
 
     fn moving_band(&self, rows: &[u64]) -> Option<Band> {
@@ -279,6 +340,37 @@ impl Strip {
         let best = shifts.filter_map(fitting_mismatches).min_by_key(closeness);
 
         best.map(|(shift, _)| shift)
+    }
+}
+
+impl Lines {
+    fn taken(pixels: &[u32], hashes: &[u64], width: usize, from: isize, to: isize) -> Lines {
+        if from >= to {
+            return Lines::default();
+        }
+
+        let (from, to) = (from as usize, to as usize);
+
+        Lines {
+            pixels: pixels[from * width..to * width].to_vec(),
+            hashes: hashes[from..to].to_vec(),
+        }
+    }
+
+    fn upward(self, width: usize) -> Lines {
+        Lines {
+            pixels: self.pixels.chunks(width.max(1)).rev().flatten().copied().collect(),
+            hashes: self.hashes.into_iter().rev().collect(),
+        }
+    }
+
+    fn append(&mut self, lines: Lines) {
+        self.pixels.extend(lines.pixels);
+        self.hashes.extend(lines.hashes);
+    }
+
+    fn count(&self) -> isize {
+        self.hashes.len() as isize
     }
 }
 
@@ -597,6 +689,24 @@ mod tests {
         assert_eq!((strip.newest_top(), strip.height()), (0, 140 + VIEW - 80));
         strip.add(view_of(&page, 100));
         assert_eq!(strip.newest_top(), 20);
+    }
+
+    #[test]
+    fn both_ways_a_long_jump_back_into_the_capture_is_found_again() {
+        let page = page(300);
+        let mut strip = Strip::new(view_of(&page, 100), NO_LIMIT, Way::Both);
+        [130, 160, 190].iter().for_each(|top| assert_eq!(strip.add(view_of(&page, *top)), Progress::Moved));
+
+        assert_eq!(strip.add(view_of(&page, 110)), Progress::Moved);
+        assert_eq!((strip.newest_top(), strip.view()), (10, 10));
+        assert_eq!(strip.add(view_of(&page, 260)), Progress::Lost);
+        assert_eq!(strip.add(view_of(&page, 135)), Progress::Moved);
+        assert_eq!(strip.into_image().bgra_pixels, rows_of(&page, 100, 190 + VIEW));
+    }
+
+    #[test]
+    fn one_way_a_long_jump_back_stays_lost() {
+        assert_eq!(stitched(Way::Down, &[100, 130, 160, 190, 110]).0[3], Progress::Lost);
     }
 
     #[test]

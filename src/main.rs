@@ -37,7 +37,7 @@ use infrastructure::{
     text_reader::TextCopy,
     theme,
     video_file::VideoFiles,
-    wheel::PostedWheel,
+    wheel::{HookedWheel, PostedWheel},
 };
 use interface::{
     CaptureKit,
@@ -177,6 +177,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         settings: settings.clone(),
         camera: Rc::new(ScreenCamera::default()),
         wheel: Rc::new(PostedWheel),
+        hold: Rc::new(HookedWheel),
         pins: Rc::new(PageEditor::new(pin_kit)),
         fonts: chrome_fonts.clone(),
     });

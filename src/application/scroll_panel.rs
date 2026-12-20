@@ -30,7 +30,7 @@ const DISTANCE: i32 = 8;
 const RING: i32 = 2;
 const PREVIEW_WIDTH: i32 = 104;
 const PREVIEW_PADDING: i32 = 6;
-const PREVIEW_EVERY: Duration = Duration::from_millis(66);
+const PREVIEW_EVERY: Duration = Duration::from_millis(33);
 const RESULT_HEIGHT_PERCENT: i32 = 50;
 const SMALL_SCREEN_RESULT_PERCENT: i32 = 65;
 const COMFORTABLE_RESULT_HEIGHT: i32 = 520;
@@ -149,26 +149,26 @@ pub struct ScrollLook {
 
 #[derive(Debug, Default)]
 pub struct PreviewPace {
-    drawn: Option<(Instant, i32)>,
-    is_due: bool,
+    drawn: Option<(Instant, PreviewLook)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreviewLook {
+    pub height: i32,
+    pub newest: i32,
 }
 
 impl PreviewPace {
-    pub fn asks_to_draw(&mut self, height: i32, now: Instant) -> bool {
-        let is_fresh = self.drawn.is_some_and(|(_, drawn)| drawn == height);
+    pub fn asks_to_draw(&mut self, look: PreviewLook, now: Instant) -> bool {
+        let is_fresh = self.drawn.is_some_and(|(_, drawn)| drawn == look);
         let is_too_soon = self.drawn.is_some_and(|(at, _)| now.duration_since(at) < PREVIEW_EVERY);
         let draws = !is_fresh && !is_too_soon;
-        self.is_due = !is_fresh && is_too_soon;
 
         if draws {
-            self.drawn = Some((now, height));
+            self.drawn = Some((now, look));
         }
 
         draws
-    }
-
-    pub fn is_due(&self) -> bool {
-        self.is_due
     }
 
     pub fn forget(&mut self) {
@@ -717,20 +717,20 @@ mod tests {
     }
 
     #[test]
-    fn the_preview_draws_a_new_height_at_most_every_66_ms_and_keeps_the_last_one_due() {
+    fn the_preview_draws_a_change_at_most_every_33_ms() {
         let start = Instant::now();
         let later = |ms: u64| start + Duration::from_millis(ms);
+        let look = PreviewLook { height: 100, newest: 0 };
         let mut pace = PreviewPace::default();
 
-        assert!(pace.asks_to_draw(100, start));
-        assert!(!pace.asks_to_draw(100, later(200)));
-        assert!(!pace.is_due());
-        assert!(!pace.asks_to_draw(120, later(30)));
-        assert!(pace.is_due());
-        assert!(pace.asks_to_draw(120, later(70)));
-        assert!(!pace.is_due());
+        assert!(pace.asks_to_draw(look, start));
+        assert!(!pace.asks_to_draw(look, later(200)));
+        assert!(!pace.asks_to_draw(PreviewLook { newest: 20, ..look }, later(20)));
+        assert!(pace.asks_to_draw(PreviewLook { newest: 20, ..look }, later(40)));
+        assert!(!pace.asks_to_draw(PreviewLook { height: 140, ..look }, later(50)));
+        assert!(pace.asks_to_draw(PreviewLook { height: 140, ..look }, later(80)));
         pace.forget();
-        assert!(pace.asks_to_draw(120, later(71)));
+        assert!(pace.asks_to_draw(PreviewLook { height: 140, ..look }, later(81)));
     }
 
     #[test]

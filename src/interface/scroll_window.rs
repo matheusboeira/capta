@@ -33,11 +33,11 @@ use super::{
 use crate::{
     application::{
         chrome::Label,
-        ports::{AreaCamera, DeliveryFailure, Destination, Receipt, SettingsStore, Wheel},
+        ports::{AreaCamera, DeliveryFailure, Destination, Receipt, SettingsStore, Wheel, WheelHold},
         press::Press,
         scroll_panel::{
-            PanelControl, PanelLayout, Pointing, PreviewPace, ScrollLook, ScrollPanel, panel_place, picture_spot,
-            preview_place, preview_room, result_place, ring_width,
+            PanelControl, PanelLayout, Pointing, PreviewLook, PreviewPace, ScrollLook, ScrollPanel, panel_place,
+            picture_spot, preview_place, preview_room, result_place, ring_width,
         },
         scrolling::{Direction, Mode, Phase, ScrollingCapture, Tick},
     },
@@ -67,6 +67,7 @@ pub struct ScrollKit {
     pub settings: Rc<dyn SettingsStore>,
     pub camera: Rc<dyn AreaCamera>,
     pub wheel: Rc<dyn Wheel>,
+    pub hold: Rc<dyn WheelHold>,
     pub pins: Rc<dyn Destination>,
     pub fonts: Rc<Fonts>,
 }
@@ -140,7 +141,7 @@ fn open(kit: Rc<ScrollKit>, area: Rect) -> Result<()> {
 }
 
 fn live_scroll(kit: Rc<ScrollKit>, area: Rect, scale: Scale, [ring, tip, preview]: [HWND; 3]) -> LiveScroll {
-    let capture = ScrollingCapture::new(area, Rc::clone(&kit.camera), Rc::clone(&kit.wheel));
+    let capture = ScrollingCapture::new(area, Rc::clone(&kit.camera), Rc::clone(&kit.wheel), Rc::clone(&kit.hold));
     let texts = texts(kit.settings.load().language);
 
     LiveScroll {
@@ -361,7 +362,7 @@ impl LiveScroll {
 
         if self.look() != before {
             self.refresh(window);
-        } else if self.pace.borrow().is_due() {
+        } else {
             self.refresh_preview();
         }
 
@@ -440,7 +441,12 @@ impl LiveScroll {
             return;
         };
 
-        if !self.pace.borrow_mut().asks_to_draw(capture.captured().height, Instant::now()) {
+        let look = PreviewLook {
+            height: capture.captured().height,
+            newest: capture.newest_top(),
+        };
+
+        if !self.pace.borrow_mut().asks_to_draw(look, Instant::now()) {
             return;
         }
 

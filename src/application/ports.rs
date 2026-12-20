@@ -147,6 +147,12 @@ pub trait Wheel {
     fn turn(&self, at: Point, delta: i32);
 }
 
+pub trait WheelHold {
+    fn hold(&self, area: Rect);
+    fn let_go(&self);
+    fn take(&self) -> i32;
+}
+
 pub trait ReleaseFeed: Send + Sync {
     fn manifest(&self) -> Option<String>;
     fn download(&self, url: &str) -> Option<Vec<u8>>;

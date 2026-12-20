@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use super::ports::{AreaCamera, Wheel};
+use super::ports::{AreaCamera, Wheel, WheelHold};
 use crate::domain::{
     geometry::{Rect, Size},
     image::Image,
@@ -16,6 +16,11 @@ const STARTING_PHASES: [Phase; 2] = [Phase::Rolling, Phase::ByHand];
 const FULL_SPEED_HEIGHT: i32 = 300;
 const TICKS_TO_SETTLE: u32 = 30;
 const TICKS_TO_GIVE_UP: u32 = 60;
+const TICKS_TO_REST: u32 = 4;
+const RELEASE_WAIT: u32 = 24;
+const STEADY_SHARE: i32 = 2;
+const LEARNING: f32 = 0.5;
+const FIRST_PIXELS_PER_TURN: f32 = 1.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -49,30 +54,51 @@ pub struct Preview {
     pub current: Rect,
 }
 
+#[derive(Clone, Copy)]
+struct Release {
+    view: i32,
+    turn: i32,
+    ticks: u32,
+    still_ticks: u32,
+}
+
 pub struct ScrollingCapture {
     area: Rect,
     camera: Rc<dyn AreaCamera>,
     wheel: Rc<dyn Wheel>,
+    hold: Rc<dyn WheelHold>,
     phase: Phase,
     direction: Direction,
     strip: Option<Strip>,
     idle_ticks: u32,
     has_moved: bool,
     is_lost: bool,
+    held: i32,
+    release: Option<Release>,
+    pixels_per_turn: f32,
 }
 
 impl ScrollingCapture {
-    pub fn new(area: Rect, camera: Rc<dyn AreaCamera>, wheel: Rc<dyn Wheel>) -> ScrollingCapture {
+    pub fn new(
+        area: Rect,
+        camera: Rc<dyn AreaCamera>,
+        wheel: Rc<dyn Wheel>,
+        hold: Rc<dyn WheelHold>,
+    ) -> ScrollingCapture {
         ScrollingCapture {
             area,
             camera,
             wheel,
+            hold,
             phase: Phase::Ready,
             direction: Direction::Down,
             strip: None,
             idle_ticks: 0,
             has_moved: false,
             is_lost: false,
+            held: 0,
+            release: None,
+            pixels_per_turn: FIRST_PIXELS_PER_TURN,
         }
     }
 
@@ -94,6 +120,10 @@ impl ScrollingCapture {
         Size { width: self.area.width(), height }
     }
 
+    pub fn newest_top(&self) -> i32 {
+        self.strip.as_ref().map_or(0, Strip::newest_top)
+    }
+
     pub fn start(&mut self, direction: Direction, mode: Mode) -> bool {
         self.direction = direction;
 
@@ -105,17 +135,27 @@ impl ScrollingCapture {
         self.strip = Some(Strip::new(first, LONGEST_CAPTURE, way));
         self.phase = STARTING_PHASES[mode as usize];
 
+        if mode == Mode::Manual {
+            self.hold.hold(self.area);
+        }
+
         true
     }
 
     pub fn tick(&mut self) -> Tick {
-        if matches!(self.phase, Phase::Rolling | Phase::Still) {
-            self.wheel.turn(self.area.center(), wheel_step_for(self.area) * WHEEL_SIGNS[self.direction as usize]);
+        match self.phase {
+            Phase::Rolling | Phase::Still => {
+                self.wheel.turn(self.area.center(), wheel_step_for(self.area) * WHEEL_SIGNS[self.direction as usize])
+            }
+            Phase::ByHand => self.pass_on_what_is_held(),
+            Phase::Ready => {}
         }
 
         let Some(progress) = self.shoot() else {
             return Tick::Continue;
         };
+
+        self.learn(progress);
 
         self.follow(progress)
     }
@@ -123,6 +163,7 @@ impl ScrollingCapture {
     pub fn finish(&mut self) -> Option<Image> {
         self.phase = Phase::Ready;
 
+        self.hold.let_go();
         self.camera.rest();
 
         self.strip.take().map(Strip::into_image)
@@ -132,16 +173,79 @@ impl ScrollingCapture {
         let strip = self.strip.as_ref()?;
         let whole = Size { width: self.area.width(), height: strip.height() };
         let size = fitted(whole, room);
-        let newest = strip.newest_top();
         let scaled = |row: i32| row * size.height / whole.height.max(1);
-        let current = Rect {
+
+        let framed = |top: i32| Rect {
             left: 0,
-            top: scaled(newest),
+            top: scaled(top),
             right: size.width,
-            bottom: scaled(newest + strip.frame_height()).max(scaled(newest) + 1),
+            bottom: scaled(top + strip.frame_height()).max(scaled(top) + 1),
         };
 
-        Some(Preview { picture: strip.shrunk(size), current })
+        Some(Preview {
+            picture: strip.shrunk(size),
+            current: framed(strip.newest_top()),
+        })
+    }
+
+    fn pass_on_what_is_held(&mut self) {
+        self.held += self.hold.take();
+
+        let Some(strip) = self.strip.as_ref().filter(|_| self.held != 0) else {
+            return;
+        };
+
+        let room = (strip.frame_height() / STEADY_SHARE) as f32 - self.in_flight();
+        let most = (room / self.pixels_per_turn) as i32;
+
+        if most <= 0 {
+            return;
+        }
+
+        let turn = self.held.clamp(-most, most);
+        self.held -= turn;
+        self.release(turn);
+    }
+
+    fn in_flight(&self) -> f32 {
+        let (Some(release), Some(strip)) = (self.release, self.strip.as_ref()) else {
+            return 0.0;
+        };
+
+        let moved = (strip.view() - release.view).abs() as f32;
+
+        (release.turn.abs() as f32 * self.pixels_per_turn - moved).max(0.0)
+    }
+
+    fn release(&mut self, turn: i32) {
+        let view = self.strip.as_ref().map_or(0, Strip::view);
+        self.wheel.turn(self.area.center(), turn);
+
+        let started = Release { view, turn: 0, ticks: 0, still_ticks: 0 };
+        let window = self.release.filter(|release| release.turn.signum() == turn.signum()).unwrap_or(started);
+        self.release = Some(Release { turn: window.turn + turn, ticks: 0, still_ticks: 0, ..window });
+    }
+
+    fn learn(&mut self, progress: Progress) {
+        let Some(mut release) = self.release.take() else {
+            return;
+        };
+
+        release.ticks += 1;
+        release.still_ticks = [0, release.still_ticks + 1][usize::from(progress == Progress::Still)];
+        let rests = release.still_ticks >= TICKS_TO_REST || release.ticks >= RELEASE_WAIT;
+
+        if !rests {
+            self.release = Some(release);
+            return;
+        }
+
+        let moved = self.strip.as_ref().map_or(0, |strip| strip.view() - release.view);
+
+        if moved * -release.turn > 0 {
+            let measured = moved.abs() as f32 / release.turn.abs() as f32;
+            self.pixels_per_turn += (measured - self.pixels_per_turn) * LEARNING;
+        }
     }
 
     fn shoot(&mut self) -> Option<Progress> {
@@ -182,6 +286,8 @@ impl ScrollingCapture {
 
         if is_rolling && !self.has_moved && self.idle_ticks >= TICKS_TO_GIVE_UP {
             self.phase = Phase::ByHand;
+            self.strip.iter_mut().for_each(Strip::go_both_ways);
+            self.hold.hold(self.area);
         }
 
         Tick::Continue
@@ -190,6 +296,7 @@ impl ScrollingCapture {
 
 impl Drop for ScrollingCapture {
     fn drop(&mut self) {
+        self.hold.let_go();
         self.camera.rest();
     }
 }
@@ -237,10 +344,19 @@ mod tests {
         period: i32,
         top: Cell<i32>,
         turns: RefCell<Vec<Point>>,
+        deltas: RefCell<Vec<i32>>,
         rests: Cell<u32>,
+        is_held: Cell<bool>,
+        caught: Cell<i32>,
+        glide: i32,
+        gliding: Cell<i32>,
     }
 
     impl Page {
+        fn slide(&self, rows: i32) {
+            self.top.set((self.top.get() + rows).clamp(0, self.rows - self.view));
+        }
+
         fn shade(&self, row: i32) -> u32 {
             let row = match self.repeated.contains(&row) {
                 true => self.repeated.start + (row - self.repeated.start) % self.period,
@@ -253,6 +369,9 @@ mod tests {
 
     impl AreaCamera for Page {
         fn shoot(&self, area: Rect, _film: Vec<u32>) -> Option<Image> {
+            let step = self.gliding.get().clamp(-self.glide, self.glide);
+            self.gliding.set(self.gliding.get() - step);
+            self.slide(step);
             let top = self.top.get();
             let row = |index: i32| (0..WIDTH).map(move |column| self.shade(top + index) ^ column as u32);
 
@@ -271,8 +390,28 @@ mod tests {
     impl Wheel for Page {
         fn turn(&self, at: Point, delta: i32) {
             self.turns.borrow_mut().push(at);
+            self.deltas.borrow_mut().push(delta);
             let moved = if self.is_frozen { 0 } else { -delta };
-            self.top.set((self.top.get() + moved).clamp(0, self.rows - self.view));
+
+            match self.glide {
+                0 => self.slide(moved),
+                _ => self.gliding.set(self.gliding.get() + moved),
+            }
+        }
+    }
+
+    impl WheelHold for Page {
+        fn hold(&self, area: Rect) {
+            assert_eq!(area.height(), self.view);
+            self.is_held.set(true);
+        }
+
+        fn let_go(&self) {
+            self.is_held.set(false);
+        }
+
+        fn take(&self) -> i32 {
+            self.caught.replace(0)
         }
     }
 
@@ -303,7 +442,12 @@ mod tests {
             period: 1,
             top: Cell::new(0),
             turns: RefCell::new(Vec::new()),
+            deltas: RefCell::new(Vec::new()),
             rests: Cell::new(0),
+            is_held: Cell::new(false),
+            caught: Cell::new(0),
+            glide: 0,
+            gliding: Cell::new(0),
         })
     }
 
@@ -325,7 +469,7 @@ mod tests {
         mode: Mode,
         limit_ticks: usize,
     ) -> (ScrollingCapture, Vec<Tick>) {
-        let mut capture = ScrollingCapture::new(area_of(page.view), page.clone(), page.clone());
+        let mut capture = ScrollingCapture::new(area_of(page.view), page.clone(), page.clone(), page.clone());
         assert!(capture.start(direction, mode));
         let ticks = (0..limit_ticks).map(|_| capture.tick()).take_while(|tick| *tick == Tick::Continue).collect();
 
@@ -409,6 +553,47 @@ mod tests {
         assert_eq!(capture.finish().map(|image| image.bgra_pixels), Some(whole_page(400)));
     }
 
+    fn ticked(capture: &mut ScrollingCapture, ticks: usize) -> bool {
+        (0..ticks).all(|_| {
+            capture.tick();
+            !capture.is_lost()
+        })
+    }
+
+    #[test]
+    fn by_hand_the_wheel_is_held_until_the_capture_ends() {
+        let page = page(400, false);
+        let (mut capture, _) = capture_going(&page, Direction::Down, Mode::Manual, 1);
+        let held_while_capturing = page.is_held.get();
+        capture.finish();
+
+        assert!(held_while_capturing);
+        assert!(!page.is_held.get());
+    }
+
+    #[test]
+    fn a_fast_turn_by_hand_reaches_the_page_in_steps_it_can_follow() {
+        let page = page(600, false);
+        let (mut capture, _) = capture_going(&page, Direction::Down, Mode::Manual, 1);
+        page.caught.set(-300);
+
+        assert!(ticked(&mut capture, 100));
+        assert_eq!(page.top.get(), 300);
+        assert!(page.deltas.borrow().iter().all(|delta| (-VIEW / 2..0).contains(delta)));
+        assert_eq!(capture.captured().height, 300 + VIEW);
+    }
+
+    #[test]
+    fn a_fast_turn_on_a_page_that_glides_flows_without_losing_it() {
+        let page = Rc::new(Page { glide: 25, ..Rc::try_unwrap(page(1000, false)).ok().unwrap() });
+        let (mut capture, _) = capture_going(&page, Direction::Down, Mode::Manual, 1);
+        page.caught.set(-600);
+
+        assert!(ticked(&mut capture, 40));
+        assert_eq!(page.top.get(), 600);
+        assert_eq!(capture.captured().height, 600 + VIEW);
+    }
+
     #[test]
     fn the_preview_shrinks_the_capture_and_marks_the_newest_frame() {
         let page = page(400, false);
@@ -459,7 +644,8 @@ mod tests {
 
     #[test]
     fn a_capture_that_cannot_shoot_does_not_start() {
-        let mut capture = ScrollingCapture::new(area(), Rc::new(Blind), page(400, false));
+        let page = page(400, false);
+        let mut capture = ScrollingCapture::new(area(), Rc::new(Blind), page.clone(), page);
 
         assert!(!capture.start(Direction::Down, Mode::Automatic));
         assert_eq!(capture.phase(), Phase::Ready);
