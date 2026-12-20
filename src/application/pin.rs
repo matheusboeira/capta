@@ -29,12 +29,14 @@ const NOTICE_GAP: i32 = 12;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PinAction {
     Copy,
+    CopyFramed,
     CopyText,
     Save,
     Close,
 }
 
-pub const PIN_MENU: [PinAction; 4] = [PinAction::Copy, PinAction::CopyText, PinAction::Save, PinAction::Close];
+pub const PIN_MENU: [PinAction; 5] =
+    [PinAction::Copy, PinAction::CopyFramed, PinAction::CopyText, PinAction::Save, PinAction::Close];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PinKind {

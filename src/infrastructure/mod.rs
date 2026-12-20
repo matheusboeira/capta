@@ -12,6 +12,7 @@ pub mod file_drag;
 pub mod folder_picker;
 pub mod fonts;
 pub mod frame;
+pub mod framing;
 pub mod gdi;
 pub mod icons;
 pub mod kept_copies;

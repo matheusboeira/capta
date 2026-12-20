@@ -18,10 +18,11 @@ use application::{
 use domain::release::Version;
 use infrastructure::{
     blueprint::Blueprint,
-    clipboard::{Clipboard, ColorClipboard},
+    clipboard::{Clipboard, ColorClipboard, SeeThroughClipboard},
     executable_swap::{self, RunningExecutable},
     file_drag::{self, FileDrag},
     fonts::{CHROME_FACE, Fonts, TEXT_FACE},
+    framing::Framed,
     kept_copies::{KeepingCopy, KeptCopies},
     last_update::LastUpdate,
     logical_size::LogicalSize,
@@ -132,6 +133,9 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
     let kept_copies = Rc::new(KeptCopies::new(settings.clone(), settings.clone()));
     let keeping_copy = Rc::new(KeepingCopy::new(clipboard_as_is.clone(), kept_copies.clone()));
     let clipboard: Rc<dyn Destination> = Rc::new(LogicalSize::new(keeping_copy, settings.clone()));
+    let framed_as_is: Rc<dyn Destination> =
+        Rc::new(KeepingCopy::new(Rc::new(Framed::new(Rc::new(SeeThroughClipboard::new(window)))), kept_copies.clone()));
+    let framed_clipboard: Rc<dyn Destination> = Rc::new(LogicalSize::new(framed_as_is.clone(), settings.clone()));
     let screenshots = Rc::new(ScreenshotsFolder::new(settings.clone()));
     let file: Rc<dyn Destination> = Rc::new(LogicalSize::new(screenshots.clone(), settings.clone()));
     let files_as_is = same_files(screenshots.clone());
@@ -143,6 +147,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         app_window: window,
         settings: settings.clone(),
         clipboard: clipboard.clone(),
+        framed_clipboard,
         text: text.clone(),
         file: files(),
         new_file: files,
@@ -156,6 +161,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         app_window: window,
         settings: settings.clone(),
         clipboard: clipboard_as_is.clone(),
+        framed_clipboard: framed_as_is,
         text: text.clone(),
         file: files_as_is(),
         new_file: files_as_is,

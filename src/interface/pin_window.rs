@@ -66,25 +66,33 @@ use crate::{
 const HANDLED: Option<LRESULT> = Some(LRESULT(0));
 const CURSOR_WAS_SET: Option<LRESULT> = Some(LRESULT(1));
 const PENCIL_PRESSED: u32 = WM_APP + 2;
-const PIN_MENU_ICONS: [Icon; 4] = [icons::COPY, icons::COPY_TEXT, icons::SAVE, icons::CLOSE];
-const MORE_ACTIONS: [CaptionAction; 6] = [
-    CaptionAction::ZoomOut,
-    CaptionAction::ActualSize,
-    CaptionAction::ZoomIn,
-    CaptionAction::Save,
-    CaptionAction::CopyText,
-    CaptionAction::Maximize,
+const PIN_MENU_ICONS: [Icon; 5] = [icons::COPY, icons::COPY, icons::COPY_TEXT, icons::SAVE, icons::CLOSE];
+const MORE_ACTIONS: [MoreAction; 7] = [
+    MoreAction::Caption(CaptionAction::ZoomOut),
+    MoreAction::Caption(CaptionAction::ActualSize),
+    MoreAction::Caption(CaptionAction::ZoomIn),
+    MoreAction::Pin(PinAction::CopyFramed),
+    MoreAction::Caption(CaptionAction::Save),
+    MoreAction::Caption(CaptionAction::CopyText),
+    MoreAction::Caption(CaptionAction::Maximize),
 ];
 const ZOOM_STEPS: [usize; 3] = [0, 1, 2];
-const MORE_COMMANDS: [usize; 3] = [3, 4, 5];
-const MORE_ICONS: [Icon; 3] = [icons::SAVE, icons::COPY_TEXT, icons::MAXIMIZE];
+const MORE_COMMANDS: [usize; 4] = [3, 4, 5, 6];
+const MORE_ICONS: [Icon; 4] = [icons::COPY, icons::SAVE, icons::COPY_TEXT, icons::MAXIMIZE];
 const SUMMARY: usize = MORE_ACTIONS.len();
+
+#[derive(Clone, Copy)]
+enum MoreAction {
+    Caption(CaptionAction),
+    Pin(PinAction),
+}
 
 #[derive(Clone)]
 pub struct PinKit {
     pub app_window: HWND,
     pub settings: Rc<dyn SettingsStore>,
     pub clipboard: Rc<dyn Destination>,
+    pub framed_clipboard: Rc<dyn Destination>,
     pub text: Rc<TextCopy>,
     pub file: Rc<dyn Destination>,
     pub new_file: Rc<dyn Fn() -> Rc<dyn Destination>>,
@@ -622,14 +630,22 @@ impl PinnedCapture {
             ids: ZOOM_STEPS.map(popup_menu::command_at),
             label: words.pin_more[0].into(),
         };
-        let [save, copy_text, maximize] = more_commands([words.pin_menu[2], words.pin_menu[1], words.pin_more[1]]);
-        let groups: [&[Entry]; 4] = [&[self.summary()], &[steps], &[save, copy_text], &[maximize]];
+        let labels = [words.pin_menu[1], words.pin_menu[3], words.pin_menu[2], words.pin_more[1]];
+        let [copy_framed, save, copy_text, maximize] = more_commands(labels);
+        let groups: [&[Entry]; 4] = [&[self.summary()], &[steps], &[copy_framed, save, copy_text], &[maximize]];
         let under =
             self.pin.borrow().corner_button(CaptionAction::More).map(|area| area.translated(client_origin(window)));
         let picked = self.pick_from(window, &groups, under);
         let action = picked.and_then(|index| MORE_ACTIONS.get(index).copied());
 
-        action.and_then(|action| self.press_caption(window, action)).or(HANDLED)
+        action.and_then(|action| self.do_more(window, action)).or(HANDLED)
+    }
+
+    fn do_more(&self, window: HWND, action: MoreAction) -> Option<LRESULT> {
+        match action {
+            MoreAction::Caption(action) => self.press_caption(window, action),
+            MoreAction::Pin(action) => self.act(window, action),
+        }
     }
 
     fn summary(&self) -> Entry {
@@ -642,7 +658,7 @@ impl PinnedCapture {
 
     fn step_the_zoom(&self, window: HWND, wparam: WPARAM) -> Option<LRESULT> {
         let step = popup_menu::index_of(low_word(wparam.0) as i32).filter(|index| ZOOM_STEPS.contains(index))?;
-        self.press_caption(window, MORE_ACTIONS[step]);
+        self.do_more(window, MORE_ACTIONS[step]);
         let menu = self.open_menu.borrow().upgrade();
         menu.iter().for_each(|menu| _ = menu.change(&self.summary()));
 
@@ -652,6 +668,7 @@ impl PinnedCapture {
     fn act(&self, window: HWND, action: PinAction) -> Option<LRESULT> {
         match action {
             PinAction::Copy => self.deliver_to(window, self.kit.clipboard.as_ref(), CaptionAction::Copy),
+            PinAction::CopyFramed => self.deliver_to(window, self.kit.framed_clipboard.as_ref(), CaptionAction::Copy),
             PinAction::CopyText => self.read_text(window),
             PinAction::Save => self.deliver_to(window, self.kit.file.as_ref(), CaptionAction::Save),
             PinAction::Close => close(window),
@@ -750,7 +767,7 @@ impl PinnedCapture {
     }
 }
 
-fn pin_menu(labels: [&str; 4]) -> Vec<Entry> {
+fn pin_menu(labels: [&str; 5]) -> Vec<Entry> {
     let items = labels.into_iter().zip(PIN_MENU_ICONS).enumerate();
 
     items.map(|(index, (label, icon))| Entry::command(popup_menu::command_at(index), label, icon)).collect()
@@ -760,8 +777,8 @@ fn is_under_the_pointer(window: HWND) -> bool {
     Rect::sized(Point::default(), editor_window::size_of_client(window)).contains(cursor_position(window))
 }
 
-fn more_commands(labels: [&str; 3]) -> [Entry; 3] {
-    [0, 1, 2]
+fn more_commands(labels: [&str; 4]) -> [Entry; 4] {
+    [0, 1, 2, 3]
         .map(|index| Entry::command(popup_menu::command_at(MORE_COMMANDS[index]), labels[index], MORE_ICONS[index]))
 }
 

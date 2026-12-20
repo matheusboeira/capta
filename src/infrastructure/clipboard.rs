@@ -7,15 +7,16 @@ use windows::{
         System::{
             DataExchange::{
                 CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
-                SetClipboardData,
+                RegisterClipboardFormatW, SetClipboardData,
             },
             Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
             Ole::{CF_DIB, CF_UNICODETEXT},
         },
     },
-    core::{Error, Result},
+    core::{Error, Result, w},
 };
 
+use super::screenshots;
 use crate::{
     application::ports::{DeliveryFailure, Destination, Receipt, SettingsStore},
     domain::{geometry::Rect, image::Image, shapes::Color},
@@ -31,6 +32,7 @@ const STANDARD_MASKS: [u32; 3] = [0x00FF_0000, 0x0000_FF00, 0x0000_00FF];
 const PALETTE_ENTRY_BYTES: usize = 4;
 const LARGEST_SIDE: i32 = 32_768;
 const ALPHA: u32 = 0xFF00_0000;
+const ALPHA_SHIFT: u32 = 24;
 
 pub struct Clipboard {
     owner: HWND,
@@ -45,6 +47,22 @@ impl Clipboard {
 impl Destination for Clipboard {
     fn deliver(&self, image: &Image, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
         copy(self.owner, image).map(|_| Receipt::Copied).map_err(|_| DeliveryFailure::ClipboardBusy)
+    }
+}
+
+pub struct SeeThroughClipboard {
+    owner: HWND,
+}
+
+impl SeeThroughClipboard {
+    pub fn new(owner: HWND) -> SeeThroughClipboard {
+        SeeThroughClipboard { owner }
+    }
+}
+
+impl Destination for SeeThroughClipboard {
+    fn deliver(&self, image: &Image, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
+        copy_see_through(self.owner, image).map(|_| Receipt::Copied).map_err(|_| DeliveryFailure::ClipboardBusy)
     }
 }
 
@@ -66,6 +84,32 @@ impl Destination for ColorClipboard {
         let copied = color.ok_or_else(Error::empty).and_then(|color| copy_text(self.owner, &color));
 
         copied.map(|_| Receipt::Copied).map_err(|_| DeliveryFailure::ClipboardBusy)
+    }
+}
+
+fn copy_see_through(owner: HWND, image: &Image) -> Result<()> {
+    let png_format = unsafe { RegisterClipboardFormatW(w!("PNG")) };
+    let png = screenshots::see_through_png_in_memory(image)?;
+
+    let Ok(dib) = bottom_up_dib(&over_white(image)) else {
+        let _ = unsafe { GlobalFree(Some(png)) };
+        return Err(Error::from_thread());
+    };
+
+    place_all(owner, &[(dib, u32::from(CF_DIB.0)), (png, png_format)])
+}
+
+fn over_white(image: &Image) -> Image {
+    let flattened = image.bgra_pixels.iter().map(|pixel| {
+        let clear = 0xFF - (pixel >> ALPHA_SHIFT);
+
+        (pixel + (clear | clear << 8 | clear << 16)) | ALPHA
+    });
+
+    Image {
+        width: image.width,
+        height: image.height,
+        bgra_pixels: flattened.collect(),
     }
 }
 
@@ -200,16 +244,28 @@ pub fn copy_text(owner: HWND, text: &str) -> Result<()> {
 }
 
 fn place(owner: HWND, memory: HGLOBAL, format: u16) -> Result<()> {
-    let placed = with_clipboard(owner, || unsafe {
+    place_all(owner, &[(memory, u32::from(format))])
+}
+
+fn place_all(owner: HWND, contents: &[(HGLOBAL, u32)]) -> Result<()> {
+    let mut placed = 0;
+
+    let result = with_clipboard(owner, || unsafe {
         EmptyClipboard()?;
-        SetClipboardData(format.into(), Some(HANDLE(memory.0))).map(|_| ())
+
+        for (memory, format) in contents {
+            SetClipboardData(*format, Some(HANDLE(memory.0)))?;
+            placed += 1;
+        }
+
+        Ok(())
     });
 
-    if placed.is_err() {
-        let _ = unsafe { GlobalFree(Some(memory)) };
+    for (memory, _) in &contents[placed..] {
+        let _ = unsafe { GlobalFree(Some(*memory)) };
     }
 
-    placed
+    result
 }
 
 fn bottom_up_dib(image: &Image) -> Result<HGLOBAL> {
@@ -338,6 +394,21 @@ mod tests {
         let bytes = dib(40, 1, 1, 32, BI_BITFIELDS.0, &[masks, vec![1, 2, 3, 0xFF]].concat());
 
         assert_eq!(image_from_dib(&bytes).unwrap().bgra_pixels, [0xFF03_0201]);
+    }
+
+    #[test]
+    fn a_see_through_picture_goes_to_older_apps_laid_over_white() {
+        let clear = 0x0000_0000;
+        let half_black = 0x8000_0000;
+        let half_red = 0x8080_0000;
+        let solid = 0xFF12_3456;
+        let image = Image {
+            width: 4,
+            height: 1,
+            bgra_pixels: vec![clear, half_black, half_red, solid],
+        };
+
+        assert_eq!(over_white(&image).bgra_pixels, [0xFFFF_FFFF, 0xFF7F_7F7F, 0xFFFF_7F7F, 0xFF12_3456]);
     }
 
     #[test]

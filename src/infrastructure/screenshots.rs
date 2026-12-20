@@ -8,15 +8,16 @@ use std::{
 
 use windows::{
     Win32::{
-        Foundation::{GENERIC_WRITE, SYSTEMTIME},
+        Foundation::{GENERIC_WRITE, HGLOBAL, SYSTEMTIME},
         Graphics::Imaging::{
             CLSID_WICImagingFactory, GUID_ContainerFormatJpeg, GUID_ContainerFormatPng, GUID_WICPixelFormat24bppBGR,
-            GUID_WICPixelFormat32bppBGR, IWICImagingFactory, WICBitmapEncoderNoCache,
+            GUID_WICPixelFormat32bppBGR, GUID_WICPixelFormat32bppBGRA, GUID_WICPixelFormat32bppPBGRA,
+            IWICImagingFactory, WICBitmapEncoderNoCache,
         },
         System::{
             Com::{
-                CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree,
-                StructuredStorage::{IPropertyBag2, PROPBAG2},
+                CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IStream,
+                StructuredStorage::{CreateStreamOnHGlobal, GetHGlobalFromStream, IPropertyBag2, PROPBAG2},
             },
             SystemInformation::GetLocalTime,
             Variant::{VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_R4},
@@ -26,7 +27,7 @@ use windows::{
             Shell::{FOLDERID_LocalAppData, FOLDERID_Screenshots, KF_FLAG_CREATE, SHGetKnownFolderPath},
         },
     },
-    core::{Error, GUID, HSTRING, PCWSTR, PWSTR, Result, w},
+    core::{Error, GUID, HSTRING, Interface, PCWSTR, PWSTR, Result, w},
 };
 
 use super::folder_picker;
@@ -47,6 +48,10 @@ const UNFINISHED_SUFFIX: &str = ".capta-tmp";
 pub const SCREENSHOT: PixelLayout = PixelLayout {
     source: GUID_WICPixelFormat32bppBGR,
     stored: GUID_WICPixelFormat24bppBGR,
+};
+const SEE_THROUGH: PixelLayout = PixelLayout {
+    source: GUID_WICPixelFormat32bppPBGRA,
+    stored: GUID_WICPixelFormat32bppBGRA,
 };
 const PNG: Encoding = Encoding { container: GUID_ContainerFormatPng, quality: None };
 
@@ -225,16 +230,42 @@ fn free_path(folder: &Path, stem: &str, format: ImageFormat, is_taken: impl Fn(&
 }
 
 fn write_image(image: &Image, path: &Path, layout: PixelLayout, encoding: &Encoding) -> Result<()> {
+    unsafe {
+        let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let stream = factory.CreateStream()?;
+        stream.InitializeFromFilename(&HSTRING::from(path), GENERIC_WRITE.0)?;
+
+        encode(&factory, &stream.cast()?, image, layout, encoding)
+    }
+}
+
+pub fn see_through_png_in_memory(image: &Image) -> Result<HGLOBAL> {
+    unsafe {
+        let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let stream = CreateStreamOnHGlobal(HGLOBAL::default(), false)?;
+        let encoded = encode(&factory, &stream, image, SEE_THROUGH, &PNG);
+        let memory = GetHGlobalFromStream(&stream)?;
+
+        encoded.map(|_| memory).inspect_err(|_| {
+            let _ = windows::Win32::Foundation::GlobalFree(Some(memory));
+        })
+    }
+}
+
+fn encode(
+    factory: &IWICImagingFactory,
+    stream: &IStream,
+    image: &Image,
+    layout: PixelLayout,
+    encoding: &Encoding,
+) -> Result<()> {
     let (width, height) = (image.width as u32, image.height as u32);
     let pixels = image.bgra_pixels.as_slice();
     let bytes = unsafe { slice::from_raw_parts(pixels.as_ptr().cast::<u8>(), size_of_val(pixels)) };
 
     unsafe {
-        let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-        let stream = factory.CreateStream()?;
-        stream.InitializeFromFilename(&HSTRING::from(path), GENERIC_WRITE.0)?;
         let encoder = factory.CreateEncoder(&encoding.container, ptr::null())?;
-        encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
+        encoder.Initialize(stream, WICBitmapEncoderNoCache)?;
         let (mut frame, mut options) = (None, None);
         encoder.CreateNewFrame(&mut frame, &mut options)?;
         let frame = frame.ok_or_else(Error::empty)?;

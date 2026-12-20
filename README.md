@@ -66,6 +66,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 **Keep**
 
 - Copy it, or save a PNG or a JPEG to `Pictures\Screenshots`
+- Copy a pin with a frame, from its right-click or ⋯ menu: 48 clear pixels around it, 12 px rounded corners and a soft shadow. Apps that read PNG keep the clear margin, and the others get it on white
 - After copying, a thumbnail stays in the corner for 5 seconds: drag it to a chat or a folder, draw on it again, pin it or save it (it can be turned off)
 - Copy the text in the area, read by Windows' own text recognition
 - Pin an image you copied from any app, or a PNG, JPEG, BMP or GIF from the disk, from the tray menu. Ctrl+V on a pin pins the copied image too
