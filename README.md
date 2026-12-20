@@ -68,6 +68,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 - Copy it, or save a PNG or a JPEG to `Pictures\Screenshots`
 - After copying, a thumbnail stays in the corner for 5 seconds: drag it to a chat or a folder, draw on it again, pin it or save it (it can be turned off)
 - Copy the text in the area, read by Windows' own text recognition
+- Pin an image you copied from any app, or a PNG, JPEG, BMP or GIF from the disk, from the tray menu. Ctrl+V on a pin pins the copied image too
 - Pin it on top of every window in a window of its own, the size of the picture: move, zoom or minimize it, copy or save it with a right click, click its pencil to draw on it where it is, or maximize it to draw with more room
 - Resize a pin or a scrolling capture by its edges to open space around the picture and draw there too: what you draw outside becomes part of it when you copy, save or pin
 - The last 50 captures copied or saved, by day, in a window that also searches the text inside them. The newest 5 are in the tray menu, and the settings also open the window. Copies are kept as PNG files in `%LOCALAPPDATA%\capta\copies` (it can be turned off)
@@ -95,6 +96,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 | Ctrl+S                 | Save                                                      |
 | Ctrl+Shift+C           | Copy the text in the area                                 |
 | F                      | Pin on the screen                                         |
+| Ctrl+V on a pin        | Pin the copied image too                                  |
 | Ctrl+Z / Ctrl+Y        | Undo / redo                                               |
 | Arrows / Shift+arrows  | Move / resize by 1 pixel                                  |
 | Shift while drawing    | Square rectangle, round ellipse, lines and arrows at 45°  |

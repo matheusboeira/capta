@@ -594,8 +594,15 @@ impl PinnedCapture {
             (Key::C, true, false) => self.act(window, PinAction::Copy),
             (Key::C, true, true) => self.act(window, PinAction::CopyText),
             (Key::S, true, false) => self.act(window, PinAction::Save),
+            (Key::V, true, false) => self.pin_pasted_image(),
             _ => None,
         }
+    }
+
+    fn pin_pasted_image(&self) -> Option<LRESULT> {
+        app_window::pin_pasted_image(self.kit.app_window);
+
+        HANDLED
     }
 
     fn show_menu(&self, window: HWND) -> Option<LRESULT> {

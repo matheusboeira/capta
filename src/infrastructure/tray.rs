@@ -36,7 +36,9 @@ pub const SETTINGS_COMMAND: i32 = 4;
 pub const EXIT_COMMAND: i32 = 5;
 pub const UPDATE_COMMAND: i32 = 6;
 pub const CAPTURES_COMMAND: i32 = 7;
-const FIRST_DELAYED_COMMAND: i32 = 8;
+pub const PASTE_COMMAND: i32 = 8;
+pub const OPEN_COMMAND: i32 = 9;
+const FIRST_DELAYED_COMMAND: i32 = 10;
 const CAPTURES: [(i32, Icon); 3] =
     [(CAPTURE_COMMAND, icons::VIEWFINDER), (SCREEN_COMMAND, icons::MONITOR), (WINDOW_COMMAND, icons::WINDOW)];
 const DELAYS: [usize; 2] = [3, 5];
@@ -49,6 +51,7 @@ pub struct TrayMenu<'a> {
     pub shortcuts: &'a [String; 3],
     pub recent: &'a [RecentEntry],
     pub update: UpdateStatus,
+    pub has_image_to_paste: bool,
 }
 
 pub struct RecentEntry {
@@ -196,9 +199,10 @@ pub fn show_in_the_menu(menu: &Menu, texts: &Texts, update: UpdateStatus) -> boo
     menu.change(&update_answer(texts, update))
 }
 
-fn menu(texts: &Texts, state: &TrayMenu) -> [Vec<Entry>; 4] {
+fn menu(texts: &Texts, state: &TrayMenu) -> [Vec<Entry>; 5] {
     [
         captures(texts, state.shortcuts),
+        pictures(texts, state.has_image_to_paste),
         recent_captures(texts, state.recent),
         app_entries(texts, state.update),
         vec![Entry::command(EXIT_COMMAND, texts.exit_menu, icons::POWER)],
@@ -257,6 +261,20 @@ fn captures(texts: &Texts, shortcuts: &[String; 3]) -> Vec<Entry> {
     });
 
     now.chain(delayed).collect()
+}
+
+fn pictures(texts: &Texts, has_image_to_paste: bool) -> Vec<Entry> {
+    let pastes = [
+        Entry::Note {
+            id: NO_COMMAND,
+            label: texts.paste_menu.into(),
+            icon: Some(icons::PIN),
+        },
+        Entry::command(PASTE_COMMAND, texts.paste_menu, icons::PIN),
+    ];
+    let paste = pastes.into_iter().nth(usize::from(has_image_to_paste));
+
+    paste.into_iter().chain([Entry::command(OPEN_COMMAND, texts.open_menu, icons::FOLDER)]).collect()
 }
 
 fn recent_captures(texts: &Texts, recent: &[RecentEntry]) -> Vec<Entry> {
@@ -400,7 +418,7 @@ mod tests {
     #[test]
     fn the_menu_keeps_captures_recent_ones_the_app_and_exit_apart() {
         let recent = [saved("1920 × 1080\t14:32")];
-        let [captures, recent, app, leaving] = menu_with(&recent, UpdateStatus::Unknown);
+        let [captures, pictures, recent, app, leaving] = menu_with(&recent, UpdateStatus::Unknown);
 
         assert_eq!(
             labels(&captures),
@@ -412,6 +430,7 @@ mod tests {
                 "Capturar em 5 s"
             ]
         );
+        assert_eq!(labels(&pictures), ["Colar como pin", "Abrir imagem…"]);
         assert_eq!(labels(&recent), ["Capturas recentes"]);
         let version = format!("Versão {BUILD_NAME}");
         assert_eq!(labels(&app), [version, "Procurar atualizações".into(), "Configurações".into()]);
@@ -422,7 +441,7 @@ mod tests {
     #[test]
     fn the_recent_captures_open_in_their_own_menu_with_their_commands_and_the_window_with_all_of_them() {
         let recent = [saved("1920 × 1080\t14:32"), saved("640 × 480\t09/12")];
-        let [_, recent, _, _] = menu_with(&recent, UpdateStatus::Unknown);
+        let [_, _, recent, _, _] = menu_with(&recent, UpdateStatus::Unknown);
 
         let Entry::Submenu { entries, .. } = &recent[0] else {
             panic!("the recent captures are not a submenu");
@@ -457,7 +476,7 @@ mod tests {
     #[test]
     fn a_kept_copy_shows_the_copy_icon_and_a_saved_capture_the_save_icon() {
         let recent = [RecentEntry { label: "1920 × 1080\t14:32".into(), is_copy: true }, saved("640 × 480\t09/12")];
-        let [_, recent, _, _] = menu_with(&recent, UpdateStatus::Unknown);
+        let [_, _, recent, _, _] = menu_with(&recent, UpdateStatus::Unknown);
 
         let Entry::Submenu { entries, .. } = &recent[0] else {
             panic!("the recent captures are not a submenu");
@@ -475,14 +494,32 @@ mod tests {
         assert_eq!(icons, [drawn(Some(icons::COPY)), drawn(Some(icons::SAVE))]);
     }
 
-    fn menu_with(recent: &[RecentEntry], update: UpdateStatus) -> [Vec<Entry>; 4] {
+    fn menu_with(recent: &[RecentEntry], update: UpdateStatus) -> [Vec<Entry>; 5] {
+        menu_holding(recent, update, true)
+    }
+
+    fn menu_holding(recent: &[RecentEntry], update: UpdateStatus, has_image_to_paste: bool) -> [Vec<Entry>; 5] {
         let shortcuts = ["PrtSc", "Shift+PrtSc", "Alt+PrtSc"].map(String::from);
 
-        menu(&PORTUGUESE, &TrayMenu { shortcuts: &shortcuts, recent, update })
+        menu(&PORTUGUESE, &TrayMenu { shortcuts: &shortcuts, recent, update, has_image_to_paste })
+    }
+
+    #[test]
+    fn pasting_is_offered_only_while_an_image_is_copied_and_opening_always() {
+        let [_, with_image, _, _, _] = menu_holding(&[], UpdateStatus::Unknown, true);
+        let [_, without_image, _, _, _] = menu_holding(&[], UpdateStatus::Unknown, false);
+
+        assert!(matches!(with_image[0], Entry::Command { id: PASTE_COMMAND, .. }));
+        assert!(matches!(without_image[0], Entry::Note { id: NO_COMMAND, .. }));
+        assert!(
+            [&with_image, &without_image]
+                .iter()
+                .all(|group| { matches!(group[1], Entry::Command { id: OPEN_COMMAND, .. }) })
+        );
     }
 
     fn update_entry_for(update: UpdateStatus) -> Entry {
-        let [_, _, app, _] = menu_with(&[], update);
+        let [_, _, _, app, _] = menu_with(&[], update);
 
         app.into_iter().nth(1).unwrap()
     }
@@ -531,6 +568,8 @@ mod tests {
             EXIT_COMMAND,
             UPDATE_COMMAND,
             CAPTURES_COMMAND,
+            PASTE_COMMAND,
+            OPEN_COMMAND,
         ];
 
         assert!(fixed.iter().all(|command| delay_of(*command).is_none() && recent_of(*command).is_none()));
@@ -538,7 +577,7 @@ mod tests {
 
     #[test]
     fn without_recent_captures_their_group_stays_empty() {
-        let [_, recent, _, _] = menu_with(&[], UpdateStatus::Unknown);
+        let [_, _, recent, _, _] = menu_with(&[], UpdateStatus::Unknown);
 
         assert!(recent.is_empty());
     }

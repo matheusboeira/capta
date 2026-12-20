@@ -52,7 +52,7 @@ use crate::{
     },
     infrastructure::{
         app_icon::AppIcon,
-        explorer, keys,
+        clipboard, explorer, folder_picker, keys,
         popup_menu::{self, Menu},
         saved_captures::{self, SavedCapture},
         screen_areas, screenshots, theme, tray,
@@ -333,6 +333,12 @@ pub fn copy_again(window: HWND, kit: &CaptureKit, file: &Path) {
     });
 }
 
+pub fn pin_pasted_image(window: HWND) {
+    if let Some(app) = window_state::state_of::<App>(window) {
+        app.pin_pasted_image(window);
+    }
+}
+
 pub fn capture_kit(window: HWND) -> Option<Rc<CaptureKit>> {
     window_state::state_of::<App>(window).map(|app| Rc::clone(&app.kit))
 }
@@ -465,6 +471,7 @@ impl App {
             shortcuts: &self.kit.compact_shortcuts(),
             recent: &entries,
             update: self.update_status.get(),
+            has_image_to_paste: clipboard::has_image(),
         };
 
         match self.pick_from_menu(tray::menu_for(window, self.kit.texts(), &state)) {
@@ -473,6 +480,8 @@ impl App {
             Ok(tray::WINDOW_COMMAND) => self.capture(window, screen_areas::last_active_window()),
             Ok(tray::SETTINGS_COMMAND) => self.open_settings(window),
             Ok(tray::CAPTURES_COMMAND) => self.open_captures(window),
+            Ok(tray::PASTE_COMMAND) => self.pin_pasted_image(window),
+            Ok(tray::OPEN_COMMAND) => self.pin_opened_image(window),
             Ok(tray::UPDATE_COMMAND) => self.update(window),
             Ok(tray::EXIT_COMMAND) => quit_unless_drawings_would_be_lost(window),
             Ok(command) => {
@@ -481,6 +490,43 @@ impl App {
             }
             Err(_) => {}
         }
+    }
+
+    fn pin_pasted_image(&self, window: HWND) {
+        let texts = self.kit.texts();
+
+        let Some(image) = clipboard::pasted_image(window) else {
+            announce_failure(window, texts.nothing_to_paste, texts);
+            return;
+        };
+
+        self.pin_in_the_middle(window, &image);
+    }
+
+    fn pin_opened_image(&self, window: HWND) {
+        let texts = self.kit.texts();
+
+        let Some(file) = folder_picker::pick_image_to_open(window) else {
+            return;
+        };
+
+        let Ok(image) = saved_captures::read(&file) else {
+            announce_failure(window, texts.open_failed, texts);
+            return;
+        };
+
+        self.pin_in_the_middle(window, &image);
+    }
+
+    fn pin_in_the_middle(&self, window: HWND, image: &Image) {
+        let texts = self.kit.texts();
+
+        let Some(work_area) = screen_areas::work_area_under_cursor() else {
+            announce_failure(window, texts.pin_failed, texts);
+            return;
+        };
+
+        announce(window, &self.kit.previews.deliver(image, work_area), texts);
     }
 
     fn pick_from_menu(&self, menu: Result<Menu>) -> Result<i32> {

@@ -1,12 +1,13 @@
-﻿use std::path::{Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use windows::{
     Win32::{
         Foundation::HWND,
         System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree},
         UI::Shell::{
-            Common::COMDLG_FILTERSPEC, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog,
-            IFileOpenDialog, IFileSaveDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
+            Common::COMDLG_FILTERSPEC, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog,
+            FileSaveDialog, IFileOpenDialog, IFileSaveDialog, IShellItem, SHCreateItemFromParsingName,
+            SIGDN_FILESYSPATH,
         },
     },
     core::{HSTRING, w},
@@ -18,6 +19,23 @@ const FILE_TYPES: [[COMDLG_FILTERSPEC; 1]; 2] = [
     [COMDLG_FILTERSPEC { pszName: w!("PNG"), pszSpec: w!("*.png") }],
     [COMDLG_FILTERSPEC { pszName: w!("JPEG"), pszSpec: w!("*.jpg;*.jpeg") }],
 ];
+
+const OPENED_TYPES: [COMDLG_FILTERSPEC; 1] = [COMDLG_FILTERSPEC {
+    pszName: w!("PNG, JPEG, BMP, GIF"),
+    pszSpec: w!("*.png;*.jpg;*.jpeg;*.bmp;*.gif"),
+}];
+
+pub fn pick_image_to_open(owner: HWND) -> Option<PathBuf> {
+    unsafe {
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let options = dialog.GetOptions().ok()?;
+        dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST).ok()?;
+        dialog.SetFileTypes(&OPENED_TYPES).ok()?;
+        dialog.Show(Some(owner)).ok()?;
+
+        file_system_path(&dialog.GetResult().ok()?)
+    }
+}
 
 pub fn pick_folder(owner: HWND) -> Option<PathBuf> {
     unsafe {

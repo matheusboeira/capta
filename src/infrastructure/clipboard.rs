@@ -3,10 +3,13 @@ use std::{ptr, rc::Rc, thread, time::Duration};
 use windows::{
     Win32::{
         Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND},
-        Graphics::Gdi::{BI_RGB, BITMAPINFOHEADER},
+        Graphics::Gdi::{BI_BITFIELDS, BI_RGB, BITMAPINFOHEADER},
         System::{
-            DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData},
-            Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
+            DataExchange::{
+                CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+                SetClipboardData,
+            },
+            Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
             Ole::{CF_DIB, CF_UNICODETEXT},
         },
     },
@@ -22,6 +25,12 @@ const OPEN_ATTEMPTS: u32 = 10;
 const RETRY_DELAY: Duration = Duration::from_millis(20);
 const BYTES_PER_PIXEL: usize = 4;
 const BITS_PER_PIXEL: u16 = 32;
+const INFO_HEADER_BYTES: usize = 40;
+const BITFIELDS_MASK_BYTES: usize = 12;
+const STANDARD_MASKS: [u32; 3] = [0x00FF_0000, 0x0000_FF00, 0x0000_00FF];
+const PALETTE_ENTRY_BYTES: usize = 4;
+const LARGEST_SIDE: i32 = 32_768;
+const ALPHA: u32 = 0xFF00_0000;
 
 pub struct Clipboard {
     owner: HWND,
@@ -58,6 +67,114 @@ impl Destination for ColorClipboard {
 
         copied.map(|_| Receipt::Copied).map_err(|_| DeliveryFailure::ClipboardBusy)
     }
+}
+
+pub fn has_image() -> bool {
+    unsafe { IsClipboardFormatAvailable(CF_DIB.0.into()) }.is_ok()
+}
+
+pub fn pasted_image(owner: HWND) -> Option<Image> {
+    let mut pasted = None;
+
+    with_clipboard(owner, || {
+        pasted = dib_bytes().and_then(|bytes| image_from_dib(&bytes));
+        Ok(())
+    })
+    .ok()?;
+
+    pasted
+}
+
+fn dib_bytes() -> Option<Vec<u8>> {
+    let memory = HGLOBAL(unsafe { GetClipboardData(CF_DIB.0.into()) }.ok()?.0);
+    let size = unsafe { GlobalSize(memory) };
+    let start = unsafe { GlobalLock(memory).cast::<u8>() };
+
+    if start.is_null() {
+        return None;
+    }
+
+    let bytes = unsafe { std::slice::from_raw_parts(start, size) }.to_vec();
+    let _ = unsafe { GlobalUnlock(memory) };
+
+    Some(bytes)
+}
+
+struct DibLayout {
+    width: usize,
+    height: usize,
+    is_bottom_up: bool,
+    pixel_bytes: usize,
+    first_pixel: usize,
+}
+
+fn image_from_dib(bytes: &[u8]) -> Option<Image> {
+    let layout = dib_layout(bytes)?;
+    let stride = (layout.width * layout.pixel_bytes).div_ceil(4) * 4;
+    let rows = bytes.get(layout.first_pixel..)?;
+
+    if rows.len() < stride * layout.height {
+        return None;
+    }
+
+    let row_at = |index: usize| match layout.is_bottom_up {
+        true => layout.height - 1 - index,
+        false => index,
+    };
+
+    let pixel = |row: usize, column: usize| {
+        let start = row_at(row) * stride + column * layout.pixel_bytes;
+        let [blue, green, red] = [rows[start], rows[start + 1], rows[start + 2]];
+        let alpha = rows.get(start + 3).copied().filter(|_| layout.pixel_bytes == 4).unwrap_or(0xFF);
+
+        u32::from_le_bytes([blue, green, red, alpha])
+    };
+
+    let mut pixels: Vec<u32> = (0..layout.height)
+        .flat_map(|row| (0..layout.width).map(move |column| (row, column)))
+        .map(|(row, column)| pixel(row, column))
+        .collect();
+
+    if pixels.iter().all(|pixel| pixel & ALPHA == 0) {
+        pixels.iter_mut().for_each(|pixel| *pixel |= ALPHA);
+    }
+
+    Some(Image {
+        width: layout.width as i32,
+        height: layout.height as i32,
+        bgra_pixels: pixels,
+    })
+}
+
+fn dib_layout(bytes: &[u8]) -> Option<DibLayout> {
+    let word = |at: usize| Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+    let half = |at: usize| Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?));
+    let header_bytes = word(0)? as usize;
+    let (width, height) = (word(4)? as i32, word(8)? as i32);
+    let (bits, compression, palette) = (half(14)?, word(16)?, word(32)? as usize);
+    let is_standard_bitfields = compression == BI_BITFIELDS.0 && bits == BITS_PER_PIXEL;
+    let masks = [40, 44, 48].map(|at| word(at).unwrap_or_default());
+
+    let is_readable = header_bytes >= INFO_HEADER_BYTES
+        && (1..=LARGEST_SIDE).contains(&width)
+        && (1..=LARGEST_SIDE).contains(&height.abs())
+        && (bits == 24 || bits == BITS_PER_PIXEL)
+        && (compression == BI_RGB.0 || (is_standard_bitfields && masks == STANDARD_MASKS));
+
+    if !is_readable {
+        return None;
+    }
+
+    let has_trailing_masks = compression == BI_BITFIELDS.0 && header_bytes == INFO_HEADER_BYTES;
+    let masks_bytes = usize::from(has_trailing_masks) * BITFIELDS_MASK_BYTES;
+
+    Some(DibLayout {
+        width: width as usize,
+        height: height.unsigned_abs() as usize,
+        is_bottom_up: height > 0,
+        pixel_bytes: usize::from(bits / 8),
+        first_pixel: header_bytes + masks_bytes + palette * PALETTE_ENTRY_BYTES,
+    })
 }
 
 fn copy(owner: HWND, image: &Image) -> Result<()> {
@@ -178,5 +295,58 @@ mod tests {
 
         assert_eq!((header.biWidth, header.biHeight, header.biBitCount, header.biSizeImage), (2, 2, 32, 16));
         assert_eq!(pixels, [3, 4, 1, 2]);
+    }
+
+    fn dib(header_bytes: u32, width: i32, height: i32, bits: u16, compression: u32, rest: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![0; header_bytes as usize];
+        bytes[0..4].copy_from_slice(&header_bytes.to_le_bytes());
+        bytes[4..8].copy_from_slice(&width.to_le_bytes());
+        bytes[8..12].copy_from_slice(&height.to_le_bytes());
+        bytes[12..14].copy_from_slice(&1u16.to_le_bytes());
+        bytes[14..16].copy_from_slice(&bits.to_le_bytes());
+        bytes[16..20].copy_from_slice(&compression.to_le_bytes());
+        bytes.extend_from_slice(rest);
+
+        bytes
+    }
+
+    #[test]
+    fn a_pasted_24_bit_picture_is_read_bottom_row_first_past_the_padding_of_each_row() {
+        let bottom = [1, 2, 3, 4, 5, 6, 0, 0];
+        let top = [7, 8, 9, 10, 11, 12, 0, 0];
+        let image = image_from_dib(&dib(40, 2, 2, 24, BI_RGB.0, &[bottom, top].concat())).unwrap();
+
+        assert_eq!((image.width, image.height), (2, 2));
+        assert_eq!(image.bgra_pixels, [0xFF09_0807, 0xFF0C_0B0A, 0xFF03_0201, 0xFF06_0504]);
+    }
+
+    #[test]
+    fn a_pasted_32_bit_picture_stored_top_down_keeps_its_alpha_unless_every_pixel_has_none() {
+        let see_through = [1, 2, 3, 0x80, 4, 5, 6, 0xFF];
+        let without_alpha = [1, 2, 3, 0, 4, 5, 6, 0];
+
+        let kept = image_from_dib(&dib(40, 2, -1, 32, BI_RGB.0, &see_through)).unwrap();
+        let filled = image_from_dib(&dib(40, 2, -1, 32, BI_RGB.0, &without_alpha)).unwrap();
+
+        assert_eq!(kept.bgra_pixels, [0x8003_0201, 0xFF06_0504]);
+        assert_eq!(filled.bgra_pixels, [0xFF03_0201, 0xFF06_0504]);
+    }
+
+    #[test]
+    fn a_32_bit_picture_with_its_color_masks_after_the_header_starts_past_them() {
+        let masks: Vec<u8> = STANDARD_MASKS.iter().flat_map(|mask| mask.to_le_bytes()).collect();
+        let bytes = dib(40, 1, 1, 32, BI_BITFIELDS.0, &[masks, vec![1, 2, 3, 0xFF]].concat());
+
+        assert_eq!(image_from_dib(&bytes).unwrap().bgra_pixels, [0xFF03_0201]);
+    }
+
+    #[test]
+    fn a_paletted_cut_short_or_odd_mask_picture_is_not_read() {
+        let paletted = dib(40, 1, 1, 8, BI_RGB.0, &[0, 0, 0, 0, 0, 0, 0, 0]);
+        let cut_short = dib(40, 4, 4, 32, BI_RGB.0, &[1, 2, 3, 4]);
+        let odd_masks: Vec<u8> = [0xF800_u32, 0x07E0, 0x001F].iter().flat_map(|mask| mask.to_le_bytes()).collect();
+        let odd = dib(40, 1, 1, 32, BI_BITFIELDS.0, &[odd_masks, vec![1, 2, 3, 4]].concat());
+
+        assert!([paletted, cut_short, odd].iter().all(|bytes| image_from_dib(bytes).is_none()));
     }
 }
