@@ -2,7 +2,8 @@ use super::ports::TextMeasure;
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
     settings::{
-        ColorFormat, Field, ImageFormat, Language, Settings, Switch, Token, VideoEncoder, VideoFormat, VideoQuality,
+        ColorFormat, Field, ImageFormat, Language, Settings, Slider, Switch, Token, VideoEncoder, VideoFormat,
+        VideoQuality,
     },
     shapes::Color,
 };
@@ -81,6 +82,7 @@ pub enum Control {
     AddToken(Token),
     Format(ImageFormat),
     JpegQuality,
+    SmallerShare,
     ColorFormat(ColorFormat),
     VideoQuality(VideoQuality),
     VideoFormat(VideoFormat),
@@ -121,6 +123,14 @@ impl Control {
     pub fn is_reset(self) -> bool {
         matches!(self, Control::Reset(_) | Control::ResetStartup)
     }
+
+    pub fn slider(self) -> Option<Slider> {
+        match self {
+            Control::JpegQuality => Some(Slider::JpegQuality),
+            Control::SmallerShare => Some(Slider::SmallerShare),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,7 +156,7 @@ pub enum Look {
     Text(String, TextStyle),
     Segment(String, bool),
     Switch(bool),
-    Slider(u8),
+    Slider(u8, Slider),
     Button(String),
     GlyphButton(Glyph, String),
     PrimaryButton(Glyph, String),

@@ -19,6 +19,7 @@ use crate::{
     domain::{
         geometry::{Point, Rect, Scale, Size},
         image::Image,
+        settings::Slider,
         shapes::Color,
     },
     infrastructure::{
@@ -245,7 +246,7 @@ impl SettingsPainter<'_> {
             Look::Text(text, style) => self.paint_text(frame, area, text, *style),
             Look::Segment(label, is_chosen) => self.paint_segment(frame, area, label, *is_chosen, is_hovered),
             Look::Switch(is_on) => self.paint_switch(frame, area, *is_on),
-            Look::Slider(quality) => self.paint_slider(frame, area, *quality, is_hovered),
+            Look::Slider(value, kind) => self.paint_slider(frame, area, *value, *kind, is_hovered),
             Look::Button(label) => self.paint_button(frame, area, label, is_hovered),
             Look::GlyphButton(glyph, label) => self.paint_glyph_button(frame, area, (*glyph, label), is_hovered),
             Look::PrimaryButton(glyph, label) => {
@@ -404,9 +405,9 @@ impl SettingsPainter<'_> {
         self.fill(frame, knob, CIRCLE, Tint::opaque(knob_color));
     }
 
-    fn paint_slider(&self, frame: &mut Frame, area: Rect, quality: u8, is_hovered: bool) {
+    fn paint_slider(&self, frame: &mut Frame, area: Rect, value: u8, kind: Slider, is_hovered: bool) {
         let track = slider_track(area, self.scale);
-        let knob = slider_knob(area, quality, self.scale);
+        let knob = slider_knob(area, value, kind, self.scale);
         let reached = Rect { right: (knob.left + knob.right) / 2, ..track };
         let accent = Tint::opaque(self.palette.accent);
         self.fill(frame, track, CIRCLE, self.palette.track);
@@ -594,7 +595,7 @@ pub mod tests {
         },
         domain::{
             release::UpdateStatus,
-            settings::{DEFAULT_JPEG_QUALITY, Settings},
+            settings::{DEFAULT_JPEG_QUALITY, Settings, Slider},
             texts::PORTUGUESE,
         },
         infrastructure::fonts::{CHROME_FACE, HEADING_FACE},
@@ -756,9 +757,10 @@ pub mod tests {
             let painter = painter_for(scale, &fonts, &heading_fonts);
             let mut frame = Frame::blank(client_size(scale)).unwrap();
             let pieces = page_of(Tab::Saving, scale, &fonts);
-            let slider = pieces.iter().find(|piece| matches!(piece.look, Look::Slider(_))).unwrap().area;
-            painter.paint_slider(&mut frame, slider, DEFAULT_JPEG_QUALITY, false);
-            let (track, knob) = (slider_track(slider, scale), slider_knob(slider, DEFAULT_JPEG_QUALITY, scale));
+            let slider = pieces.iter().find(|piece| matches!(piece.look, Look::Slider(..))).unwrap().area;
+            painter.paint_slider(&mut frame, slider, DEFAULT_JPEG_QUALITY, Slider::JpegQuality, false);
+            let (track, knob) =
+                (slider_track(slider, scale), slider_knob(slider, DEFAULT_JPEG_QUALITY, Slider::JpegQuality, scale));
             let quarter = track.left + track.width() / 4;
             let track_ink = ink_rows(&frame, slider, [quarter, quarter + 1]);
             let knob_ink = ink_rows(&frame, slider, [knob.left, knob.right]);

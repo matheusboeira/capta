@@ -114,6 +114,18 @@ pub trait WordReader {
 
 pub trait VideoRecorder {
     fn start(&self, size: Size) -> Option<Box<dyn VideoTake>>;
+    fn shrink(&self, video: &Path, size: Size, length: Duration) -> Box<dyn ShrinkJob>;
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shrinking {
+    Working(f32),
+    Done(PathBuf),
+    Failed,
+}
+
+pub trait ShrinkJob {
+    fn state(&mut self) -> Shrinking;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

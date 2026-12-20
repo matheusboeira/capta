@@ -58,6 +58,7 @@ pub const POWER: Icon = Icon(power);
 pub const SLIDERS: Icon = Icon(sliders);
 pub const KEYBOARD: Icon = Icon(keyboard);
 pub const FOLDER: Icon = Icon(folder);
+pub const SHRINK: Icon = Icon(shrink);
 pub const MORE: Icon = Icon(more);
 pub const DIGITS: [Icon; 5] = [Icon(one), Icon(two), Icon(three), Icon(four), Icon(five)];
 
@@ -290,6 +291,13 @@ fn restore(path: &mut PathBuilder) {
     lines(path, &[at(9.0, 9.0), at(9.0, 6.0), at(18.0, 6.0), at(18.0, 15.0), at(15.0, 15.0)]);
 }
 
+fn shrink(path: &mut PathBuilder) {
+    lines(path, &[at(4.0, 14.0), at(10.0, 14.0), at(10.0, 20.0)]);
+    lines(path, &[at(10.0, 14.0), at(4.0, 20.0)]);
+    lines(path, &[at(20.0, 10.0), at(14.0, 10.0), at(14.0, 4.0)]);
+    lines(path, &[at(14.0, 10.0), at(20.0, 4.0)]);
+}
+
 fn close(path: &mut PathBuilder) {
     lines(path, &[at(6.0, 6.0), at(18.0, 18.0)]);
     lines(path, &[at(18.0, 6.0), at(6.0, 18.0)]);
@@ -476,7 +484,7 @@ fn handle(center: Vector, radius: f32, degrees: f32, reach: f32) -> Vector {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 46] = [
+    const ALL: [Icon; 47] = [
         PAUSE,
         RESUME,
         RECORD,
@@ -518,6 +526,7 @@ mod tests {
         SLIDERS,
         KEYBOARD,
         FOLDER,
+        SHRINK,
         DIGITS[0],
         DIGITS[1],
         DIGITS[2],

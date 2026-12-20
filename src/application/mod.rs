@@ -33,6 +33,7 @@ pub mod text_editing;
 pub mod tips;
 pub mod toolbar_view;
 pub mod update;
+pub mod video_card;
 pub mod viewport;
 pub mod welcome_page;
 pub mod window_bar;

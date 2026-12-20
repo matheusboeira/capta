@@ -62,26 +62,11 @@ impl CopiedCard {
     }
 
     pub fn preview(&self) -> Rect {
-        let padding = self.scale.px(PADDING);
-        let height = (self.picture_size().height + 2 * self.scale.px(WELL_INSET)).max(self.scale.px(SHORTEST_PREVIEW));
-        let width = self.scale.px(WIDTH) - 2 * padding;
-
-        Rect::sized(Point { x: padding, y: padding }, Size { width, height })
+        preview_well(self.picture, self.scale)
     }
 
     pub fn picture(&self) -> Rect {
-        let (size, center) = (self.picture_size(), self.preview().center());
-
-        Rect::sized(Point { x: center.x - size.width / 2, y: center.y - size.height / 2 }, size)
-    }
-
-    fn picture_size(&self) -> Size {
-        let inset = self.scale.px(PADDING) + self.scale.px(WELL_INSET);
-
-        self.picture.shrunk_to_fit(Size {
-            width: self.scale.px(WIDTH) - 2 * inset,
-            height: self.scale.px(TALLEST_PICTURE),
-        })
+        picture_in_well(self.picture, self.scale)
     }
 
     pub fn button(&self, action: CardAction) -> Rect {
@@ -154,6 +139,33 @@ impl CopiedCard {
             false => Cursor::Arrow,
         }
     }
+}
+
+pub fn preview_well(picture: Size, scale: Scale) -> Rect {
+    let padding = scale.px(PADDING);
+    let height = (picture_size(picture, scale).height + 2 * scale.px(WELL_INSET)).max(scale.px(SHORTEST_PREVIEW));
+    let width = scale.px(WIDTH) - 2 * padding;
+
+    Rect::sized(Point { x: padding, y: padding }, Size { width, height })
+}
+
+pub fn picture_in_well(picture: Size, scale: Scale) -> Rect {
+    let (size, center) = (picture_size(picture, scale), preview_well(picture, scale).center());
+
+    Rect::sized(Point { x: center.x - size.width / 2, y: center.y - size.height / 2 }, size)
+}
+
+pub fn card_width(scale: Scale) -> i32 {
+    scale.px(WIDTH)
+}
+
+fn picture_size(picture: Size, scale: Scale) -> Size {
+    let inset = scale.px(PADDING) + scale.px(WELL_INSET);
+
+    picture.shrunk_to_fit(Size {
+        width: scale.px(WIDTH) - 2 * inset,
+        height: scale.px(TALLEST_PICTURE),
+    })
 }
 
 #[cfg(test)]

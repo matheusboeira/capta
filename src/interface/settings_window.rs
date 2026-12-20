@@ -35,12 +35,12 @@ use crate::{
         hotkey_recording::{HotkeyChange, HotkeyRecording, Keystroke, Recorded},
         page::{Control, Piece, Tab, area_of},
         ports::TextMeasure,
-        settings_page::{About, PageState, Refusal, client_size, pieces, quality_at},
+        settings_page::{About, PageState, Refusal, client_size, pieces, value_at},
         update::UpdateFailure,
     },
     domain::{
         geometry::{Point, Rect, Scale, Size},
-        settings::{DEFAULT_FILE_NAME, DEFAULT_HOTKEYS, Field, Moment, Settings, Switch, file_name, nudged_quality},
+        settings::{DEFAULT_FILE_NAME, DEFAULT_HOTKEYS, Field, Moment, Settings, Slider, Switch, file_name},
         texts::{Texts, texts},
     },
     infrastructure::{
@@ -68,7 +68,7 @@ struct View {
     tab: Tab,
     settings: Settings,
     starts_with_windows: bool,
-    is_sliding: bool,
+    sliding: Option<Slider>,
     recording: HotkeyRecording,
     example_moment: Moment,
     default_folder: String,
@@ -160,8 +160,11 @@ impl Content for SettingsWindow {
     }
 
     fn nudge(&self, window: HWND, control: Control, steps: i32) {
-        if control == Control::JpegQuality {
-            self.change(window, |settings| settings.jpeg_quality = nudged_quality(settings.jpeg_quality, steps));
+        if let Some(slider) = control.slider() {
+            self.change(window, |settings| {
+                let value = slider.value_in(settings);
+                *value = slider.nudged(*value, steps);
+            });
         }
     }
 
@@ -177,7 +180,7 @@ impl Content for SettingsWindow {
             Control::Startup => self.toggle_startup(window),
             Control::Folder => self.pick_folder(window),
             Control::Format(format) => self.change(window, |settings| settings.format = format),
-            Control::JpegQuality => {}
+            Control::JpegQuality | Control::SmallerShare => {}
             Control::ColorFormat(format) => self.change(window, |settings| settings.color_format = format),
             Control::VideoQuality(quality) => self.change(window, |settings| settings.video_quality = quality),
             Control::VideoFormat(format) => self.change(window, |settings| settings.video_format = format),
@@ -211,7 +214,7 @@ impl Content for SettingsWindow {
             WM_KEYDOWN | WM_SYSKEYDOWN if self.is_recording() => return self.record(window, pressed(key_of(wparam))),
             WM_KEYUP | WM_SYSKEYUP if self.is_recording() => return self.record(window, released(key_of(wparam))),
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => self.start_sliding(window, point_from(lparam)),
-            WM_MOUSEMOVE if self.view.borrow().is_sliding => return self.slide(window, point_from(lparam).x),
+            WM_MOUSEMOVE if self.view.borrow().sliding.is_some() => return self.slide(window, point_from(lparam).x),
             WM_LBUTTONUP => {
                 self.stop_sliding(window);
                 self.stop_recording(window);
@@ -238,7 +241,7 @@ impl SettingsWindow {
             tab: Tab::General,
             settings: kit.settings.load(),
             starts_with_windows: startup::is_on(),
-            is_sliding: false,
+            sliding: None,
             recording: HotkeyRecording::default(),
             example_moment: now(),
             default_folder: default_folder().map(|path| path.display().to_string()).unwrap_or_default(),
@@ -282,34 +285,38 @@ impl SettingsWindow {
     }
 
     fn start_sliding(&self, window: HWND, at: Point) {
-        let slider = self.slot_of(Control::JpegQuality, dialog::scale_of(window));
+        let scale = dialog::scale_of(window);
+        let sliders = [Control::JpegQuality, Control::SmallerShare];
+        let grabbed =
+            sliders.into_iter().find(|control| self.slot_of(*control, scale).is_some_and(|slot| slot.contains(at)));
 
-        if !slider.is_some_and(|slider| slider.contains(at)) {
+        let Some(slider) = grabbed.and_then(Control::slider) else {
             return;
-        }
+        };
 
-        self.view.borrow_mut().is_sliding = true;
+        self.view.borrow_mut().sliding = Some(slider);
         unsafe { SetCapture(window) };
         self.slide(window, at.x);
     }
 
     fn slide(&self, window: HWND, x: i32) -> Option<LRESULT> {
         let scale = dialog::scale_of(window);
-        let slider = self.slot_of(Control::JpegQuality, scale)?;
-        self.view.borrow_mut().settings.jpeg_quality = quality_at(slider, x, scale);
+        let slider = self.view.borrow().sliding?;
+        let slot = self.slot_of(slider_control(slider), scale)?;
+        *slider.value_in(&mut self.view.borrow_mut().settings) = value_at(slot, x, slider, scale);
         dialog::invalidate(window);
 
         HANDLED
     }
 
     fn stop_sliding(&self, window: HWND) {
-        if !std::mem::take(&mut self.view.borrow_mut().is_sliding) {
+        let Some(slider) = self.view.borrow_mut().sliding.take() else {
             return;
-        }
+        };
 
         let _ = unsafe { ReleaseCapture() };
-        let quality = self.view.borrow().settings.jpeg_quality;
-        self.change(window, |settings| settings.jpeg_quality = quality);
+        let value = *slider.value_in(&mut self.view.borrow_mut().settings);
+        self.change(window, |settings| *slider.value_in(settings) = value);
     }
 
     fn about_for(&self, tab: Tab) -> About {
@@ -518,6 +525,13 @@ fn released(key: VIRTUAL_KEY) -> Keystroke {
 
 fn key_of(wparam: WPARAM) -> VIRTUAL_KEY {
     VIRTUAL_KEY(wparam.0 as u16)
+}
+
+fn slider_control(slider: Slider) -> Control {
+    match slider {
+        Slider::JpegQuality => Control::JpegQuality,
+        Slider::SmallerShare => Control::SmallerShare,
+    }
 }
 
 #[cfg(test)]

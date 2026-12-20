@@ -1,6 +1,5 @@
 use std::{
     cell::{Cell, RefCell},
-    path::PathBuf,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -34,6 +33,7 @@ use super::{
     floating_window::{Surface, create_layered_window, create_window, present, present_faded, register, shadow_room},
     messages::{WM_MOUSELEAVE, ask_for_leave_notice, point_from, show_cursor},
     scroll_window::keep_only_the_edge,
+    video_card::{self, Recorded},
     window_state::{self, Message},
 };
 use crate::{
@@ -645,11 +645,30 @@ impl LiveRecording {
     }
 
     fn finish(&self, window: HWND) -> Option<LRESULT> {
-        let video = self.recording.borrow_mut().finish();
+        let length = self.elapsed();
+        let (video, first_frame, area) = {
+            let mut recording = self.recording.borrow_mut();
+            let video = recording.finish();
+
+            (video, recording.first_frame(), recording.area())
+        };
         let (kit, texts) = (Rc::clone(&self.kit), self.layout.texts);
         close(window);
         process::release_free_heap_memory();
-        app_window::announce(kit.app_window, &handed_over(&kit, video), texts);
+
+        let Some(path) = video else {
+            app_window::announce(kit.app_window, &Err(DeliveryFailure::NotRecorded), texts);
+            return HANDLED;
+        };
+
+        let _ = clipboard::copy_file(kit.app_window, &path);
+        let receipt = Receipt::Recorded(path.clone());
+        let recorded = Recorded { path, area, length, first_frame };
+
+        match video_card::show(&kit, recorded, texts) {
+            true => app_window::remember(kit.app_window, &receipt),
+            false => app_window::announce(kit.app_window, &Ok(receipt), texts),
+        }
 
         HANDLED
     }
@@ -720,13 +739,6 @@ fn cursor() -> Point {
     let _ = unsafe { GetCursorPos(&mut point) };
 
     Point { x: point.x, y: point.y }
-}
-
-fn handed_over(kit: &RecordKit, video: Option<PathBuf>) -> std::result::Result<Receipt, DeliveryFailure> {
-    let video = video.ok_or(DeliveryFailure::NotRecorded)?;
-    let _ = clipboard::copy_file(kit.app_window, &video);
-
-    Ok(Receipt::Recorded(video))
 }
 
 fn beat_of(elapsed: Duration) -> u128 {

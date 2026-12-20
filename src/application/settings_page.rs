@@ -12,8 +12,8 @@ use crate::domain::{
     recent::moment_label,
     release::{BUILD_NAME, OlderCopy, UpdateStatus, Version},
     settings::{
-        COLOR_FORMATS, ColorFormat, Field, IMAGE_FORMATS, ImageFormat, JPEG_QUALITIES, Moment, Settings, Switch,
-        TOKENS, VIDEO_ENCODERS, VIDEO_FORMATS, VIDEO_QUALITIES, VideoEncoder, VideoFormat, VideoQuality,
+        COLOR_FORMATS, ColorFormat, Field, IMAGE_FORMATS, ImageFormat, Moment, Settings, Slider, Switch, TOKENS,
+        VIDEO_ENCODERS, VIDEO_FORMATS, VIDEO_QUALITIES, VideoEncoder, VideoFormat, VideoQuality,
     },
     shapes::{Color, Stroke, Tool},
     texts::{PATH, PLACEHOLDER, Texts, VERSION},
@@ -73,11 +73,11 @@ const PREVIEW_TOP: i32 = 78;
 const SLIDER: Size = Size { width: 180, height: 28 };
 const SLIDER_KNOB: i32 = 18;
 const SLIDER_TRACK_HEIGHT: i32 = 4;
-const WIDEST_QUALITY: &str = "100";
+const WIDEST_SLIDER_VALUE: &str = "100";
 const FORMAT_LABELS: [&str; 2] = ["PNG", "JPEG"];
 const COLOR_FORMAT_LABELS: [&str; 3] = ["HEX", "RGB", "HSL"];
 const VIDEO_FORMAT_LABELS: [&str; 2] = ["MP4 H.264", "MP4 H.265"];
-const VIDEO_ROWS: i32 = 3;
+const VIDEO_ROWS: i32 = 4;
 const FULL_HD: Size = Size { width: 1920, height: 1080 };
 const BITS_PER_BYTE: u64 = 8;
 const SECONDS_PER_MINUTE: u64 = 60;
@@ -227,10 +227,10 @@ pub fn slider_track(slider: Rect, scale: Scale) -> Rect {
     }
 }
 
-pub fn slider_knob(slider: Rect, quality: u8, scale: Scale) -> Rect {
+pub fn slider_knob(slider: Rect, value: u8, kind: Slider, scale: Scale) -> Rect {
     let track = slider_track(slider, scale);
-    let (lowest, steps) = quality_steps();
-    let center = track.left + (i32::from(quality) - lowest) * track.width() / steps;
+    let (lowest, steps) = slider_steps(kind);
+    let center = track.left + (i32::from(value) - lowest) * track.width() / steps;
     let side = scale.px(SLIDER_KNOB);
     let corner = Point {
         x: center - side / 2,
@@ -240,19 +240,20 @@ pub fn slider_knob(slider: Rect, quality: u8, scale: Scale) -> Rect {
     Rect::sized(corner, Size { width: side, height: side })
 }
 
-pub fn quality_at(slider: Rect, x: i32, scale: Scale) -> u8 {
+pub fn value_at(slider: Rect, x: i32, kind: Slider, scale: Scale) -> u8 {
     let track = slider_track(slider, scale);
     let span = track.width().max(1);
     let offset = (x - track.left).clamp(0, span);
-    let (lowest, steps) = quality_steps();
+    let (lowest, steps) = slider_steps(kind);
 
     (lowest + (offset * steps + span / 2) / span) as u8
 }
 
-fn quality_steps() -> (i32, i32) {
-    let lowest = i32::from(*JPEG_QUALITIES.start());
+fn slider_steps(kind: Slider) -> (i32, i32) {
+    let range = kind.range();
+    let lowest = i32::from(*range.start());
 
-    (lowest, i32::from(*JPEG_QUALITIES.end()) - lowest)
+    (lowest, i32::from(*range.end()) - lowest)
 }
 
 struct KeyHint {
@@ -666,7 +667,7 @@ impl Page<'_> {
     fn recording(&mut self, state: &PageState, texts: &Texts) {
         let settings = state.settings;
         let video = self.group(self.px(PANEL_TOP), texts.video_group, VIDEO_ROWS);
-        let [quality, format, encoder] = [0, 1, 2].map(|index| self.row_at(video, index));
+        let [quality, format, encoder, smaller] = [0, 1, 2, 3].map(|index| self.row_at(video, index));
 
         let hint = texts.video_quality_hint.replace(PLACEHOLDER, &megabytes_a_minute(settings).to_string());
         self.row_text(quality, texts.video_quality, &hint);
@@ -692,6 +693,7 @@ impl Page<'_> {
             (Control::VideoEncoder(encoder), texts.video_encoders[encoder as usize], encoder == chosen)
         };
         self.segments(encoder, &VIDEO_ENCODERS.map(option));
+        self.smaller_share(smaller, settings.smaller_share, texts);
 
         let place = self.group(self.next_group_top(video), texts.where_group, 1);
         self.video_folder(self.row_at(place, 0), state, texts);
@@ -758,20 +760,28 @@ impl Page<'_> {
         let quality = state.settings.jpeg_quality;
         self.row_text(row, texts.jpeg_quality, texts.jpeg_quality_hint);
         self.reset_after_title(row, texts.jpeg_quality, (!is_disabled).then_some(Field::JpegQuality));
-        let value = self.quality_value(row, quality);
+        let value = self.slider_value(row, quality.to_string());
         let slider = self.slider_before(row, value);
-        self.add(slider, Look::Slider(quality), (!is_disabled).then_some(Control::JpegQuality));
+        self.add(slider, Look::Slider(quality, Slider::JpegQuality), (!is_disabled).then_some(Control::JpegQuality));
 
         if is_disabled {
             self.add(row, Look::Veil, None);
         }
     }
 
-    fn quality_value(&mut self, card: Rect, quality: u8) -> Rect {
+    fn smaller_share(&mut self, row: Rect, share: u8, texts: &Texts) {
+        self.row_text(row, texts.smaller_share, texts.smaller_share_hint);
+        self.reset_after_title(row, texts.smaller_share, Some(Field::SmallerShare));
+        let value = self.slider_value(row, format!("{share}%"));
+        let slider = self.slider_before(row, value);
+        self.add(slider, Look::Slider(share, Slider::SmallerShare), Some(Control::SmallerShare));
+    }
+
+    fn slider_value(&mut self, card: Rect, value: String) -> Rect {
         let height = self.px(SEGMENT_HEIGHT + 2 * WELL_PADDING);
-        let well = self.trailing(card, Size { width: self.segment_width(WIDEST_QUALITY), height });
+        let well = self.trailing(card, Size { width: self.segment_width(WIDEST_SLIDER_VALUE), height });
         self.add(well, Look::Well, None);
-        self.add(well.deflated(self.px(WELL_PADDING)), Look::Segment(quality.to_string(), false), None);
+        self.add(well.deflated(self.px(WELL_PADDING)), Look::Segment(value, false), None);
 
         well
     }
@@ -793,7 +803,7 @@ mod tests {
     use super::*;
     use crate::application::page::{area_of, control_at, controls};
     use crate::domain::{
-        settings::{DEFAULT_HOTKEYS, DEFAULT_JPEG_QUALITY, Language, Token},
+        settings::{DEFAULT_HOTKEYS, DEFAULT_JPEG_QUALITY, JPEG_QUALITIES, Language, Token},
         styles::TOOL_ORDER,
         texts::PORTUGUESE,
     };
@@ -1125,13 +1135,13 @@ mod tests {
     }
 
     #[test]
-    fn the_recording_tab_offers_quality_format_encoder_and_its_own_folder() {
+    fn the_recording_tab_offers_quality_format_encoder_smaller_copy_size_and_its_own_folder() {
         let page = page_of(Tab::Recording, &Settings::default());
         let qualities = VIDEO_QUALITIES.map(Control::VideoQuality);
         let formats = VIDEO_FORMATS.map(Control::VideoFormat);
         let encoders = VIDEO_ENCODERS.map(Control::VideoEncoder);
-        let expected: Vec<Control> =
-            qualities.into_iter().chain(formats).chain(encoders).chain([Control::VideoFolder]).collect();
+        let rest = [Control::SmallerShare, Control::VideoFolder];
+        let expected: Vec<Control> = qualities.into_iter().chain(formats).chain(encoders).chain(rest).collect();
 
         assert_eq!(controls(&page)[TABS.len()..], expected);
         assert!(looks(&page).contains(&&Look::Segment("Normal".into(), true)));
@@ -1139,6 +1149,12 @@ mod tests {
         assert!(looks(&page).contains(&&Look::Segment("Automático".into(), true)));
         assert!(looks(&page).contains(&&Look::Text("Cerca de 32 MB por minuto em Full HD".into(), TextStyle::Hint)));
         assert!(looks(&page).contains(&&Look::Text("C:\\Videos".into(), TextStyle::Path)));
+        assert!(looks(&page).contains(&&Look::Slider(50, Slider::SmallerShare)));
+        assert!(looks(&page).contains(&&Look::Segment("50%".into(), false)));
+        assert!(!controls(&page).contains(&Control::Reset(Field::SmallerShare)));
+
+        let changed = page_of(Tab::Recording, &Settings { smaller_share: 40, ..Settings::default() });
+        assert!(controls(&changed).contains(&Control::Reset(Field::SmallerShare)));
     }
 
     #[test]
@@ -1222,7 +1238,7 @@ mod tests {
 
         assert!(looks(&page).contains(&&Look::Segment("PNG".into(), true)));
         assert!(looks(&page).contains(&&Look::Segment("JPEG".into(), false)));
-        assert!(looks(&page).contains(&&Look::Slider(DEFAULT_JPEG_QUALITY)));
+        assert!(looks(&page).contains(&&Look::Slider(DEFAULT_JPEG_QUALITY, Slider::JpegQuality)));
         assert!(looks(&page).contains(&&Look::Veil));
 
         assert_eq!(
@@ -1294,15 +1310,16 @@ mod tests {
         let slider = Rect::sized(Point { x: 300, y: 100 }, Size { width: SLIDER.width, height: SLIDER.height });
         let track = slider_track(slider, scale());
         let knob_center = |x: i32| {
-            let knob = slider_knob(slider, quality_at(slider, x, scale()), scale());
+            let knob =
+                slider_knob(slider, value_at(slider, x, Slider::JpegQuality, scale()), Slider::JpegQuality, scale());
 
             (knob.left + knob.right) / 2
         };
 
-        assert_eq!(quality_at(slider, slider.left, scale()), *JPEG_QUALITIES.start());
-        assert_eq!(quality_at(slider, slider.right, scale()), *JPEG_QUALITIES.end());
+        assert_eq!(value_at(slider, slider.left, Slider::JpegQuality, scale()), *JPEG_QUALITIES.start());
+        assert_eq!(value_at(slider, slider.right, Slider::JpegQuality, scale()), *JPEG_QUALITIES.end());
         assert!((track.left..=track.right).all(|x| (knob_center(x) - x).abs() <= 1));
-        assert_eq!(slider_knob(slider, *JPEG_QUALITIES.end(), scale()).right, slider.right);
+        assert_eq!(slider_knob(slider, *JPEG_QUALITIES.end(), Slider::JpegQuality, scale()).right, slider.right);
     }
 
     #[test]

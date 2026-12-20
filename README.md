@@ -53,6 +53,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 - U brings back any of the last 10 areas
 - Record the area as an MP4 video, from the record button beside Select or with G: the screen thaws, Record starts it, and Stop saves it to `Videos\Screen Recordings` and copies the file, ready to paste in a chat or a folder
 - Move the recording area by its border, before and during the recording; before it starts, its corners also resize it. The panel's icon buttons pause and resume, lock the area, hide the panel into a clock, stop and discard; the panel moves by its grip and fades to 35% after 3 s without the pointer nearby, and a pause leaves no gap in the video
+- After Stop, a card in the corner shows the first frame, length and size, with Shrink to send: a smaller copy beside the original, at the same resolution and format, aiming at a share of its size set in the Recording settings (10% to 90%, 50% recommended), copied in its place with progress and Cancel; Copy smaller and Copy original then switch which file is copied, and the original is never changed
 - Recording settings: quality Light (15 fps, about 12 MB a minute in Full HD), Normal (30 fps, about 33 MB) or Sharp (30 fps, about 70 MB); MP4 H.264 or H.265 (H.265 falls back to H.264 where Windows has no encoder for it); the graphics card or the processor only; and a folder of its own
 
 **Draw**

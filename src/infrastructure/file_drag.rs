@@ -33,6 +33,10 @@ impl Destination for FileDrag {
     }
 }
 
+pub fn drag_file(file: &Path) -> bool {
+    drag(file).is_ok_and(|effect| effect != DROPEFFECT_NONE)
+}
+
 pub fn forget_dragged_files() {
     let _ = std::fs::remove_dir_all(dragged_folder());
 }

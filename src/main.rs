@@ -47,7 +47,7 @@ use interface::{
     pin_window::{PinKit, ScreenPins},
     record_window::{self, RecordKit, ScreenRecordings},
     scroll_window::{self, ScrollKit, ScrollingCaptures},
-    settings_window, welcome_window,
+    settings_window, video_card, welcome_window,
 };
 
 const TAKE_OVER_TRIES: u32 = 50;
@@ -78,6 +78,7 @@ fn run() -> Result<()> {
     scroll_window::register_classes()?;
     record_window::register_classes()?;
     copied_card::register_class()?;
+    video_card::register_class()?;
     settings_window::register_class()?;
     welcome_window::register_class()?;
     captures_window::register_class()?;

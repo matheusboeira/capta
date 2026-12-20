@@ -1,0 +1,329 @@
+use std::{
+    cell::{Cell, RefCell},
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::Duration,
+};
+
+use windows::{
+    Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
+        System::SystemInformation::GetTickCount64,
+        UI::{
+            Input::KeyboardAndMouse::DragDetect,
+            WindowsAndMessaging::{
+                FindWindowW, KillTimer, SW_SHOWNOACTIVATE, SetTimer, ShowWindow, WM_LBUTTONDOWN, WM_LBUTTONUP,
+                WM_MOUSEMOVE, WM_SETCURSOR, WM_TIMER, WNDCLASS_STYLES,
+            },
+        },
+    },
+    core::{PCWSTR, Result, w},
+};
+
+use super::{
+    chrome_painter::ChromePainter,
+    copied_card::{self, preview_of},
+    dialog::{scale_of, vanish},
+    floating_window::{Surface, create_layered_window, present, register, shadow_room},
+    messages::{WM_MOUSELEAVE, ask_for_leave_notice, client_origin, cursor_position, point_from, show_cursor},
+    record_window::RecordKit,
+    window_state::{self, Message},
+};
+use crate::{
+    application::{
+        ports::{ShrinkJob, Shrinking, TextMeasure},
+        press::Press,
+        recording::clock,
+        video_card::{BADGE_TEXT, RecordedVideo, VideoAction, VideoCard},
+    },
+    domain::{
+        geometry::{Point, Rect, Scale, Size},
+        image::Image,
+        settings::smaller_bytes,
+        texts::Texts,
+    },
+    infrastructure::{clipboard, explorer, file_drag, screen_areas::work_area_around, theme},
+};
+
+const CARD_CLASS: PCWSTR = w!("capta.video");
+const COUNT_TIMER: usize = 1;
+const COUNT_MS: u32 = 33;
+const HANDLED: Option<LRESULT> = Some(LRESULT(0));
+const CURSOR_WAS_SET: Option<LRESULT> = Some(LRESULT(1));
+const NO_CLASS_STYLE: WNDCLASS_STYLES = WNDCLASS_STYLES(0);
+
+pub struct Recorded {
+    pub path: PathBuf,
+    pub area: Rect,
+    pub length: Duration,
+    pub first_frame: Option<Image>,
+}
+
+struct VideoWindow {
+    kit: Rc<RecordKit>,
+    area: Rect,
+    scale: Scale,
+    preview: Image,
+    painter: ChromePainter,
+    card: RefCell<VideoCard>,
+    press: Press<VideoAction>,
+    counted_at: Cell<u64>,
+    job: RefCell<Option<Box<dyn ShrinkJob>>>,
+}
+
+pub fn register_class() -> Result<()> {
+    register(CARD_CLASS, Some(card_proc), NO_CLASS_STYLE)
+}
+
+pub fn show(kit: &Rc<RecordKit>, recorded: Recorded, texts: &'static Texts) -> bool {
+    if !kit.settings.load().shows_copy {
+        return false;
+    }
+
+    leave();
+    copied_card::leave();
+
+    open(Rc::clone(kit), recorded, texts).is_ok()
+}
+
+pub fn leave() {
+    if let Ok(card) = unsafe { FindWindowW(CARD_CLASS, PCWSTR::null()) } {
+        vanish(card);
+    }
+}
+
+fn open(kit: Rc<RecordKit>, recorded: Recorded, texts: &'static Texts) -> Result<()> {
+    let work = work_area_around(recorded.area).unwrap_or(recorded.area);
+    let window = create_layered_window(CARD_CLASS, Rect::sized(work.center(), Size::default()))?;
+    let scale = scale_of(window);
+    let size = recorded.area.size();
+    let first_frame = recorded.first_frame.unwrap_or_else(|| blank(size));
+    let picture = Size { width: first_frame.width, height: first_frame.height };
+    let share = kit.settings.load().smaller_share;
+    let bytes = std::fs::metadata(&recorded.path).map_or(0, |file| file.len());
+
+    let video = RecordedVideo {
+        bytes,
+        smaller_bytes: smaller_bytes(bytes, share),
+        smaller_share: share,
+        path: recorded.path,
+        size,
+        length: recorded.length,
+    };
+
+    let clock_width = kit.fonts.measure(&clock(recorded.length), scale.px(BADGE_TEXT)).width;
+    let card = VideoCard::new(video, picture, scale, texts, clock_width);
+    let area = card.place_in(work);
+    let painter = ChromePainter::new(Rc::clone(&kit.fonts), scale, theme::system_theme());
+
+    let state = VideoWindow {
+        preview: preview_of(&first_frame, card.picture().size())?,
+        kit,
+        area,
+        scale,
+        painter,
+        card: RefCell::new(card),
+        press: Press::default(),
+        counted_at: Cell::new(unsafe { GetTickCount64() }),
+        job: RefCell::new(None),
+    };
+
+    state.show(window);
+    window_state::attach(window, state);
+    let _ = unsafe { ShowWindow(window, SW_SHOWNOACTIVATE) };
+    unsafe { SetTimer(Some(window), COUNT_TIMER, COUNT_MS, None) };
+
+    Ok(())
+}
+
+fn blank(size: Size) -> Image {
+    Image {
+        width: size.width.max(1),
+        height: size.height.max(1),
+        bgra_pixels: vec![0; (size.width.max(1) * size.height.max(1)) as usize],
+    }
+}
+
+unsafe extern "system" fn card_proc(window: HWND, id: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let message = Message { window, id, wparam, lparam };
+
+    if id == WM_LBUTTONDOWN {
+        hold(window, point_from(lparam));
+        drag_out(window, point_from(lparam));
+        return LRESULT(0);
+    }
+
+    window_state::dispatch::<VideoWindow>(message, |card| card.handle(message))
+}
+
+fn hold(window: HWND, at: Point) {
+    if let Some(card) = window_state::state_of::<VideoWindow>(window) {
+        card.press.start(card.card.borrow().action_at(card.on_card(at)));
+    }
+}
+
+fn drag_out(window: HWND, at: Point) {
+    let state = window_state::state_of::<VideoWindow>(window);
+    let is_dragged = |card: &&VideoWindow| {
+        let shown = card.card.borrow();
+        !shown.is_shrinking() && shown.is_dragged_from(card.on_card(at))
+    };
+
+    let Some(card) = state.filter(is_dragged) else {
+        return;
+    };
+
+    let grabbed = at.translated(client_origin(window));
+
+    if !unsafe { DragDetect(window, POINT { x: grabbed.x, y: grabbed.y }) }.as_bool() {
+        return;
+    }
+
+    let file = card.card.borrow().copied_file().to_path_buf();
+
+    if file_drag::drag_file(&file) {
+        window_state::close(window);
+    }
+}
+
+impl VideoWindow {
+    fn handle(&self, message: Message) -> Option<LRESULT> {
+        let window = message.window;
+
+        match message.id {
+            WM_TIMER => self.tick(window),
+            WM_MOUSEMOVE => self.point_at(window, Some(self.on_card(point_from(message.lparam)))),
+            WM_MOUSELEAVE => self.leave(window),
+            WM_LBUTTONUP => self.click(window, self.on_card(point_from(message.lparam))),
+            WM_SETCURSOR => self.set_cursor(window),
+            _ => None,
+        }
+    }
+
+    fn tick(&self, window: HWND) -> Option<LRESULT> {
+        let now = unsafe { GetTickCount64() };
+        let elapsed = now.saturating_sub(self.counted_at.replace(now));
+        self.follow_the_job();
+
+        if self.card.borrow_mut().pass(elapsed as u32) {
+            let _ = unsafe { KillTimer(Some(window), COUNT_TIMER) };
+            window_state::close(window);
+            return HANDLED;
+        }
+
+        self.show(window);
+
+        HANDLED
+    }
+
+    fn follow_the_job(&self) {
+        let state = self.job.borrow_mut().as_mut().map(|job| job.state());
+        let mut card = self.card.borrow_mut();
+
+        match state {
+            None => {}
+            Some(Shrinking::Working(done)) => card.advance(done),
+            Some(Shrinking::Done(smaller)) => {
+                self.job.replace(None);
+                let bytes = std::fs::metadata(&smaller).map_or(0, |file| file.len());
+                self.copy(&smaller);
+                card.shrunk(smaller, bytes);
+            }
+            Some(Shrinking::Failed) => {
+                self.job.replace(None);
+                card.failed();
+            }
+        }
+    }
+
+    fn point_at(&self, window: HWND, at: Option<Point>) -> Option<LRESULT> {
+        if at.is_some() {
+            let _ = ask_for_leave_notice(window);
+        }
+
+        if self.card.borrow_mut().point_at(at) {
+            self.show(window);
+        }
+
+        HANDLED
+    }
+
+    fn leave(&self, window: HWND) -> Option<LRESULT> {
+        self.press.cancel();
+
+        self.point_at(window, None)
+    }
+
+    fn set_cursor(&self, window: HWND) -> Option<LRESULT> {
+        let cursor = self.card.borrow().cursor_at(self.on_card(cursor_position(window)));
+        show_cursor(cursor);
+
+        CURSOR_WAS_SET
+    }
+
+    fn click(&self, window: HWND, at: Point) -> Option<LRESULT> {
+        let action = self.press.finish(self.card.borrow().action_at(at))?;
+
+        match action {
+            VideoAction::Shrink | VideoAction::Retry => self.start_shrinking(),
+            VideoAction::Cancel => self.cancel(),
+            VideoAction::CopySmaller => self.copy_back(true),
+            VideoAction::CopyOriginal => self.copy_back(false),
+            VideoAction::Folder => {
+                let _ = explorer::select_in_folder(self.card.borrow().copied_file());
+            }
+            VideoAction::Close => {
+                let _ = unsafe { KillTimer(Some(window), COUNT_TIMER) };
+                window_state::close(window);
+                return HANDLED;
+            }
+        }
+
+        self.show(window);
+
+        HANDLED
+    }
+
+    fn start_shrinking(&self) {
+        let mut card = self.card.borrow_mut();
+        let job = self.kit.recorder.shrink(card.original(), card.video_size(), card.length());
+        self.job.replace(Some(job));
+        card.start_shrinking();
+    }
+
+    fn cancel(&self) {
+        self.job.replace(None);
+        self.card.borrow_mut().cancel();
+    }
+
+    fn copy_back(&self, smaller: bool) {
+        let mut card = self.card.borrow_mut();
+        let file = [Some(card.original()), card.smaller()][usize::from(smaller)].map(Path::to_path_buf);
+
+        if let Some(file) = file {
+            self.copy(&file);
+            card.copy(smaller);
+        }
+    }
+
+    fn copy(&self, file: &Path) {
+        let _ = clipboard::copy_file(self.kit.app_window, file);
+    }
+
+    fn on_card(&self, at: Point) -> Point {
+        at.translated(shadow_room(self.scale).opposite())
+    }
+
+    fn show(&self, window: HWND) {
+        let card = self.card.borrow();
+
+        let surface = Surface {
+            area: self.area,
+            radius: self.painter.card_radius(),
+            shadow: self.painter.floating_shadow(),
+            scale: self.scale,
+        };
+
+        let _ = present(window, surface, |scene| self.painter.paint_video_card(scene, &card, &self.preview));
+    }
+}

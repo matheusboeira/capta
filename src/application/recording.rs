@@ -6,6 +6,7 @@ use super::{
 };
 use crate::domain::{
     geometry::{Point, Rect, Size},
+    image::Image,
     selection::{Drag, handle_at},
 };
 
@@ -34,6 +35,7 @@ pub struct ScreenRecording {
     frames_per_second: u64,
     is_locked: bool,
     is_rolling: bool,
+    first_frame: Option<Image>,
 }
 
 impl ScreenRecording {
@@ -47,6 +49,7 @@ impl ScreenRecording {
             frames_per_second: 0,
             is_locked: false,
             is_rolling: false,
+            first_frame: None,
         }
     }
 
@@ -127,7 +130,15 @@ impl ScreenRecording {
 
         self.next_slot = slot + 1;
 
+        if self.first_frame.is_none() {
+            self.first_frame = Some(copy_of(&frame));
+        }
+
         [Tick::Finish, Tick::Continue][usize::from(take.add(frame, elapsed))]
+    }
+
+    pub fn first_frame(&mut self) -> Option<Image> {
+        self.first_frame.take()
     }
 
     pub fn finish(&mut self) -> Option<PathBuf> {
@@ -141,6 +152,15 @@ impl ScreenRecording {
         self.camera.rest();
         self.is_rolling = false;
         self.take.take().into_iter().for_each(|take| take.discard());
+        self.first_frame = None;
+    }
+}
+
+fn copy_of(frame: &Image) -> Image {
+    Image {
+        width: frame.width,
+        height: frame.height,
+        bgra_pixels: frame.bgra_pixels.clone(),
     }
 }
 
@@ -169,10 +189,16 @@ fn with_even_sides(area: Rect) -> Rect {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::{Cell, RefCell};
+    use std::{
+        cell::{Cell, RefCell},
+        path::Path,
+    };
 
     use super::*;
-    use crate::domain::{geometry::Size, image::Image};
+    use crate::{
+        application::ports::{ShrinkJob, Shrinking},
+        domain::geometry::Size,
+    };
 
     const AREA: Rect = Rect { left: 100, top: 50, right: 421, bottom: 291 };
 
@@ -221,6 +247,18 @@ mod tests {
             self.sizes.borrow_mut().push(size);
 
             (!self.refuses).then(|| Box::new(Take(Rc::clone(self))) as Box<dyn VideoTake>)
+        }
+
+        fn shrink(&self, _video: &Path, _size: Size, _length: Duration) -> Box<dyn ShrinkJob> {
+            Box::new(Refused)
+        }
+    }
+
+    struct Refused;
+
+    impl ShrinkJob for Refused {
+        fn state(&mut self) -> Shrinking {
+            Shrinking::Failed
         }
     }
 
@@ -388,6 +426,19 @@ mod tests {
         assert_eq!(*reel.ended.borrow(), ["finished", "discarded"]);
         assert_eq!(camera.rests.get(), 2);
         assert_eq!(kept.phase(), RecordPhase::Ready);
+    }
+
+    #[test]
+    fn the_first_frame_is_kept_once_for_the_card_shown_after_stopping() {
+        let (camera, reel) = (Rc::new(CountingCamera::default()), Rc::new(Reel::default()));
+        let mut recording = rolling(&camera, &reel);
+        recording.tick(ms(500));
+        recording.finish();
+
+        let first = recording.first_frame().map(|frame| (frame.width, frame.height));
+
+        assert_eq!(first, Some((320, 240)));
+        assert!(recording.first_frame().is_none());
     }
 
     const SCREEN: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };

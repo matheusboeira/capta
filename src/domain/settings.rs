@@ -1,4 +1,4 @@
-use std::{ops::RangeInclusive, path::PathBuf};
+use std::{ops::RangeInclusive, path::PathBuf, time::Duration};
 
 use super::{geometry::Size, shapes::Color};
 
@@ -8,6 +8,8 @@ pub const PRINT_SCREEN: u16 = 0x2C;
 pub const IMAGE_FORMATS: [ImageFormat; 2] = [ImageFormat::Png, ImageFormat::Jpeg];
 pub const JPEG_QUALITIES: RangeInclusive<u8> = 10..=100;
 pub const DEFAULT_JPEG_QUALITY: u8 = 90;
+pub const SMALLER_SHARES: RangeInclusive<u8> = 10..=90;
+pub const DEFAULT_SMALLER_SHARE: u8 = 50;
 pub const COLOR_FORMATS: [ColorFormat; 3] = [ColorFormat::Hex, ColorFormat::Rgb, ColorFormat::Hsl];
 pub const VIDEO_QUALITIES: [VideoQuality; 3] = [VideoQuality::Light, VideoQuality::Normal, VideoQuality::Sharp];
 pub const VIDEO_FORMATS: [VideoFormat; 2] = [VideoFormat::H264, VideoFormat::H265];
@@ -26,13 +28,16 @@ const LETTER_A: u16 = 0x41;
 const LETTER_S: u16 = 0x53;
 const LETTER_W: u16 = 0x57;
 const EXTENSIONS: [&str; 2] = ["png", "jpg"];
-const JPEG_QUALITY_STEP: i32 = 5;
 const COLOR_WRITERS: [fn(Color) -> String; 3] = [Color::hex, Color::rgb, Color::hsl];
 const FRAMES_PER_SECOND: [u32; 3] = [15, 30, 30];
 const BITS_PER_THOUSAND_PIXELS: [u64; 3] = [50, 70, 150];
 const THOUSAND: u64 = 1_000;
 const FORMAT_SHARES: [u64; 2] = [100, 70];
 const HUNDRED: u64 = 100;
+const SLIDER_STEP: i32 = 5;
+const LOWEST_SMALLER_BITRATE: u64 = 32_000;
+const BITS_PER_BYTE: u64 = 8;
+const MILLISECONDS_PER_SECOND: u64 = 1_000;
 
 pub const DEFAULT_HOTKEYS: [Hotkey; 3] = [control_shift(LETTER_S), control_shift(LETTER_A), control_shift(LETTER_W)];
 
@@ -167,12 +172,12 @@ pub struct VideoPlan {
     pub encoder: VideoEncoder,
 }
 
-pub fn jpeg_quality(value: i32) -> u8 {
-    value.clamp(i32::from(*JPEG_QUALITIES.start()), i32::from(*JPEG_QUALITIES.end())) as u8
+pub fn smaller_bytes(bytes: u64, share: u8) -> u64 {
+    bytes * u64::from(share) / HUNDRED
 }
 
-pub fn nudged_quality(quality: u8, steps: i32) -> u8 {
-    jpeg_quality(i32::from(quality) + steps * JPEG_QUALITY_STEP)
+pub fn jpeg_quality(value: i32) -> u8 {
+    Slider::JpegQuality.clamped(value)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -199,6 +204,7 @@ pub struct Settings {
     pub video_format: VideoFormat,
     pub video_encoder: VideoEncoder,
     pub video_folder: Option<PathBuf>,
+    pub smaller_share: u8,
 }
 
 impl Default for Settings {
@@ -226,6 +232,7 @@ impl Default for Settings {
             video_format: VideoFormat::default(),
             video_encoder: VideoEncoder::default(),
             video_folder: None,
+            smaller_share: DEFAULT_SMALLER_SHARE,
         }
     }
 }
@@ -259,6 +266,39 @@ pub enum Field {
     VideoFormat,
     VideoEncoder,
     VideoFolder,
+    SmallerShare,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slider {
+    JpegQuality,
+    SmallerShare,
+}
+
+impl Slider {
+    pub fn range(self) -> RangeInclusive<u8> {
+        match self {
+            Slider::JpegQuality => JPEG_QUALITIES,
+            Slider::SmallerShare => SMALLER_SHARES,
+        }
+    }
+
+    pub fn clamped(self, value: i32) -> u8 {
+        let range = self.range();
+
+        value.clamp(i32::from(*range.start()), i32::from(*range.end())) as u8
+    }
+
+    pub fn nudged(self, value: u8, steps: i32) -> u8 {
+        self.clamped(i32::from(value) + steps * SLIDER_STEP)
+    }
+
+    pub fn value_in(self, settings: &mut Settings) -> &mut u8 {
+        match self {
+            Slider::JpegQuality => &mut settings.jpeg_quality,
+            Slider::SmallerShare => &mut settings.smaller_share,
+        }
+    }
 }
 
 impl Settings {
@@ -283,6 +323,7 @@ impl Settings {
             Field::VideoFormat => reset.video_format = default.video_format,
             Field::VideoEncoder => reset.video_encoder = default.video_encoder,
             Field::VideoFolder => reset.video_folder = default.video_folder,
+            Field::SmallerShare => reset.smaller_share = default.smaller_share,
         }
 
         reset
@@ -299,6 +340,19 @@ impl Settings {
             size,
             frames_per_second,
             bitrate: shared.min(u64::from(u32::MAX)) as u32,
+            format: self.video_format,
+            encoder: self.video_encoder,
+        }
+    }
+
+    pub fn smaller_video_plan(&self, size: Size, frames_per_second: u32, bytes: u64, length: Duration) -> VideoPlan {
+        let smaller_bits = smaller_bytes(bytes, self.smaller_share) * BITS_PER_BYTE * MILLISECONDS_PER_SECOND;
+        let bits = smaller_bits / (length.as_millis() as u64).max(1);
+
+        VideoPlan {
+            size,
+            frames_per_second,
+            bitrate: bits.clamp(LOWEST_SMALLER_BITRATE, u64::from(u32::MAX)) as u32,
             format: self.video_format,
             encoder: self.video_encoder,
         }
@@ -521,9 +575,9 @@ mod tests {
         assert_eq!(jpeg_quality(0), 10);
         assert_eq!(jpeg_quality(250), 100);
         assert_eq!(jpeg_quality(73), 73);
-        assert_eq!(nudged_quality(90, 1), 95);
-        assert_eq!(nudged_quality(98, 1), 100);
-        assert_eq!(nudged_quality(12, -1), 10);
+        assert_eq!(Slider::JpegQuality.nudged(90, 1), 95);
+        assert_eq!(Slider::JpegQuality.nudged(98, 1), 100);
+        assert_eq!(Slider::JpegQuality.nudged(12, -1), 10);
     }
 
     #[test]
@@ -552,5 +606,34 @@ mod tests {
     #[test]
     fn a_name_left_empty_falls_back_to_the_app_name() {
         assert_eq!(file_name("  . ", MOMENT), FALLBACK_FILE_NAME);
+    }
+    #[test]
+    fn a_smaller_copy_keeps_its_size_and_format_and_aims_at_a_share_of_the_original() {
+        let settings = Settings {
+            video_format: VideoFormat::H265,
+            smaller_share: 50,
+            ..Settings::default()
+        };
+        let size = Size { width: 1920, height: 1080 };
+        let plan = settings.smaller_video_plan(size, 30, 24_000_000, Duration::from_secs(48));
+        let tiny = settings.smaller_video_plan(size, 15, 1_000, Duration::from_secs(60));
+
+        assert_eq!((plan.size, plan.frames_per_second, plan.format), (size, 30, VideoFormat::H265));
+        assert_eq!(plan.bitrate, 2_000_000);
+        assert_eq!(tiny.bitrate, 32_000);
+        assert_eq!(Settings::default().smaller_share, 50);
+        assert_eq!(smaller_bytes(24_300_000, 60), 14_580_000);
+    }
+
+    #[test]
+    fn each_slider_stays_inside_its_range_and_moves_in_steps_of_five() {
+        let mut settings = Settings::default();
+
+        assert_eq!([Slider::SmallerShare.clamped(0), Slider::SmallerShare.clamped(95)], [10, 90]);
+        assert_eq!(Slider::SmallerShare.nudged(60, -2), 50);
+        *Slider::SmallerShare.value_in(&mut settings) = 40;
+        assert_eq!(settings.smaller_share, 40);
+        assert!(!settings.is_default(Field::SmallerShare));
+        assert_eq!(settings.with_default(Field::SmallerShare).smaller_share, 50);
     }
 }

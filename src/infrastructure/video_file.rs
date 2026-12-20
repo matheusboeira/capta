@@ -3,7 +3,12 @@ use std::{
     path::{Path, PathBuf},
     ptr,
     rc::Rc,
-    sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError, TrySendError},
+    slice,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+        mpsc::{self, Receiver, Sender, SyncSender, TryRecvError, TrySendError},
+    },
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -12,9 +17,11 @@ use windows::{
     Win32::{
         Foundation::{FreeLibrary, HMODULE},
         Media::MediaFoundation::{
-            IMFAttributes, IMFMediaBuffer, IMFMediaType, IMFSample, IMFSinkWriter, MF_MT_AVG_BITRATE,
+            IMFAttributes, IMFMediaBuffer, IMFMediaType, IMFSample, IMFSinkWriter, IMFSourceReader, MF_MT_AVG_BITRATE,
             MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
             MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS,
+            MF_SOURCE_READER_ALL_STREAMS, MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING,
+            MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR,
             MF_TRANSCODE_CONTAINERTYPE, MF_VERSION, MFMediaType_Video, MFSTARTUP_LITE, MFTranscodeContainerType_MPEG4,
             MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_RGB32, MFVideoInterlace_Progressive,
         },
@@ -29,11 +36,12 @@ use windows::{
 
 use super::screenshots;
 use crate::{
-    application::ports::{Readiness, SettingsStore, VideoRecorder, VideoTake},
+    application::ports::{Readiness, SettingsStore, ShrinkJob, Shrinking, VideoRecorder, VideoTake},
     domain::{
         geometry::Size,
         image::Image,
-        settings::{VideoFormat, VideoPlan, file_name},
+        settings::{Settings, VideoFormat, VideoPlan, file_name},
+        texts::texts,
     },
 };
 
@@ -48,6 +56,15 @@ const SUBTYPES: [GUID; 2] = [MFVideoFormat_H264, MFVideoFormat_HEVC];
 const ENCODERS_TO_TRY: [&[bool]; 2] = [&[true, false], &[false]];
 const FORMATS_TO_TRY: [&[VideoFormat]; 2] = [&[VideoFormat::H264], &[VideoFormat::H265, VideoFormat::H264]];
 const ATTRIBUTES: u32 = 2;
+const READER_ATTRIBUTES: u32 = 1;
+const FIRST_VIDEO_STREAM: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+const ALL_STREAMS: u32 = MF_SOURCE_READER_ALL_STREAMS.0 as u32;
+const END_OF_STREAM: u32 = MF_SOURCE_READERF_ENDOFSTREAM.0 as u32;
+const READ_ERROR: u32 = MF_SOURCE_READERF_ERROR.0 as u32;
+const PROGRESS_STEPS: u32 = 1_000;
+const USUAL_FRAMES_PER_SECOND: u32 = 30;
+const LOW_HALF: u64 = u32::MAX as u64;
+const HIGH_HALF: u32 = 32;
 
 type Exported = unsafe extern "system" fn() -> isize;
 type Startup = unsafe extern "system" fn(u32, u32) -> HRESULT;
@@ -56,6 +73,7 @@ type CreateAttributes = unsafe extern "system" fn(*mut *mut c_void, u32) -> HRES
 type CreateObject = unsafe extern "system" fn(*mut *mut c_void) -> HRESULT;
 type CreateMemoryBuffer = unsafe extern "system" fn(u32, *mut *mut c_void) -> HRESULT;
 type CreateSinkWriter = unsafe extern "system" fn(PCWSTR, *mut c_void, *mut c_void, *mut *mut c_void) -> HRESULT;
+type CreateSourceReader = unsafe extern "system" fn(PCWSTR, *mut c_void, *mut *mut c_void) -> HRESULT;
 
 pub struct VideoFiles {
     settings: Rc<dyn SettingsStore>,
@@ -76,6 +94,22 @@ impl VideoRecorder for VideoFiles {
 
         Some(Box::new(Mp4Take::start(settings.video_plan(size), path)))
     }
+
+    fn shrink(&self, video: &Path, size: Size, length: Duration) -> Box<dyn ShrinkJob> {
+        let settings = self.settings.load();
+        let path = smaller_path(video, texts(settings.language).smaller_suffix);
+        let bytes = std::fs::metadata(video).map_or(0, |file| file.len());
+        let order = ShrinkOrder { source: video.to_path_buf(), size, length, bytes, settings };
+
+        Box::new(Mp4Shrink::start(order, path))
+    }
+}
+
+fn smaller_path(video: &Path, suffix: &str) -> PathBuf {
+    let folder = video.parent().unwrap_or(Path::new(""));
+    let stem = video.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
+
+    screenshots::free_path_ending_in(folder, &format!("{stem}{suffix}"), EXTENSION, |_| false)
 }
 
 fn recordings_folder(chosen: Option<PathBuf>) -> Result<PathBuf> {
@@ -182,6 +216,98 @@ impl Drop for Mp4Take {
     }
 }
 
+struct ShrinkOrder {
+    source: PathBuf,
+    size: Size,
+    length: Duration,
+    bytes: u64,
+    settings: Settings,
+}
+
+struct Mp4Shrink {
+    done: Arc<AtomicU32>,
+    stops: Arc<AtomicBool>,
+    worker: Option<JoinHandle<bool>>,
+    unfinished: PathBuf,
+    path: PathBuf,
+    outcome: Option<Shrinking>,
+}
+
+impl Mp4Shrink {
+    fn start(order: ShrinkOrder, path: PathBuf) -> Mp4Shrink {
+        let unfinished = screenshots::unfinished_copy_of(&path);
+        let (done, stops) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicBool::new(false)));
+        let (shared_done, shared_stops, target) = (Arc::clone(&done), Arc::clone(&stops), unfinished.clone());
+        let worker = thread::spawn(move || shrink_video(&order, &target, &shared_done, &shared_stops));
+
+        Mp4Shrink {
+            done,
+            stops,
+            worker: Some(worker),
+            unfinished,
+            path,
+            outcome: None,
+        }
+    }
+
+    fn end(&mut self) -> bool {
+        self.worker.take().is_some_and(|worker| worker.join().unwrap_or(false))
+    }
+}
+
+impl ShrinkJob for Mp4Shrink {
+    fn state(&mut self) -> Shrinking {
+        if let Some(outcome) = &self.outcome {
+            return outcome.clone();
+        }
+
+        if self.worker.as_ref().is_some_and(|worker| !worker.is_finished()) {
+            return Shrinking::Working(self.done.load(Ordering::Relaxed) as f32 / PROGRESS_STEPS as f32);
+        }
+
+        let written = self.end();
+        let outcome = match written && std::fs::rename(&self.unfinished, &self.path).is_ok() {
+            true => Shrinking::Done(self.path.clone()),
+            false => Shrinking::Failed,
+        };
+
+        self.outcome = Some(outcome.clone());
+
+        outcome
+    }
+}
+
+impl Drop for Mp4Shrink {
+    fn drop(&mut self) {
+        self.stops.store(true, Ordering::Relaxed);
+        self.end();
+        let _ = std::fs::remove_file(&self.unfinished);
+    }
+}
+
+fn shrink_video(order: &ShrinkOrder, target: &Path, done: &AtomicU32, stops: &AtomicBool) -> bool {
+    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    let foundation = MediaFoundation::load();
+    let shrunk = foundation.as_ref().is_some_and(|foundation| foundation.shrink(order, target, done, stops));
+    drop(foundation);
+    unsafe { CoUninitialize() };
+
+    shrunk
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Picture {
+    size: Size,
+    stride: i32,
+    frames_per_second: u32,
+}
+
+struct Decoded {
+    pixels: Vec<u32>,
+    at: i64,
+    duration: i64,
+}
+
 fn write_video(plan: VideoPlan, path: &Path, arriving: &Receiver<Shot>, is_ready: &Sender<bool>) -> bool {
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let foundation = MediaFoundation::load();
@@ -220,6 +346,7 @@ struct MediaFoundation {
     create_sample: CreateObject,
     create_memory_buffer: CreateMemoryBuffer,
     create_sink_writer: CreateSinkWriter,
+    create_source_reader: CreateSourceReader,
     _read_write: Library,
     _platform: Library,
 }
@@ -237,6 +364,7 @@ impl MediaFoundation {
             create_sample: platform.export(s!("MFCreateSample"))?,
             create_memory_buffer: platform.export(s!("MFCreateMemoryBuffer"))?,
             create_sink_writer: read_write.export(s!("MFCreateSinkWriterFromURL"))?,
+            create_source_reader: read_write.export(s!("MFCreateSourceReaderFromURL"))?,
             _read_write: read_write,
             _platform: platform,
         };
@@ -256,6 +384,114 @@ impl MediaFoundation {
         let written = arriving.iter().all(|shot| self.write_frame(&writer, stream, shot, duration).is_ok());
 
         written && unsafe { writer.Finalize() }.is_ok()
+    }
+
+    fn shrink(&self, order: &ShrinkOrder, target: &Path, done: &AtomicU32, stops: &AtomicBool) -> bool {
+        let Ok((reader, picture)) = self.open_reader(&order.source) else {
+            return false;
+        };
+
+        let read = Size {
+            width: picture.size.width.min(order.size.width),
+            height: picture.size.height.min(order.size.height),
+        };
+        let plan = order.settings.smaller_video_plan(read, picture.frames_per_second, order.bytes, order.length);
+        let opened = attempts(plan).find_map(|attempt| self.open(attempt, target).ok());
+
+        let Some((writer, stream)) = opened else {
+            return false;
+        };
+
+        let (length, usual) = (in_hundred_nanoseconds(order.length).max(1), frame_duration(plan.frames_per_second));
+
+        while !stops.load(Ordering::Relaxed) {
+            let decoded = match self.read_frame(&reader, picture, read) {
+                Ok(Some(decoded)) => decoded,
+                Ok(None) => return unsafe { writer.Finalize() }.is_ok(),
+                Err(_) => return false,
+            };
+
+            let shot = Shot {
+                pixels: decoded.pixels,
+                at: Duration::from_nanos(decoded.at.max(0) as u64 * NANOSECONDS_PER_UNIT as u64),
+            };
+            let duration = [decoded.duration, usual][usize::from(decoded.duration <= 0)];
+
+            if self.write_frame(&writer, stream, shot, duration).is_err() {
+                return false;
+            }
+
+            done.store(share_done(decoded.at, length), Ordering::Relaxed);
+        }
+
+        false
+    }
+
+    fn open_reader(&self, source: &Path) -> Result<(IMFSourceReader, Picture)> {
+        let attributes: IMFAttributes = made(|raw| unsafe { (self.create_attributes)(raw, READER_ATTRIBUTES) })?;
+        unsafe { attributes.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)? };
+
+        let name = HSTRING::from(source);
+        let reader: IMFSourceReader =
+            made(|raw| unsafe { (self.create_source_reader)(PCWSTR(name.as_ptr()), attributes.as_raw(), raw) })?;
+        let wanted: IMFMediaType = made(|raw| unsafe { (self.create_media_type)(raw) })?;
+
+        unsafe {
+            reader.SetStreamSelection(ALL_STREAMS, false)?;
+            reader.SetStreamSelection(FIRST_VIDEO_STREAM, true)?;
+            wanted.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+            wanted.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
+            reader.SetCurrentMediaType(FIRST_VIDEO_STREAM, None, &wanted)?;
+
+            let current = reader.GetCurrentMediaType(FIRST_VIDEO_STREAM)?;
+            let size = current.GetUINT64(&MF_MT_FRAME_SIZE)?;
+            let width = (size >> HIGH_HALF) as i32;
+            let stride =
+                current.GetUINT32(&MF_MT_DEFAULT_STRIDE).map_or(width * BYTES_PER_PIXEL as i32, |stride| stride as i32);
+            let rate = current.GetUINT64(&MF_MT_FRAME_RATE).ok();
+
+            let picture = Picture {
+                size: Size { width, height: (size & LOW_HALF) as i32 },
+                stride,
+                frames_per_second: rate.map_or(USUAL_FRAMES_PER_SECOND, frames_per_second_of),
+            };
+
+            Ok((reader, picture))
+        }
+    }
+
+    fn read_frame(&self, reader: &IMFSourceReader, picture: Picture, read: Size) -> Result<Option<Decoded>> {
+        loop {
+            let (mut flags, mut at, mut sample) = (0u32, 0i64, None::<IMFSample>);
+
+            unsafe {
+                reader.ReadSample(FIRST_VIDEO_STREAM, 0, None, Some(&mut flags), Some(&mut at), Some(&mut sample))?;
+            }
+
+            if flags & READ_ERROR != 0 {
+                return Err(Error::empty());
+            }
+
+            if flags & END_OF_STREAM != 0 {
+                return Ok(None);
+            }
+
+            let Some(sample) = sample else {
+                continue;
+            };
+
+            unsafe {
+                let duration = sample.GetSampleDuration().unwrap_or(0);
+                let buffer = sample.ConvertToContiguousBuffer()?;
+                let (mut data, mut length) = (ptr::null_mut(), 0u32);
+                buffer.Lock(&mut data, None, Some(&mut length))?;
+                let bytes = slice::from_raw_parts(data, length as usize);
+                let pixels = top_down_pixels(bytes, picture, read);
+                buffer.Unlock()?;
+
+                return Ok(Some(Decoded { pixels, at, duration }));
+            }
+        }
     }
 
     fn open(&self, attempt: Attempt, path: &Path) -> Result<(IMFSinkWriter, u32)> {
@@ -358,6 +594,38 @@ fn attempts(plan: VideoPlan) -> impl Iterator<Item = Attempt> {
         .flat_map(move |&format| encoders.iter().map(move |&uses_hardware| Attempt { plan, format, uses_hardware }))
 }
 
+fn top_down_pixels(bytes: &[u8], picture: Picture, read: Size) -> Vec<u32> {
+    let (width, height) = (read.width.max(0) as usize, read.height.max(0) as usize);
+    let step = picture.stride.unsigned_abs() as usize;
+    let rows = picture.size.height.max(0) as usize;
+    let mut pixels = vec![0u32; width * height];
+
+    for (row, line) in pixels.chunks_exact_mut(width.max(1)).enumerate().take(height) {
+        let stored = [row, rows.saturating_sub(row + 1)][usize::from(picture.stride < 0)];
+        let start = stored * step;
+        let source = bytes.get(start..start + width * BYTES_PER_PIXEL).unwrap_or_default();
+
+        for (pixel, channels) in line.iter_mut().zip(source.as_chunks::<BYTES_PER_PIXEL>().0) {
+            *pixel = u32::from_le_bytes([channels[0], channels[1], channels[2], channels[3]]);
+        }
+    }
+
+    pixels
+}
+
+fn frames_per_second_of(rate: u64) -> u32 {
+    let (frames, seconds) = ((rate >> HIGH_HALF) as u32, (rate & LOW_HALF) as u32);
+
+    match (frames, seconds) {
+        (0, _) | (_, 0) => USUAL_FRAMES_PER_SECOND,
+        _ => ((frames + seconds / 2) / seconds).max(1),
+    }
+}
+
+fn share_done(at: i64, length: i64) -> u32 {
+    (at.max(0) as u128 * u128::from(PROGRESS_STEPS) / length.max(1) as u128).min(u128::from(PROGRESS_STEPS)) as u32
+}
+
 fn frame_duration(frames_per_second: u32) -> i64 {
     HUNDRED_NANOSECONDS_PER_SECOND / i64::from(frames_per_second.max(1))
 }
@@ -395,6 +663,31 @@ mod tests {
         let formats: Vec<VideoFormat> = tried(h265).into_iter().map(|(format, _)| format).collect();
 
         assert_eq!(formats, [VideoFormat::H265, VideoFormat::H265, VideoFormat::H264, VideoFormat::H264]);
+    }
+
+    #[test]
+    fn decoded_rows_come_out_top_down_and_cropped_to_the_recorded_size() {
+        let rows: Vec<u8> =
+            [[1u8, 0, 0, 0], [2, 0, 0, 0], [3, 0, 0, 0], [4, 0, 0, 0], [5, 0, 0, 0], [6, 0, 0, 0]].concat();
+        let size = Size { width: 3, height: 2 };
+        let top_down = Picture { size, stride: 12, frames_per_second: 30 };
+        let bottom_up = Picture { stride: -12, ..top_down };
+
+        assert_eq!(top_down_pixels(&rows, top_down, size), [1, 2, 3, 4, 5, 6]);
+        assert_eq!(top_down_pixels(&rows, bottom_up, size), [4, 5, 6, 1, 2, 3]);
+        assert_eq!(top_down_pixels(&rows, top_down, Size { width: 2, height: 1 }), [1, 2]);
+    }
+
+    #[test]
+    fn the_smaller_copy_sits_beside_the_original_and_progress_follows_the_clock() {
+        let path = smaller_path(Path::new("C:\\nowhere-capta\\Gravação 12.mp4"), " (menor)");
+
+        assert_eq!(path, PathBuf::from("C:\\nowhere-capta\\Gravação 12 (menor).mp4"));
+        assert_eq!([share_done(5, 10), share_done(20, 10), share_done(-1, 10)], [500, 1000, 0]);
+        assert_eq!(
+            [frames_per_second_of(30 << 32 | 1), frames_per_second_of(30_000 << 32 | 1_001), frames_per_second_of(7)],
+            [30, 30, 30]
+        );
     }
 
     #[test]

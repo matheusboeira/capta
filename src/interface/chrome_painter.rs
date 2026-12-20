@@ -19,9 +19,11 @@ use crate::{
         copied_card::{CARD_ACTIONS, CardAction, CopiedCard},
         corner_bar::CornerButtons,
         notice::report_parts,
+        ports::TextMeasure,
         recording::RecordPhase,
         scroll_panel::{PanelIcon, PanelLook, PanelPiece, PieceState, ScrollPanel},
         scrolling::Phase,
+        video_card::{BADGE_TEXT, RowLook, VideoAction, VideoCard},
     },
     domain::{
         geometry::{Point, Rect, Scale, Size},
@@ -95,6 +97,12 @@ const HALO_WIDTH: i32 = 2;
 const HALO_OPACITY: u8 = 0x40;
 const PICKED_CELL_RING: i32 = 1;
 const CLOSE_HOVER: Color = Color { red: 0xC4, green: 0x2B, blue: 0x1C };
+const BADGE: Tint = Tint { color: BLACK, opacity: 0x99 };
+const BADGE_RADIUS: f32 = 6.0;
+const ROW_ICON: i32 = 16;
+const ROW_ICON_GAP: i32 = 6;
+const CANCEL_ICON: i32 = 10;
+const QUIET_HOVER_STRENGTH: [u16; 2] = [8, 5];
 const CAPTION_ICON_SIZE: i32 = 16;
 const CAPTION_LINE: f32 = 1.07;
 const CAPTION_PILL: Size = Size { width: 30, height: 28 };
@@ -754,6 +762,156 @@ impl ChromePainter {
         });
     }
 
+    pub fn paint_video_card(&self, scene: &mut Frame, card: &VideoCard, preview: &Image) {
+        let dc = scene.dc();
+        let whole = Rect::sized(Point::default(), card.size());
+        let hairline = self.scale.exact_px(HAIRLINE);
+        let mut canvas = ChromeCanvas::new(scene, Point::default());
+        canvas.fill_rounded(whole, 0.0, Tint::opaque(self.window.surface));
+        canvas.outline_rounded(whole, self.card_radius(), self.window.edge, hairline);
+        canvas.fill_rounded(card.preview(), self.scale.exact_px(WELL_RADIUS), self.window.well);
+        let picture_radius = self.scale.exact_px(PICTURE_RADIUS);
+        canvas.picture(preview, card.picture().origin(), picture_radius);
+        canvas.outline_rounded(card.picture(), picture_radius, self.window.edge, hairline);
+        canvas.fill_rounded(card.badge(), self.scale.exact_px(BADGE_RADIUS), BADGE);
+        card.icon_buttons()
+            .into_iter()
+            .for_each(|(action, area)| self.paint_video_icon(&mut canvas, card, action, area));
+        self.paint_video_progress(&mut canvas, card);
+        let rows = card.row_buttons();
+        let placed: Vec<RowPlacement> =
+            rows.iter().map(|(action, area)| self.place_row(card, *action, *area)).collect();
+        placed.iter().for_each(|row| self.paint_video_row(&mut canvas, card, row));
+        card.check_mark().iter().for_each(|mark| {
+            canvas.icon_lined(icons::CHECK, *mark, Tint::opaque(REPORT_MARK), self.scale.exact_px(CAPTION_LINE))
+        });
+
+        let font = self.fonts.font(self.scale.px(CARD_TEXT));
+        let colors = [self.window.text, self.window.titles[1].info];
+
+        with_viewport(dc, Point::default(), || {
+            for ((text, area), color) in card.labels().iter().zip(colors) {
+                write_left(dc, text, *area, font, colorref(color));
+            }
+
+            write_centered(
+                dc,
+                &card.clock(),
+                card.badge(),
+                self.fonts.font(self.scale.px(BADGE_TEXT)),
+                colorref(WHITE),
+            );
+
+            if let Some((bar, _)) = card.progress() {
+                write_centered(dc, &card.progress_text(), bar, font, colorref(self.window.text));
+            }
+
+            for row in placed.iter().filter(|row| !row.label.is_empty()) {
+                let ink = self.row_ink(card, row.action);
+                write_left(dc, row.label, row.text, font, colorref(ink));
+            }
+        });
+    }
+
+    fn paint_video_icon(&self, canvas: &mut ChromeCanvas, card: &VideoCard, action: VideoAction, area: Rect) {
+        let colors = &self.window.titles[1];
+        let is_hovered = card.hovered() == Some(action);
+
+        let (background, ink) = match (action, is_hovered) {
+            (VideoAction::Close, true) => (Some(CLOSE_HOVER), WHITE),
+            (_, true) => (Some(self.window.hover), colors.title),
+            (_, false) => (None, colors.button),
+        };
+
+        background.iter().for_each(|color| canvas.fill_rounded(area, CIRCLE, Tint::opaque(*color)));
+        let (icon, side) = match action {
+            VideoAction::Close => (icons::CLOSE, SMALL_ICON),
+            _ => (icons::FOLDER, CAPTION_ICON_SIZE),
+        };
+        canvas.icon_lined(
+            icon,
+            centered_square(area, self.scale.px(side)),
+            Tint::opaque(ink),
+            self.scale.exact_px(CAPTION_LINE),
+        );
+
+        if action == VideoAction::Close {
+            let (ring, width) = (self.scale.exact_px(COUNTDOWN_RING), self.scale.exact_px(COUNTDOWN_WIDTH));
+            canvas.outline_circle(area, ring, Tint::opaque(self.window.divider), width);
+            canvas.outline_arc(area, ring, card.time_left(), Tint::opaque(ACCENT), width);
+        }
+    }
+
+    fn paint_video_progress(&self, canvas: &mut ChromeCanvas, card: &VideoCard) {
+        let Some((bar, done)) = card.progress() else {
+            return;
+        };
+
+        canvas.fill_rounded(bar, CIRCLE, self.window.quiet_button);
+        let filled = Rect {
+            right: bar.left + (bar.width() as f32 * done).round() as i32,
+            ..bar
+        };
+
+        if filled.width() > 0 {
+            canvas.fill_rounded(filled, CIRCLE, Tint::opaque(ACCENT));
+        }
+    }
+
+    fn place_row(&self, card: &VideoCard, action: VideoAction, area: Rect) -> RowPlacement {
+        let label = card.row_label(action);
+        let icon = match action {
+            VideoAction::Shrink => Some((icons::SHRINK, self.scale.px(ROW_ICON))),
+            VideoAction::Retry => Some((icons::REFRESH, self.scale.px(ROW_ICON))),
+            VideoAction::Cancel => Some((icons::CLOSE, self.scale.px(CANCEL_ICON))),
+            _ => None,
+        };
+        let text_width = [self.fonts.measure(label, self.scale.px(CARD_TEXT)).width, 0][usize::from(label.is_empty())];
+        let gap = [0, self.scale.px(ROW_ICON_GAP)][usize::from(icon.is_some() && !label.is_empty())];
+        let icon_width = icon.map_or(0, |(_, side)| side);
+        let left = area.center().x - (icon_width + gap + text_width) / 2;
+        let icon_area = icon.map(|(icon, side)| {
+            (icon, Rect::sized(Point { x: left, y: area.center().y - side / 2 }, Size { width: side, height: side }))
+        });
+
+        RowPlacement {
+            action,
+            area,
+            label,
+            icon: icon_area,
+            text: Rect { left: left + icon_width + gap, right: area.right, ..area },
+        }
+    }
+
+    fn paint_video_row(&self, canvas: &mut ChromeCanvas, card: &VideoCard, row: &RowPlacement) {
+        let is_hovered = card.hovered() == Some(row.action);
+        let quiet = self.window.quiet_button;
+        let [times, parts] = QUIET_HOVER_STRENGTH;
+        let stronger = Tint {
+            opacity: (u16::from(quiet.opacity) * times / parts).min(FULL) as u8,
+            ..quiet
+        };
+
+        let fill = match card.row_look(row.action) {
+            RowLook::Primary => Tint::opaque(COPY_FILLS[usize::from(is_hovered)]),
+            RowLook::Quiet => [quiet, stronger][usize::from(is_hovered)],
+        };
+
+        canvas.fill_rounded(row.area, CIRCLE, fill);
+
+        if let Some((icon, area)) = row.icon {
+            let ink = self.row_ink(card, row.action);
+            canvas.icon_lined(icon, area, Tint::opaque(ink), self.scale.exact_px(CAPTION_LINE));
+        }
+    }
+
+    fn row_ink(&self, card: &VideoCard, action: VideoAction) -> Color {
+        match card.row_look(action) {
+            RowLook::Primary => WHITE,
+            RowLook::Quiet => self.window.text,
+        }
+    }
+
     fn paint_card_button(&self, canvas: &mut ChromeCanvas, card: &CopiedCard, action: CardAction) {
         let (area, colors) = (card.button(action), &self.window.titles[1]);
         let is_hovered = card.hovered() == Some(action);
@@ -1191,6 +1349,14 @@ fn fill_with_light_edge(canvas: &mut ChromeCanvas, area: Rect, radius: f32, tint
 
 fn pill_radius(area: Rect) -> f32 {
     area.height() as f32 / 2.0
+}
+
+struct RowPlacement {
+    action: VideoAction,
+    area: Rect,
+    label: &'static str,
+    icon: Option<(Icon, Rect)>,
+    text: Rect,
 }
 
 fn centered_square(area: Rect, side: i32) -> Rect {

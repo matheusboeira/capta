@@ -12,8 +12,8 @@ use crate::{
         geometry::Rect,
         recent::{self, KEPT_AREAS, KEPT_CAPTURES},
         settings::{
-            COLOR_FORMATS, DEFAULT_HOTKEYS, Hotkey, IMAGE_FORMATS, Language, PRINT_SCREEN_HOTKEYS, Settings, Switch,
-            VIDEO_ENCODERS, VIDEO_FORMATS, VIDEO_QUALITIES, jpeg_quality,
+            COLOR_FORMATS, DEFAULT_HOTKEYS, Hotkey, IMAGE_FORMATS, Language, PRINT_SCREEN_HOTKEYS, Settings, Slider,
+            Switch, VIDEO_ENCODERS, VIDEO_FORMATS, VIDEO_QUALITIES, jpeg_quality,
         },
         styles::{StyleNumbers, ToolStyles},
         toolbar::LastChoices,
@@ -31,6 +31,7 @@ const VIDEO_QUALITY: PCWSTR = w!("VideoQuality");
 const VIDEO_FORMAT: PCWSTR = w!("VideoFormat");
 const VIDEO_ENCODER: PCWSTR = w!("VideoEncoder");
 const VIDEO_FOLDER: PCWSTR = w!("VideoFolder");
+const SMALLER_SHARE: PCWSTR = w!("SmallerShare");
 const HOTKEYS: [PCWSTR; 3] = [w!("AreaHotkey"), w!("ScreenHotkey"), w!("WindowHotkey")];
 const SWITCHES: [(Switch, PCWSTR); 11] = [
     (Switch::ShowsCopy, w!("ShowsCopy")),
@@ -89,6 +90,7 @@ impl RegistrySettings {
         registry::write_number(self.key, VIDEO_FORMAT, settings.video_format as u32)?;
         registry::write_number(self.key, VIDEO_ENCODER, settings.video_encoder as u32)?;
         self.write_folder(VIDEO_FOLDER, settings.video_folder.as_deref())?;
+        registry::write_number(self.key, SMALLER_SHARE, u32::from(settings.smaller_share))?;
 
         for (name, hotkey) in HOTKEYS.into_iter().zip(settings.hotkeys) {
             registry::write_number(self.key, name, packed(hotkey))?;
@@ -200,6 +202,9 @@ impl SettingsStore for RegistrySettings {
             video_format: self.chosen(VIDEO_FORMAT, &VIDEO_FORMATS).unwrap_or(defaults.video_format),
             video_encoder: self.chosen(VIDEO_ENCODER, &VIDEO_ENCODERS).unwrap_or(defaults.video_encoder),
             video_folder: registry::read_text(self.key, VIDEO_FOLDER).map(PathBuf::from),
+            smaller_share: registry::read_number(self.key, SMALLER_SHARE).map_or(defaults.smaller_share, |number| {
+                Slider::SmallerShare.clamped(i32::try_from(number).unwrap_or(i32::MAX))
+            }),
             ..defaults
         };
 
@@ -361,6 +366,7 @@ mod tests {
             video_format: VideoFormat::H265,
             video_encoder: VideoEncoder::Processor,
             video_folder: Some(PathBuf::from("D:\\Videos")),
+            smaller_share: 35,
         };
 
         store.save(&changed).unwrap();
