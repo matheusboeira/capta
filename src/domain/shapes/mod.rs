@@ -22,6 +22,7 @@ use self::{
 use super::geometry::{Point, Rect, Size, Vector};
 
 pub const FULL_OPACITY: u8 = u8::MAX;
+
 const ANTIALIAS_MARGIN: i32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

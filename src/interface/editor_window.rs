@@ -45,10 +45,11 @@ use crate::{
 };
 
 pub const CLASS_NAME: PCWSTR = w!("capta.editor");
-const CLASS: &str = "capta.editor";
 pub const WARN_BEFORE_QUITTING: u32 = WM_APP + 10;
 pub const HAS_UNSAVED_DRAWINGS: LRESULT = LRESULT(1);
 pub const HAS_NOTHING_TO_LOSE: LRESULT = LRESULT(0);
+
+const CLASS: &str = "capta.editor";
 const ALLOWS_ENDING: LRESULT = LRESULT(1);
 const HOLDS_ENDING: LRESULT = LRESULT(0);
 const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0);

@@ -38,6 +38,7 @@ pub const UPDATE_COMMAND: i32 = 6;
 pub const CAPTURES_COMMAND: i32 = 7;
 pub const PASTE_COMMAND: i32 = 8;
 pub const OPEN_COMMAND: i32 = 9;
+
 const FIRST_DELAYED_COMMAND: i32 = 10;
 const CAPTURES: [(i32, Icon); 3] =
     [(CAPTURE_COMMAND, icons::VIEWFINDER), (SCREEN_COMMAND, icons::MONITOR), (WINDOW_COMMAND, icons::WINDOW)];

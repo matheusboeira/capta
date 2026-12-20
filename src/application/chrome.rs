@@ -10,6 +10,7 @@ use crate::domain::{
 
 pub const LABEL_TEXT_HEIGHT: i32 = 12;
 pub const TIP_GAP: i32 = 6;
+
 const LABEL_PADDING: Size = Size { width: 7, height: 4 };
 
 pub struct ChromeText {

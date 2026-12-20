@@ -600,8 +600,9 @@ pub mod tests {
         infrastructure::fonts::{CHROME_FACE, HEADING_FACE},
     };
 
-    const DPIS: [i32; 3] = [96, 120, 144];
     pub const READABLE_CONTRAST: f32 = 4.5;
+
+    const DPIS: [i32; 3] = [96, 120, 144];
     const CENTERING_TOLERANCE: i32 = 1;
     const COLOR_BITS: u32 = 0x00FF_FFFF;
 

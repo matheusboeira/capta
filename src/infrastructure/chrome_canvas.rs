@@ -17,6 +17,7 @@ use crate::domain::{
 };
 
 pub const CIRCLE: f32 = f32::MAX;
+
 const UNSCALED: f32 = 1.0;
 const QUARTER_TURN_BACK: f32 = -90.0;
 

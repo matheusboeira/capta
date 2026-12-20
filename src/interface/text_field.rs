@@ -22,6 +22,10 @@ use crate::{
     infrastructure::{fonts::Fonts, gdi::colorref, theme::Theme},
 };
 
+pub const TEXT_CHANGED: usize = 0x0300;
+pub const FOCUS_TAKEN: usize = 0x0100;
+pub const FOCUS_LOST: usize = 0x0200;
+
 const EDIT_STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_CHILD.0 | WS_TABSTOP.0 | AUTO_SCROLL_SIDEWAYS);
 const AUTO_SCROLL_SIDEWAYS: u32 = 0x0080;
 const SET_TEXT_LIMIT: u32 = 0x00C5;
@@ -30,9 +34,6 @@ const REPLACE_SELECTION: u32 = 0x00C2;
 const READ_SELECTION: u32 = 0x00B0;
 const TEXT_SIZE: i32 = 13;
 const LEAVING_KEYS: [VIRTUAL_KEY; 3] = [VK_TAB, VK_ESCAPE, VK_RETURN];
-pub const TEXT_CHANGED: usize = 0x0300;
-pub const FOCUS_TAKEN: usize = 0x0100;
-pub const FOCUS_LOST: usize = 0x0200;
 
 #[derive(Clone, Copy)]
 pub struct TextField {

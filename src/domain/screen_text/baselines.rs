@@ -1,6 +1,7 @@
 use super::letter_grid::{PlacedText, median};
 
 pub const MIDDLE_ABOVE_BASELINE: f32 = 0.6;
+
 const SAME_ROW: f32 = 0.8;
 const UNEVEN_PITCH: f32 = 1.5;
 const UNEVEN_BASELINE: f32 = 0.5;

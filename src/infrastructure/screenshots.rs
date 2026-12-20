@@ -40,15 +40,16 @@ use crate::{
     },
 };
 
+pub const SCREENSHOT: PixelLayout = PixelLayout {
+    source: GUID_WICPixelFormat32bppBGR,
+    stored: GUID_WICPixelFormat24bppBGR,
+};
+
 const BYTES_PER_PIXEL: u32 = 4;
 const PERCENT: f32 = 100.0;
 const IMAGE_QUALITY: PCWSTR = w!("ImageQuality");
 const APP_FOLDER: &str = "capta";
 const UNFINISHED_SUFFIX: &str = ".capta-tmp";
-pub const SCREENSHOT: PixelLayout = PixelLayout {
-    source: GUID_WICPixelFormat32bppBGR,
-    stored: GUID_WICPixelFormat24bppBGR,
-};
 const SEE_THROUGH: PixelLayout = PixelLayout {
     source: GUID_WICPixelFormat32bppPBGRA,
     stored: GUID_WICPixelFormat32bppBGRA,

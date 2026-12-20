@@ -3,6 +3,7 @@ use super::shapes::{Backing, Color, PALETTE, Stroke, Tool};
 pub const MINIMUM_THICKNESS: i32 = 1;
 pub const MAXIMUM_THICKNESS: i32 = 20;
 pub const BACKINGS: [Backing; 2] = [Backing::Bare, Backing::Plate];
+
 const FIRST_STYLE: Style = Style { color: PALETTE[0], thickness: 4, backing: Backing::Bare };
 const FIRST_MARKER_STYLE: Style = Style { color: PALETTE[1], ..FIRST_STYLE };
 

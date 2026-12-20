@@ -53,6 +53,7 @@ use crate::{
 
 pub const DIALOG_STYLE: WINDOW_STYLE =
     WINDOW_STYLE(WS_OVERLAPPED.0 | WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_CLIPCHILDREN.0);
+
 const FOCUS_STEPS: [isize; 2] = [1, -1];
 const STEP_DOWN: i32 = -1;
 const STEP_UP: i32 = 1;

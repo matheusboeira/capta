@@ -26,6 +26,7 @@ use crate::domain::{
 };
 
 pub const WM_MOUSELEAVE: u32 = 0x02A3;
+
 const WAS_ALREADY_DOWN: isize = 1 << 30;
 const ACCIDENTAL_SECOND_CLICK_MS: i32 = 200;
 const DEAD_KEY_BIT: u32 = 1 << 31;

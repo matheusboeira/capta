@@ -11,6 +11,8 @@ use crate::domain::{
     texts::Texts,
 };
 
+pub const BIG_KEY_TEXT: i32 = 21;
+
 const CLIENT: Size = Size { width: 544, height: 509 };
 const SIDE: i32 = 35;
 const TOP: i32 = 25;
@@ -24,7 +26,6 @@ const KEY_PADDING: i32 = 17;
 const KEY_GAP: i32 = 10;
 const ACTION_HEIGHT: i32 = 35;
 const ACTION_GAP: i32 = 10;
-pub const BIG_KEY_TEXT: i32 = 21;
 
 pub struct WelcomeState<'a> {
     pub settings: &'a Settings,

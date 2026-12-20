@@ -61,10 +61,11 @@ use crate::{
 
 pub const PAUSE_HOTKEYS: u32 = WM_APP + 2;
 pub const RESUME_HOTKEYS: u32 = WM_APP + 3;
-const CAPTURE_REQUEST: u32 = WM_APP + 4;
-const UPDATE_EVENT: u32 = WM_APP + 5;
 pub const RECORDING_STARTED: u32 = WM_APP + 6;
 pub const RECORDING_ENDED: u32 = WM_APP + 7;
+
+const CAPTURE_REQUEST: u32 = WM_APP + 4;
+const UPDATE_EVENT: u32 = WM_APP + 5;
 const VERSION_QUERY: u32 = WM_APP + 20;
 const MAKE_WAY: u32 = WM_APP + 21;
 const MADE_WAY: LRESULT = LRESULT(1);
@@ -77,6 +78,8 @@ pub enum MakingWay {
     Stayed,
     NotAsked,
 }
+
+pub const CHECKS_UPDATES_IN_THIS_BUILD: bool = !cfg!(debug_assertions);
 
 const CLASS_NAME: PCWSTR = w!("capta.app");
 const TITLE: PCWSTR = w!("capta");
@@ -93,7 +96,6 @@ const FIRST_UPDATE_CHECK_MS: u32 = 60 * 1000;
 const UPDATE_CHECK_INTERVAL_MS: u32 = 24 * 60 * 60 * 1000;
 const INSTALL_RETRY_TIMER: usize = 4;
 const INSTALL_RETRY_MS: u32 = 5 * 60 * 1000;
-pub const CHECKS_UPDATES_IN_THIS_BUILD: bool = !cfg!(debug_assertions);
 
 type Delivery = std::result::Result<Receipt, DeliveryFailure>;
 

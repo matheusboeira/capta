@@ -6,6 +6,7 @@ use crate::domain::{
 };
 
 pub const HIDING: Tool = Tool::Stroke(Stroke::Pixelate);
+
 const LARGEST_READ: i64 = 16_000_000;
 const MARGIN: i32 = 2;
 

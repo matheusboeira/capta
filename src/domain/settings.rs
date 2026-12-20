@@ -3,35 +3,36 @@ use std::{ops::RangeInclusive, path::PathBuf};
 use super::{geometry::Size, shapes::Color};
 
 pub const DEFAULT_FILE_NAME: &str = "Captura {date} {time}";
+pub const TOKENS: [Token; 2] = [Token::Date, Token::Time];
+pub const PRINT_SCREEN: u16 = 0x2C;
+pub const IMAGE_FORMATS: [ImageFormat; 2] = [ImageFormat::Png, ImageFormat::Jpeg];
+pub const JPEG_QUALITIES: RangeInclusive<u8> = 10..=100;
+pub const DEFAULT_JPEG_QUALITY: u8 = 90;
+pub const COLOR_FORMATS: [ColorFormat; 3] = [ColorFormat::Hex, ColorFormat::Rgb, ColorFormat::Hsl];
+pub const VIDEO_QUALITIES: [VideoQuality; 3] = [VideoQuality::Light, VideoQuality::Normal, VideoQuality::Sharp];
+pub const VIDEO_FORMATS: [VideoFormat; 2] = [VideoFormat::H264, VideoFormat::H265];
+pub const VIDEO_ENCODERS: [VideoEncoder; 2] = [VideoEncoder::Automatic, VideoEncoder::Processor];
+
 const FALLBACK_FILE_NAME: &str = "capta";
 const FORBIDDEN_IN_FILE_NAMES: &[char] = &['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
 const REPLACEMENT: char = '-';
-pub const TOKENS: [Token; 2] = [Token::Date, Token::Time];
 const DATE_TOKEN: &str = "{date}";
 const TIME_TOKEN: &str = "{time}";
 const PORTUGUESE_TOKENS: [(&str, &str); 2] = [("{data}", DATE_TOKEN), ("{hora}", TIME_TOKEN)];
 const FUNCTION_KEYS: RangeInclusive<u16> = 0x70..=0x87;
 const KEY_SEPARATOR: &str = " + ";
 const COMPACT_KEY_SEPARATOR: &str = "+";
-pub const PRINT_SCREEN: u16 = 0x2C;
 const LETTER_A: u16 = 0x41;
 const LETTER_S: u16 = 0x53;
 const LETTER_W: u16 = 0x57;
-pub const IMAGE_FORMATS: [ImageFormat; 2] = [ImageFormat::Png, ImageFormat::Jpeg];
 const EXTENSIONS: [&str; 2] = ["png", "jpg"];
-pub const JPEG_QUALITIES: RangeInclusive<u8> = 10..=100;
-pub const DEFAULT_JPEG_QUALITY: u8 = 90;
 const JPEG_QUALITY_STEP: i32 = 5;
-pub const COLOR_FORMATS: [ColorFormat; 3] = [ColorFormat::Hex, ColorFormat::Rgb, ColorFormat::Hsl];
 const COLOR_WRITERS: [fn(Color) -> String; 3] = [Color::hex, Color::rgb, Color::hsl];
-pub const VIDEO_QUALITIES: [VideoQuality; 3] = [VideoQuality::Light, VideoQuality::Normal, VideoQuality::Sharp];
 const FRAMES_PER_SECOND: [u32; 3] = [15, 30, 30];
 const BITS_PER_THOUSAND_PIXELS: [u64; 3] = [50, 70, 150];
 const THOUSAND: u64 = 1_000;
-pub const VIDEO_FORMATS: [VideoFormat; 2] = [VideoFormat::H264, VideoFormat::H265];
 const FORMAT_SHARES: [u64; 2] = [100, 70];
 const HUNDRED: u64 = 100;
-pub const VIDEO_ENCODERS: [VideoEncoder; 2] = [VideoEncoder::Automatic, VideoEncoder::Processor];
 
 pub const DEFAULT_HOTKEYS: [Hotkey; 3] = [control_shift(LETTER_S), control_shift(LETTER_A), control_shift(LETTER_W)];
 

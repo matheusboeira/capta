@@ -23,6 +23,7 @@ use crate::{
 };
 
 pub const SHIMMER_TIMER: usize = 7;
+
 const FRAME_MS: u32 = 33;
 
 pub enum Step {

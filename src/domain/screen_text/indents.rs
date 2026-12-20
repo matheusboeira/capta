@@ -1,4 +1,5 @@
 pub const TAB: &str = "\t";
+
 const SMALLEST_INDENT: i32 = 2;
 
 pub struct Line {

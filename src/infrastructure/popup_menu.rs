@@ -49,8 +49,9 @@ use crate::{
     },
 };
 
-const FIRST_COMMAND: i32 = 1;
 pub const NO_COMMAND: i32 = 0;
+
+const FIRST_COMMAND: i32 = 1;
 const HANDLED: Option<LRESULT> = Some(LRESULT(1));
 const TAKEN_FROM_THE_MENU: LRESULT = LRESULT(1);
 const LEFT_TO_THE_MENU: LRESULT = LRESULT(0);

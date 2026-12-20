@@ -32,6 +32,8 @@ impl Button {
     }
 }
 
+pub const EFFECTS: [Tool; 3] = [PIXELATE, SPOTLIGHT, BLUR];
+
 const PEN: Tool = Tool::Stroke(Stroke::Pen);
 const MARKER: Tool = Tool::Stroke(Stroke::Marker);
 const PIXELATE: Tool = Tool::Stroke(Stroke::Pixelate);
@@ -39,7 +41,6 @@ const SPOTLIGHT: Tool = Tool::Stroke(Stroke::Spotlight);
 const BLUR: Tool = Tool::Stroke(Stroke::Blur);
 const LINES: [Tool; 2] = [Tool::Stroke(Stroke::Arrow), Tool::Stroke(Stroke::Line)];
 const BOXES: [Tool; 2] = [Tool::Stroke(Stroke::Rectangle), Tool::Stroke(Stroke::Ellipse)];
-pub const EFFECTS: [Tool; 3] = [PIXELATE, SPOTLIGHT, BLUR];
 const FAMILIES: [&[Tool]; 7] = [&[PEN], &LINES, &BOXES, &[MARKER], &[Tool::Text], &[Tool::Badge], &EFFECTS];
 const FAMILIES_WITH_VARIANTS: [&[Tool]; 3] = [&LINES, &BOXES, &EFFECTS];
 

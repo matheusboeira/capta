@@ -1,18 +1,19 @@
 use crate::domain::geometry::{Point, Rect, Scale, Size};
 
+pub const ACTUAL_SIZE: i32 = 1000;
+pub const PIN_ZOOMS: [i32; 13] = [250, 330, 500, 670, 750, 900, 1000, 1100, 1250, 1500, 2000, 3000, 4000];
+pub const SCROLL_AXES: [ScrollAxis; 2] =
+    [(Viewport::can_scroll, Viewport::scrolled), (Viewport::can_scroll_across, Viewport::scrolled_across)];
+
 const PAGE_MARGINS: Margins = Margins { side: 20, top: 28, bottom: 28 };
 const NO_MARGINS: Margins = Margins { side: 0, top: 0, bottom: 0 };
 const SCROLL_STEP: i32 = 120;
-pub const ACTUAL_SIZE: i32 = 1000;
 const ONLY_ACTUAL_SIZE: [i32; 1] = [ACTUAL_SIZE];
 const ZOOMS: [i32; 10] = [200, 330, 500, 670, 750, 1000, 1500, 2000, 3000, 4000];
-pub const PIN_ZOOMS: [i32; 13] = [250, 330, 500, 670, 750, 900, 1000, 1100, 1250, 1500, 2000, 3000, 4000];
 const AT_THE_CORNER: Centering = Centering { across: 0, down: 0 };
 const ACROSS: Centering = Centering { across: 1, down: 0 };
 const IN_THE_MIDDLE: Centering = Centering { across: 1, down: 1 };
 const SMALLEST_ZOOM: i32 = 1;
-pub const SCROLL_AXES: [ScrollAxis; 2] =
-    [(Viewport::can_scroll, Viewport::scrolled), (Viewport::can_scroll_across, Viewport::scrolled_across)];
 const PER_PERCENT: i32 = 10;
 
 type ScrollAxis = (fn(Viewport) -> bool, fn(Viewport, i32) -> Viewport);

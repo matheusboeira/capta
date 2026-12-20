@@ -8,6 +8,7 @@ use crate::domain::{
 };
 
 pub const LONGEST_CAPTURE: i32 = 20_000;
+
 const WHEEL_STEP_DOWN: i32 = -20;
 const SLOWEST_STEP_DOWN: i32 = -2;
 const FULL_SPEED_HEIGHT: i32 = 300;

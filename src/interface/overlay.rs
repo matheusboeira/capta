@@ -76,19 +76,20 @@ use crate::{
 };
 
 pub const CLASS_NAME: PCWSTR = w!("capta.overlay");
+pub const TIP_TIMER: usize = 1;
+pub const TIP_DELAY_MS: u32 = 500;
+pub const REPORT_TIMER: usize = 5;
+pub const REPORT_SHOWN_MS: u32 = 2500;
+
 const CURSOR_WAS_SET: LRESULT = LRESULT(1);
 const OTHER_WINDOW_ACTIVATED: u32 = WM_APP + 1;
 const PIN_RESTORED: u32 = WM_APP + 3;
 const BLACK: u32 = 0xFF00_0000;
 const OUTSIDE: Point = Point { x: -1, y: -1 };
-pub const TIP_TIMER: usize = 1;
-pub const TIP_DELAY_MS: u32 = 500;
 const ELEMENT_TIMER: usize = 2;
 const ELEMENT_POLL_MS: u32 = 10;
 const WORDS_TIMER: usize = 4;
 const WORDS_POLL_MS: u32 = 30;
-pub const REPORT_TIMER: usize = 5;
-pub const REPORT_SHOWN_MS: u32 = 2500;
 
 fn start_polling_element(window: HWND) {
     unsafe { SetTimer(Some(window), ELEMENT_TIMER, ELEMENT_POLL_MS, None) };
