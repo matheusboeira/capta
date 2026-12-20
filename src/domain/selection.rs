@@ -1,4 +1,5 @@
 use super::{
+    exact_size::covering,
     geometry::{Point, Rect, Size},
     input::Cursor,
 };
@@ -173,6 +174,58 @@ impl Drag {
             _ => self.selection(to, bounds),
         }
     }
+
+    pub fn in_ratio(self, sides: Size, to: Point, bounds: Rect) -> Rect {
+        let to = to.clamped(bounds);
+
+        match self {
+            Drag::Draw { anchor } => ratio_box(anchor.clamped(bounds), to, sides, bounds),
+            Drag::Resize { handle, start } => {
+                let anchor = fixed_corner(start, handle);
+                let reached = Point {
+                    x: handle.horizontal.map_or(anchor.x, |_| to.x),
+                    y: handle.vertical.map_or(anchor.y, |_| to.y),
+                };
+
+                ratio_box(anchor, reached, sides, bounds)
+            }
+            Drag::Move { .. } => self.selection(to, bounds),
+        }
+    }
+}
+
+fn fixed_corner(start: Rect, handle: Handle) -> Point {
+    let fixed = |side: Option<Side>, first: i32, last: i32| match side {
+        Some(Side::Start) => last,
+        Some(Side::End) | None => first,
+    };
+
+    Point {
+        x: fixed(handle.horizontal, start.left, start.right),
+        y: fixed(handle.vertical, start.top, start.bottom),
+    }
+}
+
+fn ratio_box(anchor: Point, to: Point, sides: Size, bounds: Rect) -> Rect {
+    let toward = |delta: i32| if delta < 0 { -1 } else { 1 };
+    let (across, down) = (toward(to.x - anchor.x), toward(to.y - anchor.y));
+    let room = Size {
+        width: [anchor.x - bounds.left, bounds.right - anchor.x][usize::from(across > 0)],
+        height: [anchor.y - bounds.top, bounds.bottom - anchor.y][usize::from(down > 0)],
+    };
+    let wanted = Size {
+        width: (to.x - anchor.x).abs(),
+        height: (to.y - anchor.y).abs(),
+    };
+    let size = covering(wanted, sides, room);
+
+    Rect::spanning(
+        anchor,
+        Point {
+            x: anchor.x + across * size.width,
+            y: anchor.y + down * size.height,
+        },
+    )
 }
 
 fn resized(start: Rect, handle: Handle, to: Point) -> Rect {
@@ -386,5 +439,31 @@ mod tests {
         assert_eq!(label_origin(AREA, LABEL, 6, SCREEN), point(100, 74));
         assert_eq!(label_origin(Rect { top: 0, ..AREA }, LABEL, 6, SCREEN), point(100, 6));
         assert_eq!(label_origin(Rect { left: 1900, right: 1920, ..AREA }, LABEL, 6, SCREEN).x, 1840);
+    }
+    #[test]
+    fn a_ratio_keeps_the_drawn_area_in_shape_from_its_anchor_in_any_direction() {
+        let wide = Size { width: 16, height: 9 };
+        let draw = |from: Point, to: Point| Drag::begin(None, from, REACH).in_ratio(wide, to, SCREEN);
+
+        assert_eq!(draw(point(100, 100), point(420, 110)), Rect { left: 100, top: 100, right: 420, bottom: 280 });
+        assert_eq!(draw(point(500, 500), point(180, 490)), Rect { left: 180, top: 320, right: 500, bottom: 500 });
+        assert_eq!(
+            draw(point(1800, 1000), point(1920, 1080)),
+            Rect { left: 1800, top: 1000, right: 1920, bottom: 1068 }
+        );
+    }
+
+    #[test]
+    fn a_ratio_resizes_from_the_opposite_side_or_corner() {
+        let wide = Size { width: 16, height: 9 };
+        let edge = Drag::begin(Some(AREA), point(300, 150), REACH);
+        let corner = Drag::begin(Some(AREA), point(100, 100), REACH);
+
+        assert_eq!(edge.in_ratio(wide, point(420, 150), SCREEN), Rect { left: 100, top: 100, right: 420, bottom: 280 });
+        assert_eq!(corner.in_ratio(wide, point(0, 150), SCREEN), Rect { left: 0, top: 31, right: 300, bottom: 200 });
+        assert_eq!(
+            Drag::begin(Some(AREA), point(200, 150), REACH).in_ratio(wide, point(210, 160), SCREEN),
+            Rect { left: 110, top: 110, right: 310, bottom: 210 }
+        );
     }
 }

@@ -29,6 +29,7 @@ pub mod scrolling;
 pub mod session;
 pub mod settings_input;
 pub mod settings_page;
+pub mod size_form;
 pub mod text_editing;
 pub mod tips;
 pub mod toolbar_view;

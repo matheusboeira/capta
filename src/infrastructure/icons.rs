@@ -50,6 +50,8 @@ pub const CHECK: Icon = Icon(check);
 pub const INFO: Icon = Icon(info);
 pub const WINDOW: Icon = Icon(window);
 pub const SUBMENU: Icon = Icon(submenu);
+pub const CHEVRON_DOWN: Icon = Icon(chevron_down);
+pub const CHEVRON_UP: Icon = Icon(chevron_up);
 pub const TIMER: Icon = Icon(timer);
 pub const RECENT: Icon = Icon(recent);
 pub const GEAR: Icon = Icon(gear);
@@ -111,6 +113,14 @@ fn ellipse(path: &mut PathBuilder) {
 
 fn submenu(path: &mut PathBuilder) {
     lines(path, &[at(10.25, 8.5), at(13.75, 12.0), at(10.25, 15.5)]);
+}
+
+fn chevron_down(path: &mut PathBuilder) {
+    lines(path, &[at(7.0, 9.5), at(12.0, 14.5), at(17.0, 9.5)]);
+}
+
+fn chevron_up(path: &mut PathBuilder) {
+    lines(path, &[at(7.0, 14.5), at(12.0, 9.5), at(17.0, 14.5)]);
 }
 
 fn marker(path: &mut PathBuilder) {
@@ -484,7 +494,7 @@ fn handle(center: Vector, radius: f32, degrees: f32, reach: f32) -> Vector {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 47] = [
+    const ALL: [Icon; 49] = [
         PAUSE,
         RESUME,
         RECORD,
@@ -519,6 +529,8 @@ mod tests {
         MINUS,
         PLUS,
         SUBMENU,
+        CHEVRON_DOWN,
+        CHEVRON_UP,
         TIMER,
         RECENT,
         GEAR,

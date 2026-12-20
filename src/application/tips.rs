@@ -21,6 +21,7 @@ pub fn tip_text(button: Button, texts: &Texts) -> &'static str {
         Button::Scroll => texts.scroll_page,
         Button::Record => texts.record,
         Button::Close => texts.close,
+        Button::ExactSize => texts.exact_size,
     }
 }
 

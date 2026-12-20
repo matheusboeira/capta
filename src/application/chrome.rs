@@ -1,6 +1,9 @@
 use std::rc::Rc;
 
-use super::ports::TextMeasure;
+use super::{
+    ports::TextMeasure,
+    size_form::{FormChrome, SizeBadge},
+};
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
     shapes::Color,
@@ -22,6 +25,8 @@ pub struct Chrome {
     pub outlined: Option<Rect>,
     pub grips: Option<Rect>,
     pub label: Option<Label>,
+    pub size_badge: Option<SizeBadge>,
+    pub size_form: Option<FormChrome>,
     pub toolbar: Option<ToolbarChrome>,
     pub tip: Option<Label>,
     pub picked_outline: Option<Rect>,

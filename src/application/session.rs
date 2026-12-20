@@ -13,6 +13,7 @@ use super::{
     ports::{ElementFinder, TextMeasure},
     private_spots::{HIDING, PrivateSpots, spot_clicked},
     recent_areas::{Recalled, RecentAreas, on_screen},
+    size_form::{FormLook, SizeBadge, SizeForm},
     text_editing::TextEditing,
     tips::{blocked_tip, tip_text},
     toolbar_view::ToolbarView,
@@ -21,6 +22,7 @@ use super::{
 };
 use crate::domain::{
     drawing_sizes::{self, badge_diameter, preset_thickness, wheeled_thickness},
+    exact_size::placed,
     gaps::gaps,
     geometry::{Point, Rect, Scale, Size},
     input::{Cursor, Key, Modifiers},
@@ -63,6 +65,7 @@ const TAB_STEPS: [isize; 2] = [1, -1];
 const CHOSEN_IN_FRONT: ChosenPlace = |all, chosen| all - chosen;
 const CHOSEN_BEHIND: ChosenPlace = |_, _| 0;
 const ONE_PIXEL: Size = Size { width: 1, height: 1 };
+const FORM_SHADOW: i32 = 12;
 
 const TOOL_KEYS: [(Key, Tool); 12] = [
     (Key::V, Tool::Select),
@@ -138,6 +141,7 @@ pub struct CaptureSession {
     typing: TextEditing,
     choices: LastChoices,
     bar_hover: BarHover,
+    size_form: SizeForm,
     notices: Notices,
     is_on_a_pin: bool,
     is_whole_size_told: bool,
@@ -180,6 +184,7 @@ impl CaptureSession {
             typing: TextEditing::new(text_measure),
             choices: LastChoices::default(),
             bar_hover: BarHover::default(),
+            size_form: SizeForm::default(),
             notices: Notices::default(),
             is_on_a_pin: false,
             is_whole_size_told: false,
@@ -330,6 +335,10 @@ impl CaptureSession {
     pub fn press(&mut self, at: Point, modifiers: Modifiers) -> Reaction {
         self.pointer = Some(at);
         self.hide_tip();
+
+        if let Some(reaction) = self.press_on_form(at) {
+            return reaction;
+        }
         let button = self.button_at(at);
 
         if !button.is_some_and(Button::restyles) {
@@ -388,7 +397,11 @@ impl CaptureSession {
 
         if let Some(drag) = self.drag {
             let pulled_area = PULLED_AREAS[usize::from(modifiers.is_control && !modifiers.is_shift)];
-            self.select(Some(pulled_area(self, drag, dragged_area(drag, pixel, self.bounds))));
+            let area = match self.size_form.ratio().sides() {
+                Some(sides) => drag.in_ratio(sides, pixel, self.bounds),
+                None => pulled_area(self, drag, dragged_area(drag, pixel, self.bounds)),
+            };
+            self.select(Some(area));
             return;
         }
 
@@ -446,6 +459,10 @@ impl CaptureSession {
     }
 
     pub fn key(&mut self, key: Key, modifiers: Modifiers) -> Reaction {
+        if self.form_panel().is_some() {
+            return self.key_on_form(key);
+        }
+
         if key != Key::Escape {
             self.show_notice(None);
         }
@@ -499,6 +516,10 @@ impl CaptureSession {
     pub fn step_back(&mut self) -> Reaction {
         if self.drag.is_some() || self.stroke.is_some() || self.is_moving_drawings() {
             return Reaction::Continue;
+        }
+
+        if self.form_panel().is_some() {
+            return self.key_on_form(Key::Escape);
         }
 
         if self.let_go() {
@@ -587,7 +608,24 @@ impl CaptureSession {
     }
 
     pub fn type_unit(&mut self, unit: u16) {
+        if self.form_panel().is_some() && self.size_form.type_unit(unit) {
+            self.refresh_form();
+            return;
+        }
+
         self.edit_text(|text| text.type_unit(unit));
+    }
+
+    pub fn takes_confirmation(&mut self) -> bool {
+        self.size_form.takes_confirmation()
+    }
+
+    pub fn end_confirmation(&mut self) {
+        self.refresh_form();
+
+        if self.size_form.end_confirmation() {
+            self.refresh_form();
+        }
     }
 
     pub fn wheel(&mut self, steps: i32) {
@@ -671,7 +709,7 @@ impl CaptureSession {
             return Cursor::Crosshair;
         }
 
-        if self.button_at(at).is_some() {
+        if self.button_at(at).is_some() || self.form_panel().is_some_and(|panel| panel.contains(at)) {
             return Cursor::Arrow;
         }
 
@@ -742,7 +780,9 @@ impl CaptureSession {
         Some(Chrome {
             outlined: self.outlined(area),
             grips: self.grips(area),
-            label: self.labeled(area).map(|area| self.label(area)),
+            label: self.labeled(area).map(|area| self.area_label(area)),
+            size_badge: self.labeled(area).and_then(|area| self.size_badge(area)),
+            size_form: self.form_panel().map(|panel| self.form_look().chrome(panel, &self.size_form)),
             toolbar: Some(self.toolbar().chrome(&self.place_of(area))),
             tip: self.tip(area),
             picked_outline: self.picked_frame().map(|frame| self.shown(frame)),
@@ -788,6 +828,8 @@ impl CaptureSession {
             outlined: None,
             grips: None,
             label: self.measures.is_none().then(|| self.label(window)),
+            size_badge: None,
+            size_form: None,
             toolbar: None,
             tip: None,
             picked_outline: None,
@@ -1290,7 +1332,126 @@ impl CaptureSession {
             Button::Scroll => self.finish(Ending::Scroll),
             Button::Record => self.finish(Ending::Record),
             Button::Close => self.close(),
+            Button::ExactSize => self.toggle_size_form(),
         }
+    }
+
+    fn toggle_size_form(&mut self) -> Reaction {
+        let Some(area) = self.chosen_area() else {
+            return Reaction::Continue;
+        };
+
+        self.refresh_form();
+
+        if !self.size_form.close() {
+            self.size_form.open(area.size());
+        }
+
+        self.refresh_form();
+
+        Reaction::Continue
+    }
+
+    fn press_on_form(&mut self, at: Point) -> Option<Reaction> {
+        let panel = self.form_panel()?;
+
+        if self.button_at(at) == Some(Button::ExactSize) {
+            return None;
+        }
+
+        let part = self.form_look().part_at(panel, at);
+        self.refresh_form();
+
+        match part {
+            Some(part) => {
+                if let Some(size) = self.size_form.press(part) {
+                    self.apply_size(size);
+                }
+            }
+            None if panel.contains(at) => {}
+            None => {
+                self.size_form.close();
+            }
+        }
+
+        self.refresh_form();
+
+        Some(Reaction::Continue)
+    }
+
+    fn key_on_form(&mut self, key: Key) -> Reaction {
+        self.refresh_form();
+
+        match key {
+            Key::Escape => {
+                self.size_form.close();
+            }
+            Key::Enter => {
+                if let Some(size) = self.size_form.wanted() {
+                    self.apply_size(size);
+                }
+            }
+            Key::Tab => self.size_form.switch_field(),
+            _ => {}
+        }
+
+        self.refresh_form();
+
+        Reaction::Continue
+    }
+
+    fn apply_size(&mut self, size: Size) {
+        let Some(area) = self.chosen_area() else {
+            return;
+        };
+
+        self.refresh_form();
+        self.size_form.confirm();
+        self.select(Some(placed(area, size, self.bounds)));
+        self.keep_area();
+        self.refresh_form();
+    }
+
+    fn refresh_form(&mut self) {
+        let badge = self.chosen_area().and_then(|area| self.labeled(area)).and_then(|area| self.size_badge(area));
+        let panel = self.form_panel().map(|panel| panel.inflated(self.scale.px(FORM_SHADOW)));
+        self.dirty_on_window.extend(badge.map(|badge| badge.label.area).into_iter().chain(panel));
+    }
+
+    fn offers_exact_size(&self) -> bool {
+        !self.is_on_a_pin && !self.has_paper && !self.is_whole_size_told
+    }
+
+    fn form_look(&self) -> FormLook<'_> {
+        FormLook {
+            scale: self.scale,
+            measure: self.chrome_measure.as_ref(),
+            texts: self.texts,
+        }
+    }
+
+    fn size_badge(&self, area: Rect) -> Option<SizeBadge> {
+        if !self.offers_exact_size() {
+            return None;
+        }
+
+        let text = self.label_text(area);
+        let look = self.form_look();
+        let size = look.badge_size(&text, &self.size_form);
+        let origin = label_origin(self.in_view(area), size, self.scale.px(LABEL_GAP), self.stage());
+        let is_hovered = self.bar_hover.hovered().is_some_and(|(button, _)| button == Button::ExactSize);
+
+        Some(look.badge(text, origin, &self.size_form, is_hovered))
+    }
+
+    fn form_panel(&self) -> Option<Rect> {
+        let badge = self.chosen_area().and_then(|area| self.labeled(area)).and_then(|area| self.size_badge(area))?;
+
+        self.size_form.is_open().then(|| self.form_look().panel(badge.label.area, self.stage()))
+    }
+
+    fn area_label(&self, area: Rect) -> Label {
+        self.size_badge(area).map_or_else(|| self.label(area), |badge| badge.label)
     }
 
     fn choose_tool(&mut self, tool: Tool) -> Reaction {
@@ -1531,7 +1692,15 @@ impl CaptureSession {
             && !self.typing.is_typing()
             && !self.picking.is_editing()
             && !self.gathering.is_moving();
-        let hovered = self.control_at(at).filter(|_| is_pointer_free);
+        let panel = self.form_panel();
+        let part = panel.and_then(|panel| self.form_look().part_at(panel, at));
+        let is_off_the_form = panel.is_none_or(|panel| !panel.contains(at));
+
+        if self.size_form.hover(part) {
+            self.refresh_form();
+        }
+
+        let hovered = self.control_at(at).filter(|_| is_pointer_free && is_off_the_form);
         let layer = self.shape_at(self.on_picture(at), modifiers).filter(|_| is_pointer_free && hovered.is_none());
         let changed = self.picking.hover(layer);
         self.extend_outlines(changed);
@@ -1841,7 +2010,7 @@ impl CaptureSession {
     }
 
     fn refresh_surroundings(&mut self) {
-        let label = self.chosen_area().map(|area| self.label(area).area);
+        let label = self.chosen_area().map(|area| self.area_label(area).area);
         self.dirty_on_window.extend(label);
         self.refresh_toolbar();
     }
@@ -1864,7 +2033,11 @@ impl CaptureSession {
     }
 
     fn control_at(&self, at: Point) -> Option<Hovered> {
-        self.toolbar_layout(self.chosen_area()?).control_at(at)
+        let area = self.chosen_area()?;
+        let badge = self.labeled(area).and_then(|area| self.size_badge(area));
+        let chevron = badge.map(|badge| badge.chevron).filter(|chevron| chevron.contains(at));
+
+        chevron.map(|chevron| (Button::ExactSize, chevron)).or_else(|| self.toolbar_layout(area).control_at(at))
     }
 
     fn toolbar(&self) -> ToolbarView<'_> {
@@ -1927,8 +2100,12 @@ impl CaptureSession {
         typing.or(self.picking.picked().or(gathered).map(Rc::as_ref))
     }
 
+    fn label_text(&self, area: Rect) -> String {
+        format!("{} × {}{}", area.width(), area.height(), self.recent.mark(self.selection, area))
+    }
+
     fn label(&self, area: Rect) -> Label {
-        let text = format!("{} × {}{}", area.width(), area.height(), self.recent.mark(self.selection, area));
+        let text = self.label_text(area);
         let size = self.label_size(&text);
         let origin = label_origin(self.in_view(area), size, self.scale.px(LABEL_GAP), self.stage());
 
@@ -2032,6 +2209,7 @@ mod tests {
         application::{
             chrome::{TIP_GAP, ToolbarChrome},
             ports::FoundElement,
+            size_form::FormChrome,
             viewport::{ACTUAL_SIZE, Viewport},
         },
         domain::{
@@ -4809,5 +4987,99 @@ mod tests {
         place(&mut session, point(800, 200));
 
         assert_eq!(numbers(&session), vec![Some(1), Some(2)]);
+    }
+
+    fn press_on(session: &mut CaptureSession, area: Rect) {
+        session.press(area.center(), NO_MODIFIERS);
+        session.release();
+    }
+
+    fn open_size_form(session: &mut CaptureSession) {
+        let chevron = session.chrome().and_then(|chrome| chrome.size_badge).unwrap().chevron;
+        session.move_to(chevron.center(), NO_MODIFIERS);
+        press_on(session, chevron);
+    }
+
+    fn size_form(session: &CaptureSession) -> Option<FormChrome> {
+        session.chrome().and_then(|chrome| chrome.size_form)
+    }
+
+    fn type_digits(session: &mut CaptureSession, digits: &str) {
+        digits.encode_utf16().for_each(|unit| session.type_unit(unit));
+    }
+
+    #[test]
+    fn the_chevron_beside_the_size_shows_its_tip_and_opens_the_form_with_the_current_size() {
+        let mut session = selected();
+        let chevron = session.chrome().and_then(|chrome| chrome.size_badge).unwrap().chevron;
+        session.move_to(chevron.center(), NO_MODIFIERS);
+        session.show_tip();
+        let shown_tip = tip(&session).map(|tip| tip.text);
+        press_on(&mut session, chevron);
+        let fields = size_form(&session).unwrap().fields;
+
+        assert_eq!(shown_tip.as_deref(), Some("Tamanho exato e proporção"));
+        assert_eq!(fields.iter().map(|field| field.text.text.as_str()).collect::<Vec<_>>(), ["600", "400"]);
+        assert!(session.chrome().and_then(|chrome| chrome.size_badge).is_some_and(|badge| badge.is_open));
+    }
+
+    #[test]
+    fn typed_sides_replace_the_shown_ones_and_enter_applies_them_with_a_short_confirmation() {
+        let mut session = selected();
+        open_size_form(&mut session);
+        type_digits(&mut session, "640");
+        session.key(Key::Tab, NO_MODIFIERS);
+        type_digits(&mut session, "480");
+        session.key(Key::Enter, NO_MODIFIERS);
+        let confirmed = session.chrome().and_then(|chrome| chrome.size_badge).map(|badge| badge.is_confirmed);
+        let starts_the_timer = session.takes_confirmation();
+        session.end_confirmation();
+        let afterwards = session.chrome().and_then(|chrome| chrome.size_badge).map(|badge| badge.is_confirmed);
+
+        assert_eq!(session.selection(), Some(Rect { left: 400, top: 100, right: 1040, bottom: 580 }));
+        assert_eq!(size_form(&session), None);
+        assert_eq!((confirmed, starts_the_timer, afterwards), (Some(true), true, Some(false)));
+    }
+
+    #[test]
+    fn a_ratio_ties_the_height_to_the_width_and_keeps_a_resized_area_in_shape() {
+        let mut session = selected();
+        open_size_form(&mut session);
+        let wide = size_form(&session).unwrap().ratios[3].area;
+        press_on(&mut session, wide);
+        let height = size_form(&session).unwrap().fields[1].text.text.clone();
+        let chip = session.chrome().and_then(|chrome| chrome.size_badge).and_then(|badge| badge.chip);
+        session.key(Key::Escape, NO_MODIFIERS);
+        drag(&mut session, point(AREA.right, AREA.bottom), point(1080, 300));
+
+        assert_eq!(height, "338");
+        assert_eq!(chip.map(|chip| chip.text.text).as_deref(), Some("16:9"));
+        assert_eq!(size_form(&session), None);
+        assert_eq!(session.selection(), Some(Rect { left: 400, top: 100, right: 1080, bottom: 483 }));
+    }
+
+    #[test]
+    fn a_ready_size_applies_at_once_and_a_press_outside_only_closes_the_form() {
+        let mut session = selected();
+        open_size_form(&mut session);
+        let hd = size_form(&session).unwrap().presets[0].area;
+        press_on(&mut session, hd);
+        let applied = session.selection();
+        open_size_form(&mut session);
+        press_on(&mut session, Rect::sized(point(10, 1000), Size { width: 4, height: 4 }));
+
+        assert_eq!(applied, Some(Rect { left: 400, top: 100, right: 1680, bottom: 820 }));
+        assert_eq!((session.selection(), size_form(&session)), (applied, None));
+    }
+
+    #[test]
+    fn keys_go_to_the_open_form_and_not_to_the_tools() {
+        let mut session = selected();
+        open_size_form(&mut session);
+        session.key(Key::P, NO_MODIFIERS);
+        type_digits(&mut session, "p");
+
+        assert_eq!(session.tool, None);
+        assert_eq!(size_form(&session).unwrap().fields[0].text.text, "600");
     }
 }

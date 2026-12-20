@@ -90,6 +90,8 @@ const ELEMENT_TIMER: usize = 2;
 const ELEMENT_POLL_MS: u32 = 10;
 const WORDS_TIMER: usize = 4;
 const WORDS_POLL_MS: u32 = 30;
+const CONFIRM_TIMER: usize = 6;
+const CONFIRM_SHOWN_MS: u32 = 1100;
 
 fn start_polling_element(window: HWND) {
     unsafe { SetTimer(Some(window), ELEMENT_TIMER, ELEMENT_POLL_MS, None) };
@@ -393,7 +395,7 @@ fn pin_in_place(window: HWND) {
 
     let _ = unsafe { ReleaseCapture() };
 
-    for timer in [TIP_TIMER, WORDS_TIMER, REPORT_TIMER] {
+    for timer in [TIP_TIMER, WORDS_TIMER, REPORT_TIMER, CONFIRM_TIMER] {
         let _ = unsafe { KillTimer(Some(window), timer) };
     }
 
@@ -622,6 +624,7 @@ impl Overlay {
             WM_TIMER if wparam.0 == ELEMENT_TIMER => self.change(window, CaptureSession::receive_element),
             WM_TIMER if wparam.0 == WORDS_TIMER => self.receive_words(window),
             WM_TIMER if wparam.0 == REPORT_TIMER => self.end_report(window),
+            WM_TIMER if wparam.0 == CONFIRM_TIMER => self.end_confirmation(window),
             WM_TIMER if wparam.0 == SHIMMER_TIMER => self.take_reading_step(window),
             WM_TIMER => self.show_tip(window),
             WM_LBUTTONUP => self.release(window),
@@ -930,12 +933,16 @@ impl Overlay {
     }
 
     fn react(&self, window: HWND, act: impl FnOnce(&mut CaptureSession) -> Reaction) -> Outcome {
-        let (reaction, dirty, is_looking) = {
+        let (reaction, dirty, is_looking, is_confirming) = {
             let mut session = self.session.borrow_mut();
             let reaction = act(&mut session);
 
-            (reaction, session.take_dirty(), session.is_looking_for_element())
+            (reaction, session.take_dirty(), session.is_looking_for_element(), session.takes_confirmation())
         };
+
+        if is_confirming {
+            unsafe { SetTimer(Some(window), CONFIRM_TIMER, CONFIRM_SHOWN_MS, None) };
+        }
         let marked = self.on_map(|rail| rail.mark(self.session.borrow().marks()));
         let retitled = self.follow_the_paper();
 
@@ -1298,6 +1305,12 @@ impl Overlay {
         self.change(window, |session| session.report_done(text));
         self.header.confirm(confirmed_by(ending)).into_iter().for_each(|area| repaint(window, area));
         unsafe { SetTimer(Some(window), REPORT_TIMER, REPORT_SHOWN_MS, None) };
+    }
+
+    fn end_confirmation(&self, window: HWND) -> Outcome {
+        let _ = unsafe { KillTimer(Some(window), CONFIRM_TIMER) };
+
+        self.change(window, CaptureSession::end_confirmation)
     }
 
     fn end_report(&self, window: HWND) -> Outcome {

@@ -24,6 +24,7 @@ pub enum Button {
     Scroll,
     Record,
     Close,
+    ExactSize,
 }
 
 impl Button {

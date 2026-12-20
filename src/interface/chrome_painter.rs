@@ -23,6 +23,7 @@ use crate::{
         recording::RecordPhase,
         scroll_panel::{PanelIcon, PanelLook, PanelPiece, PieceState, ScrollPanel},
         scrolling::Phase,
+        size_form::{FormChrome, SizeBadge},
         video_card::{BADGE_TEXT, RowLook, VideoAction, VideoCard},
     },
     domain::{
@@ -113,6 +114,20 @@ const WORD_PILL_INSET: i32 = 4;
 const SKY: Color = Color { red: 0x60, green: 0xA5, blue: 0xFA };
 const PALE_SKY: Color = Color { red: 0x93, green: 0xC5, blue: 0xFD };
 const DEEP_BLUE: Color = Color { red: 0x1D, green: 0x4E, blue: 0xD8 };
+const FORM_RADIUS: f32 = 12.0;
+const BOX_RADIUS: f32 = 6.0;
+const TRACK_RADIUS: f32 = 7.0;
+const SEGMENT_RADIUS: f32 = 5.0;
+const CHEVRON_ICON: i32 = 12;
+const CHEVRON_INSET: i32 = 2;
+const BADGE_ICON: Color = gray(0xC3);
+const BADGE_HOVER: Color = gray(0x39);
+const BADGE_DIVIDER: Tint = Tint { color: WHITE, opacity: 0x1A };
+const FIELD_FILL: Tint = Tint { color: WHITE, opacity: 0x0F };
+const TRACK_FILL: Tint = Tint { color: WHITE, opacity: 0x0D };
+const CHOSEN_TEXT_FILL: Tint = Tint { color: ACCENT, opacity: 0x66 };
+const CHOSEN_TEXT_INSET: i32 = 6;
+const CHOSEN_TEXT_MARGIN: i32 = 2;
 
 struct TitleColors {
     icon: Color,
@@ -946,12 +961,18 @@ impl ChromePainter {
             self.paint_grips(canvas, selection);
         }
 
-        if let Some(label) = &chrome.label {
-            self.paint_label(dc, canvas, label);
+        match (&chrome.size_badge, &chrome.label) {
+            (Some(badge), _) => self.paint_size_badge(dc, canvas, badge),
+            (None, Some(label)) => self.paint_label(dc, canvas, label),
+            (None, None) => {}
         }
 
         if let Some(toolbar) = &chrome.toolbar {
             self.paint_toolbar(canvas, toolbar);
+        }
+
+        if let Some(form) = &chrome.size_form {
+            self.paint_size_form(dc, canvas, form);
         }
 
         if let Some(tip) = &chrome.tip {
@@ -1054,6 +1075,119 @@ impl ChromePainter {
         canvas.fill_rounded(label.area, radius, Tint::opaque(PANEL));
         canvas.outline_rounded(label.area, radius, EDGE, self.scale.exact_px(HAIRLINE));
         write_centered(dc, &label.text, label.area, self.fonts.font(label.text_height), colorref(WHITE));
+    }
+
+    fn paint_size_badge(&self, dc: HDC, canvas: &mut ChromeCanvas, badge: &SizeBadge) {
+        let area = badge.label.area;
+
+        if !canvas.touches(area) {
+            return;
+        }
+
+        let radius = self.scale.exact_px(LABEL_RADIUS);
+        let font = self.fonts.font(badge.label.text_height);
+        canvas.fill_rounded(area, radius, Tint::opaque(PANEL));
+
+        if badge.is_lit {
+            let lit = badge.chevron.deflated(self.scale.px(CHEVRON_INSET));
+            canvas.fill_rounded(lit, self.scale.exact_px(KEY_RADIUS), Tint::opaque(BADGE_HOVER));
+        }
+
+        let edge = if badge.is_confirmed { Tint::opaque(ACCENT) } else { EDGE };
+        canvas.outline_rounded(area, radius, edge, self.scale.exact_px(HAIRLINE));
+        badge.dividers.iter().for_each(|divider| canvas.fill_rounded(*divider, 0.0, BADGE_DIVIDER));
+
+        if let Some(check) = badge.check {
+            canvas.icon(icons::CHECK, check, Tint::opaque(REPORT_MARK));
+        }
+
+        write_left(dc, &badge.label.text, badge.text_area, font, colorref(WHITE));
+
+        if let Some(chip) = &badge.chip {
+            canvas.icon(icons::LOCK, chip.icon, Tint::opaque(PALE_SKY));
+            write_left(dc, &chip.text.text, chip.text.area, font, colorref(PALE_SKY));
+        }
+
+        let chevron = [icons::CHEVRON_DOWN, icons::CHEVRON_UP][usize::from(badge.is_open)];
+        canvas.icon(chevron, centered_square(badge.chevron, self.scale.px(CHEVRON_ICON)), Tint::opaque(BADGE_ICON));
+    }
+
+    fn paint_size_form(&self, dc: HDC, canvas: &mut ChromeCanvas, form: &FormChrome) {
+        if !canvas.touches(form.panel.inflated(self.scale.px(SHADOW_STEPS + SHADOW_DROP))) {
+            return;
+        }
+
+        let px = |radius| self.scale.exact_px(radius);
+        self.cast_shadow(canvas, form.panel);
+        canvas.fill_rounded(form.panel, px(FORM_RADIUS), Tint::opaque(PANEL));
+        canvas.outline_rounded(form.panel, px(FORM_RADIUS), EDGE, px(HAIRLINE));
+        let write =
+            |label: &Label, color: Color| write_left(dc, &label.text, label.area, self.font_of(label), colorref(color));
+        let center = |label: &Label, color: Color| {
+            write_centered(dc, &label.text, label.area, self.font_of(label), colorref(color))
+        };
+
+        form.captions.iter().for_each(|caption| write(caption, HINT));
+
+        for field in &form.fields {
+            canvas.fill_rounded(field.area, px(BOX_RADIUS), FIELD_FILL);
+
+            if field.is_focused {
+                canvas.outline_rounded(field.area, px(BOX_RADIUS), Tint::opaque(ACCENT), px(HAIRLINE));
+            }
+
+            if field.is_focused && field.is_fresh && !field.text.text.is_empty() {
+                let chosen = Rect {
+                    left: field.text.area.left - self.scale.px(CHOSEN_TEXT_MARGIN),
+                    top: field.area.top + self.scale.px(CHOSEN_TEXT_INSET),
+                    right: field.text.area.right + self.scale.px(CHOSEN_TEXT_MARGIN),
+                    bottom: field.area.bottom - self.scale.px(CHOSEN_TEXT_INSET),
+                };
+                canvas.fill_rounded(chosen, px(KEY_RADIUS) / 2.0, CHOSEN_TEXT_FILL);
+            }
+
+            write(&field.text, WHITE);
+
+            if let Some(caret) = field.caret {
+                canvas.fill_rounded(caret, 0.0, Tint::opaque(WHITE));
+            }
+        }
+
+        center(&form.times, HINT);
+        let apply_fill = COPY_FILLS[usize::from(form.apply.is_hovered)];
+        canvas.fill_rounded(form.apply.area, px(BOX_RADIUS), Tint::opaque(apply_fill));
+        center(&form.apply.text, WHITE);
+
+        canvas.fill_rounded(form.track, px(TRACK_RADIUS), TRACK_FILL);
+
+        for ratio in &form.ratios {
+            let fill = match (ratio.is_chosen, ratio.is_hovered) {
+                (true, _) => Some(ACCENT),
+                (false, true) => Some(BADGE_HOVER),
+                (false, false) => None,
+            };
+
+            if let Some(fill) = fill {
+                canvas.fill_rounded(ratio.area, px(SEGMENT_RADIUS), Tint::opaque(fill));
+            }
+
+            center(&ratio.text, WHITE);
+        }
+
+        for preset in &form.presets {
+            if preset.is_hovered {
+                canvas.fill_rounded(preset.area, px(BOX_RADIUS), Tint::opaque(BADGE_HOVER));
+            }
+
+            write(&preset.size, WHITE);
+            write(&preset.note, HINT);
+        }
+
+        canvas.fill_rounded(form.divider, 0.0, BADGE_DIVIDER);
+    }
+
+    fn font_of(&self, label: &Label) -> HFONT {
+        self.fonts.font(label.text_height)
     }
 
     fn paint_toolbar(&self, canvas: &mut ChromeCanvas, toolbar: &ToolbarChrome) {
@@ -1275,6 +1409,7 @@ fn icon(button: Button) -> Option<Icon> {
         Button::Scroll => Some(icons::SCROLL),
         Button::Record => Some(icons::RECORD),
         Button::Close => Some(icons::CLOSE),
+        Button::ExactSize => Some(icons::CHEVRON_DOWN),
     }
 }
 
@@ -1546,6 +1681,8 @@ mod tests {
             outlined: Some(OFF_SCENE),
             grips: None,
             label: Some(Label { text: "10 × 10".into(), area: OFF_SCENE, text_height: 12 }),
+            size_badge: None,
+            size_form: None,
             toolbar,
             tip: None,
             picked_outline: None,
