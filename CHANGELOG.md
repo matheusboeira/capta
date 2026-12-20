@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.12.0 — 2026-12-20
+
+### App
+
+- **Record the area as an MP4 video**, with the button beside the scrolling capture or G. The screen thaws, Record starts it after "Iniciando…", and Stop saves it to `Videos\Screen Recordings` and copies the file. The panel pauses and resumes, locks the area, hides into a clock, stops and discards; the area moves by its border during the recording, and the tray icon is red while it runs.
+- **Shrink a recording to send.** After Stop, a card in the corner offers a smaller copy beside the original, at the same resolution, aiming at 50% of its size (10% to 90% in the Recording settings), with progress and Cancel. Copy smaller and Copy original switch which file is copied.
+- **The scrolling capture turns the page up or down.** Automático keeps turning until Parar; Manual leaves the wheel to you, either way, and a fast spin no longer skips a part. A column beside the area shows everything taken so far.
+- **The ▾ beside the area's size sets an exact size or a ratio** (1:1, 4:3, 16:9, 21:9, which dragging then keeps), or picks 1280 × 720, 1920 × 1080, 1080 × 1080 or 800 × 600. The lock beside it holds the area so a drawing can start right on its edge.
+- **Hold Ctrl while dragging the area** and each side within 6 pixels of a box or window edge sticks to it.
+- **Pin an image you copied from any app, or an image file**, from the tray menu. Ctrl+V on a pin pins the copied image too.
+- **Copy a pin with a frame**: 48 clear pixels around it, rounded corners and a soft shadow, from its right-click or ⋯ menu.
+
+### Speed
+
+- **Dragging a group of drawings stays smooth**, as each drawing's outline hides while the group moves.
+
 ## 0.11.0 — 2026-12-19
 
 ### App
