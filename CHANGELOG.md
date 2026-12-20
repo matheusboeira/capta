@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 — 2026-12-19
 
 ### App
 
@@ -8,6 +8,19 @@
 - **Blur (B) softens the part you mark.** It sits beside pixelate and spotlight, its three sizes blur with a radius of 4, 8 and 16 pixels, and nothing outside the marked part bleeds into it. A picked pixelate, blur or spotlight shows all three, and a click turns it into another over the same area. Hiding an e-mail or a phone number still uses pixelate, as a blur can leave large text readable.
 - **The buttons in a pin's corner show what they do.** Held under the pointer for half a second, each shows its name and key below it, as the capture bar does; on a pin too short for that, beside the corner.
 - **⋯ in a pin's corner opens its menu under the button**, instead of wherever the pointer was.
+- **The select tool (V) picks several drawings with a box.** The box takes every drawing it touches and Shift+click adds or drops one. The group moves, takes a color or a size, is nudged with the arrows and deleted together, each change one undo step. Ctrl+A picks them all, Ctrl+D duplicates, Tab goes to the next one and Ctrl+] and Ctrl+[ bring a drawing forward or send it back.
+- **A picked drawing and its handles are orange.** Blue stays for the capture area and detected elements, so a picked drawing no longer looks like a second area.
+- **Detected elements show a blue dashed outline with a faint blue fill**, and so does the element measured with Alt.
+
+### Updates
+
+- **Updates can install on their own.** "Baixar e instalar atualizações automaticamente", off by default, installs what the daily check finds once no window of capta is open. The new version says it was updated when it opens.
+
+### Fixes
+
+- **Dragging a drawing fast stays smooth.** A paint used to take up to 31 ms and wait up to 99 ms behind the mouse's moves.
+- **A drawing being moved no longer half vanishes** when the right button or Esc comes in the middle of the drag.
+- **Closing with drawings takes two clicks again**, not three, when the second comes quickly.
 
 ## 0.10.2 — 2026-12-18
 
