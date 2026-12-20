@@ -39,6 +39,7 @@ use crate::domain::{
 
 type DraggedArea = fn(Drag, Point, Rect) -> Rect;
 type PickedEnd = fn(&dyn Shape, usize, Point) -> Point;
+type ChosenPlace = fn(usize, usize) -> usize;
 
 const GRIP_REACH: i32 = 6;
 const HANDLE_SIZE: i32 = 8;
@@ -53,6 +54,10 @@ const DRAGGED_AREAS: [DraggedArea; 2] = [Drag::selection, Drag::proportional];
 const STROKE_ENDS: [fn(&dyn Shape, Point) -> Point; 2] = [|_, at| at, |stroke, at| stroke.constrained(at)];
 const PICKED_ENDS: [PickedEnd; 2] = [|_, _, at| at, |shape, end, at| shape.constrained_end(end, at)];
 const PICKED_NUDGES: [i32; 2] = [1, 10];
+const DUPLICATE_OFFSET: i32 = 12;
+const TAB_STEPS: [isize; 2] = [1, -1];
+const CHOSEN_IN_FRONT: ChosenPlace = |all, chosen| all - chosen;
+const CHOSEN_BEHIND: ChosenPlace = |_, _| 0;
 const ONE_PIXEL: Size = Size { width: 1, height: 1 };
 
 const TOOL_KEYS: [(Key, Tool); 12] = [
@@ -447,6 +452,12 @@ impl CaptureSession {
             return Reaction::Continue;
         }
 
+        if self.tool == Some(Tool::Select)
+            && let Some(reaction) = self.key_while_selecting(key, modifiers)
+        {
+            return reaction;
+        }
+
         match (key, modifiers.is_control, modifiers.is_shift) {
             (Key::Escape, _, _) => self.escape(),
             (Key::Delete, _, _) => self.delete_picked(),
@@ -834,6 +845,75 @@ impl CaptureSession {
         }
 
         self.gathering.start_marquee(at);
+    }
+
+    fn key_while_selecting(&mut self, key: Key, modifiers: Modifiers) -> Option<Reaction> {
+        match (key, modifiers.is_control, modifiers.is_shift) {
+            (Key::A, true, false) => Some(self.gather_all()),
+            (Key::D, true, false) => Some(self.duplicate_chosen()),
+            (Key::CloseBracket, true, false) => Some(self.reorder_chosen(Layers::bring_to_front, CHOSEN_IN_FRONT)),
+            (Key::OpenBracket, true, false) => Some(self.reorder_chosen(Layers::send_to_back, CHOSEN_BEHIND)),
+            (Key::Tab, false, is_shift) => Some(self.pick_beside(TAB_STEPS[usize::from(is_shift)])),
+            _ => None,
+        }
+    }
+
+    fn duplicate_chosen(&mut self) -> Reaction {
+        let offset = self.picture_px(DUPLICATE_OFFSET);
+        let shift = Point { x: offset, y: offset };
+        let text_measure = Rc::clone(&self.text_measure);
+        let shifted = |layer: &Layer| refit(layer, layer.bounds().translated(shift), text_measure.as_ref());
+        let copies: Vec<Layer> = self.layers.in_order(&self.chosen_shapes()).iter().map(shifted).collect();
+
+        if copies.is_empty() {
+            return Reaction::Continue;
+        }
+
+        let count = copies.len();
+        let added = self.layers.add_all(copies);
+        self.dirty.extend(added);
+        let shapes = self.layers.shapes();
+        self.gather(shapes[shapes.len() - count..].to_vec());
+
+        Reaction::Continue
+    }
+
+    fn reorder_chosen(&mut self, reorder: fn(&mut Layers, &[Layer]) -> Vec<Rect>, place: ChosenPlace) -> Reaction {
+        let chosen = self.chosen_shapes();
+
+        if chosen.is_empty() {
+            return Reaction::Continue;
+        }
+
+        let changed = reorder(&mut self.layers, &chosen);
+        self.dirty.extend(changed.into_iter().chain(chosen.iter().map(|layer| layer.bounds())));
+        let shapes = self.layers.shapes();
+        let start = place(shapes.len(), chosen.len());
+        self.gather(shapes[start..start + chosen.len()].to_vec());
+
+        Reaction::Continue
+    }
+
+    fn pick_beside(&mut self, step: isize) -> Reaction {
+        let shapes = self.layers.shapes();
+        let count = shapes.len() as isize;
+
+        if count == 0 {
+            return Reaction::Continue;
+        }
+
+        let picked = self.picking.picked().and_then(|picked| shapes.iter().position(|layer| Rc::ptr_eq(layer, picked)));
+        let from = picked.map_or([-1, count][usize::from(step < 0)], |index| index as isize);
+        let next = Rc::clone(&shapes[(from + step).rem_euclid(count) as usize]);
+        self.gather(vec![next]);
+
+        Reaction::Continue
+    }
+
+    fn gather_all(&mut self) -> Reaction {
+        self.gather(self.layers.shapes().to_vec());
+
+        Reaction::Continue
     }
 
     fn gather(&mut self, layers: Vec<Layer>) {
@@ -2123,6 +2203,68 @@ mod tests {
         session.key(Key::Z, CONTROL);
 
         assert_eq!(bounds_of_shapes(&session), before);
+    }
+
+    #[test]
+    fn control_a_with_the_select_tool_picks_every_drawing_and_does_nothing_with_another_tool() {
+        let mut session = three_lines_and_the_select_tool();
+        session.key(Key::A, CONTROL);
+
+        assert_eq!(session.gathering.group().len(), 3);
+
+        session.step_back();
+        session.key(Key::L, NO_MODIFIERS);
+        session.key(Key::A, CONTROL);
+
+        assert!(session.gathering.group().is_empty());
+        assert_eq!(session.tool, Some(Tool::Stroke(Stroke::Line)));
+    }
+
+    #[test]
+    fn control_d_copies_the_chosen_drawings_on_top_a_little_aside_and_picks_the_copies_in_one_undo_step() {
+        let mut session = three_lines_and_the_select_tool();
+        drag(&mut session, point(420, 120), point(600, 260));
+        let originals = bounds_of_shapes(&session)[..2].to_vec();
+        session.key(Key::D, CONTROL);
+        let shift = session.picture_px(DUPLICATE_OFFSET);
+        let copies: Vec<Rect> = originals.iter().map(|bounds| bounds.translated(point(shift, shift))).collect();
+
+        assert_eq!(bounds_of_shapes(&session)[3..], copies);
+        assert_eq!(session.gathering.group().iter().map(|layer| layer.bounds()).collect::<Vec<_>>(), copies);
+
+        session.key(Key::Z, CONTROL);
+
+        assert_eq!(bounds_of_shapes(&session).len(), 3);
+    }
+
+    #[test]
+    fn tab_picks_the_drawings_one_by_one_and_shift_tab_walks_back_around_the_ends() {
+        let mut session = three_lines_and_the_select_tool();
+        let shapes = bounds_of_shapes(&session);
+        let picked = |session: &CaptureSession| session.picking.picked().map(|layer| layer.bounds());
+        session.key(Key::Tab, NO_MODIFIERS);
+        let first = picked(&session);
+        session.key(Key::Tab, NO_MODIFIERS);
+        session.key(Key::Tab, NO_MODIFIERS);
+        session.key(Key::Tab, NO_MODIFIERS);
+        let around = picked(&session);
+        session.key(Key::Tab, SHIFT);
+
+        assert_eq!([first, around, picked(&session)], [Some(shapes[0]), Some(shapes[0]), Some(shapes[2])]);
+    }
+
+    #[test]
+    fn brackets_bring_the_picked_drawing_to_the_front_or_send_it_back_and_keep_it_picked() {
+        let mut session = three_lines_and_the_select_tool();
+        let shapes = bounds_of_shapes(&session);
+        session.key(Key::Tab, NO_MODIFIERS);
+        session.key(Key::CloseBracket, CONTROL);
+        let in_front = bounds_of_shapes(&session);
+        session.key(Key::OpenBracket, CONTROL);
+
+        assert_eq!(in_front, [shapes[1], shapes[2], shapes[0]]);
+        assert_eq!(bounds_of_shapes(&session), shapes);
+        assert_eq!(session.picking.picked().map(|layer| layer.bounds()), Some(shapes[0]));
     }
 
     #[test]

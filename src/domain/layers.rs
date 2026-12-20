@@ -114,6 +114,22 @@ impl Layers {
         self.edit(|layers| pairs.into_iter().for_each(|(layer, by)| replacing(&layer, by)(layers)));
     }
 
+    pub fn add_all(&mut self, shapes: Vec<Layer>) -> Vec<Rect> {
+        self.edit(|layers| layers.extend(shapes))
+    }
+
+    pub fn bring_to_front(&mut self, chosen: &[Layer]) -> Vec<Rect> {
+        self.reorder(chosen, |staying, moving| [staying, moving].concat())
+    }
+
+    pub fn send_to_back(&mut self, chosen: &[Layer]) -> Vec<Rect> {
+        self.reorder(chosen, |staying, moving| [moving, staying].concat())
+    }
+
+    pub fn in_order(&self, chosen: &[Layer]) -> Vec<Layer> {
+        self.shapes().iter().filter(|layer| holds(chosen, layer)).cloned().collect()
+    }
+
     pub fn remove_all(&mut self, doomed: &[Layer]) -> Vec<Rect> {
         self.edit(|layers| layers.retain(|kept| !holds(doomed, kept)))
     }
@@ -148,6 +164,18 @@ impl Layers {
 
     pub fn can_redo(&self) -> bool {
         self.history.can_redo()
+    }
+
+    fn reorder(&mut self, chosen: &[Layer], arrange: fn(Vec<Layer>, Vec<Layer>) -> Vec<Layer>) -> Vec<Rect> {
+        let (moving, staying): (Vec<Layer>, Vec<Layer>) =
+            self.shapes().iter().cloned().partition(|layer| holds(chosen, layer));
+        let arranged = arrange(staying, moving);
+
+        if arranged.iter().zip(self.shapes()).all(|(first, second)| Rc::ptr_eq(first, second)) {
+            return Vec::new();
+        }
+
+        self.edit(|layers| *layers = arranged)
     }
 
     fn edit(&mut self, change: impl FnOnce(&mut Vec<Layer>)) -> Vec<Rect> {
@@ -265,6 +293,27 @@ mod tests {
         layers.undo();
 
         assert_eq!([saved, after_a_change, layers.is_saved()], [true, false, true]);
+    }
+
+    #[test]
+    fn drawings_go_to_the_front_or_the_back_keeping_their_order_and_a_move_that_changes_nothing_is_no_step() {
+        let mut layers = Layers::default();
+        let [first, second, third] = [0, 50, 100].map(|y| line(point(0, y), point(100, y)));
+        [&first, &second, &third].into_iter().for_each(|layer| layers.add(Rc::clone(layer)));
+        let is_order = |layers: &Layers, wanted: [&Layer; 3]| {
+            layers.shapes().iter().zip(wanted).all(|(kept, wanted)| Rc::ptr_eq(kept, wanted))
+        };
+
+        layers.bring_to_front(&[Rc::clone(&first), Rc::clone(&second)]);
+        let in_front = is_order(&layers, [&third, &first, &second]);
+        let unchanged = layers.send_to_back(&[Rc::clone(&third)]);
+        layers.send_to_back(&[Rc::clone(&second)]);
+        let behind = is_order(&layers, [&second, &third, &first]);
+        layers.undo();
+        layers.undo();
+
+        assert!(in_front && behind && unchanged.is_empty());
+        assert!(is_order(&layers, [&first, &second, &third]));
     }
 
     #[test]

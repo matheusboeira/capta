@@ -81,38 +81,42 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 
 ## Shortcuts
 
-| Key                   | Action                                                   |
-| --------------------- | -------------------------------------------------------- |
-| Ctrl+Shift+S          | Capture an area                                          |
-| Ctrl+Shift+A          | Capture the whole monitor under the pointer              |
-| Ctrl+Shift+W          | Capture the active window                                |
-| Click                 | Select the lit window or element (desktop: the monitor)  |
-| Alt while picking     | Measure the lit element and the gaps around it           |
-| Enter                 | Copy                                                     |
-| Ctrl+C                | Copy                                                     |
-| Ctrl+S                | Save                                                     |
-| Ctrl+Shift+C          | Copy the text in the area                                |
-| F                     | Pin on the screen                                        |
-| Ctrl+Z / Ctrl+Y       | Undo / redo                                              |
-| Arrows / Shift+arrows | Move / resize by 1 pixel                                 |
-| Shift while drawing   | Square rectangle, round ellipse, lines and arrows at 45° |
-| Shift+arrows on shape | Move the picked shape by 10 pixels                       |
-| Shift on a line's end | Keep the dragged end of a picked line or arrow at 45°    |
-| P L A R M X T         | Pen, line, arrow, rectangle, highlighter, pixelate, text |
-| E                     | Ellipse                                                  |
-| S                     | Spotlight                                                |
-| B                     | Blur                                                     |
-| V                     | Select drawings: drag a box, Shift+click to add or drop  |
-| N                     | Numbered steps (1, 2, 3...)                              |
-| U / Shift+U           | Older / newer of the last 10 areas copied, saved, pinned |
-| C while picking       | Copy the color under the pointer (HEX, RGB or HSL)       |
-| Mouse wheel           | Picked shape's thickness; on a lit element, its parent   |
-| Ctrl+wheel            | Zoom a pin or a scrolling capture, up to 400%            |
-| Shift+wheel           | Scroll that zoomed picture sideways                      |
-| Double click a text   | Edit it                                                  |
-| Ctrl+drag with a tool | Draw on top of a shape instead of picking it             |
-| Esc                   | Drop the shape or tool, then cancel (asks if you drew)   |
-| Right click           | Same as Esc, but clears the area before it cancels       |
+| Key                    | Action                                                    |
+| ---------------------- | --------------------------------------------------------- |
+| Ctrl+Shift+S           | Capture an area                                           |
+| Ctrl+Shift+A           | Capture the whole monitor under the pointer               |
+| Ctrl+Shift+W           | Capture the active window                                 |
+| Click                  | Select the lit window or element (desktop: the monitor)   |
+| Alt while picking      | Measure the lit element and the gaps around it            |
+| Enter                  | Copy                                                      |
+| Ctrl+C                 | Copy                                                      |
+| Ctrl+S                 | Save                                                      |
+| Ctrl+Shift+C           | Copy the text in the area                                 |
+| F                      | Pin on the screen                                         |
+| Ctrl+Z / Ctrl+Y        | Undo / redo                                               |
+| Arrows / Shift+arrows  | Move / resize by 1 pixel                                  |
+| Shift while drawing    | Square rectangle, round ellipse, lines and arrows at 45°  |
+| Shift+arrows on shape  | Move the picked shape by 10 pixels                        |
+| Shift on a line's end  | Keep the dragged end of a picked line or arrow at 45°     |
+| P L A R M X T          | Pen, line, arrow, rectangle, highlighter, pixelate, text  |
+| E                      | Ellipse                                                   |
+| S                      | Spotlight                                                 |
+| B                      | Blur                                                      |
+| V                      | Select drawings: drag a box, Shift+click to add or drop   |
+| Ctrl+A with V          | Select every drawing                                      |
+| Ctrl+D with V          | Duplicate the selected drawings                           |
+| Tab / Shift+Tab with V | Select the next / previous drawing                        |
+| Ctrl+] / Ctrl+[ with V | Bring the selected drawings to the front / send them back |
+| N                      | Numbered steps (1, 2, 3...)                               |
+| U / Shift+U            | Older / newer of the last 10 areas copied, saved, pinned  |
+| C while picking        | Copy the color under the pointer (HEX, RGB or HSL)        |
+| Mouse wheel            | Picked shape's thickness; on a lit element, its parent    |
+| Ctrl+wheel             | Zoom a pin or a scrolling capture, up to 400%             |
+| Shift+wheel            | Scroll that zoomed picture sideways                       |
+| Double click a text    | Edit it                                                   |
+| Ctrl+drag with a tool  | Draw on top of a shape instead of picking it              |
+| Esc                    | Drop the shape or tool, then cancel (asks if you drew)    |
+| Right click            | Same as Esc, but clears the area before it cancels        |
 
 The three capture hotkeys can be changed in the settings, PrtSc included. On Windows 11, PrtSc opens the Snipping Tool by default: turn off Settings > Accessibility > Keyboard > "Use the Print screen key to open screen capture" to let capta take it.
 

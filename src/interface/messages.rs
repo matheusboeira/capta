@@ -6,10 +6,10 @@ use windows::{
         Graphics::Gdi::{ClientToScreen, ScreenToClient},
         UI::{
             Input::KeyboardAndMouse::{
-                GetKeyState, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TRACKMOUSEEVENT_FLAGS, TrackMouseEvent,
-                VIRTUAL_KEY, VK_A, VK_B, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_E, VK_ESCAPE, VK_F, VK_L, VK_LEFT,
-                VK_M, VK_MENU, VK_N, VK_P, VK_R, VK_RETURN, VK_RIGHT, VK_S, VK_SHIFT, VK_T, VK_U, VK_UP, VK_V, VK_X,
-                VK_Y, VK_Z,
+                GetKeyState, MAPVK_VK_TO_CHAR, MapVirtualKeyW, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT,
+                TRACKMOUSEEVENT_FLAGS, TrackMouseEvent, VIRTUAL_KEY, VK_A, VK_B, VK_C, VK_CONTROL, VK_D, VK_DELETE,
+                VK_DOWN, VK_E, VK_ESCAPE, VK_F, VK_L, VK_LEFT, VK_M, VK_MENU, VK_N, VK_P, VK_R, VK_RETURN, VK_RIGHT,
+                VK_S, VK_SHIFT, VK_T, VK_TAB, VK_U, VK_UP, VK_V, VK_X, VK_Y, VK_Z,
             },
             WindowsAndMessaging::{
                 GetCursorPos, GetMessageTime, IDC_ARROW, IDC_CROSS, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS,
@@ -28,6 +28,7 @@ use crate::domain::{
 pub const WM_MOUSELEAVE: u32 = 0x02A3;
 const WAS_ALREADY_DOWN: isize = 1 << 30;
 const ACCIDENTAL_SECOND_CLICK_MS: i32 = 200;
+const DEAD_KEY_BIT: u32 = 1 << 31;
 const LOW_WORD: usize = 0xFFFF;
 const HIGH_WORD_SHIFT: usize = 16;
 const POINTER_SHIFT: usize = 0x0004;
@@ -115,6 +116,18 @@ pub fn key_from(wparam: WPARAM) -> Key {
         VK_S => Key::S,
         VK_Y => Key::Y,
         VK_Z => Key::Z,
+        VK_D => Key::D,
+        VK_TAB => Key::Tab,
+        other => key_by_character(other),
+    }
+}
+
+fn key_by_character(key: VIRTUAL_KEY) -> Key {
+    let character = unsafe { MapVirtualKeyW(u32::from(key.0), MAPVK_VK_TO_CHAR) } & !DEAD_KEY_BIT;
+
+    match char::from_u32(character) {
+        Some('[') => Key::OpenBracket,
+        Some(']') => Key::CloseBracket,
         _ => Key::Other,
     }
 }
