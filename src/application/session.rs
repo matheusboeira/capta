@@ -417,6 +417,7 @@ impl CaptureSession {
 
         if let Some(pairs) = self.gathering.drop() {
             self.layers.replace_all(pairs);
+            self.extend_outlines(self.gathering.each());
             self.forget_hover();
             self.refresh_toolbar();
             return;
@@ -745,7 +746,7 @@ impl CaptureSession {
             private_outlines: self.private_outlines(),
             gathered_outlines: self
                 .gathering
-                .each()
+                .each_at_rest()
                 .into_iter()
                 .map(|bounds| self.shown(self.outline(bounds)))
                 .collect(),
@@ -2183,6 +2184,29 @@ mod tests {
 
     fn bounds_of_shapes(session: &CaptureSession) -> Vec<Rect> {
         session.layers.shapes().iter().map(|layer| layer.bounds()).collect()
+    }
+
+    #[test]
+    fn the_outline_of_each_drawing_hides_while_the_group_is_dragged_and_returns_on_release() {
+        let mut session = three_lines_and_the_select_tool();
+        drag(&mut session, point(420, 120), point(600, 260));
+        session.press(point(475, 150), NO_MODIFIERS);
+
+        assert_eq!(session.chrome().unwrap().gathered_outlines.len(), 2);
+
+        session.move_to(point(475, 190), NO_MODIFIERS);
+        let chrome = session.chrome().unwrap();
+
+        assert!(chrome.gathered_outlines.is_empty());
+        assert!(chrome.gathered_frame.is_some());
+
+        session.take_dirty();
+        session.release();
+        let outlines = session.chrome().unwrap().gathered_outlines;
+        let dirty = session.take_dirty();
+
+        assert_eq!(outlines.len(), 2);
+        assert!(outlines.iter().all(|outline| dirty.iter().any(|area| area.union(*outline) == *area)));
     }
 
     #[test]

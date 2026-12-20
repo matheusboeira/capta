@@ -1778,6 +1778,97 @@ mod tests {
         (total / 2, chrome_time / 2)
     }
 
+    const GROUP_COLUMNS: i32 = 10;
+    const GROUP_ROWS: i32 = 8;
+    const GROUP_SPACING: i32 = 120;
+    const GROUP_ORIGIN: Point = Point { x: 300, y: 150 };
+    const DRAG_MOVES: i32 = 100;
+
+    #[test]
+    #[ignore]
+    fn dragging_a_large_group_repaints_quickly() {
+        for (dpi, bounds) in [(96, FULL_HD), (LARGE_DPI, LARGE_SCREEN)] {
+            drag_a_large_group(dpi, bounds);
+        }
+    }
+
+    fn drag_a_large_group(dpi: i32, bounds: Rect) {
+        use crate::{domain::input::Key, infrastructure::renderer::FrameCanvas};
+
+        let scale = Scale::from_dpi(dpi);
+        let at = |x: i32, y: i32| Point { x: x * dpi / 96, y: y * dpi / 96 };
+        let fonts = Rc::new(Fonts::new(TEXT_FACE).unwrap());
+        let text = ChromeText { measure: fonts.clone(), texts: texts(Language::default()) };
+        let mut session = CaptureSession::new(bounds, scale, fonts.clone(), text);
+        let painter = ChromePainter::new(fonts.clone(), scale, Theme::Dark);
+        let screen = Frame::blank(bounds.size()).unwrap();
+        let (near, far) = (at(100, 100), at(1800, 1060));
+        session.preselect(Rect { left: near.x, top: near.y, right: far.x, bottom: far.y });
+        let tools = [Key::R, Key::A, Key::L, Key::M];
+
+        for index in 0..GROUP_COLUMNS * GROUP_ROWS {
+            let corner = Point {
+                x: GROUP_ORIGIN.x + index % GROUP_COLUMNS * GROUP_SPACING,
+                y: GROUP_ORIGIN.y + index / GROUP_COLUMNS * GROUP_SPACING,
+            };
+
+            session.key(tools[index as usize % tools.len()], Modifiers::default());
+            session.press(at(corner.x, corner.y), Modifiers::default());
+            session.move_to(at(corner.x + 80, corner.y + 60), Modifiers::default());
+            session.release();
+        }
+
+        session.key(Key::V, Modifiers::default());
+        session.key(Key::A, Modifiers { is_control: true, is_shift: false });
+        let grip = at(GROUP_ORIGIN.x + 40, GROUP_ORIGIN.y + 30);
+        session.press(grip, Modifiers::default());
+        session.take_dirty();
+        let (mut total, mut shapes_time, mut chrome_time, mut pieces) =
+            (Duration::ZERO, Duration::ZERO, Duration::ZERO, 0);
+
+        for step in 1..=DRAG_MOVES {
+            let started = Instant::now();
+            session.move_to(Point { x: grip.x + step, y: grip.y + step / 2 }, Modifiers::default());
+            let chrome = session.chrome().unwrap();
+
+            for area in update_region(&session.take_dirty()).into_iter().filter_map(|area| area.intersection(bounds)) {
+                pieces += 1;
+                let mut scene = Frame::blank(area.size()).unwrap();
+                scene.copy_area(&screen, area, area.origin(), dim);
+                let drawing = Instant::now();
+
+                {
+                    let mut canvas = FrameCanvas::new(&mut scene, area.origin(), &screen, &fonts);
+                    let touching = session.shapes().filter(|shape| shape.bounds().intersection(area).is_some());
+
+                    for shape in touching {
+                        shape.draw(&mut canvas);
+                    }
+                }
+
+                shapes_time += drawing.elapsed();
+                let painting = Instant::now();
+                painter.paint(&mut scene, area.origin(), &chrome);
+                chrome_time += painting.elapsed();
+            }
+
+            total += started.elapsed();
+        }
+
+        session.release();
+        let moves = DRAG_MOVES as u32;
+        println!(
+            "{} drawings at {}x{} and {dpi} dpi, per move: {:?}, of which shapes {:?} and chrome {:?}, {} pieces a move",
+            session.shapes().count(),
+            bounds.width(),
+            bounds.height(),
+            total / moves,
+            shapes_time / moves,
+            chrome_time / moves,
+            pieces / DRAG_MOVES
+        );
+    }
+
     const FULL_HD: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
     const HOVER_START: Point = Point { x: 300, y: 300 };
 

@@ -122,12 +122,28 @@ impl Gathering {
         self.current().iter().map(|layer| layer.bounds()).collect()
     }
 
+    pub fn each_at_rest(&self) -> Vec<Rect> {
+        if self.has_moved() {
+            return Vec::new();
+        }
+
+        self.each()
+    }
+
     pub fn start(&self) -> Option<Rect> {
         self.group.iter().map(|layer| layer.bounds()).reduce(Rect::union)
     }
 
     fn outlines(&self) -> Vec<Rect> {
         self.each().into_iter().chain(self.bounds()).collect()
+    }
+
+    fn has_moved(&self) -> bool {
+        let Some(moving) = &self.moving else {
+            return false;
+        };
+
+        moving.previews.iter().zip(&self.group).any(|(preview, kept)| !Rc::ptr_eq(preview, kept))
     }
 
     fn current(&self) -> &[Layer] {
