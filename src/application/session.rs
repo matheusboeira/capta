@@ -13,7 +13,7 @@ use super::{
     ports::{ElementFinder, TextMeasure},
     private_spots::{HIDING, PrivateSpots, spot_clicked},
     recent_areas::{Recalled, RecentAreas, on_screen},
-    size_form::{FormLook, SizeBadge, SizeForm},
+    size_form::{BadgeButton, FormLook, SizeBadge, SizeForm},
     text_editing::TextEditing,
     tips::{blocked_tip, tip_text},
     toolbar_view::ToolbarView,
@@ -142,6 +142,7 @@ pub struct CaptureSession {
     choices: LastChoices,
     bar_hover: BarHover,
     size_form: SizeForm,
+    is_area_locked: bool,
     notices: Notices,
     is_on_a_pin: bool,
     is_whole_size_told: bool,
@@ -185,6 +186,7 @@ impl CaptureSession {
             choices: LastChoices::default(),
             bar_hover: BarHover::default(),
             size_form: SizeForm::default(),
+            is_area_locked: false,
             notices: Notices::default(),
             is_on_a_pin: false,
             is_whole_size_told: false,
@@ -732,6 +734,7 @@ impl CaptureSession {
         let handle = self.chosen_area().filter(|_| is_on_stage).and_then(|area| under(self, area, pixel));
 
         match (self.tool, handle) {
+            (None, _) if self.is_area_locked => Cursor::Arrow,
             (None, None) => Cursor::Crosshair,
             (None, Some(handle)) => handle.cursor(),
             (Some(_), None) => Cursor::Arrow,
@@ -816,7 +819,7 @@ impl CaptureSession {
     }
 
     fn grips(&self, area: Rect) -> Option<Rect> {
-        self.selecting.handles(area).map(|area| self.shown(area))
+        self.selecting.handles(area).filter(|_| !self.is_area_locked).map(|area| self.shown(area))
     }
 
     fn labeled(&self, area: Rect) -> Option<Rect> {
@@ -1054,7 +1057,10 @@ impl CaptureSession {
         }
 
         self.clear_picking();
-        self.begin_drag(at);
+
+        if !self.is_area_locked {
+            self.begin_drag(at);
+        }
     }
 
     fn grabs_shape(&mut self, at: Point, modifiers: Modifiers) -> bool {
@@ -1170,6 +1176,10 @@ impl CaptureSession {
     }
 
     fn handle_under(&self, area: Rect, at: Point) -> Option<Handle> {
+        if self.is_area_locked {
+            return area.contains(at).then_some(Handle::BODY);
+        }
+
         self.selecting.handle_at(area, at, self.picture_px(GRIP_REACH))
     }
 
@@ -1333,7 +1343,21 @@ impl CaptureSession {
             Button::Record => self.finish(Ending::Record),
             Button::Close => self.close(),
             Button::ExactSize => self.toggle_size_form(),
+            Button::AreaLock(_) => self.toggle_area_lock(),
         }
+    }
+
+    fn toggle_area_lock(&mut self) -> Reaction {
+        let Some(area) = self.chosen_area() else {
+            return Reaction::Continue;
+        };
+
+        let reach = self.picture_px(HANDLE_SIZE);
+        self.is_area_locked = !self.is_area_locked;
+        self.dirty.extend(area.inflated(reach).without(&[area.deflated(reach)]));
+        self.refresh_surroundings();
+
+        Reaction::Continue
     }
 
     fn toggle_size_form(&mut self) -> Reaction {
@@ -1439,9 +1463,13 @@ impl CaptureSession {
         let look = self.form_look();
         let size = look.badge_size(&text, &self.size_form);
         let origin = label_origin(self.in_view(area), size, self.scale.px(LABEL_GAP), self.stage());
-        let is_hovered = self.bar_hover.hovered().is_some_and(|(button, _)| button == Button::ExactSize);
+        let hovered = self.bar_hover.hovered().and_then(|(button, _)| match button {
+            Button::ExactSize => Some(BadgeButton::Chevron),
+            Button::AreaLock(_) => Some(BadgeButton::Lock),
+            _ => None,
+        });
 
-        Some(look.badge(text, origin, &self.size_form, is_hovered))
+        Some(look.badge(text, origin, &self.size_form, hovered, self.is_area_locked))
     }
 
     fn form_panel(&self) -> Option<Rect> {
@@ -1637,7 +1665,7 @@ impl CaptureSession {
             return;
         }
 
-        let Some(area) = self.chosen_area() else {
+        let Some(area) = self.chosen_area().filter(|_| !self.is_area_locked) else {
             return;
         };
 
@@ -1647,6 +1675,10 @@ impl CaptureSession {
     }
 
     fn recall_older_area(&mut self) -> Reaction {
+        if self.is_area_locked {
+            return Reaction::Continue;
+        }
+
         let found = self.recent.older(self.selection, self.bounds);
         self.show_recalled(found);
 
@@ -1654,6 +1686,10 @@ impl CaptureSession {
     }
 
     fn recall_newer_area(&mut self) -> Reaction {
+        if self.is_area_locked {
+            return Reaction::Continue;
+        }
+
         let found = self.recent.newer(self.selection, self.bounds);
         self.show_recalled(found);
 
@@ -1681,6 +1717,7 @@ impl CaptureSession {
         self.set_hover(None);
         self.refresh_surroundings();
         self.selection = self.selecting.kept(self.selection, selection);
+        self.is_area_locked &= self.chosen_area().is_some();
         self.refresh_surroundings();
         self.refresh_change(before, self.chosen_area());
         self.show_window(window.filter(|_| self.is_pending_click()));
@@ -2035,9 +2072,11 @@ impl CaptureSession {
     fn control_at(&self, at: Point) -> Option<Hovered> {
         let area = self.chosen_area()?;
         let badge = self.labeled(area).and_then(|area| self.size_badge(area));
-        let chevron = badge.map(|badge| badge.chevron).filter(|chevron| chevron.contains(at));
+        let buttons = badge
+            .map(|badge| [(Button::AreaLock(self.is_area_locked), badge.lock), (Button::ExactSize, badge.chevron)]);
+        let on_badge = buttons.into_iter().flatten().find(|(_, button)| button.contains(at));
 
-        chevron.map(|chevron| (Button::ExactSize, chevron)).or_else(|| self.toolbar_layout(area).control_at(at))
+        on_badge.or_else(|| self.toolbar_layout(area).control_at(at))
     }
 
     fn toolbar(&self) -> ToolbarView<'_> {
@@ -5081,5 +5120,47 @@ mod tests {
 
         assert_eq!(session.tool, None);
         assert_eq!(size_form(&session).unwrap().fields[0].text.text, "600");
+    }
+
+    fn size_badge(session: &CaptureSession) -> SizeBadge {
+        session.chrome().and_then(|chrome| chrome.size_badge).unwrap()
+    }
+
+    #[test]
+    fn the_lock_beside_the_chevron_keeps_the_area_from_moving_or_resizing_and_hides_its_grips() {
+        let mut session = selected();
+        let lock = size_badge(&session).lock;
+        session.move_to(lock.center(), NO_MODIFIERS);
+        session.show_tip();
+        let tip_before = tip(&session).map(|tip| tip.text);
+        press_on(&mut session, lock);
+        let chrome = session.chrome().unwrap();
+        drag(&mut session, point(AREA.right, AREA.bottom), point(1200, 700));
+        drag(&mut session, point(700, 300), point(900, 400));
+        session.key(Key::Right, NO_MODIFIERS);
+        session.key(Key::U, NO_MODIFIERS);
+
+        assert_eq!(tip_before.as_deref(), Some("Travar a área (não move nem redimensiona)"));
+        assert!(chrome.size_badge.is_some_and(|badge| badge.is_locked) && chrome.grips.is_none());
+        assert_eq!(session.selection(), Some(AREA));
+        assert_eq!(session.cursor_at(point(700, 300), NO_MODIFIERS), Cursor::Arrow);
+    }
+
+    #[test]
+    fn a_locked_area_lets_a_tool_draw_right_on_its_edge_and_a_second_click_unlocks_it() {
+        let mut session = selected();
+        let lock = size_badge(&session).lock;
+        press_on(&mut session, lock);
+        click(&mut session, PEN);
+        drag(&mut session, point(AREA.left, AREA.top + 50), point(AREA.left + 100, AREA.top + 50));
+        let drawn = session.shapes().count();
+        session.move_to(lock.center(), NO_MODIFIERS);
+        session.show_tip();
+        let tip_while_locked = tip(&session).map(|tip| tip.text);
+        press_on(&mut session, lock);
+
+        assert_eq!((session.selection(), drawn), (Some(AREA), 1));
+        assert_eq!(tip_while_locked.as_deref(), Some("Destravar a área"));
+        assert!(!size_badge(&session).is_locked && session.chrome().is_some_and(|chrome| chrome.grips.is_some()));
     }
 }

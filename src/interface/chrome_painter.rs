@@ -119,6 +119,7 @@ const BOX_RADIUS: f32 = 6.0;
 const TRACK_RADIUS: f32 = 7.0;
 const SEGMENT_RADIUS: f32 = 5.0;
 const CHEVRON_ICON: i32 = 12;
+const LOCK_ICON: i32 = 14;
 const CHEVRON_INSET: i32 = 2;
 const BADGE_ICON: Color = gray(0xC3);
 const BADGE_HOVER: Color = gray(0x39);
@@ -1108,6 +1109,20 @@ impl ChromePainter {
             write_left(dc, &chip.text.text, chip.text.area, font, colorref(PALE_SKY));
         }
 
+        let lock_fill = match (badge.is_locked, badge.is_lock_lit) {
+            (true, _) => Some(ACCENT),
+            (false, true) => Some(BADGE_HOVER),
+            (false, false) => None,
+        };
+
+        if let Some(fill) = lock_fill {
+            let lit = badge.lock.deflated(self.scale.px(CHEVRON_INSET));
+            canvas.fill_rounded(lit, self.scale.exact_px(KEY_RADIUS), Tint::opaque(fill));
+        }
+
+        let (lock, lock_tint) = [(icons::UNLOCK, BADGE_ICON), (icons::LOCK, WHITE)][usize::from(badge.is_locked)];
+        canvas.icon(lock, centered_square(badge.lock, self.scale.px(LOCK_ICON)), Tint::opaque(lock_tint));
+
         let chevron = [icons::CHEVRON_DOWN, icons::CHEVRON_UP][usize::from(badge.is_open)];
         canvas.icon(chevron, centered_square(badge.chevron, self.scale.px(CHEVRON_ICON)), Tint::opaque(BADGE_ICON));
     }
@@ -1410,6 +1425,7 @@ fn icon(button: Button) -> Option<Icon> {
         Button::Record => Some(icons::RECORD),
         Button::Close => Some(icons::CLOSE),
         Button::ExactSize => Some(icons::CHEVRON_DOWN),
+        Button::AreaLock(is_locked) => Some([icons::UNLOCK, icons::LOCK][usize::from(is_locked)]),
     }
 }
 

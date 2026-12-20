@@ -25,6 +25,7 @@ pub enum Button {
     Record,
     Close,
     ExactSize,
+    AreaLock(bool),
 }
 
 impl Button {

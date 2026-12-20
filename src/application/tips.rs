@@ -22,6 +22,8 @@ pub fn tip_text(button: Button, texts: &Texts) -> &'static str {
         Button::Record => texts.record,
         Button::Close => texts.close,
         Button::ExactSize => texts.exact_size,
+        Button::AreaLock(false) => texts.lock_area,
+        Button::AreaLock(true) => texts.unlock_area,
     }
 }
 

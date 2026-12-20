@@ -30,6 +30,7 @@ const HINT_GAP: i32 = 8;
 const CARET_WIDTH: i32 = 1;
 const CARET_INSET: i32 = 7;
 const CHEVRON_WIDTH: i32 = 24;
+const LOCK_WIDTH: i32 = 24;
 const CHIP_PADDING: i32 = 7;
 const CHIP_ICON: i32 = 11;
 const CHIP_ICON_GAP: i32 = 4;
@@ -51,6 +52,12 @@ pub enum FormPart {
     Preset(usize),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BadgeButton {
+    Lock,
+    Chevron,
+}
+
 #[derive(Default)]
 pub struct SizeForm {
     is_open: bool,
@@ -69,8 +76,11 @@ pub struct SizeBadge {
     pub text_area: Rect,
     pub check: Option<Rect>,
     pub chip: Option<Chip>,
+    pub lock: Rect,
     pub chevron: Rect,
     pub dividers: Vec<Rect>,
+    pub is_locked: bool,
+    pub is_lock_lit: bool,
     pub is_lit: bool,
     pub is_open: bool,
     pub is_confirmed: bool,
@@ -265,7 +275,14 @@ impl FormLook<'_> {
         Size { width: size.width + self.extras(form), ..size }
     }
 
-    pub fn badge(&self, text: String, origin: Point, form: &SizeForm, is_hovered: bool) -> SizeBadge {
+    pub fn badge(
+        &self,
+        text: String,
+        origin: Point,
+        form: &SizeForm,
+        hovered: Option<BadgeButton>,
+        is_locked: bool,
+    ) -> SizeBadge {
         let px = |logical| self.scale.px(logical);
         let area = Rect::sized(origin, self.badge_size(&text, form));
         let mut left = area.left + px(LABEL_PADDING);
@@ -293,16 +310,25 @@ impl FormLook<'_> {
         });
 
         dividers.push(self.divider_at(left, area));
-        let chevron = Rect { left: left + px(DIVIDER), ..area };
+        let lock = Rect {
+            left: left + px(DIVIDER),
+            right: left + px(DIVIDER + LOCK_WIDTH),
+            ..area
+        };
+        dividers.push(self.divider_at(lock.right, area));
+        let chevron = Rect { left: lock.right + px(DIVIDER), ..area };
 
         SizeBadge {
             label: Label { text, area, text_height: px(TEXT_HEIGHT) },
             text_area,
             check,
             chip,
+            lock,
             chevron,
             dividers,
-            is_lit: is_hovered || form.is_open,
+            is_locked,
+            is_lock_lit: hovered == Some(BadgeButton::Lock),
+            is_lit: hovered == Some(BadgeButton::Chevron) || form.is_open,
             is_open: form.is_open,
             is_confirmed: form.is_confirmed,
         }
@@ -487,7 +513,7 @@ impl FormLook<'_> {
         let chip_room = px(DIVIDER + 2 * CHIP_PADDING + CHIP_ICON + CHIP_ICON_GAP);
         let chip = form.ratio.name().map_or(0, |name| chip_room + self.width_of(name));
 
-        check + chip + px(DIVIDER + CHEVRON_WIDTH)
+        check + chip + px(DIVIDER + LOCK_WIDTH + DIVIDER + CHEVRON_WIDTH)
     }
 
     fn square_at(&self, left: i32, area: Rect, side: i32) -> Rect {
@@ -654,13 +680,14 @@ mod tests {
     fn the_badge_grows_for_the_check_and_the_ratio_and_ends_with_the_chevron() {
         let look = look();
         let mut form = opened();
-        let plain = look.badge("600 × 400".into(), Point::default(), &form, false);
+        let plain = look.badge("600 × 400".into(), Point::default(), &form, None, false);
         form.press(FormPart::Ratio(3));
         form.confirm();
-        let full = look.badge("600 × 400".into(), Point::default(), &form, false);
+        let full = look.badge("600 × 400".into(), Point::default(), &form, None, false);
 
         assert_eq!(plain.chevron.right, plain.label.area.right);
-        assert_eq!(plain.dividers.len(), 1);
+        assert_eq!((plain.lock.right + 1, plain.lock.width()), (plain.chevron.left, 24));
+        assert_eq!(plain.dividers.len(), 2);
         assert_eq!(full.label.area.width() - plain.label.area.width(), 17 + 30 + 24);
         assert!(full.check.is_some() && full.chip.as_ref().is_some_and(|chip| chip.text.text == "16:9"));
         assert!(full.is_confirmed && !full.is_open && !full.is_lit);
