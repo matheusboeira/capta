@@ -13,6 +13,7 @@ pub struct Destinations {
     pub color: Rc<dyn Destination>,
     pub pins: Rc<dyn Destination>,
     pub scrolling: Rc<dyn Destination>,
+    pub recording: Rc<dyn Destination>,
 }
 
 impl Destinations {
@@ -25,6 +26,7 @@ impl Destinations {
             Ending::CopyColor => Some(Rc::clone(&self.color)),
             Ending::Pin => Some(Rc::clone(&self.pins)),
             Ending::Scroll => Some(Rc::clone(&self.scrolling)),
+            Ending::Record => Some(Rc::clone(&self.recording)),
         }
     }
 }

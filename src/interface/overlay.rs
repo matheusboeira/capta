@@ -445,7 +445,9 @@ impl Exit for EditorExit {
             Ending::Copy => Some(Rc::clone(&self.kit.clipboard)),
             Ending::CopyText => Some(self.kit.text.clone()),
             Ending::Save => Some(Rc::clone(&self.kit.file)),
-            Ending::Cancel | Ending::Pin | Ending::Scroll | Ending::CopyColor => kit.destinations.for_ending(ending),
+            Ending::Cancel | Ending::Pin | Ending::Scroll | Ending::Record | Ending::CopyColor => {
+                kit.destinations.for_ending(ending)
+            }
         }
     }
 
@@ -1351,7 +1353,7 @@ fn confirmed_by(ending: Ending) -> Option<CaptionAction> {
         Ending::Copy => Some(CaptionAction::Copy),
         Ending::CopyText => Some(CaptionAction::CopyText),
         Ending::Save => Some(CaptionAction::Save),
-        Ending::Cancel | Ending::Pin | Ending::Scroll | Ending::CopyColor => None,
+        Ending::Cancel | Ending::Pin | Ending::Scroll | Ending::Record | Ending::CopyColor => None,
     }
 }
 

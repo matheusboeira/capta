@@ -19,7 +19,8 @@ use crate::{
         copied_card::{CARD_ACTIONS, CardAction, CopiedCard},
         corner_bar::CornerButtons,
         notice::report_parts,
-        scroll_panel::{PanelLook, ScrollPanel},
+        recording::RecordPhase,
+        scroll_panel::{PanelIcon, PanelLook, PanelPiece, PieceState, ScrollPanel},
         scrolling::Phase,
     },
     domain::{
@@ -221,6 +222,17 @@ const LIGHT_WINDOW: WindowPalette = WindowPalette {
 const WINDOWS: [WindowPalette; 2] = [DARK_WINDOW, LIGHT_WINDOW];
 
 const PIN_KIND_ICONS: [Icon; 2] = [icons::PIN, icons::SCROLL];
+const PANEL_ICONS: [Icon; 9] = [
+    icons::RECORD,
+    icons::LOCK,
+    icons::UNLOCK,
+    icons::MINUS,
+    icons::STOP,
+    icons::TRASH,
+    icons::CLOSE,
+    icons::PAUSE,
+    icons::RESUME,
+];
 const SCROLL_BAR: Tint = Tint { color: PANEL, opacity: 0xB0 };
 const LIGHT_EDGE: Tint = Tint { color: WHITE, opacity: 0x80 };
 const LIGHT_EDGE_WIDTH: i32 = 1;
@@ -236,7 +248,20 @@ const MARK_EDGE: f32 = 1.5;
 const ROLLING: Color = Color { red: 0xEF, green: 0x44, blue: 0x44 };
 const BY_HAND: Color = Color { red: 0xFB, green: 0xBF, blue: 0x24 };
 const HINT: Color = Color { red: 0xA3, green: 0xA3, blue: 0xA3 };
+const ROLLING_HOVER: Color = Color { red: 0xDC, green: 0x26, blue: 0x26 };
+const ROLLING_PRESSED: Color = Color { red: 0xB9, green: 0x1C, blue: 0x1C };
+const STARTING: Color = Color { red: 0x8A, green: 0x8A, blue: 0x8A };
+const DIM_DOT_OPACITY: u8 = 0x59;
+const OFF_OPACITY: u8 = 0x73;
+const PRESSED_STRENGTH: [u16; 2] = [5, 3];
+const STOP_SQUARE: f32 = 12.0;
+const STOP_RADIUS: f32 = 2.5;
+const FULL: u16 = 0xFF;
 const SCROLL_RINGS: [Color; 3] = [ACCENT, ROLLING, ROLLING];
+const RECORD_RINGS: [Color; 3] = [ACCENT, STARTING, ROLLING];
+const HANDLE_DOT: i32 = 2;
+const HANDLE_DOT_GAP: i32 = 4;
+const HANDLE_DOTS: [(i32, i32); 6] = [(-1, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (1, 1)];
 
 struct ToolbarPalette {
     panel: Color,
@@ -622,24 +647,77 @@ impl ChromePainter {
 
         with_viewport(dc, Point::default(), || {
             for piece in &panel.pieces {
-                let (fill, text) = self.piece_look(piece.look);
+                let (fill, text) = self.piece_look(piece.look, piece.state);
                 self.paint_halo(&mut canvas, piece.look, piece.area);
+                self.paint_grip(&mut canvas, piece.look, piece.area);
                 fill.iter().for_each(|fill| canvas.fill_rounded(piece.area, CIRCLE, *fill));
-                write_centered(dc, &piece.text, piece.area, font, colorref(text));
+                self.paint_panel_icon(&mut canvas, piece, text);
+                write_centered(dc, &piece.text, piece.text_area, font, colorref(text));
             }
         });
     }
 
-    fn piece_look(&self, look: PanelLook) -> (Option<Tint>, Color) {
+    fn piece_look(&self, look: PanelLook, state: PieceState) -> (Option<Tint>, Color) {
         let quiet = self.window.titles[1].info;
+        let off = faded(ROLLING, self.window.surface);
 
         match look {
             PanelLook::Primary => (Some(Tint::opaque(PRIMARY)), WHITE),
             PanelLook::Secondary => (Some(self.window.quiet_button), self.window.text),
-            PanelLook::Hint | PanelLook::Size => (None, quiet),
-            PanelLook::Rolling | PanelLook::ByHand => (None, self.window.text),
+            PanelLook::Hint | PanelLook::Size | PanelLook::Grip => (None, quiet),
+            PanelLook::Quiet => (self.quiet_fill(state), self.window.text),
+            PanelLook::Danger => (Some(Tint::opaque([ROLLING, ROLLING_HOVER, ROLLING_PRESSED][state as usize])), WHITE),
+            PanelLook::DangerOff => (Some(Tint::opaque(off)), faded(WHITE, off)),
+            PanelLook::Rolling | PanelLook::ByHand | PanelLook::Clock => (None, self.window.text),
             PanelLook::RollingDot => (Some(Tint::opaque(ROLLING)), WHITE),
             PanelLook::ByHandDot => (Some(Tint::opaque(BY_HAND)), WHITE),
+            PanelLook::StartingDot => (Some(Tint::opaque(STARTING)), WHITE),
+            PanelLook::DimDot => (Some(Tint { color: ROLLING, opacity: DIM_DOT_OPACITY }), WHITE),
+        }
+    }
+
+    fn quiet_fill(&self, state: PieceState) -> Option<Tint> {
+        let hover = self.window.quiet_button;
+        let [times, parts] = PRESSED_STRENGTH;
+        let pressed = Tint {
+            opacity: (u16::from(hover.opacity) * times / parts).min(FULL) as u8,
+            ..hover
+        };
+
+        [None, Some(hover), Some(pressed)][state as usize]
+    }
+
+    fn paint_panel_icon(&self, canvas: &mut ChromeCanvas, piece: &PanelPiece, color: Color) {
+        let (Some(icon), Some(area)) = (piece.icon, piece.icon_area) else {
+            return;
+        };
+
+        if icon == PanelIcon::Stop {
+            let side = area.width() as f32 / icons::GRID;
+            let square = centered_square(area, (STOP_SQUARE * side).round() as i32);
+            canvas.fill_rounded(square, STOP_RADIUS * side, Tint::opaque(color));
+            return;
+        }
+
+        canvas.icon(panel_icon(icon), area, Tint::opaque(color));
+    }
+
+    fn paint_grip(&self, canvas: &mut ChromeCanvas, look: PanelLook, area: Rect) {
+        if look != PanelLook::Grip {
+            return;
+        }
+
+        let (side, gap) = (self.scale.px(HANDLE_DOT).max(2), self.scale.px(HANDLE_DOT_GAP));
+        let middle = area.center();
+        let tint = Tint::opaque(self.window.titles[1].info);
+
+        for (column, row) in HANDLE_DOTS {
+            let center = Point { x: middle.x + column * gap, y: middle.y + row * gap };
+            let dot = Rect::sized(
+                Point { x: center.x - side / 2, y: center.y - side / 2 },
+                Size { width: side, height: side },
+            );
+            canvas.fill_circle(dot, side as f32, tint);
         }
     }
 
@@ -647,6 +725,7 @@ impl ChromePainter {
         let color = match look {
             PanelLook::RollingDot => ROLLING,
             PanelLook::ByHandDot => BY_HAND,
+            PanelLook::StartingDot => STARTING,
             _ => return,
         };
 
@@ -800,6 +879,16 @@ impl ChromePainter {
     fn paint_handle(&self, canvas: &mut ChromeCanvas, handle: Rect) {
         canvas.fill_rounded(handle, CIRCLE, Tint::opaque(WHITE));
         canvas.outline_rounded(handle, CIRCLE, Tint::opaque(PICKING), self.scale.exact_px(HANDLE_EDGE));
+    }
+
+    pub fn paint_tip(&self, scene: &mut Frame, label: &Label) {
+        let dc = scene.dc();
+        let mut canvas = ChromeCanvas::new(scene, Point::default());
+        with_viewport(dc, Point::default(), || self.paint_label(dc, &mut canvas, label));
+    }
+
+    pub fn tip_radius(&self) -> f32 {
+        self.scale.exact_px(LABEL_RADIUS)
     }
 
     fn paint_label(&self, dc: HDC, canvas: &mut ChromeCanvas, label: &Label) {
@@ -1026,6 +1115,7 @@ fn icon(button: Button) -> Option<Icon> {
         Button::Save => Some(icons::SAVE),
         Button::Pin => Some(icons::PIN),
         Button::Scroll => Some(icons::SCROLL),
+        Button::Record => Some(icons::RECORD),
         Button::Close => Some(icons::CLOSE),
     }
 }
@@ -1079,6 +1169,10 @@ fn caption_icon(action: CaptionAction) -> Option<Icon> {
 
 pub fn scroll_ring(phase: Phase) -> COLORREF {
     colorref(SCROLL_RINGS[phase as usize])
+}
+
+pub fn record_ring(phase: RecordPhase) -> COLORREF {
+    colorref(RECORD_RINGS[phase as usize])
 }
 
 pub fn window_edge(theme: Theme) -> COLORREF {
@@ -1177,6 +1271,24 @@ fn write_left(dc: HDC, text: &str, area: Rect, font: HFONT, color: COLORREF) {
     with_selected(dc, font.into(), || draw_text(dc, text, &mut bounds, format));
 }
 
+fn faded(color: Color, over: Color) -> Color {
+    let mix = |top: u8, bottom: u8| {
+        let (top, bottom, opacity) = (u16::from(top), u16::from(bottom), u16::from(OFF_OPACITY));
+
+        ((top * opacity + bottom * (FULL - opacity)) / FULL) as u8
+    };
+
+    Color {
+        red: mix(color.red, over.red),
+        green: mix(color.green, over.green),
+        blue: mix(color.blue, over.blue),
+    }
+}
+
+fn panel_icon(icon: PanelIcon) -> Icon {
+    PANEL_ICONS[icon as usize]
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
@@ -1221,6 +1333,15 @@ mod tests {
         assert!(pieces.contains(&Rect { left: 497, top: 188, right: 504, bottom: 212 }));
         assert!(grip_pieces(wide, 2, [12, 24, 6]).contains(&Rect { left: 93, top: 93, right: 105, bottom: 105 }));
         assert_eq!(grip_pieces(small, 1, [13, 24, 7]).len(), 4);
+    }
+
+    #[test]
+    fn the_ring_around_a_recording_is_blue_then_gray_while_starting_then_red() {
+        use crate::application::recording::RecordPhase;
+
+        let rings = [RecordPhase::Ready, RecordPhase::Starting, RecordPhase::Recording].map(record_ring);
+
+        assert_eq!(rings, [colorref(ACCENT), colorref(STARTING), colorref(ROLLING)]);
     }
 
     #[test]

@@ -21,6 +21,7 @@ pub mod press;
 pub mod private_spots;
 pub mod reading_shimmer;
 pub mod recent_areas;
+pub mod recording;
 pub mod same_file;
 pub mod scroll_bars;
 pub mod scroll_panel;

@@ -11,6 +11,7 @@ pub mod overlay;
 pub mod page_editor;
 mod picture_scene;
 pub mod pin_window;
+pub mod record_window;
 pub mod scroll_window;
 mod settings_painter;
 pub mod settings_window;

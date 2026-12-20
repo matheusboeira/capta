@@ -3,6 +3,8 @@ use tiny_skia::{Path, PathBuilder, Rect};
 use super::renderer::push_rounded;
 use crate::domain::geometry::Vector;
 
+const OPEN_SHACKLE_END: f32 = 341.0;
+
 pub const GRID: f32 = 24.0;
 pub const STROKE_WIDTH: f32 = 2.0;
 
@@ -32,6 +34,12 @@ pub const PLUS: Icon = Icon(plus);
 pub const SAVE: Icon = Icon(save);
 pub const PIN: Icon = Icon(pin);
 pub const SCROLL: Icon = Icon(scroll);
+pub const RECORD: Icon = Icon(record);
+pub const LOCK: Icon = Icon(lock);
+pub const UNLOCK: Icon = Icon(unlock);
+pub const STOP: Icon = Icon(stop);
+pub const PAUSE: Icon = Icon(pause);
+pub const RESUME: Icon = Icon(resume);
 pub const MAXIMIZE: Icon = Icon(maximize);
 pub const RESTORE: Icon = Icon(restore);
 pub const CLOSE: Icon = Icon(close);
@@ -164,6 +172,41 @@ fn scroll(path: &mut PathBuilder) {
     push_rounded(path, at(5.0, 3.0), at(19.0, 13.0), 1.5);
     lines(path, &[at(12.0, 13.0), at(12.0, 21.0)]);
     lines(path, &[at(8.0, 17.0), at(12.0, 21.0), at(16.0, 17.0)]);
+}
+
+fn record(path: &mut PathBuilder) {
+    push_rounded(path, at(3.0, 6.5), at(15.5, 17.5), 2.5);
+    lines(path, &[at(15.5, 10.5), at(21.0, 7.5), at(21.0, 16.5), at(15.5, 13.5)]);
+}
+
+fn lock(path: &mut PathBuilder) {
+    padlock_body(path);
+    lines(path, &[at(8.0, 11.0), at(8.0, 8.0)]);
+    arc(path, at(12.0, 8.0), 4.0, 180.0, 360.0);
+    path.line_to(16.0, 11.0);
+}
+
+fn unlock(path: &mut PathBuilder) {
+    padlock_body(path);
+    lines(path, &[at(8.0, 11.0), at(8.0, 7.5)]);
+    arc(path, at(12.0, 7.5), 4.0, 180.0, OPEN_SHACKLE_END);
+}
+
+fn padlock_body(path: &mut PathBuilder) {
+    push_rounded(path, at(5.0, 11.0), at(19.0, 20.0), 2.0);
+}
+
+fn stop(path: &mut PathBuilder) {
+    push_rounded(path, at(6.0, 6.0), at(18.0, 18.0), 2.5);
+}
+
+fn pause(path: &mut PathBuilder) {
+    lines(path, &[at(9.5, 6.5), at(9.5, 17.5)]);
+    lines(path, &[at(14.5, 6.5), at(14.5, 17.5)]);
+}
+
+fn resume(path: &mut PathBuilder) {
+    closed(path, &[at(8.5, 6.5), at(17.5, 12.0), at(8.5, 17.5)]);
 }
 
 fn undo(path: &mut PathBuilder) {
@@ -433,7 +476,13 @@ fn handle(center: Vector, radius: f32, degrees: f32, reach: f32) -> Vector {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 40] = [
+    const ALL: [Icon; 46] = [
+        PAUSE,
+        RESUME,
+        RECORD,
+        LOCK,
+        UNLOCK,
+        STOP,
         TEXT_ON_PLATE,
         CHECK,
         INFO,

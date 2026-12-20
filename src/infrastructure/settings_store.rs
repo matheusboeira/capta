@@ -13,7 +13,7 @@ use crate::{
         recent::{self, KEPT_AREAS, KEPT_CAPTURES},
         settings::{
             COLOR_FORMATS, DEFAULT_HOTKEYS, Hotkey, IMAGE_FORMATS, Language, PRINT_SCREEN_HOTKEYS, Settings, Switch,
-            jpeg_quality,
+            VIDEO_ENCODERS, VIDEO_FORMATS, VIDEO_QUALITIES, jpeg_quality,
         },
         styles::{StyleNumbers, ToolStyles},
         toolbar::LastChoices,
@@ -27,6 +27,10 @@ const FILE_NAME: PCWSTR = w!("FileName");
 const IMAGE_FORMAT: PCWSTR = w!("ImageFormat");
 const JPEG_QUALITY: PCWSTR = w!("JpegQuality");
 const COLOR_FORMAT: PCWSTR = w!("ColorFormat");
+const VIDEO_QUALITY: PCWSTR = w!("VideoQuality");
+const VIDEO_FORMAT: PCWSTR = w!("VideoFormat");
+const VIDEO_ENCODER: PCWSTR = w!("VideoEncoder");
+const VIDEO_FOLDER: PCWSTR = w!("VideoFolder");
 const HOTKEYS: [PCWSTR; 3] = [w!("AreaHotkey"), w!("ScreenHotkey"), w!("WindowHotkey")];
 const SWITCHES: [(Switch, PCWSTR); 11] = [
     (Switch::ShowsCopy, w!("ShowsCopy")),
@@ -81,15 +85,27 @@ impl RegistrySettings {
         registry::write_number(self.key, IMAGE_FORMAT, settings.format as u32)?;
         registry::write_number(self.key, JPEG_QUALITY, u32::from(settings.jpeg_quality))?;
         registry::write_number(self.key, COLOR_FORMAT, settings.color_format as u32)?;
+        registry::write_number(self.key, VIDEO_QUALITY, settings.video_quality as u32)?;
+        registry::write_number(self.key, VIDEO_FORMAT, settings.video_format as u32)?;
+        registry::write_number(self.key, VIDEO_ENCODER, settings.video_encoder as u32)?;
+        self.write_folder(VIDEO_FOLDER, settings.video_folder.as_deref())?;
 
         for (name, hotkey) in HOTKEYS.into_iter().zip(settings.hotkeys) {
             registry::write_number(self.key, name, packed(hotkey))?;
         }
 
-        match &settings.folder {
-            Some(folder) => registry::write_text(self.key, FOLDER, &folder.to_string_lossy()),
-            None => registry::delete(self.key, FOLDER),
+        self.write_folder(FOLDER, settings.folder.as_deref())
+    }
+
+    fn write_folder(&self, name: PCWSTR, folder: Option<&Path>) -> windows::core::Result<()> {
+        match folder {
+            Some(folder) => registry::write_text(self.key, name, &folder.to_string_lossy()),
+            None => registry::delete(self.key, name),
         }
+    }
+
+    fn chosen<T: Copy>(&self, name: PCWSTR, choices: &[T]) -> Option<T> {
+        registry::read_number(self.key, name).and_then(|index| choices.get(index as usize)).copied()
     }
 }
 
@@ -180,6 +196,10 @@ impl SettingsStore for RegistrySettings {
                 .map_or(defaults.jpeg_quality, |number| jpeg_quality(i32::try_from(number).unwrap_or(i32::MAX))),
             color_format: color_format.copied().unwrap_or(defaults.color_format),
             hotkeys: self.hotkeys(),
+            video_quality: self.chosen(VIDEO_QUALITY, &VIDEO_QUALITIES).unwrap_or(defaults.video_quality),
+            video_format: self.chosen(VIDEO_FORMAT, &VIDEO_FORMATS).unwrap_or(defaults.video_format),
+            video_encoder: self.chosen(VIDEO_ENCODER, &VIDEO_ENCODERS).unwrap_or(defaults.video_encoder),
+            video_folder: registry::read_text(self.key, VIDEO_FOLDER).map(PathBuf::from),
             ..defaults
         };
 
@@ -301,7 +321,7 @@ mod tests {
     use super::*;
     use crate::{
         domain::{
-            settings::{ColorFormat, ImageFormat},
+            settings::{ColorFormat, ImageFormat, VideoEncoder, VideoFormat, VideoQuality},
             shapes::{Backing, PALETTE, Tool},
             styles::StyleChange,
         },
@@ -337,6 +357,10 @@ mod tests {
                 Hotkey { key: 0x53, is_control: true, is_alt: true, is_shift: false },
                 DEFAULT_HOTKEYS[0],
             ],
+            video_quality: VideoQuality::Sharp,
+            video_format: VideoFormat::H265,
+            video_encoder: VideoEncoder::Processor,
+            video_folder: Some(PathBuf::from("D:\\Videos")),
         };
 
         store.save(&changed).unwrap();

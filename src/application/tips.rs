@@ -19,6 +19,7 @@ pub fn tip_text(button: Button, texts: &Texts) -> &'static str {
         Button::Save => texts.save,
         Button::Pin => texts.pin,
         Button::Scroll => texts.scroll_page,
+        Button::Record => texts.record,
         Button::Close => texts.close,
     }
 }
@@ -26,6 +27,7 @@ pub fn tip_text(button: Button, texts: &Texts) -> &'static str {
 pub fn blocked_tip(button: Button, texts: &Texts) -> &'static str {
     match button {
         Button::Scroll => texts.scroll_blocked,
+        Button::Record => texts.record_blocked,
         _ => tip_text(button, texts),
     }
 }

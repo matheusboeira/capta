@@ -1,4 +1,4 @@
-use std::{ptr, rc::Rc, thread, time::Duration};
+use std::{os::windows::ffi::OsStrExt, path::Path, ptr, rc::Rc, thread, time::Duration};
 
 use windows::{
     Win32::{
@@ -10,8 +10,9 @@ use windows::{
                 RegisterClipboardFormatW, SetClipboardData,
             },
             Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
-            Ole::{CF_DIB, CF_UNICODETEXT},
+            Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT},
         },
+        UI::Shell::DROPFILES,
     },
     core::{Error, Result, w},
 };
@@ -227,8 +228,30 @@ fn copy(owner: HWND, image: &Image) -> Result<()> {
 
 pub fn copy_text(owner: HWND, text: &str) -> Result<()> {
     let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
-    let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, size_of_val(units.as_slice()))? };
-    let target = unsafe { GlobalLock(memory).cast::<u16>() };
+
+    place(owner, in_global_memory(&utf16_bytes(&units))?, CF_UNICODETEXT.0)
+}
+
+pub fn copy_file(owner: HWND, file: &Path) -> Result<()> {
+    let header = DROPFILES {
+        pFiles: size_of::<DROPFILES>() as u32,
+        fWide: true.into(),
+        ..Default::default()
+    };
+    let header_bytes = unsafe { std::slice::from_raw_parts((&raw const header).cast::<u8>(), size_of::<DROPFILES>()) };
+    let units: Vec<u16> = file.as_os_str().encode_wide().chain([0, 0]).collect();
+    let bytes = [header_bytes, &utf16_bytes(&units)].concat();
+
+    place(owner, in_global_memory(&bytes)?, CF_HDROP.0)
+}
+
+fn utf16_bytes(units: &[u16]) -> Vec<u8> {
+    units.iter().flat_map(|unit| unit.to_le_bytes()).collect()
+}
+
+fn in_global_memory(bytes: &[u8]) -> Result<HGLOBAL> {
+    let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.len())? };
+    let target = unsafe { GlobalLock(memory).cast::<u8>() };
 
     if target.is_null() {
         let _ = unsafe { GlobalFree(Some(memory)) };
@@ -236,11 +259,11 @@ pub fn copy_text(owner: HWND, text: &str) -> Result<()> {
     }
 
     unsafe {
-        ptr::copy_nonoverlapping(units.as_ptr(), target, units.len());
+        ptr::copy_nonoverlapping(bytes.as_ptr(), target, bytes.len());
         let _ = GlobalUnlock(memory);
     }
 
-    place(owner, memory, CF_UNICODETEXT.0)
+    Ok(memory)
 }
 
 fn place(owner: HWND, memory: HGLOBAL, format: u16) -> Result<()> {

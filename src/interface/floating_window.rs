@@ -20,7 +20,7 @@ use crate::{
     infrastructure::{
         chrome_canvas::{ChromeCanvas, Tint},
         frame::Frame,
-        window_frame::show_layered,
+        window_frame::{show_layered, show_layered_at},
     },
 };
 
@@ -65,6 +65,12 @@ pub fn present(window: HWND, surface: Surface, paint: impl FnOnce(&mut Frame)) -
     let scene = floating_scene(&surface, paint)?;
 
     show_layered(window, &scene, surface.area.inflated(shadow_room(surface.scale).x).origin())
+}
+
+pub fn present_faded(window: HWND, surface: Surface, opacity: u8, paint: impl FnOnce(&mut Frame)) -> Result<()> {
+    let scene = floating_scene(&surface, paint)?;
+
+    show_layered_at(window, &scene, surface.area.inflated(shadow_room(surface.scale).x).origin(), opacity)
 }
 
 pub fn floating_scene(surface: &Surface, paint: impl FnOnce(&mut Frame)) -> Result<Frame> {

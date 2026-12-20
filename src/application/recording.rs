@@ -1,0 +1,456 @@
+use std::{path::PathBuf, rc::Rc, time::Duration};
+
+use super::{
+    ports::{AreaCamera, Readiness, VideoRecorder, VideoTake},
+    scrolling::Tick,
+};
+use crate::domain::{
+    geometry::{Point, Rect, Size},
+    selection::{Drag, handle_at},
+};
+
+const MILLISECONDS_PER_SECOND: u64 = 1_000;
+const SECONDS_PER_MINUTE: u64 = 60;
+const MINUTES_PER_HOUR: u64 = 60;
+const SECONDS_PER_HOUR: u64 = SECONDS_PER_MINUTE * MINUTES_PER_HOUR;
+const EVEN: i32 = !1;
+const PHASES: [[RecordPhase; 2]; 2] =
+    [[RecordPhase::Ready, RecordPhase::Ready], [RecordPhase::Starting, RecordPhase::Recording]];
+const SMALLEST_SIDE: i32 = 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordPhase {
+    Ready,
+    Starting,
+    Recording,
+}
+
+pub struct ScreenRecording {
+    area: Rect,
+    camera: Rc<dyn AreaCamera>,
+    recorder: Rc<dyn VideoRecorder>,
+    take: Option<Box<dyn VideoTake>>,
+    next_slot: u64,
+    frames_per_second: u64,
+    is_locked: bool,
+    is_rolling: bool,
+}
+
+impl ScreenRecording {
+    pub fn new(area: Rect, camera: Rc<dyn AreaCamera>, recorder: Rc<dyn VideoRecorder>) -> ScreenRecording {
+        ScreenRecording {
+            area: with_even_sides(area),
+            camera,
+            recorder,
+            take: None,
+            next_slot: 0,
+            frames_per_second: 0,
+            is_locked: false,
+            is_rolling: false,
+        }
+    }
+
+    pub fn area(&self) -> Rect {
+        self.area
+    }
+
+    pub fn phase(&self) -> RecordPhase {
+        PHASES[usize::from(self.take.is_some())][usize::from(self.is_rolling)]
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.is_locked
+    }
+
+    pub fn toggle_lock(&mut self) {
+        self.is_locked = !self.is_locked;
+    }
+
+    pub fn grab(&self, at: Point, reach: i32) -> Option<Drag> {
+        let handle = handle_at(self.area, at, reach).filter(|_| !self.is_locked)?;
+        let start = self.area;
+
+        match (self.phase(), handle.is_corner()) {
+            (RecordPhase::Ready, true) => Some(Drag::Resize { handle, start }),
+            _ => Some(Drag::Move { grab: at, start }),
+        }
+    }
+
+    pub fn drag(&mut self, drag: Drag, to: Point, bounds: Rect, elapsed: Duration) -> Tick {
+        let wanted = drag.selection(to, bounds);
+        let size = [wanted.size(), self.area.size()][usize::from(self.take.is_some())];
+        let kept = Size {
+            width: size.width.max(SMALLEST_SIDE),
+            height: size.height.max(SMALLEST_SIDE),
+        };
+
+        self.area = with_even_sides(Rect::sized(wanted.origin(), kept).moved_inside(bounds));
+
+        self.tick(elapsed)
+    }
+
+    pub fn start(&mut self) -> bool {
+        self.take = self.recorder.start(self.area.size());
+        self.is_locked = true;
+
+        self.take.is_some()
+    }
+
+    pub fn settle(&mut self) -> Readiness {
+        let Some(take) = self.take.as_mut().filter(|_| !self.is_rolling) else {
+            return [Readiness::Failed, Readiness::Ready][usize::from(self.is_rolling)];
+        };
+
+        let readiness = take.readiness();
+
+        if readiness != Readiness::Ready {
+            return readiness;
+        }
+
+        self.frames_per_second = take.frames_per_second();
+        self.next_slot = 0;
+        self.is_rolling = true;
+
+        [Readiness::Failed, Readiness::Ready][usize::from(self.tick(Duration::ZERO) == Tick::Continue)]
+    }
+
+    pub fn tick(&mut self, elapsed: Duration) -> Tick {
+        let slot = slot_at(elapsed, self.frames_per_second);
+
+        let Some(take) = self.take.as_mut().filter(|_| self.is_rolling && slot >= self.next_slot) else {
+            return Tick::Continue;
+        };
+
+        let Some(frame) = self.camera.shoot(self.area, Vec::new()) else {
+            return Tick::Finish;
+        };
+
+        self.next_slot = slot + 1;
+
+        [Tick::Finish, Tick::Continue][usize::from(take.add(frame, elapsed))]
+    }
+
+    pub fn finish(&mut self) -> Option<PathBuf> {
+        self.camera.rest();
+        self.is_rolling = false;
+
+        self.take.take()?.finish()
+    }
+
+    pub fn discard(&mut self) {
+        self.camera.rest();
+        self.is_rolling = false;
+        self.take.take().into_iter().for_each(|take| take.discard());
+    }
+}
+
+pub fn clock(elapsed: Duration) -> String {
+    let seconds = elapsed.as_secs();
+    let hours = seconds / SECONDS_PER_HOUR;
+    let (minutes, rest) = (seconds / SECONDS_PER_MINUTE % MINUTES_PER_HOUR, seconds % SECONDS_PER_MINUTE);
+
+    match hours {
+        0 => format!("{minutes:02}:{rest:02}"),
+        _ => format!("{hours}:{minutes:02}:{rest:02}"),
+    }
+}
+
+fn slot_at(elapsed: Duration, frames_per_second: u64) -> u64 {
+    elapsed.as_millis() as u64 * frames_per_second / MILLISECONDS_PER_SECOND
+}
+
+fn with_even_sides(area: Rect) -> Rect {
+    Rect {
+        right: area.left + (area.width() & EVEN),
+        bottom: area.top + (area.height() & EVEN),
+        ..area
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::{Cell, RefCell};
+
+    use super::*;
+    use crate::domain::{geometry::Size, image::Image};
+
+    const AREA: Rect = Rect { left: 100, top: 50, right: 421, bottom: 291 };
+
+    #[derive(Default)]
+    struct CountingCamera {
+        shots: Cell<usize>,
+        rests: Cell<usize>,
+        is_broken: bool,
+        places: RefCell<Vec<Point>>,
+    }
+
+    impl AreaCamera for CountingCamera {
+        fn shoot(&self, area: Rect, _film: Vec<u32>) -> Option<Image> {
+            self.shots.set(self.shots.get() + 1);
+            self.places.borrow_mut().push(area.origin());
+            let (width, height) = (area.width(), area.height());
+
+            (!self.is_broken).then(|| Image {
+                width,
+                height,
+                bgra_pixels: vec![0; (width * height) as usize],
+            })
+        }
+
+        fn rest(&self) {
+            self.rests.set(self.rests.get() + 1);
+        }
+    }
+
+    #[derive(Default)]
+    struct Reel {
+        sizes: RefCell<Vec<Size>>,
+        times: RefCell<Vec<Duration>>,
+        ended: RefCell<Vec<&'static str>>,
+        refuses: bool,
+        stops_taking: bool,
+        is_light: bool,
+        polls_while_opening: Cell<usize>,
+        fails_to_open: bool,
+    }
+
+    struct Take(Rc<Reel>);
+
+    impl VideoRecorder for Rc<Reel> {
+        fn start(&self, size: Size) -> Option<Box<dyn VideoTake>> {
+            self.sizes.borrow_mut().push(size);
+
+            (!self.refuses).then(|| Box::new(Take(Rc::clone(self))) as Box<dyn VideoTake>)
+        }
+    }
+
+    impl VideoTake for Take {
+        fn readiness(&mut self) -> Readiness {
+            let polls = self.0.polls_while_opening.get();
+            self.0.polls_while_opening.set(polls.saturating_sub(1));
+
+            match (polls, self.0.fails_to_open) {
+                (1.., _) => Readiness::Opening,
+                (0, true) => Readiness::Failed,
+                (0, false) => Readiness::Ready,
+            }
+        }
+
+        fn frames_per_second(&self) -> u64 {
+            [30, 15][usize::from(self.0.is_light)]
+        }
+
+        fn add(&mut self, frame: Image, at: Duration) -> bool {
+            assert_eq!((frame.width, frame.height), (320, 240));
+            self.0.times.borrow_mut().push(at);
+
+            !self.0.stops_taking
+        }
+
+        fn finish(self: Box<Self>) -> Option<PathBuf> {
+            self.0.ended.borrow_mut().push("finished");
+
+            Some(PathBuf::from("C:\\Videos\\Gravação.mp4"))
+        }
+
+        fn discard(self: Box<Self>) {
+            self.0.ended.borrow_mut().push("discarded");
+        }
+    }
+
+    fn recording(camera: &Rc<CountingCamera>, reel: &Rc<Reel>) -> ScreenRecording {
+        ScreenRecording::new(AREA, camera.clone(), Rc::new(Rc::clone(reel)))
+    }
+
+    fn rolling(camera: &Rc<CountingCamera>, reel: &Rc<Reel>) -> ScreenRecording {
+        let mut recording = recording(camera, reel);
+        recording.start();
+        recording.settle();
+
+        recording
+    }
+
+    fn ms(milliseconds: u64) -> Duration {
+        Duration::from_millis(milliseconds)
+    }
+
+    #[test]
+    fn the_area_loses_one_pixel_on_an_odd_side_since_video_needs_even_sides() {
+        let (camera, reel) = (Rc::new(CountingCamera::default()), Rc::new(Reel::default()));
+        let mut recording = recording(&camera, &reel);
+
+        assert_eq!(recording.area(), Rect { left: 100, top: 50, right: 420, bottom: 290 });
+        assert_eq!(recording.phase(), RecordPhase::Ready);
+        assert!(recording.start());
+        assert_eq!(*reel.sizes.borrow(), [Size { width: 320, height: 240 }]);
+    }
+
+    #[test]
+    fn starting_locks_the_area_and_the_clock_waits_until_the_file_is_open() {
+        let camera = Rc::new(CountingCamera::default());
+        let reel = Rc::new(Reel { polls_while_opening: Cell::new(2), ..Reel::default() });
+        let mut recording = recording(&camera, &reel);
+        recording.start();
+
+        assert_eq!(recording.phase(), RecordPhase::Starting);
+        assert!(recording.is_locked());
+        assert_eq!([recording.settle(), recording.settle()], [Readiness::Opening; 2]);
+        assert_eq!(recording.tick(ms(500)), Tick::Continue);
+        assert_eq!(camera.shots.get(), 0);
+
+        assert_eq!(recording.settle(), Readiness::Ready);
+        assert_eq!(recording.phase(), RecordPhase::Recording);
+        assert_eq!(*reel.times.borrow(), [ms(0)]);
+        assert_eq!(recording.settle(), Readiness::Ready);
+        assert_eq!(camera.shots.get(), 1);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_opened_fails_the_start() {
+        let camera = Rc::new(CountingCamera::default());
+        let reel = Rc::new(Reel { fails_to_open: true, ..Reel::default() });
+        let mut recording = recording(&camera, &reel);
+        recording.start();
+
+        assert_eq!(recording.settle(), Readiness::Failed);
+        assert_eq!(recording.phase(), RecordPhase::Starting);
+    }
+
+    #[test]
+    fn frames_are_taken_thirty_times_a_second_and_late_ticks_skip_the_missed_ones() {
+        let (camera, reel) = (Rc::new(CountingCamera::default()), Rc::new(Reel::default()));
+        let mut recording = rolling(&camera, &reel);
+
+        for at in [16, 33, 34, 50, 67, 200, 210] {
+            assert_eq!(recording.tick(ms(at)), Tick::Continue);
+        }
+
+        assert_eq!(*reel.times.borrow(), [ms(0), ms(34), ms(67), ms(200)]);
+        assert_eq!(camera.shots.get(), 4);
+    }
+
+    #[test]
+    fn a_light_take_is_filled_fifteen_times_a_second() {
+        let (camera, reel) = (Rc::new(CountingCamera::default()), Rc::new(Reel { is_light: true, ..Reel::default() }));
+        let mut recording = rolling(&camera, &reel);
+
+        for at in [33, 66, 67, 100, 134, 200] {
+            recording.tick(ms(at));
+        }
+
+        assert_eq!(*reel.times.borrow(), [ms(0), ms(67), ms(134), ms(200)]);
+    }
+
+    #[test]
+    fn nothing_is_taken_before_the_start() {
+        let (camera, reel) = (Rc::new(CountingCamera::default()), Rc::new(Reel::default()));
+        let mut recording = recording(&camera, &reel);
+
+        assert_eq!(recording.tick(ms(500)), Tick::Continue);
+        assert_eq!(camera.shots.get(), 0);
+        assert_eq!(recording.finish(), None);
+    }
+
+    #[test]
+    fn a_recorder_that_cannot_start_leaves_the_recording_ready() {
+        let (camera, reel) = (Rc::new(CountingCamera::default()), Rc::new(Reel { refuses: true, ..Reel::default() }));
+        let mut recording = recording(&camera, &reel);
+
+        assert!(!recording.start());
+        assert_eq!(recording.phase(), RecordPhase::Ready);
+    }
+
+    #[test]
+    fn a_failed_first_shot_or_a_take_that_stops_fails_the_start() {
+        let broken = Rc::new(CountingCamera { is_broken: true, ..CountingCamera::default() });
+        let reel = Rc::new(Reel::default());
+        let mut shooting_nothing = recording(&broken, &reel);
+        shooting_nothing.start();
+
+        let camera = Rc::new(CountingCamera::default());
+        let stopping = Rc::new(Reel { stops_taking: true, ..Reel::default() });
+        let mut refusing_frames = recording(&camera, &stopping);
+        refusing_frames.start();
+
+        assert_eq!(shooting_nothing.settle(), Readiness::Failed);
+        assert_eq!(refusing_frames.settle(), Readiness::Failed);
+    }
+
+    #[test]
+    fn finishing_hands_back_the_file_and_discarding_drops_it() {
+        let (camera, reel) = (Rc::new(CountingCamera::default()), Rc::new(Reel::default()));
+        let mut kept = rolling(&camera, &reel);
+        let mut dropped = rolling(&camera, &reel);
+
+        assert_eq!(kept.finish(), Some(PathBuf::from("C:\\Videos\\Gravação.mp4")));
+        dropped.discard();
+
+        assert_eq!(*reel.ended.borrow(), ["finished", "discarded"]);
+        assert_eq!(camera.rests.get(), 2);
+        assert_eq!(kept.phase(), RecordPhase::Ready);
+    }
+
+    const SCREEN: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
+
+    #[test]
+    fn before_recording_a_corner_resizes_and_a_side_moves_the_area() {
+        let (camera, reel) = (Rc::new(CountingCamera::default()), Rc::new(Reel::default()));
+        let mut recording = recording(&camera, &reel);
+
+        let stretch = recording.grab(Point { x: 422, y: 292 }, 6).unwrap();
+        recording.drag(stretch, Point { x: 601, y: 351 }, SCREEN, ms(0));
+        assert_eq!(recording.area(), Rect { left: 100, top: 50, right: 600, bottom: 350 });
+
+        let slide = recording.grab(Point { x: 300, y: 352 }, 6).unwrap();
+        recording.drag(slide, Point { x: 350, y: 332 }, SCREEN, ms(0));
+        assert_eq!(recording.area(), Rect { left: 150, top: 30, right: 650, bottom: 330 });
+    }
+
+    #[test]
+    fn unlocked_while_recording_even_a_corner_only_moves_the_area_and_keeps_its_size() {
+        let (camera, reel) = (Rc::new(CountingCamera::default()), Rc::new(Reel::default()));
+        let mut recording = rolling(&camera, &reel);
+        recording.toggle_lock();
+
+        let corner = recording.grab(Point { x: 422, y: 292 }, 6).unwrap();
+        recording.drag(corner, Point { x: 2_000, y: 302 }, SCREEN, ms(0));
+
+        assert_eq!(recording.area(), Rect { left: 1598, top: 60, right: 1918, bottom: 300 });
+    }
+
+    #[test]
+    fn moving_the_area_while_recording_takes_the_frame_that_is_due_where_the_area_now_is() {
+        let (camera, reel) = (Rc::new(CountingCamera::default()), Rc::new(Reel::default()));
+        let mut recording = rolling(&camera, &reel);
+        recording.toggle_lock();
+        let slide = recording.grab(Point { x: 300, y: 292 }, 6).unwrap();
+
+        assert_eq!(recording.drag(slide, Point { x: 310, y: 292 }, SCREEN, ms(10)), Tick::Continue);
+        assert_eq!(recording.drag(slide, Point { x: 350, y: 292 }, SCREEN, ms(40)), Tick::Continue);
+        assert_eq!(*reel.times.borrow(), [ms(0), ms(40)]);
+        assert_eq!(camera.places.borrow().last(), Some(&Point { x: 150, y: 50 }));
+    }
+
+    #[test]
+    fn a_locked_area_cannot_be_grabbed_and_a_tiny_one_keeps_a_usable_size() {
+        let (camera, reel) = (Rc::new(CountingCamera::default()), Rc::new(Reel::default()));
+        let mut recording = recording(&camera, &reel);
+        let corner = Point { x: 99, y: 49 };
+
+        let squeeze = recording.grab(corner, 6).unwrap();
+        recording.drag(squeeze, Point { x: 419, y: 100 }, SCREEN, ms(0));
+        assert_eq!(recording.area().size(), Size { width: 16, height: 190 });
+
+        recording.toggle_lock();
+        assert!(recording.is_locked());
+        assert_eq!(recording.grab(Point { x: 1, y: 1 }.translated(recording.area().origin()), 6), None);
+    }
+
+    #[test]
+    fn the_clock_shows_minutes_and_seconds_and_hours_only_when_needed() {
+        assert_eq!(clock(ms(0)), "00:00");
+        assert_eq!(clock(ms(12_900)), "00:12");
+        assert_eq!(clock(Duration::from_secs(3_599)), "59:59");
+        assert_eq!(clock(Duration::from_secs(3_725)), "1:02:05");
+    }
+}

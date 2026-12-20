@@ -38,6 +38,12 @@ const ORANGE: Coat = Coat {
     petal: Color { red: 0xFF, green: 0xD9, blue: 0xA8 },
 };
 
+const RED: Coat = Coat {
+    top: Color { red: 0xEF, green: 0x44, blue: 0x44 },
+    bottom: Color { red: 0x99, green: 0x1B, blue: 0x1B },
+    petal: Color { red: 0xFE, green: 0xCA, blue: 0xCA },
+};
+
 const COAT: Coat = [BLUE, ORANGE][cfg!(feature = "test-build") as usize];
 const OVERLAP: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
 const DIGIT: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
@@ -80,21 +86,25 @@ impl AppIcon {
     }
 
     pub fn for_dpi(dpi: u32) -> Result<AppIcon> {
-        AppIcon::sized(small_icon_side(dpi), flower)
+        AppIcon::sized(small_icon_side(dpi), COAT, flower(COAT))
+    }
+
+    pub fn recording(window: HWND) -> Result<AppIcon> {
+        AppIcon::sized(small_icon_side(unsafe { GetDpiForWindow(window) }), RED, flower(RED))
     }
 
     pub fn counting(window: HWND, seconds: usize) -> Result<AppIcon> {
         let digit = seconds.checked_sub(1).and_then(|index| icons::DIGITS.get(index)).ok_or_else(Error::empty)?;
 
-        AppIcon::sized(small_icon_side(unsafe { GetDpiForWindow(window) }), digit_mark(*digit))
+        AppIcon::sized(small_icon_side(unsafe { GetDpiForWindow(window) }), COAT, digit_mark(*digit))
     }
 
     pub fn fits(&self, dpi: u32) -> bool {
         self.side == small_icon_side(dpi)
     }
 
-    fn sized(side: i32, mark: impl FnOnce(&mut Frame)) -> Result<AppIcon> {
-        let pixels = drawn(side, mark)?;
+    fn sized(side: i32, coat: Coat, mark: impl FnOnce(&mut Frame)) -> Result<AppIcon> {
+        let pixels = drawn(side, coat, mark)?;
         let color = unsafe { CreateBitmap(side, side, PLANES, COLOR_BITS, Some(pixels.as_ptr().cast())) };
         let transparent_mask = vec![0_u8; pixels.len()];
         let mask = unsafe { CreateBitmap(side, side, PLANES, MASK_BITS, Some(transparent_mask.as_ptr().cast())) };
@@ -129,38 +139,41 @@ pub fn small_icon_side(dpi: u32) -> i32 {
     unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }
 }
 
-fn drawn(side: i32, mark: impl FnOnce(&mut Frame)) -> Result<Vec<u32>> {
+fn drawn(side: i32, coat: Coat, mark: impl FnOnce(&mut Frame)) -> Result<Vec<u32>> {
     let mut frame = Frame::blank(Size { width: side, height: side })?;
-    background(&mut frame);
+    background(&mut frame, coat);
     mark(&mut frame);
 
     Ok(frame.pixels().iter().map(|pixel| straight_alpha(*pixel)).collect())
 }
 
-fn background(frame: &mut Frame) {
+fn background(frame: &mut Frame, coat: Coat) {
     let grid = on_grid(frame);
     let mut square = PathBuilder::new();
     push_rounded(&mut square, Vector::default(), Vector { x: GRID, y: GRID }, CORNER_RADIUS);
 
-    let (Some(paint), Some(square), Some(mut pixmap)) = (background_paint(), square.finish(), frame.pixmap()) else {
+    let (Some(paint), Some(square), Some(mut pixmap)) = (background_paint(coat), square.finish(), frame.pixmap())
+    else {
         return;
     };
 
     pixmap.fill_path(&square, &paint, FillRule::Winding, grid, None);
 }
 
-fn flower(frame: &mut Frame) {
-    let grid = on_grid(frame);
-    let petals: Vec<Path> = (0..PETALS).filter_map(petal).collect();
+fn flower(coat: Coat) -> impl FnOnce(&mut Frame) {
+    move |frame| {
+        let grid = on_grid(frame);
+        let petals: Vec<Path> = (0..PETALS).filter_map(petal).collect();
 
-    let Some(mut pixmap) = frame.pixmap() else {
-        return;
-    };
+        let Some(mut pixmap) = frame.pixmap() else {
+            return;
+        };
 
-    let light = paint_of(COAT.petal, FULL_OPACITY);
-    petals.iter().for_each(|petal| pixmap.fill_path(petal, &light, FillRule::Winding, grid, None));
-    light_overlaps(&mut pixmap, &petals, grid);
-    cut_blades(&mut pixmap, grid);
+        let light = paint_of(coat.petal, FULL_OPACITY);
+        petals.iter().for_each(|petal| pixmap.fill_path(petal, &light, FillRule::Winding, grid, None));
+        light_overlaps(&mut pixmap, &petals, grid);
+        cut_blades(&mut pixmap, grid, coat);
+    }
 }
 
 fn digit_mark(digit: Icon) -> impl FnOnce(&mut Frame) {
@@ -184,8 +197,8 @@ fn light_overlaps(pixmap: &mut PixmapMut, petals: &[Path], grid: Transform) {
     }
 }
 
-fn cut_blades(pixmap: &mut PixmapMut, grid: Transform) {
-    let (Some(paint), Some(hole), Some(cuts)) = (background_paint(), hole(), cuts()) else {
+fn cut_blades(pixmap: &mut PixmapMut, grid: Transform, coat: Coat) {
+    let (Some(paint), Some(hole), Some(cuts)) = (background_paint(coat), hole(), cuts()) else {
         return;
     };
 
@@ -227,10 +240,10 @@ fn hole_corner(index: usize) -> Vector {
     Vector { x: MIDDLE + HOLE_RADIUS * cos, y: MIDDLE + HOLE_RADIUS * sin }
 }
 
-fn background_paint() -> Option<Paint<'static>> {
+fn background_paint(coat: Coat) -> Option<Paint<'static>> {
     let stops = vec![
-        GradientStop::new(0.0, in_bgra_order(COAT.top, FULL_OPACITY)),
-        GradientStop::new(1.0, in_bgra_order(COAT.bottom, FULL_OPACITY)),
+        GradientStop::new(0.0, in_bgra_order(coat.top, FULL_OPACITY)),
+        GradientStop::new(1.0, in_bgra_order(coat.bottom, FULL_OPACITY)),
     ];
 
     let (start, end) = (tiny_skia::Point::from_xy(MIDDLE, 0.0), tiny_skia::Point::from_xy(MIDDLE, GRID));
@@ -321,7 +334,7 @@ mod tests {
         let header = [BITMAP_HEADER_SIZE, side, COLOR_AND_MASK * side].into_iter().flat_map(i32::to_le_bytes);
         let planes_and_bits = [PLANES as u16, COLOR_BITS as u16].into_iter().flat_map(u16::to_le_bytes);
         let zeros = [0_u32; BITMAP_HEADER_ZEROS].into_iter().flat_map(u32::to_le_bytes);
-        let pixels = drawn(side, flower).unwrap();
+        let pixels = drawn(side, COAT, flower(COAT)).unwrap();
         let bottom_up = pixels.chunks(side as usize).rev().flatten().flat_map(|pixel| pixel.to_le_bytes());
         let mask_row = (side as usize).div_ceil(u32::BITS as usize) * size_of::<u32>();
         let mask = vec![0_u8; mask_row * side as usize];
@@ -334,7 +347,7 @@ mod tests {
         let image = Image {
             width: side,
             height: side,
-            bgra_pixels: drawn(side, flower).unwrap(),
+            bgra_pixels: drawn(side, COAT, flower(COAT)).unwrap(),
         };
         let path = std::env::temp_dir().join(format!("capta-icon-{}.png", std::process::id()));
         write_png(&image, &path, WITH_ALPHA).unwrap();
@@ -375,7 +388,7 @@ mod tests {
     fn a_bitmap_image_holds_its_header_its_pixels_bottom_up_and_an_empty_mask() {
         let side = 20;
         let image = bitmap_image(side);
-        let top_left = drawn(side, flower).unwrap()[0].to_le_bytes();
+        let top_left = drawn(side, COAT, flower(COAT)).unwrap()[0].to_le_bytes();
         let last_row = 40 + (side * (side - 1) * 4) as usize;
 
         assert_eq!(image.len(), 40 + 20 * 20 * 4 + 20 * 4);
@@ -403,7 +416,7 @@ mod tests {
     #[test]
     fn the_icon_is_a_flower_with_white_overlaps_a_hole_in_the_middle_and_clear_corners() {
         let side = 64;
-        let pixels = drawn(side, flower).unwrap();
+        let pixels = drawn(side, COAT, flower(COAT)).unwrap();
         let at = |x: i32, y: i32| pixels[(y * side + x) as usize];
         let Color { red, green, blue } = COAT.petal;
 

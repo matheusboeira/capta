@@ -1,6 +1,9 @@
 use super::{
     geometry::{Point, Rect, Scale, Size},
-    toolbar::{Anchor, BarLook, Button, Contents, EFFECTS, Layout, Metrics, Options, OptionsEnd, Place, Placement},
+    toolbar::{
+        Anchor, BarLook, Button, Contents, EFFECTS, Layout, Metrics, Options, OptionsEnd, PICTURE_LEADING, Place,
+        Placement,
+    },
 };
 
 const WIDTH: i32 = 56;
@@ -217,6 +220,10 @@ impl Spine {
 }
 
 impl Placement for Spine {
+    fn leading(&self) -> &'static [Button] {
+        PICTURE_LEADING
+    }
+
     fn endings(&self) -> &'static [&'static [Button]] {
         &[]
     }
@@ -278,7 +285,7 @@ mod tests {
     use crate::domain::{
         shapes::{Stroke, Tool},
         styles::TOOL_ORDER,
-        toolbar::{LastChoices, Options, Subject, option_slots, tests::METRICS, tool_groups},
+        toolbar::{LastChoices, Options, PICTURE_LEADING, Subject, option_slots, tests::METRICS, tool_groups},
     };
 
     const STAGE: Rect = Rect { left: 56, top: 36, right: 900, bottom: 740 };
@@ -287,7 +294,7 @@ mod tests {
 
     fn contents(subject: Option<Subject>, at_the_end: OptionsEnd) -> Contents {
         Contents {
-            tools: tool_groups(LastChoices::default()),
+            tools: tool_groups(PICTURE_LEADING, LastChoices::default()),
             endings: Vec::new(),
             options: subject.map(|subject| Options { at_the_end, end_width: 0, slots: option_slots(subject) }),
         }

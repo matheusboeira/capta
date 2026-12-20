@@ -87,6 +87,7 @@ pub enum Ending {
     Save,
     Pin,
     Scroll,
+    Record,
     CopyColor,
 }
 
@@ -477,6 +478,7 @@ impl CaptureSession {
             (Key::U, false, true) => self.recall_newer_area(),
             (Key::C, false, false) if self.loupe().is_some() => Reaction::Finish(Ending::CopyColor),
             (Key::F, false, false) => self.push(Button::Pin),
+            (Key::G, false, false) if !self.is_on_a_pin => self.push(Button::Record),
             (_, false, false) => self.choose_tool_by_key(key),
             _ => Reaction::Continue,
         }
@@ -646,7 +648,9 @@ impl CaptureSession {
         match ending {
             Ending::CopyColor => self.loupe().map(|loupe| Rect::sized(loupe.pixel, ONE_PIXEL)),
             Ending::Cancel => None,
-            Ending::Copy | Ending::CopyText | Ending::Save | Ending::Pin | Ending::Scroll => self.taken_area(),
+            Ending::Copy | Ending::CopyText | Ending::Save | Ending::Pin | Ending::Scroll | Ending::Record => {
+                self.taken_area()
+            }
         }
     }
 
@@ -1284,6 +1288,7 @@ impl CaptureSession {
             Button::Save => self.finish(Ending::Save),
             Button::Pin => self.finish(Ending::Pin),
             Button::Scroll => self.finish(Ending::Scroll),
+            Button::Record => self.finish(Ending::Record),
             Button::Close => self.close(),
         }
     }
@@ -3623,6 +3628,31 @@ mod tests {
     }
 
     #[test]
+    fn the_record_button_and_g_hand_over_the_selection_but_only_before_drawing() {
+        let mut session = selected();
+
+        assert_eq!(click(&mut session, Button::Record), Reaction::Finish(Ending::Record));
+        assert_eq!(session.key(Key::G, NO_MODIFIERS), Reaction::Finish(Ending::Record));
+        assert_eq!(session.exported_area(Ending::Record), session.selection());
+
+        let mut drawn = with_line();
+        drawn.move_to(center_of(&drawn, Button::Record), NO_MODIFIERS);
+        drawn.show_tip();
+
+        assert!(!drawn.toolbar().is_enabled(Button::Record));
+        assert_eq!(drawn.key(Key::G, NO_MODIFIERS), Reaction::Continue);
+        assert_eq!(tip(&drawn).map(|tip| tip.text), Some(PORTUGUESE.record_blocked.into()));
+    }
+
+    #[test]
+    fn g_records_nothing_on_a_pin() {
+        let mut session = selected();
+        session.draw_on_a_pin();
+
+        assert_eq!(session.key(Key::G, NO_MODIFIERS), Reaction::Continue);
+    }
+
+    #[test]
     fn canceling_hands_over_nothing() {
         assert_eq!(selected().exported_area(Ending::Cancel), None);
     }
@@ -3987,6 +4017,15 @@ mod tests {
 
         assert_eq!(tip(&session), None);
         assert!(session.take_dirty().contains(&shown.unwrap_or_default()));
+    }
+
+    #[test]
+    fn hovering_record_tells_what_it_does_and_its_key() {
+        let mut session = selected();
+        session.move_to(center_of(&session, Button::Record), NO_MODIFIERS);
+        session.show_tip();
+
+        assert_eq!(tip(&session).map(|tip| tip.text), Some("Gravar a tela (G)".into()));
     }
 
     #[test]

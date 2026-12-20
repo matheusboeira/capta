@@ -22,6 +22,7 @@ pub enum Button {
     Save,
     Pin,
     Scroll,
+    Record,
     Close,
 }
 
@@ -54,6 +55,8 @@ const COLORS: [Button; PALETTE.len()] = [
 
 const SIZES: [Button; 3] = [Button::Size(0), Button::Size(1), Button::Size(2)];
 const HISTORY: [Button; 2] = [Button::Undo, Button::Redo];
+pub const PICTURE_LEADING: &[Button] = &[Button::Tool(Tool::Select)];
+const SCREEN_LEADING: &[Button] = &[Button::Tool(Tool::Select), Button::Record];
 const SCREEN_ENDINGS: &[&[Button]] =
     &[&[Button::Scroll], &[Button::CopyText, Button::Pin, Button::Save, Button::Copy, Button::Close]];
 
@@ -167,6 +170,7 @@ pub struct Anchor {
 }
 
 pub trait Placement {
+    fn leading(&self) -> &'static [Button];
     fn endings(&self) -> &'static [&'static [Button]];
     fn look(&self) -> BarLook;
     fn layout(&self, contents: &Contents, place: &Place, metrics: &Metrics) -> Layout;
@@ -297,6 +301,10 @@ impl Floating {
 }
 
 impl Placement for Floating {
+    fn leading(&self) -> &'static [Button] {
+        SCREEN_LEADING
+    }
+
     fn endings(&self) -> &'static [&'static [Button]] {
         SCREEN_ENDINGS
     }
@@ -387,8 +395,8 @@ impl Options {
     }
 }
 
-pub fn tool_groups(choices: LastChoices) -> Groups {
-    vec![vec![Button::Tool(Tool::Select)], choices.faces(), HISTORY.to_vec()]
+pub fn tool_groups(leading: &[Button], choices: LastChoices) -> Groups {
+    vec![leading.to_vec(), choices.faces(), HISTORY.to_vec()]
 }
 
 pub fn option_slots(subject: Subject) -> Slots {
@@ -578,7 +586,7 @@ pub mod tests {
 
     fn contents(placement: &dyn Placement, subject: Option<Subject>) -> Contents {
         Contents {
-            tools: tool_groups(LastChoices::default()),
+            tools: tool_groups(PICTURE_LEADING, LastChoices::default()),
             endings: placement.endings().iter().map(|group| group.to_vec()).collect(),
             options: subject.map(|subject| Options {
                 at_the_end: OptionsEnd::Title,
@@ -800,5 +808,14 @@ pub mod tests {
         let tip = Size { width: 60, height: 20 };
 
         assert_eq!(Floating.tip_origin(Anchor { button, panel }, tip, 6, SCREEN).y, 1014);
+    }
+
+    #[test]
+    fn the_screen_bar_puts_record_beside_select_and_a_picture_bar_does_not() {
+        let screen = tool_groups(Floating.leading(), LastChoices::default());
+        let picture = tool_groups(PICTURE_LEADING, LastChoices::default());
+
+        assert_eq!(screen[0], [Button::Tool(Tool::Select), Button::Record]);
+        assert_eq!(picture[0], [Button::Tool(Tool::Select)]);
     }
 }

@@ -139,7 +139,8 @@ const LIGHT: Palette = Palette {
 };
 
 const PALETTES: [Palette; 2] = [DARK, LIGHT];
-const TAB_ICONS: [Icon; 5] = [icons::SLIDERS, icons::VIEWFINDER, icons::KEYBOARD, icons::SAVE, icons::INFO];
+const TAB_ICONS: [Icon; 6] =
+    [icons::SLIDERS, icons::VIEWFINDER, icons::RECORD, icons::KEYBOARD, icons::SAVE, icons::INFO];
 const GLYPHS: [Icon; 5] = [icons::REFRESH, icons::FOLDER, icons::CHECK, icons::VIEWFINDER, icons::TRASH];
 const ACTION_ICONS: [Icon; 5] = [icons::COPY, icons::PEN, icons::PIN, icons::FOLDER, icons::TRASH];
 const ACTION_ICON_SIZE: i32 = 15;
@@ -628,6 +629,7 @@ pub mod tests {
             settings: &Settings::default(),
             starts_with_windows: false,
             folder: "C:\\Fotos",
+            video_folder: "C:\\Videos",
             preview: "x.png",
             hotkeys: &keycaps,
             recording: None,

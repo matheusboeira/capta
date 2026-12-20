@@ -1,6 +1,7 @@
 use std::{
     path::{Path, PathBuf},
     sync::mpsc::Receiver,
+    time::Duration,
 };
 
 use crate::domain::{
@@ -23,6 +24,8 @@ pub enum Receipt {
     Saved(PathBuf),
     Pinned,
     Scrolling,
+    Recording,
+    Recorded(PathBuf),
     Dropped,
 }
 
@@ -30,7 +33,19 @@ impl Receipt {
     pub fn file(&self) -> Option<&Path> {
         match self {
             Receipt::Saved(path) => Some(path),
-            Receipt::Copied | Receipt::Pinned | Receipt::Scrolling | Receipt::Dropped => None,
+            Receipt::Copied
+            | Receipt::Pinned
+            | Receipt::Scrolling
+            | Receipt::Recording
+            | Receipt::Recorded(_)
+            | Receipt::Dropped => None,
+        }
+    }
+
+    pub fn shown_file(&self) -> Option<&Path> {
+        match self {
+            Receipt::Recorded(path) => Some(path),
+            _ => self.file(),
         }
     }
 }
@@ -42,6 +57,7 @@ pub enum DeliveryFailure {
     NotSavedWhereAsked,
     NotPinned,
     NotStarted,
+    NotRecorded,
     NotRead,
     TooWideToRead(i32),
     NoText,
@@ -94,6 +110,25 @@ pub type Lines = Vec<Vec<Word>>;
 
 pub trait WordReader {
     fn read(&self, picture: Image) -> Receiver<Lines>;
+}
+
+pub trait VideoRecorder {
+    fn start(&self, size: Size) -> Option<Box<dyn VideoTake>>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Readiness {
+    Opening,
+    Ready,
+    Failed,
+}
+
+pub trait VideoTake {
+    fn readiness(&mut self) -> Readiness;
+    fn frames_per_second(&self) -> u64;
+    fn add(&mut self, frame: Image, at: Duration) -> bool;
+    fn finish(self: Box<Self>) -> Option<PathBuf>;
+    fn discard(self: Box<Self>);
 }
 
 pub trait Wheel {

@@ -47,6 +47,7 @@ use crate::{
         explorer, folder_picker, keys, other_copies,
         screenshots::{default_folder, now},
         startup, theme, tray,
+        video_file::default_recordings_folder,
     },
 };
 
@@ -71,6 +72,7 @@ struct View {
     recording: HotkeyRecording,
     example_moment: Moment,
     default_folder: String,
+    default_video_folder: String,
     about: About,
 }
 
@@ -116,6 +118,8 @@ impl Content for SettingsWindow {
         let view = self.view.borrow();
         let folder = view.settings.folder.as_ref().map(|path| path.display().to_string());
         let folder = folder.unwrap_or_else(|| view.default_folder.clone());
+        let video_folder = view.settings.video_folder.as_ref().map(|path| path.display().to_string());
+        let video_folder = video_folder.unwrap_or_else(|| view.default_video_folder.clone());
         let stem = file_name(&view.settings.file_name, view.example_moment);
         let preview = format!("{stem}.{}", view.settings.format.extension());
         let hotkeys = view.settings.hotkeys.map(keys::keycaps);
@@ -132,6 +136,7 @@ impl Content for SettingsWindow {
             settings: &view.settings,
             starts_with_windows: view.starts_with_windows,
             folder: &folder,
+            video_folder: &video_folder,
             preview: &preview,
             hotkeys: &hotkeys,
             recording: view.recording.current(),
@@ -174,6 +179,10 @@ impl Content for SettingsWindow {
             Control::Format(format) => self.change(window, |settings| settings.format = format),
             Control::JpegQuality => {}
             Control::ColorFormat(format) => self.change(window, |settings| settings.color_format = format),
+            Control::VideoQuality(quality) => self.change(window, |settings| settings.video_quality = quality),
+            Control::VideoFormat(format) => self.change(window, |settings| settings.video_format = format),
+            Control::VideoEncoder(encoder) => self.change(window, |settings| settings.video_encoder = encoder),
+            Control::VideoFolder => self.pick_video_folder(window),
             Control::FileName => self.with_field(TextField::take_focus),
             Control::AddToken(token) => self.with_field(|field| field.insert(token.text())),
             Control::ChangeHotkey(index) => self.start_recording(window, index),
@@ -233,6 +242,9 @@ impl SettingsWindow {
             recording: HotkeyRecording::default(),
             example_moment: now(),
             default_folder: default_folder().map(|path| path.display().to_string()).unwrap_or_default(),
+            default_video_folder: default_recordings_folder()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default(),
             about: About::default(),
         };
 
@@ -463,6 +475,14 @@ impl SettingsWindow {
         self.change(window, |settings| settings.folder = Some(folder));
     }
 
+    fn pick_video_folder(&self, window: HWND) {
+        let Some(folder) = folder_picker::pick_folder(window) else {
+            return;
+        };
+
+        self.change(window, |settings| settings.video_folder = Some(folder));
+    }
+
     fn file_name_changed(&self, window: HWND) {
         let Some(typed) = self.field.get().map(|field| field.text()) else {
             return;
@@ -627,6 +647,7 @@ pub mod tests {
                 color: Rc::new(Nowhere),
                 pins: Rc::new(Nowhere),
                 scrolling: Rc::new(Nowhere),
+                recording: Rc::new(Nowhere),
             },
             clipboard_as_is: Rc::new(Nowhere),
             previews: Rc::new(Nowhere),

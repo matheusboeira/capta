@@ -132,7 +132,7 @@ fn write_whole(image: &Image, path: &Path, encoding: &Encoding) -> Result<()> {
     moved
 }
 
-fn unfinished_copy_of(path: &Path) -> PathBuf {
+pub fn unfinished_copy_of(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(UNFINISHED_SUFFIX);
 
@@ -191,7 +191,7 @@ pub fn default_folder() -> Result<PathBuf> {
     known_folder(&FOLDERID_Screenshots)
 }
 
-fn known_folder(id: &GUID) -> Result<PathBuf> {
+pub fn known_folder(id: &GUID) -> Result<PathBuf> {
     unsafe {
         let path = SHGetKnownFolderPath(id, KF_FLAG_CREATE, None)?;
         let folder = PathBuf::from(String::from_utf16_lossy(path.as_wide()));
@@ -217,7 +217,10 @@ pub fn moment_of(time: SYSTEMTIME) -> Moment {
 }
 
 fn free_path(folder: &Path, stem: &str, format: ImageFormat, is_taken: impl Fn(&Path) -> bool) -> PathBuf {
-    let extension = format.extension();
+    free_path_ending_in(folder, stem, format.extension(), is_taken)
+}
+
+pub fn free_path_ending_in(folder: &Path, stem: &str, extension: &str, is_taken: impl Fn(&Path) -> bool) -> PathBuf {
     let mut path = folder.join(format!("{stem}.{extension}"));
     let mut number = 1;
 

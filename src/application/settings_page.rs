@@ -12,7 +12,8 @@ use crate::domain::{
     recent::moment_label,
     release::{BUILD_NAME, OlderCopy, UpdateStatus, Version},
     settings::{
-        COLOR_FORMATS, ColorFormat, Field, IMAGE_FORMATS, ImageFormat, JPEG_QUALITIES, Moment, Settings, Switch, TOKENS,
+        COLOR_FORMATS, ColorFormat, Field, IMAGE_FORMATS, ImageFormat, JPEG_QUALITIES, Moment, Settings, Switch,
+        TOKENS, VIDEO_ENCODERS, VIDEO_FORMATS, VIDEO_QUALITIES, VideoEncoder, VideoFormat, VideoQuality,
     },
     shapes::{Color, Stroke, Tool},
     texts::{PATH, PLACEHOLDER, Texts, VERSION},
@@ -75,6 +76,12 @@ const SLIDER_TRACK_HEIGHT: i32 = 4;
 const WIDEST_QUALITY: &str = "100";
 const FORMAT_LABELS: [&str; 2] = ["PNG", "JPEG"];
 const COLOR_FORMAT_LABELS: [&str; 3] = ["HEX", "RGB", "HSL"];
+const VIDEO_FORMAT_LABELS: [&str; 2] = ["MP4 H.264", "MP4 H.265"];
+const VIDEO_ROWS: i32 = 3;
+const FULL_HD: Size = Size { width: 1920, height: 1080 };
+const BITS_PER_BYTE: u64 = 8;
+const SECONDS_PER_MINUTE: u64 = 60;
+const BYTES_PER_MEGABYTE: u64 = 1_000_000;
 const DRAWING_TOOLS: [Tool; 12] = [
     Tool::Stroke(Stroke::Pen),
     Tool::Stroke(Stroke::Marker),
@@ -96,6 +103,7 @@ pub struct PageState<'a> {
     pub settings: &'a Settings,
     pub starts_with_windows: bool,
     pub folder: &'a str,
+    pub video_folder: &'a str,
     pub preview: &'a str,
     pub hotkeys: &'a [Vec<String>; 3],
     pub recording: Option<usize>,
@@ -142,6 +150,7 @@ pub fn pieces(state: &PageState, texts: &Texts, scale: Scale, measure: &dyn Text
         Tab::Capturing => page.capturing(state.settings, texts),
         Tab::Hotkeys => page.hotkeys(state, texts),
         Tab::Saving => page.saving(state, texts),
+        Tab::Recording => page.recording(state, texts),
         Tab::About => page.about(state, texts),
     }
 
@@ -196,6 +205,10 @@ fn older_copy_label(copy: &OlderCopy, texts: &Texts) -> String {
     };
 
     place.replace(PATH, &copy.path) + ["", texts.copy_updates_itself][usize::from(copy.updates_itself)]
+}
+
+fn megabytes_a_minute(settings: &Settings) -> u64 {
+    u64::from(settings.video_plan(FULL_HD).bitrate) * SECONDS_PER_MINUTE / BITS_PER_BYTE / BYTES_PER_MEGABYTE
 }
 
 fn content_width(scale: Scale) -> i32 {
@@ -650,6 +663,50 @@ impl Page<'_> {
         self.segments(row, &IMAGE_FORMATS.map(option));
     }
 
+    fn recording(&mut self, state: &PageState, texts: &Texts) {
+        let settings = state.settings;
+        let video = self.group(self.px(PANEL_TOP), texts.video_group, VIDEO_ROWS);
+        let [quality, format, encoder] = [0, 1, 2].map(|index| self.row_at(video, index));
+
+        let hint = texts.video_quality_hint.replace(PLACEHOLDER, &megabytes_a_minute(settings).to_string());
+        self.row_text(quality, texts.video_quality, &hint);
+        self.reset_after_title(quality, texts.video_quality, Some(Field::VideoQuality));
+        let chosen = settings.video_quality;
+        let option = |quality: VideoQuality| {
+            (Control::VideoQuality(quality), texts.video_qualities[quality as usize], quality == chosen)
+        };
+        self.segments(quality, &VIDEO_QUALITIES.map(option));
+
+        self.row_text(format, texts.video_format, texts.video_format_hint);
+        self.reset_after_title(format, texts.video_format, Some(Field::VideoFormat));
+        let chosen = settings.video_format;
+        let option = |format: VideoFormat| {
+            (Control::VideoFormat(format), VIDEO_FORMAT_LABELS[format as usize], format == chosen)
+        };
+        self.segments(format, &VIDEO_FORMATS.map(option));
+
+        self.row_text(encoder, texts.video_encoder, texts.video_encoder_hint);
+        self.reset_after_title(encoder, texts.video_encoder, Some(Field::VideoEncoder));
+        let chosen = settings.video_encoder;
+        let option = |encoder: VideoEncoder| {
+            (Control::VideoEncoder(encoder), texts.video_encoders[encoder as usize], encoder == chosen)
+        };
+        self.segments(encoder, &VIDEO_ENCODERS.map(option));
+
+        let place = self.group(self.next_group_top(video), texts.where_group, 1);
+        self.video_folder(self.row_at(place, 0), state, texts);
+    }
+
+    fn video_folder(&mut self, row: Rect, state: &PageState, texts: &Texts) {
+        let button_width = self.button_width(texts.change_folder);
+        let button = self.trailing(row, Size { width: button_width, height: self.px(BUTTON_HEIGHT) });
+        self.add(button, Look::Button(texts.change_folder.into()), Some(Control::VideoFolder));
+        self.card_text(row, TITLE_TOP, TITLE_HEIGHT, texts.video_folder, TextStyle::Title);
+        self.reset_after_title(row, texts.video_folder, Some(Field::VideoFolder));
+        let path = self.card_line(row, HINT_TOP, HINT_HEIGHT);
+        self.text(Rect { right: button.left - self.px(TRAILING_GAP), ..path }, state.video_folder, TextStyle::Path);
+    }
+
     fn folder(&mut self, row: Rect, state: &PageState, texts: &Texts) {
         let is_disabled = state.settings.asks_where_to_save;
         let button_width = self.button_width(texts.change_folder);
@@ -804,6 +861,7 @@ mod tests {
             settings,
             starts_with_windows: true,
             folder: "C:\\Fotos",
+            video_folder: "C:\\Videos",
             preview: "x.png",
             hotkeys: &hotkeys,
             recording: bench.recording,
@@ -907,6 +965,7 @@ mod tests {
             settings: &Settings::default(),
             starts_with_windows: false,
             folder: "C:\\Fotos",
+            video_folder: "C:\\Videos",
             preview: "x.png",
             hotkeys: &hotkeys,
             recording: None,
@@ -1063,6 +1122,33 @@ mod tests {
         assert_eq!(card.right - time.right, scale().px(CARD_PADDING));
         assert!([date, time].iter().all(|button| button.top == field.top && button.bottom == field.bottom));
         assert!(looks(&page).contains(&&Look::Button("+ data".into())));
+    }
+
+    #[test]
+    fn the_recording_tab_offers_quality_format_encoder_and_its_own_folder() {
+        let page = page_of(Tab::Recording, &Settings::default());
+        let qualities = VIDEO_QUALITIES.map(Control::VideoQuality);
+        let formats = VIDEO_FORMATS.map(Control::VideoFormat);
+        let encoders = VIDEO_ENCODERS.map(Control::VideoEncoder);
+        let expected: Vec<Control> =
+            qualities.into_iter().chain(formats).chain(encoders).chain([Control::VideoFolder]).collect();
+
+        assert_eq!(controls(&page)[TABS.len()..], expected);
+        assert!(looks(&page).contains(&&Look::Segment("Normal".into(), true)));
+        assert!(looks(&page).contains(&&Look::Segment("MP4 H.264".into(), true)));
+        assert!(looks(&page).contains(&&Look::Segment("Automático".into(), true)));
+        assert!(looks(&page).contains(&&Look::Text("Cerca de 32 MB por minuto em Full HD".into(), TextStyle::Hint)));
+        assert!(looks(&page).contains(&&Look::Text("C:\\Videos".into(), TextStyle::Path)));
+    }
+
+    #[test]
+    fn a_changed_video_choice_gets_a_reset_and_its_new_size() {
+        let settings = Settings { video_quality: VideoQuality::Sharp, ..Settings::default() };
+        let page = page_of(Tab::Recording, &settings);
+
+        assert!(controls(&page).contains(&Control::Reset(Field::VideoQuality)));
+        assert!(!controls(&page).contains(&Control::Reset(Field::VideoFormat)));
+        assert!(looks(&page).contains(&&Look::Text("Cerca de 69 MB por minuto em Full HD".into(), TextStyle::Hint)));
     }
 
     #[test]

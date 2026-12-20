@@ -36,6 +36,7 @@ use infrastructure::{
     signature::PublishedKey,
     text_reader::TextCopy,
     theme,
+    video_file::VideoFiles,
     wheel::PostedWheel,
 };
 use interface::{
@@ -44,6 +45,7 @@ use interface::{
     captures_window, copied_card, editor_window, overlay,
     page_editor::PageEditor,
     pin_window::{PinKit, ScreenPins},
+    record_window::{self, RecordKit, ScreenRecordings},
     scroll_window::{self, ScrollKit, ScrollingCaptures},
     settings_window, welcome_window,
 };
@@ -74,6 +76,7 @@ fn run() -> Result<()> {
     overlay::register_class()?;
     editor_window::register_class()?;
     scroll_window::register_classes()?;
+    record_window::register_classes()?;
     copied_card::register_class()?;
     settings_window::register_class()?;
     welcome_window::register_class()?;
@@ -177,6 +180,14 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         fonts: chrome_fonts.clone(),
     });
 
+    let recordings = ScreenRecordings::new(RecordKit {
+        app_window: window,
+        settings: settings.clone(),
+        camera: Rc::new(ScreenCamera::with_the_pointer()),
+        recorder: Rc::new(VideoFiles::new(settings.clone())),
+        fonts: chrome_fonts.clone(),
+    });
+
     let destinations = Destinations {
         clipboard,
         text,
@@ -184,6 +195,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         color: Rc::new(ColorClipboard::new(window, settings.clone())),
         pins,
         scrolling: Rc::new(scrolling),
+        recording: Rc::new(recordings),
     };
 
     Ok(CaptureKit {

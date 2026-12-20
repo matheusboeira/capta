@@ -5,6 +5,7 @@ pub enum Key {
     A,
     B,
     E,
+    G,
     L,
     M,
     N,
@@ -67,4 +68,5 @@ pub enum Cursor {
     ResizeVertical,
     ResizeDiagonal,
     ResizeAntiDiagonal,
+    Hand,
 }

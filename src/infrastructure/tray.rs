@@ -99,12 +99,22 @@ pub fn remove(window: HWND) {
 
 pub fn announce(window: HWND, delivery: &std::result::Result<Receipt, DeliveryFailure>, texts: &'static Texts) -> bool {
     let balloon = match delivery {
-        Ok(Receipt::Copied | Receipt::Pinned | Receipt::Scrolling | Receipt::Dropped)
+        Ok(Receipt::Copied | Receipt::Pinned | Receipt::Scrolling | Receipt::Recording | Receipt::Dropped)
         | Err(DeliveryFailure::Cancelled) => return false,
         Ok(Receipt::Saved(path)) => Balloon {
             title: texts.saved,
             text: path.display().to_string(),
             flags: NIIF_INFO,
+        },
+        Ok(Receipt::Recorded(path)) => Balloon {
+            title: texts.recorded,
+            text: path.display().to_string(),
+            flags: NIIF_INFO,
+        },
+        Err(DeliveryFailure::NotRecorded) => Balloon {
+            title: texts.record_failed,
+            text: texts.try_again.into(),
+            flags: NIIF_ERROR,
         },
         Err(DeliveryFailure::ClipboardBusy) => Balloon {
             title: texts.copy_failed,

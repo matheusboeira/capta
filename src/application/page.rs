@@ -1,7 +1,9 @@
 use super::ports::TextMeasure;
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
-    settings::{ColorFormat, Field, ImageFormat, Language, Settings, Switch, Token},
+    settings::{
+        ColorFormat, Field, ImageFormat, Language, Settings, Switch, Token, VideoEncoder, VideoFormat, VideoQuality,
+    },
     shapes::Color,
 };
 
@@ -33,12 +35,13 @@ pub(super) const LANGUAGES: [(Language, &str); 2] =
 pub enum Tab {
     General,
     Capturing,
+    Recording,
     Hotkeys,
     Saving,
     About,
 }
 
-pub const TABS: [Tab; 5] = [Tab::General, Tab::Capturing, Tab::Hotkeys, Tab::Saving, Tab::About];
+pub const TABS: [Tab; 6] = [Tab::General, Tab::Capturing, Tab::Recording, Tab::Hotkeys, Tab::Saving, Tab::About];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureAction {
@@ -79,6 +82,10 @@ pub enum Control {
     Format(ImageFormat),
     JpegQuality,
     ColorFormat(ColorFormat),
+    VideoQuality(VideoQuality),
+    VideoFormat(VideoFormat),
+    VideoEncoder(VideoEncoder),
+    VideoFolder,
     ChangeHotkey(usize),
     Reset(Field),
     ResetStartup,

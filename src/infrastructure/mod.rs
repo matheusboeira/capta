@@ -37,5 +37,6 @@ pub mod startup;
 pub mod text_reader;
 pub mod theme;
 pub mod tray;
+pub mod video_file;
 pub mod wheel;
 pub mod window_frame;

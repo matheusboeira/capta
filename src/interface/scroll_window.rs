@@ -128,7 +128,7 @@ fn live_scroll(kit: Rc<ScrollKit>, area: Rect, scale: Scale, ring: HWND) -> Live
     }
 }
 
-fn keep_only_the_edge(window: HWND, size: Size, width: i32) {
+pub fn keep_only_the_edge(window: HWND, size: Size, width: i32) {
     unsafe {
         let edge = CreateRectRgn(0, 0, size.width, size.height);
         let hole = CreateRectRgn(width, width, size.width - width, size.height - width);
@@ -206,6 +206,7 @@ impl LiveScroll {
             PanelControl::Start => self.start(window),
             PanelControl::Stop => self.finish(window),
             PanelControl::Cancel => close(window),
+            PanelControl::Lock | PanelControl::Hide | PanelControl::Pause | PanelControl::Resume => HANDLED,
         }
     }
 

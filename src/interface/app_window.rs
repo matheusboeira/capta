@@ -63,6 +63,8 @@ pub const PAUSE_HOTKEYS: u32 = WM_APP + 2;
 pub const RESUME_HOTKEYS: u32 = WM_APP + 3;
 const CAPTURE_REQUEST: u32 = WM_APP + 4;
 const UPDATE_EVENT: u32 = WM_APP + 5;
+pub const RECORDING_STARTED: u32 = WM_APP + 6;
+pub const RECORDING_ENDED: u32 = WM_APP + 7;
 const VERSION_QUERY: u32 = WM_APP + 20;
 const MAKE_WAY: u32 = WM_APP + 21;
 const MADE_WAY: LRESULT = LRESULT(1);
@@ -113,6 +115,7 @@ struct App {
     tray_icon: RefCell<Option<AppIcon>>,
     countdown: Cell<usize>,
     count_icon: RefCell<Option<AppIcon>>,
+    recording_icon: RefCell<Option<AppIcon>>,
     announced_file: RefCell<Option<PathBuf>>,
     updates: Arc<Updates>,
     update_events: Sender<UpdateEvent>,
@@ -163,6 +166,7 @@ pub fn start(window: HWND, kit: CaptureKit, updates: Updates, is_just_updated: b
         tray_icon: RefCell::new(AppIcon::for_window(window).ok()),
         countdown: Cell::new(0),
         count_icon: RefCell::new(None),
+        recording_icon: RefCell::new(None),
         announced_file: RefCell::new(None),
         updates: Arc::new(updates),
         update_events,
@@ -272,14 +276,14 @@ pub fn announce(window: HWND, delivery: &std::result::Result<Receipt, DeliveryFa
         return;
     };
 
-    let file = delivery.as_ref().ok().and_then(Receipt::file);
-    file.inspect(|saved| app.kit.recent_captures.remember_capture(saved));
+    let receipt = delivery.as_ref().ok();
+    receipt.and_then(Receipt::file).inspect(|saved| app.kit.recent_captures.remember_capture(saved));
 
     if !is_announced(delivery, app.kit.settings.load().notifies) || !tray::announce(window, delivery, texts) {
         return;
     }
 
-    app.announced_file.replace(file.map(Path::to_path_buf));
+    app.announced_file.replace(receipt.and_then(Receipt::shown_file).map(Path::to_path_buf));
 }
 
 pub fn remember(window: HWND, receipt: &Receipt) {
@@ -409,6 +413,8 @@ impl App {
             WM_TIMER if wparam.0 == UPDATE_TIMER => self.check_for_update(window),
             WM_TIMER if wparam.0 == INSTALL_RETRY_TIMER => self.install_by_itself(window),
             UPDATE_EVENT => self.receive_update_events(window),
+            RECORDING_STARTED => self.show_recording(window),
+            RECORDING_ENDED => self.stop_showing_recording(window),
             WM_DESTROY => quit(window),
             _ if message == self.taskbar_created => self.retry_tray_icon(window),
             _ => return None,
@@ -740,6 +746,25 @@ impl App {
         self.is_installing.set(false);
         tray::announce_update_failure(window, failure, self.kit.texts());
         self.announced_file.replace(None);
+    }
+
+    fn show_recording(&self, window: HWND) {
+        let Ok(icon) = AppIcon::recording(window) else {
+            return;
+        };
+
+        tray::change_icon(window, icon.handle());
+        self.recording_icon.replace(Some(icon));
+    }
+
+    fn stop_showing_recording(&self, window: HWND) {
+        if self.recording_icon.take().is_none() {
+            return;
+        }
+
+        if let Some(icon) = self.tray_icon.borrow().as_ref() {
+            tray::change_icon(window, icon.handle());
+        }
     }
 
     fn fit_tray_icon(&self, window: HWND, dpi: u32) {

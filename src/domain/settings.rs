@@ -1,6 +1,6 @@
 use std::{ops::RangeInclusive, path::PathBuf};
 
-use super::shapes::Color;
+use super::{geometry::Size, shapes::Color};
 
 pub const DEFAULT_FILE_NAME: &str = "Captura {date} {time}";
 const FALLBACK_FILE_NAME: &str = "capta";
@@ -24,6 +24,14 @@ pub const DEFAULT_JPEG_QUALITY: u8 = 90;
 const JPEG_QUALITY_STEP: i32 = 5;
 pub const COLOR_FORMATS: [ColorFormat; 3] = [ColorFormat::Hex, ColorFormat::Rgb, ColorFormat::Hsl];
 const COLOR_WRITERS: [fn(Color) -> String; 3] = [Color::hex, Color::rgb, Color::hsl];
+pub const VIDEO_QUALITIES: [VideoQuality; 3] = [VideoQuality::Light, VideoQuality::Normal, VideoQuality::Sharp];
+const FRAMES_PER_SECOND: [u32; 3] = [15, 30, 30];
+const BITS_PER_THOUSAND_PIXELS: [u64; 3] = [50, 70, 150];
+const THOUSAND: u64 = 1_000;
+pub const VIDEO_FORMATS: [VideoFormat; 2] = [VideoFormat::H264, VideoFormat::H265];
+const FORMAT_SHARES: [u64; 2] = [100, 70];
+const HUNDRED: u64 = 100;
+pub const VIDEO_ENCODERS: [VideoEncoder; 2] = [VideoEncoder::Automatic, VideoEncoder::Processor];
 
 pub const DEFAULT_HOTKEYS: [Hotkey; 3] = [control_shift(LETTER_S), control_shift(LETTER_A), control_shift(LETTER_W)];
 
@@ -127,6 +135,37 @@ impl ColorFormat {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VideoQuality {
+    Light,
+    #[default]
+    Normal,
+    Sharp,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VideoFormat {
+    #[default]
+    H264,
+    H265,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VideoEncoder {
+    #[default]
+    Automatic,
+    Processor,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VideoPlan {
+    pub size: Size,
+    pub frames_per_second: u32,
+    pub bitrate: u32,
+    pub format: VideoFormat,
+    pub encoder: VideoEncoder,
+}
+
 pub fn jpeg_quality(value: i32) -> u8 {
     value.clamp(i32::from(*JPEG_QUALITIES.start()), i32::from(*JPEG_QUALITIES.end())) as u8
 }
@@ -155,6 +194,10 @@ pub struct Settings {
     pub shrinks_zoomed: bool,
     pub color_format: ColorFormat,
     pub hotkeys: [Hotkey; 3],
+    pub video_quality: VideoQuality,
+    pub video_format: VideoFormat,
+    pub video_encoder: VideoEncoder,
+    pub video_folder: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -178,6 +221,10 @@ impl Default for Settings {
             shrinks_zoomed: false,
             color_format: ColorFormat::default(),
             hotkeys: DEFAULT_HOTKEYS,
+            video_quality: VideoQuality::default(),
+            video_format: VideoFormat::default(),
+            video_encoder: VideoEncoder::default(),
+            video_folder: None,
         }
     }
 }
@@ -207,6 +254,10 @@ pub enum Field {
     JpegQuality,
     ColorFormat,
     Hotkey(usize),
+    VideoQuality,
+    VideoFormat,
+    VideoEncoder,
+    VideoFolder,
 }
 
 impl Settings {
@@ -227,9 +278,29 @@ impl Settings {
             Field::JpegQuality => reset.jpeg_quality = default.jpeg_quality,
             Field::ColorFormat => reset.color_format = default.color_format,
             Field::Hotkey(index) => reset.hotkeys = with_default_hotkey(reset.hotkeys, index),
+            Field::VideoQuality => reset.video_quality = default.video_quality,
+            Field::VideoFormat => reset.video_format = default.video_format,
+            Field::VideoEncoder => reset.video_encoder = default.video_encoder,
+            Field::VideoFolder => reset.video_folder = default.video_folder,
         }
 
         reset
+    }
+
+    pub fn video_plan(&self, size: Size) -> VideoPlan {
+        let quality = self.video_quality as usize;
+        let frames_per_second = FRAMES_PER_SECOND[quality];
+        let pixels = size.width.max(0) as u64 * size.height.max(0) as u64;
+        let bits = pixels * u64::from(frames_per_second) * BITS_PER_THOUSAND_PIXELS[quality] / THOUSAND;
+        let shared = bits * FORMAT_SHARES[self.video_format as usize] / HUNDRED;
+
+        VideoPlan {
+            size,
+            frames_per_second,
+            bitrate: shared.min(u64::from(u32::MAX)) as u32,
+            format: self.video_format,
+            encoder: self.video_encoder,
+        }
     }
 
     pub fn switched(&mut self, switch: Switch) -> &mut bool {
@@ -452,6 +523,29 @@ mod tests {
         assert_eq!(nudged_quality(90, 1), 95);
         assert_eq!(nudged_quality(98, 1), 100);
         assert_eq!(nudged_quality(12, -1), 10);
+    }
+
+    #[test]
+    fn a_full_hd_minute_weighs_about_12_33_or_70_megabytes_by_quality() {
+        const FULL_HD: Size = Size { width: 1920, height: 1080 };
+        let megabytes_a_minute = |plan: VideoPlan| u64::from(plan.bitrate) * 60 / 8 / 1_000_000;
+        let plan_at = |video_quality| Settings { video_quality, ..Settings::default() }.video_plan(FULL_HD);
+        let plans = VIDEO_QUALITIES.map(plan_at);
+
+        assert_eq!(Settings::default().video_quality, VideoQuality::Normal);
+        assert_eq!(plans.map(|plan| plan.frames_per_second), [15, 30, 30]);
+        assert_eq!(plans.map(megabytes_a_minute), [11, 32, 69]);
+    }
+
+    #[test]
+    fn h265_spends_fewer_bits_and_mp4_h264_with_any_encoder_is_the_default() {
+        const FULL_HD: Size = Size { width: 1920, height: 1080 };
+        let h265 = Settings { video_format: VideoFormat::H265, ..Settings::default() }.video_plan(FULL_HD);
+        let h264 = Settings::default().video_plan(FULL_HD);
+
+        assert_eq!((h264.format, h264.encoder), (VideoFormat::H264, VideoEncoder::Automatic));
+        assert_eq!(u64::from(h265.bitrate) * 100 / u64::from(h264.bitrate), 70);
+        assert_eq!(Settings::default().video_plan(Size { width: -4, height: 10 }).bitrate, 0);
     }
 
     #[test]

@@ -29,13 +29,17 @@ pub fn wait_for_the_next_frame() {
 }
 
 pub fn show_layered(window: HWND, scene: &Frame, corner: Point) -> Result<()> {
+    show_layered_at(window, scene, corner, OPAQUE)
+}
+
+pub fn show_layered_at(window: HWND, scene: &Frame, corner: Point, opacity: u8) -> Result<()> {
     let size = SIZE { cx: scene.size().width, cy: scene.size().height };
     let (place, from) = (POINT { x: corner.x, y: corner.y }, POINT::default());
 
     let blend = BLENDFUNCTION {
         BlendOp: AC_SRC_OVER as u8,
         BlendFlags: 0,
-        SourceConstantAlpha: OPAQUE,
+        SourceConstantAlpha: opacity,
         AlphaFormat: AC_SRC_ALPHA as u8,
     };
 
