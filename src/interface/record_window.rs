@@ -564,6 +564,7 @@ impl LiveRecording {
             PanelControl::Hide => self.show_or_hide(window, true),
             PanelControl::Pause => self.pause(window),
             PanelControl::Resume => self.resume(window),
+            PanelControl::Manual | PanelControl::Down | PanelControl::Up => HANDLED,
         }
     }
 

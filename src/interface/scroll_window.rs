@@ -1,4 +1,8 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Instant,
+};
 
 use windows::{
     Win32::{
@@ -11,8 +15,8 @@ use windows::{
             HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::{MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_ESCAPE},
             WindowsAndMessaging::{
-                DestroyWindow, GW_OWNER, GetWindow, SW_SHOWNOACTIVATE, SetTimer, ShowWindow, WM_DESTROY, WM_HOTKEY,
-                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_PAINT, WM_TIMER, WNDCLASS_STYLES,
+                DestroyWindow, GW_OWNER, GetWindow, KillTimer, SW_HIDE, SW_SHOWNOACTIVATE, SetTimer, ShowWindow,
+                WM_DESTROY, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_TIMER, WNDCLASS_STYLES,
             },
         },
     },
@@ -23,15 +27,19 @@ use super::{
     app_window,
     chrome_painter::{ChromePainter, scroll_ring},
     floating_window::{Surface, create_layered_window, create_window, present, register, shadow_room},
-    messages::point_from,
+    messages::{WM_MOUSELEAVE, ask_for_leave_notice, point_from},
     window_state::{self, Message},
 };
 use crate::{
     application::{
+        chrome::Label,
         ports::{AreaCamera, DeliveryFailure, Destination, Receipt, SettingsStore, Wheel},
         press::Press,
-        scroll_panel::{PanelControl, PanelLayout, ScrollPanel, panel_place, result_place, ring_width},
-        scrolling::{Phase, ScrollingCapture, Tick},
+        scroll_panel::{
+            PanelControl, PanelLayout, Pointing, PreviewPace, ScrollLook, ScrollPanel, panel_place, picture_spot,
+            preview_place, preview_room, result_place, ring_width,
+        },
+        scrolling::{Direction, Mode, Phase, ScrollingCapture, Tick},
     },
     domain::{
         geometry::{Point, Rect, Scale, Size},
@@ -44,9 +52,13 @@ use crate::{
 pub const PANEL_CLASS: PCWSTR = w!("capta.scroll");
 
 const RING_CLASS: PCWSTR = w!("capta.scroll.ring");
+const TIP_CLASS: PCWSTR = w!("capta.scroll.tip");
+const PREVIEW_CLASS: PCWSTR = w!("capta.scroll.preview");
 const NO_CLASS_STYLE: WNDCLASS_STYLES = WNDCLASS_STYLES(0);
 const TICK_TIMER: usize = 1;
 const TICK_MS: u32 = 16;
+const TIP_TIMER: usize = 2;
+const TIP_DELAY_MS: u32 = 500;
 const ESCAPE_HOTKEY: i32 = 1;
 const HANDLED: Option<LRESULT> = Some(LRESULT(0));
 
@@ -78,7 +90,11 @@ impl Destination for ScrollingCaptures {
 pub fn register_classes() -> Result<()> {
     register(PANEL_CLASS, Some(panel_proc), NO_CLASS_STYLE)?;
 
-    register(RING_CLASS, Some(ring_proc), NO_CLASS_STYLE)
+    register(RING_CLASS, Some(ring_proc), NO_CLASS_STYLE)?;
+
+    register(TIP_CLASS, Some(plain_proc), NO_CLASS_STYLE)?;
+
+    register(PREVIEW_CLASS, Some(plain_proc), NO_CLASS_STYLE)
 }
 
 struct LiveScroll {
@@ -89,6 +105,12 @@ struct LiveScroll {
     painter: ChromePainter,
     screen: Rect,
     ring: HWND,
+    tip: HWND,
+    preview: HWND,
+    direction: Cell<Direction>,
+    hovered: Cell<Option<PanelControl>>,
+    pressed: Cell<Option<PanelControl>>,
+    pace: RefCell<PreviewPace>,
 }
 
 fn open(kit: Rc<ScrollKit>, area: Rect) -> Result<()> {
@@ -100,8 +122,11 @@ fn open(kit: Rc<ScrollKit>, area: Rect) -> Result<()> {
         let _ = unsafe { DestroyWindow(panel) };
     })?;
 
+    let tip = create_layered_window(TIP_CLASS, area).inspect_err(|_| destroy(&[panel]))?;
+    let preview = create_layered_window(PREVIEW_CLASS, area).inspect_err(|_| destroy(&[panel, tip]))?;
+
     keep_only_the_edge(ring, edge.size(), ring_width(scale));
-    let live = live_scroll(kit, area, scale, ring);
+    let live = live_scroll(kit, area, scale, [ring, tip, preview]);
     live.refresh(panel);
     window_state::attach(panel, live);
 
@@ -114,7 +139,7 @@ fn open(kit: Rc<ScrollKit>, area: Rect) -> Result<()> {
     Ok(())
 }
 
-fn live_scroll(kit: Rc<ScrollKit>, area: Rect, scale: Scale, ring: HWND) -> LiveScroll {
+fn live_scroll(kit: Rc<ScrollKit>, area: Rect, scale: Scale, [ring, tip, preview]: [HWND; 3]) -> LiveScroll {
     let capture = ScrollingCapture::new(area, Rc::clone(&kit.camera), Rc::clone(&kit.wheel));
     let texts = texts(kit.settings.load().language);
 
@@ -125,7 +150,19 @@ fn live_scroll(kit: Rc<ScrollKit>, area: Rect, scale: Scale, ring: HWND) -> Live
         painter: ChromePainter::new(Rc::clone(&kit.fonts), scale, system_theme()),
         screen: screen_areas::work_area_around(area).unwrap_or(area),
         ring,
+        tip,
+        preview,
+        direction: Cell::new(Direction::default()),
+        hovered: Cell::new(None),
+        pressed: Cell::new(None),
+        pace: RefCell::new(PreviewPace::default()),
         kit,
+    }
+}
+
+fn destroy(windows: &[HWND]) {
+    for window in windows {
+        let _ = unsafe { DestroyWindow(*window) };
     }
 }
 
@@ -157,6 +194,10 @@ unsafe extern "system" fn ring_proc(window: HWND, id: u32, wparam: WPARAM, lpara
     LRESULT(0)
 }
 
+unsafe extern "system" fn plain_proc(window: HWND, id: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    window_state::default_handling(Message { window, id, wparam, lparam })
+}
+
 fn paint_ring(ring: HWND) {
     let owner = unsafe { GetWindow(ring, GW_OWNER) }.unwrap_or_default();
     let phase = window_state::state_of::<LiveScroll>(owner).map_or(Phase::Ready, |live| live.capture.borrow().phase());
@@ -175,44 +216,133 @@ impl LiveScroll {
         let window = message.window;
 
         match message.id {
-            WM_LBUTTONDOWN => self.hold(self.on_panel(point_from(message.lparam))),
+            WM_LBUTTONDOWN => self.hold(window, self.on_panel(point_from(message.lparam))),
             WM_LBUTTONUP => self.click(window, self.on_panel(point_from(message.lparam))),
+            WM_MOUSEMOVE => self.hover(window, self.on_panel(point_from(message.lparam))),
+            WM_MOUSELEAVE => self.leave(window),
+            WM_TIMER if message.wparam.0 == TIP_TIMER => self.show_tip(window),
             WM_TIMER => self.tick(window),
             WM_HOTKEY => self.escape(window),
-            WM_DESTROY => forget_escape(window),
+            WM_DESTROY => self.forget(window),
             _ => None,
         }
     }
 
     fn panel(&self) -> ScrollPanel {
-        let capture = self.capture.borrow();
-
-        self.layout.panel(capture.phase(), capture.captured())
+        self.layout.panel(self.look())
     }
 
-    fn look(&self) -> (Phase, Size) {
+    fn look(&self) -> ScrollLook {
         let capture = self.capture.borrow();
 
-        (capture.phase(), capture.captured())
+        ScrollLook {
+            phase: capture.phase(),
+            captured: capture.captured(),
+            direction: self.direction.get(),
+            is_lost: capture.is_lost(),
+            pointing: Pointing { hovered: self.hovered.get(), pressed: self.pressed.get() },
+        }
     }
 
-    fn hold(&self, at: Point) -> Option<LRESULT> {
-        self.press.start(self.panel().control_at(at));
+    fn hold(&self, window: HWND, at: Point) -> Option<LRESULT> {
+        let control = self.panel().control_at(at);
+        self.press.start(control);
+        self.pressed.set(control);
+        self.hide_tip(window);
+        self.refresh(window);
 
         HANDLED
     }
 
     fn click(&self, window: HWND, at: Point) -> Option<LRESULT> {
-        match self.press.finish(self.panel().control_at(at))? {
-            PanelControl::Start => self.start(window),
+        self.pressed.set(None);
+
+        let Some(control) = self.press.finish(self.panel().control_at(at)) else {
+            self.refresh(window);
+            return HANDLED;
+        };
+
+        match control {
+            PanelControl::Start => self.start(window, Mode::Automatic),
+            PanelControl::Manual => self.start(window, Mode::Manual),
+            PanelControl::Down => self.turn_to(window, Direction::Down),
+            PanelControl::Up => self.turn_to(window, Direction::Up),
             PanelControl::Stop => self.finish(window),
             PanelControl::Cancel => close(window),
             PanelControl::Lock | PanelControl::Hide | PanelControl::Pause | PanelControl::Resume => HANDLED,
         }
     }
 
-    fn start(&self, window: HWND) -> Option<LRESULT> {
-        if !self.capture.borrow_mut().start() {
+    fn hover(&self, window: HWND, at: Point) -> Option<LRESULT> {
+        let _ = ask_for_leave_notice(window);
+        let control = self.panel().control_at(at);
+
+        if control == self.hovered.get() {
+            return HANDLED;
+        }
+
+        self.hovered.set(control);
+        self.hide_tip(window);
+
+        if control.is_some_and(|control| self.layout.scroll_tip_text(control).is_some()) {
+            unsafe { SetTimer(Some(window), TIP_TIMER, TIP_DELAY_MS, None) };
+        }
+
+        self.refresh(window);
+
+        HANDLED
+    }
+
+    fn leave(&self, window: HWND) -> Option<LRESULT> {
+        self.hovered.set(None);
+        self.pressed.set(None);
+        self.press.cancel();
+        self.hide_tip(window);
+        self.refresh(window);
+
+        HANDLED
+    }
+
+    fn show_tip(&self, window: HWND) -> Option<LRESULT> {
+        let _ = unsafe { KillTimer(Some(window), TIP_TIMER) };
+        let control = self.hovered.get()?;
+        let panel = self.panel();
+        let (button, text) = (panel.area_of(control)?, self.layout.scroll_tip_text(control)?);
+        let shown = self.panel_area(&panel);
+        let label = self.layout.tip(text, button.translated(shown.origin()), self.screen);
+
+        let surface = Surface {
+            area: label.area,
+            radius: self.painter.tip_radius(),
+            shadow: self.painter.floating_shadow(),
+            scale: self.layout.scale,
+        };
+
+        let at_origin = Rect::sized(Point::default(), label.area.size());
+        let painted =
+            present(self.tip, surface, |scene| self.painter.paint_tip(scene, &Label { area: at_origin, ..label }));
+        let _ = painted.map(|_| unsafe { ShowWindow(self.tip, SW_SHOWNOACTIVATE) });
+
+        HANDLED
+    }
+
+    fn hide_tip(&self, window: HWND) {
+        let _ = unsafe { KillTimer(Some(window), TIP_TIMER) };
+        let _ = unsafe { ShowWindow(self.tip, SW_HIDE) };
+    }
+
+    fn turn_to(&self, window: HWND, direction: Direction) -> Option<LRESULT> {
+        self.direction.set(direction);
+        self.refresh(window);
+
+        HANDLED
+    }
+
+    fn start(&self, window: HWND, mode: Mode) -> Option<LRESULT> {
+        self.hovered.set(None);
+        self.hide_tip(window);
+
+        if !self.capture.borrow_mut().start(self.direction.get(), mode) {
             return self.fail(window);
         }
 
@@ -231,6 +361,8 @@ impl LiveScroll {
 
         if self.look() != before {
             self.refresh(window);
+        } else if self.pace.borrow().is_due() {
+            self.refresh_preview();
         }
 
         HANDLED
@@ -264,15 +396,29 @@ impl LiveScroll {
         close(window)
     }
 
+    fn forget(&self, window: HWND) -> Option<LRESULT> {
+        unsafe {
+            let _ = UnregisterHotKey(Some(window), ESCAPE_HOTKEY);
+            let _ = DestroyWindow(self.tip);
+            let _ = DestroyWindow(self.preview);
+        }
+
+        None
+    }
+
     fn on_panel(&self, at: Point) -> Point {
         at.translated(shadow_room(self.layout.scale).opposite())
     }
 
+    fn panel_area(&self, panel: &ScrollPanel) -> Rect {
+        panel_place(panel.size, self.capture.borrow().area(), self.screen, self.layout.scale)
+    }
+
     fn refresh(&self, window: HWND) {
-        let (area, panel) = (self.capture.borrow().area(), self.panel());
+        let panel = self.panel();
 
         let surface = Surface {
-            area: panel_place(panel.size, area, self.screen, self.layout.scale),
+            area: self.panel_area(&panel),
             radius: CIRCLE,
             shadow: self.painter.floating_shadow(),
             scale: self.layout.scale,
@@ -280,6 +426,39 @@ impl LiveScroll {
 
         let _ = present(window, surface, |scene| self.painter.paint_scroll_panel(scene, &panel));
         let _ = unsafe { InvalidateRect(Some(self.ring), None, false) };
+        self.refresh_preview();
+    }
+
+    fn refresh_preview(&self) {
+        let capture = self.capture.borrow();
+        let scale = self.layout.scale;
+        let place = preview_place(capture.area(), self.screen, scale).filter(|_| capture.phase() != Phase::Ready);
+
+        let Some(place) = place else {
+            self.pace.borrow_mut().forget();
+            let _ = unsafe { ShowWindow(self.preview, SW_HIDE) };
+            return;
+        };
+
+        if !self.pace.borrow_mut().asks_to_draw(capture.captured().height, Instant::now()) {
+            return;
+        }
+
+        let Some(preview) = capture.preview(preview_room(place.size(), scale)) else {
+            return;
+        };
+
+        let surface = Surface {
+            area: place,
+            radius: self.painter.preview_radius(),
+            shadow: self.painter.floating_shadow(),
+            scale,
+        };
+
+        let picture = Size { width: preview.picture.width, height: preview.picture.height };
+        let spot = picture_spot(place.size(), picture, scale);
+        let painted = present(self.preview, surface, |scene| self.painter.paint_scroll_preview(scene, &preview, spot));
+        let _ = painted.map(|_| unsafe { ShowWindow(self.preview, SW_SHOWNOACTIVATE) });
     }
 }
 
@@ -289,12 +468,6 @@ fn show_result(kit: &ScrollKit, image: &Image, place: Rect) {
     if delivery.is_err() {
         app_window::announce(kit.app_window, &delivery, texts(kit.settings.load().language));
     }
-}
-
-fn forget_escape(window: HWND) -> Option<LRESULT> {
-    let _ = unsafe { UnregisterHotKey(Some(window), ESCAPE_HOTKEY) };
-
-    None
 }
 
 fn close(window: HWND) -> Option<LRESULT> {

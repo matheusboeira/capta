@@ -180,9 +180,9 @@ fn pin(path: &mut PathBuilder) {
 }
 
 fn scroll(path: &mut PathBuilder) {
-    push_rounded(path, at(5.0, 3.0), at(19.0, 13.0), 1.5);
-    lines(path, &[at(12.0, 13.0), at(12.0, 21.0)]);
-    lines(path, &[at(8.0, 17.0), at(12.0, 21.0), at(16.0, 17.0)]);
+    lines(path, &[at(8.0, 8.0), at(12.0, 4.0), at(16.0, 8.0)]);
+    lines(path, &[at(8.0, 16.0), at(12.0, 20.0), at(16.0, 16.0)]);
+    path.push_circle(12.0, 12.0, 1.5);
 }
 
 fn record(path: &mut PathBuilder) {
@@ -494,7 +494,8 @@ fn handle(center: Vector, radius: f32, degrees: f32, reach: f32) -> Vector {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 49] = [
+    const ALL: [Icon; 50] = [
+        SCROLL,
         PAUSE,
         RESUME,
         RECORD,

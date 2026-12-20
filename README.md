@@ -49,7 +49,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings, which asks 
 - Hold Alt over one of them to see its size and how many pixels it is from its neighbors. A click keeps the measures as a drawing
 - A magnifier, turned on in the settings, shows the pixel under the pointer, and C copies its color as HEX, RGB or HSL
 - A timer of 3 or 5 seconds, from the tray menu
-- A scrolling capture that turns a long page, stitches it into one picture and opens it in a window of its own, ready to draw on, with a map of the whole page to move around
+- A scrolling capture that turns a long page down or up, stitches it into one picture and opens it in a window of its own, ready to draw on, with a map of the whole page to move around. Automático turns the page until you click Parar (or it reaches 20 000 px), even after the page stops moving; Manual leaves the wheel to you, up or down as you like, growing the picture on whichever end you reach, and follows a turn of up to 3/4 of the area's height at once, asking to go back a little after a longer one. The arrows set Automático's way. Both show, in a 104 px column beside the area, everything taken so far with the newest part outlined, redrawn up to 15 times a second
 - U brings back any of the last 10 areas
 - The ▾ beside the area's size opens a panel to type an exact width and height, tie them to a ratio (1:1, 4:3, 16:9 or 21:9, which dragging then keeps) or pick 1280 × 720, 1920 × 1080, 1080 × 1080 or 800 × 600. Enter applies, and the size flashes blue for 1.1 s
 - The lock beside it holds the area where it is: no moving, resizing or redrawing it by mouse, arrows or U, so a drawing can start right on its edge. Its grips hide until a second click unlocks it

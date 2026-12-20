@@ -22,7 +22,7 @@ use crate::{
         ports::TextMeasure,
         recording::RecordPhase,
         scroll_panel::{PanelIcon, PanelLook, PanelPiece, PieceState, ScrollPanel},
-        scrolling::Phase,
+        scrolling::{Phase, Preview},
         size_form::{FormChrome, SizeBadge},
         video_card::{BADGE_TEXT, RowLook, VideoAction, VideoCard},
     },
@@ -246,7 +246,7 @@ const LIGHT_WINDOW: WindowPalette = WindowPalette {
 const WINDOWS: [WindowPalette; 2] = [DARK_WINDOW, LIGHT_WINDOW];
 
 const PIN_KIND_ICONS: [Icon; 2] = [icons::PIN, icons::SCROLL];
-const PANEL_ICONS: [Icon; 9] = [
+const PANEL_ICONS: [Icon; 11] = [
     icons::RECORD,
     icons::LOCK,
     icons::UNLOCK,
@@ -256,7 +256,11 @@ const PANEL_ICONS: [Icon; 9] = [
     icons::CLOSE,
     icons::PAUSE,
     icons::RESUME,
+    icons::CHEVRON_DOWN,
+    icons::CHEVRON_UP,
 ];
+const PREVIEW_RADIUS: f32 = 10.0;
+const NEWEST_FRAME_LINE: f32 = 1.5;
 const SCROLL_BAR: Tint = Tint { color: PANEL, opacity: 0xB0 };
 const LIGHT_EDGE: Tint = Tint { color: WHITE, opacity: 0x80 };
 const LIGHT_EDGE_WIDTH: i32 = 1;
@@ -281,7 +285,7 @@ const PRESSED_STRENGTH: [u16; 2] = [5, 3];
 const STOP_SQUARE: f32 = 12.0;
 const STOP_RADIUS: f32 = 2.5;
 const FULL: u16 = 0xFF;
-const SCROLL_RINGS: [Color; 3] = [ACCENT, ROLLING, ROLLING];
+const SCROLL_RINGS: [Color; 4] = [ACCENT, ROLLING, ROLLING, ROLLING];
 const RECORD_RINGS: [Color; 3] = [ACCENT, STARTING, ROLLING];
 const HANDLE_DOT: i32 = 2;
 const HANDLE_DOT_GAP: i32 = 4;
@@ -686,8 +690,12 @@ impl ChromePainter {
         let off = faded(ROLLING, self.window.surface);
 
         match look {
-            PanelLook::Primary => (Some(Tint::opaque(PRIMARY)), WHITE),
-            PanelLook::Secondary => (Some(self.window.quiet_button), self.window.text),
+            PanelLook::Primary => (Some(Tint::opaque([PRIMARY, DEEP_BLUE, DEEP_BLUE][state as usize])), WHITE),
+            PanelLook::Secondary => (Some(self.secondary_fill(state)), self.window.text),
+            PanelLook::Chosen => {
+                let fills = [self.window.chosen, self.window.column.chosen_hover, self.window.column.chosen_hover];
+                (Some(Tint::opaque(fills[state as usize])), self.window.chosen_icon)
+            }
             PanelLook::Hint | PanelLook::Size | PanelLook::Grip => (None, quiet),
             PanelLook::Quiet => (self.quiet_fill(state), self.window.text),
             PanelLook::Danger => (Some(Tint::opaque([ROLLING, ROLLING_HOVER, ROLLING_PRESSED][state as usize])), WHITE),
@@ -698,6 +706,37 @@ impl ChromePainter {
             PanelLook::StartingDot => (Some(Tint::opaque(STARTING)), WHITE),
             PanelLook::DimDot => (Some(Tint { color: ROLLING, opacity: DIM_DOT_OPACITY }), WHITE),
         }
+    }
+
+    fn secondary_fill(&self, state: PieceState) -> Tint {
+        let rest = self.window.quiet_button;
+        let [times, parts] = PRESSED_STRENGTH;
+        let stronger = Tint {
+            opacity: (u16::from(rest.opacity) * times / parts).min(FULL) as u8,
+            ..rest
+        };
+
+        [rest, stronger, stronger][state as usize]
+    }
+
+    pub fn preview_radius(&self) -> f32 {
+        self.scale.exact_px(PREVIEW_RADIUS)
+    }
+
+    pub fn paint_scroll_preview(&self, scene: &mut Frame, preview: &Preview, picture_at: Point) {
+        let whole = Rect::sized(Point::default(), scene.size());
+        let mut canvas = ChromeCanvas::new(scene, Point::default());
+        let radius = self.preview_radius();
+        canvas.fill_rounded(whole, radius, Tint::opaque(self.window.surface));
+        canvas.outline_rounded(whole, radius, self.window.edge, self.scale.exact_px(HAIRLINE));
+        canvas.picture(&preview.picture, picture_at, 0.0);
+        let newest = preview.current.translated(picture_at);
+        canvas.outline_rounded(
+            newest,
+            0.0,
+            Tint::opaque(self.window.chosen_icon),
+            self.scale.exact_px(NEWEST_FRAME_LINE),
+        );
     }
 
     fn quiet_fill(&self, state: PieceState) -> Option<Tint> {

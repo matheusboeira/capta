@@ -1,10 +1,13 @@
-use std::{rc::Rc, time::Duration};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use super::{
     chrome::{LABEL_TEXT_HEIGHT, Label, label_size},
     ports::TextMeasure,
     recording::{RecordPhase, clock},
-    scrolling::{LONGEST_CAPTURE, Phase},
+    scrolling::{Direction, LONGEST_CAPTURE, Phase},
 };
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
@@ -25,6 +28,9 @@ const ICON_GAP: i32 = 6;
 const TIP_GAP: i32 = 6;
 const DISTANCE: i32 = 8;
 const RING: i32 = 2;
+const PREVIEW_WIDTH: i32 = 104;
+const PREVIEW_PADDING: i32 = 6;
+const PREVIEW_EVERY: Duration = Duration::from_millis(66);
 const RESULT_HEIGHT_PERCENT: i32 = 50;
 const SMALL_SCREEN_RESULT_PERCENT: i32 = 65;
 const COMFORTABLE_RESULT_HEIGHT: i32 = 520;
@@ -34,6 +40,11 @@ const LOCK_ICONS: [PanelIcon; 2] = [PanelIcon::Unlock, PanelIcon::Lock];
 const BLINKING_DOTS: [PanelLook; 2] = [PanelLook::RollingDot, PanelLook::DimDot];
 const PAUSE_BUTTONS: [(PanelIcon, PanelControl); 2] =
     [(PanelIcon::Pause, PanelControl::Pause), (PanelIcon::Resume, PanelControl::Resume)];
+const DIRECTIONS: [(Direction, PanelIcon, PanelControl); 2] = [
+    (Direction::Down, PanelIcon::ChevronDown, PanelControl::Down),
+    (Direction::Up, PanelIcon::ChevronUp, PanelControl::Up),
+];
+const DIRECTION_LOOKS: [PanelLook; 2] = [PanelLook::Quiet, PanelLook::Chosen];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelControl {
@@ -44,6 +55,9 @@ pub enum PanelControl {
     Hide,
     Pause,
     Resume,
+    Manual,
+    Down,
+    Up,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +77,7 @@ pub enum PanelLook {
     StartingDot,
     DimDot,
     Clock,
+    Chosen,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +91,8 @@ pub enum PanelIcon {
     Cancel,
     Pause,
     Resume,
+    ChevronDown,
+    ChevronUp,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -121,6 +138,44 @@ pub struct RecordingLook {
     pub pointing: Pointing,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScrollLook {
+    pub phase: Phase,
+    pub captured: Size,
+    pub direction: Direction,
+    pub is_lost: bool,
+    pub pointing: Pointing,
+}
+
+#[derive(Debug, Default)]
+pub struct PreviewPace {
+    drawn: Option<(Instant, i32)>,
+    is_due: bool,
+}
+
+impl PreviewPace {
+    pub fn asks_to_draw(&mut self, height: i32, now: Instant) -> bool {
+        let is_fresh = self.drawn.is_some_and(|(_, drawn)| drawn == height);
+        let is_too_soon = self.drawn.is_some_and(|(at, _)| now.duration_since(at) < PREVIEW_EVERY);
+        let draws = !is_fresh && !is_too_soon;
+        self.is_due = !is_fresh && is_too_soon;
+
+        if draws {
+            self.drawn = Some((now, height));
+        }
+
+        draws
+    }
+
+    pub fn is_due(&self) -> bool {
+        self.is_due
+    }
+
+    pub fn forget(&mut self) {
+        *self = PreviewPace::default();
+    }
+}
+
 pub struct PanelLayout {
     pub scale: Scale,
     pub measure: Rc<dyn TextMeasure>,
@@ -157,8 +212,8 @@ impl Pointing {
 }
 
 impl PanelLayout {
-    pub fn panel(&self, phase: Phase, captured: Size) -> ScrollPanel {
-        self.row(self.contents(phase, captured), Pointing::default())
+    pub fn panel(&self, look: ScrollLook) -> ScrollPanel {
+        self.row(self.contents(look), look.pointing)
     }
 
     pub fn recording_panel(&self, look: RecordingLook) -> ScrollPanel {
@@ -176,7 +231,20 @@ impl PanelLayout {
             PanelControl::Cancel => {
                 Some([texts.record_cancel, texts.record_discard][usize::from(look.phase == RecordPhase::Recording)])
             }
-            PanelControl::Start | PanelControl::Stop => None,
+            PanelControl::Start | PanelControl::Stop | PanelControl::Manual | PanelControl::Down | PanelControl::Up => {
+                None
+            }
+        }
+    }
+
+    pub fn scroll_tip_text(&self, control: PanelControl) -> Option<&'static str> {
+        let texts = self.texts;
+
+        match control {
+            PanelControl::Manual => Some(texts.scroll_manual_tip),
+            PanelControl::Down => Some(texts.scroll_directions[Direction::Down as usize]),
+            PanelControl::Up => Some(texts.scroll_directions[Direction::Up as usize]),
+            _ => None,
         }
     }
 
@@ -257,29 +325,49 @@ impl PanelLayout {
         (Some(icon), text)
     }
 
-    fn contents(&self, phase: Phase, captured: Size) -> Vec<Content> {
+    fn contents(&self, look: ScrollLook) -> Vec<Content> {
         let texts = self.texts;
-        let start = self.button(PanelLook::Primary, texts.scroll_start, PanelControl::Start);
         let stop = self.button(PanelLook::Primary, texts.scroll_stop, PanelControl::Stop);
         let cancel = self.button(PanelLook::Secondary, texts.scroll_cancel, PanelControl::Cancel);
+        let size = self.size_label(look.captured);
 
-        match phase {
-            Phase::Ready => vec![start, self.text(PanelLook::Hint, texts.scroll_hint), cancel],
+        match look.phase {
+            Phase::Ready => self.ready_contents(look.direction, cancel),
             Phase::Rolling => vec![
                 self.dot(PanelLook::RollingDot),
-                self.text(PanelLook::Rolling, texts.scroll_rolling),
-                self.size_label(captured),
+                self.text(PanelLook::Rolling, texts.scroll_rolling[look.direction as usize]),
+                size,
                 stop,
                 cancel,
             ],
+            Phase::Still => {
+                vec![self.dot(PanelLook::DimDot), self.text(PanelLook::Rolling, texts.scroll_still), size, stop, cancel]
+            }
             Phase::ByHand => vec![
                 self.dot(PanelLook::ByHandDot),
-                self.text(PanelLook::ByHand, texts.scroll_by_hand),
-                self.size_label(captured),
+                self.text(PanelLook::ByHand, [texts.scroll_by_hand, texts.scroll_lost][usize::from(look.is_lost)]),
+                size,
                 stop,
                 cancel,
             ],
         }
+    }
+
+    fn ready_contents(&self, chosen: Direction, cancel: Content) -> Vec<Content> {
+        let texts = self.texts;
+        let start = self.button(PanelLook::Primary, texts.scroll_start, PanelControl::Start);
+        let manual = self.button(PanelLook::Secondary, texts.scroll_manual, PanelControl::Manual);
+
+        let directions = DIRECTIONS.map(|(direction, icon, control)| Content {
+            look: DIRECTION_LOOKS[usize::from(direction == chosen)],
+            ..self.icon_button(icon, control)
+        });
+
+        [start]
+            .into_iter()
+            .chain(directions)
+            .chain([self.text(PanelLook::Hint, texts.scroll_hint), manual, cancel])
+            .collect()
     }
 
     fn recording_contents(&self, look: RecordingLook) -> Vec<Content> {
@@ -421,6 +509,7 @@ impl PanelLayout {
         let button = self.scale.px(BUTTON_HEIGHT);
         let heights = [
             button, button, button, button, button, button, dot, dot, button, button, button, button, dot, dot, button,
+            button,
         ];
 
         heights[look as usize]
@@ -444,6 +533,29 @@ pub fn panel_place(panel: Size, area: Rect, screen: Rect, scale: Scale) -> Rect 
     let fits = |place: &Rect| place.top >= screen.top && place.bottom <= screen.bottom;
 
     [below, above].into_iter().find(fits).unwrap_or(inside).moved_inside(screen)
+}
+
+pub fn preview_place(area: Rect, screen: Rect, scale: Scale) -> Option<Rect> {
+    let (edge, distance, width) = (area.inflated(ring_width(scale)), scale.px(DISTANCE), scale.px(PREVIEW_WIDTH));
+    let size = Size { width, height: edge.height() };
+    let right = Rect::sized(Point { x: edge.right + distance, y: edge.top }, size);
+    let left = Rect::sized(Point { x: edge.left - distance - width, y: edge.top }, size);
+    let fits = |place: &Rect| place.left >= screen.left && place.right <= screen.right;
+
+    [right, left].into_iter().find(fits).map(|place| place.moved_inside(screen))
+}
+
+pub fn preview_room(place: Size, scale: Scale) -> Size {
+    let padding = 2 * scale.px(PREVIEW_PADDING);
+
+    Size { width: place.width - padding, height: place.height - padding }
+}
+
+pub fn picture_spot(place: Size, picture: Size, scale: Scale) -> Point {
+    Point {
+        x: (place.width - picture.width) / 2,
+        y: scale.px(PREVIEW_PADDING),
+    }
 }
 
 pub fn ring_width(scale: Scale) -> i32 {
@@ -497,25 +609,64 @@ mod tests {
         panel.pieces.iter().map(|piece| piece.look).collect()
     }
 
+    fn scroll_look(phase: Phase, height: i32) -> ScrollLook {
+        ScrollLook {
+            phase,
+            captured: Size { width: 760, height },
+            direction: Direction::Down,
+            is_lost: false,
+            pointing: Pointing::default(),
+        }
+    }
+
     #[test]
-    fn the_ready_panel_offers_start_a_hint_and_cancel_in_one_row() {
-        let panel = layout().panel(Phase::Ready, Size { width: 760, height: 440 });
+    fn the_ready_panel_offers_automatic_the_directions_a_hint_manual_and_cancel_in_one_row() {
+        let panel = layout().panel(scroll_look(Phase::Ready, 440));
         let start = &panel.pieces[0];
 
-        assert_eq!(looks(&panel), [PanelLook::Primary, PanelLook::Hint, PanelLook::Secondary]);
-        assert_eq!(start.area, Rect { left: 3, top: 3, right: 3 + 7 * 7 + 28, bottom: 31 });
-        assert_eq!(panel.size, Size { width: panel.pieces[2].area.right + 3, height: 34 });
+        assert_eq!(
+            looks(&panel),
+            [
+                PanelLook::Primary,
+                PanelLook::Chosen,
+                PanelLook::Quiet,
+                PanelLook::Hint,
+                PanelLook::Secondary,
+                PanelLook::Secondary
+            ]
+        );
+        assert_eq!(start.text, "Automático");
+        assert_eq!(start.area, Rect { left: 3, top: 3, right: 3 + 10 * 7 + 28, bottom: 31 });
+        assert_eq!(panel.size, Size { width: panel.pieces[5].area.right + 3, height: 34 });
         assert_eq!(panel.control_at(Point { x: 10, y: 20 }), Some(PanelControl::Start));
-        assert_eq!(panel.control_at(panel.pieces[1].area.center()), None);
+        assert_eq!(panel.control_at(panel.pieces[3].area.center()), None);
+        assert_eq!(panel.pieces[4].control, Some(PanelControl::Manual));
+    }
+
+    #[test]
+    fn the_chosen_direction_lights_its_arrow_and_each_arrow_names_its_way() {
+        let up = ScrollLook { direction: Direction::Up, ..scroll_look(Phase::Ready, 440) };
+        let panel = layout().panel(up);
+
+        assert_eq!(looks(&panel)[1..3], [PanelLook::Quiet, PanelLook::Chosen]);
+        assert_eq!(icons(&panel)[1..3], [Some(PanelIcon::ChevronDown), Some(PanelIcon::ChevronUp)]);
+        assert_eq!(controls(&panel)[1..3], [Some(PanelControl::Down), Some(PanelControl::Up)]);
+        assert_eq!(layout().scroll_tip_text(PanelControl::Up), Some("Automático rola para cima"));
+        assert_eq!(
+            layout().scroll_tip_text(PanelControl::Manual),
+            Some("Você rola com a roda do mouse, para cima ou para baixo")
+        );
+        assert_eq!(layout().scroll_tip_text(PanelControl::Stop), None);
     }
 
     #[test]
     fn while_rolling_the_size_keeps_room_for_the_longest_capture() {
-        let short = layout().panel(Phase::Rolling, Size { width: 760, height: 440 });
-        let long = layout().panel(Phase::Rolling, Size { width: 760, height: 12_345 });
+        let short = layout().panel(scroll_look(Phase::Rolling, 440));
+        let long = layout().panel(scroll_look(Phase::Rolling, 12_345));
         let dot = short.pieces[0].area;
 
         assert_eq!(looks(&short)[..3], [PanelLook::RollingDot, PanelLook::Rolling, PanelLook::Size]);
+        assert_eq!(short.pieces[1].text, "Rolando para baixo");
         assert_eq!(short.pieces[2].text, "760 × 440");
         assert_eq!(long.pieces[2].text, "760 × 12345");
         assert_eq!(short.size, long.size);
@@ -524,11 +675,71 @@ mod tests {
     }
 
     #[test]
+    fn rolling_up_says_so() {
+        let up = ScrollLook { direction: Direction::Up, ..scroll_look(Phase::Rolling, 440) };
+
+        assert_eq!(layout().panel(up).pieces[1].text, "Rolando para cima");
+    }
+
+    #[test]
+    fn when_the_page_stops_the_dot_dims_and_stop_stays_the_way_out() {
+        let panel = layout().panel(scroll_look(Phase::Still, 900));
+
+        assert_eq!(looks(&panel)[..2], [PanelLook::DimDot, PanelLook::Rolling]);
+        assert_eq!(panel.pieces[1].text, "A página parou de rolar");
+        assert_eq!(panel.pieces[3].control, Some(PanelControl::Stop));
+    }
+
+    #[test]
     fn by_hand_the_panel_asks_for_the_mouse_wheel() {
-        let panel = layout().panel(Phase::ByHand, Size { width: 760, height: 440 });
+        let panel = layout().panel(scroll_look(Phase::ByHand, 440));
 
         assert_eq!(panel.pieces[1].text, "Role com a roda do mouse");
         assert_eq!(looks(&panel)[..2], [PanelLook::ByHandDot, PanelLook::ByHand]);
+    }
+
+    #[test]
+    fn by_hand_a_turn_too_far_asks_to_go_back_a_little() {
+        let lost = ScrollLook { is_lost: true, ..scroll_look(Phase::ByHand, 440) };
+
+        assert_eq!(layout().panel(lost).pieces[1].text, "Rápido demais: volte um pouco");
+    }
+
+    #[test]
+    fn the_preview_stands_beside_the_area_on_the_side_with_room() {
+        let scale = Scale::from_dpi(96);
+        let middle = Rect { left: 400, top: 100, right: 1000, bottom: 500 };
+        let near_the_right = Rect { left: 1500, right: 1880, ..middle };
+
+        assert_eq!(preview_place(middle, SCREEN, scale), Some(Rect { left: 1010, top: 98, right: 1114, bottom: 502 }));
+        assert_eq!(preview_place(near_the_right, SCREEN, scale).map(|place| place.right), Some(1490));
+        assert_eq!(preview_place(Rect { left: 0, right: 1920, ..middle }, SCREEN, scale), None);
+    }
+
+    #[test]
+    fn the_preview_draws_a_new_height_at_most_every_66_ms_and_keeps_the_last_one_due() {
+        let start = Instant::now();
+        let later = |ms: u64| start + Duration::from_millis(ms);
+        let mut pace = PreviewPace::default();
+
+        assert!(pace.asks_to_draw(100, start));
+        assert!(!pace.asks_to_draw(100, later(200)));
+        assert!(!pace.is_due());
+        assert!(!pace.asks_to_draw(120, later(30)));
+        assert!(pace.is_due());
+        assert!(pace.asks_to_draw(120, later(70)));
+        assert!(!pace.is_due());
+        pace.forget();
+        assert!(pace.asks_to_draw(120, later(71)));
+    }
+
+    #[test]
+    fn the_preview_picture_sits_centered_inside_its_padding() {
+        let scale = Scale::from_dpi(96);
+        let place = Size { width: 104, height: 404 };
+
+        assert_eq!(preview_room(place, scale), Size { width: 92, height: 392 });
+        assert_eq!(picture_spot(place, Size { width: 40, height: 392 }, scale), Point { x: 32, y: 6 });
     }
 
     fn recording_look(phase: RecordPhase, seconds: u64) -> RecordingLook {
