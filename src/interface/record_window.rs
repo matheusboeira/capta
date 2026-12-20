@@ -10,7 +10,7 @@ use windows::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
         Graphics::Gdi::{
             BeginPaint, DC_BRUSH, EndPaint, FillRect, GetStockObject, HBRUSH, InvalidateRect, PAINTSTRUCT,
-            SetDCBrushColor,
+            SetDCBrushColor, UpdateWindow,
         },
         UI::{
             HiDpi::GetDpiForWindow,
@@ -52,7 +52,10 @@ use crate::{
         selection::{Drag, handle_at},
         texts::texts,
     },
-    infrastructure::{chrome_canvas::CIRCLE, clipboard, fonts::Fonts, process, screen_areas, theme::system_theme},
+    infrastructure::{
+        chrome_canvas::CIRCLE, clipboard, fonts::Fonts, process, screen_areas, theme::system_theme,
+        window_frame::wait_for_the_next_frame,
+    },
 };
 
 const PANEL_CLASS: PCWSTR = w!("capta.record");
@@ -454,6 +457,7 @@ impl LiveRecording {
         let tick = self.recording.borrow_mut().drag(drag, cursor(), self.bounds, self.rolling_time());
         let area = self.recording.borrow().area();
         self.screen.set(screen_areas::work_area_around(area).unwrap_or(self.screen.get()));
+        wait_for_the_next_frame();
         self.place_ring();
         self.refresh(panel);
 
@@ -527,7 +531,11 @@ impl LiveRecording {
         }
 
         keep_only_the_edge(self.ring, edge.size(), width);
-        let _ = unsafe { InvalidateRect(Some(self.ring), None, false) };
+
+        unsafe {
+            let _ = InvalidateRect(Some(self.ring), None, false);
+            let _ = UpdateWindow(self.ring);
+        }
     }
 
     fn toggle_lock(&self, window: HWND) -> Option<LRESULT> {
