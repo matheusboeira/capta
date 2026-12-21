@@ -160,6 +160,7 @@ pub struct Thickening {
 pub trait Canvas {
     fn stroke(&mut self, points: &[Point], ink: Ink);
     fn highlight(&mut self, points: &[Point], ink: Ink);
+    fn highlight_square(&mut self, points: &[Point], ink: Ink);
     fn stroke_rectangle(&mut self, area: Rect, ink: Ink);
     fn stroke_rounded(&mut self, area: Rect, radius: i32, ink: Ink);
     fn stroke_ellipse(&mut self, area: Rect, ink: Ink);
@@ -377,6 +378,7 @@ pub mod tests {
     pub enum Drawn {
         Stroke(Vec<Point>, Ink),
         Highlight(Vec<Point>, Ink),
+        SquareHighlight(Vec<Point>, Ink),
         Rectangle(Rect, Ink),
         RoundedRectangle(Rect, i32, Ink),
         Ellipse(Rect, Ink),
@@ -403,6 +405,10 @@ pub mod tests {
 
         fn highlight(&mut self, points: &[Point], ink: Ink) {
             self.drawn.push(Drawn::Highlight(points.to_vec(), ink));
+        }
+
+        fn highlight_square(&mut self, points: &[Point], ink: Ink) {
+            self.drawn.push(Drawn::SquareHighlight(points.to_vec(), ink));
         }
 
         fn stroke_rectangle(&mut self, area: Rect, ink: Ink) {
@@ -466,6 +472,7 @@ pub mod tests {
         let colors = drawing_of(shape).into_iter().filter_map(|drawn| match drawn {
             Drawn::Stroke(_, ink)
             | Drawn::Highlight(_, ink)
+            | Drawn::SquareHighlight(_, ink)
             | Drawn::Rectangle(_, ink)
             | Drawn::RoundedRectangle(_, _, ink)
             | Drawn::Ellipse(_, ink) => Some(ink.color),

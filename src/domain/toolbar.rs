@@ -46,10 +46,11 @@ const LINES: [Tool; 2] = [Tool::Stroke(Stroke::Arrow), Tool::Stroke(Stroke::Line
 const BOXES: [Tool; 2] = [Tool::Stroke(Stroke::Rectangle), Tool::Stroke(Stroke::Ellipse)];
 const FAMILIES: [&[Tool]; 7] = [&[PEN], &LINES, &BOXES, &[MARKER], &[Tool::Text], &[Tool::Badge], &EFFECTS];
 const FAMILIES_WITH_VARIANTS: [&[Tool]; 3] = [&LINES, &BOXES, &EFFECTS];
-const TOOL_EXTRAS: [(Tool, &[Extra]); 3] = [
+const TOOL_EXTRAS: [(Tool, &[Extra]); 4] = [
     (Tool::Stroke(Stroke::Arrow), &[Extra::TwoHeads]),
     (Tool::Stroke(Stroke::Rectangle), &[Extra::Filled, Extra::Rounded]),
     (Tool::Stroke(Stroke::Ellipse), &[Extra::Filled]),
+    (Tool::Stroke(Stroke::Marker), &[Extra::SquareEnds]),
 ];
 
 const COLORS: [Button; PALETTE.len()] = [

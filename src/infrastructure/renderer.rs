@@ -25,11 +25,17 @@ const ROUNDED: Nib = Nib {
 
 const MITERED: Nib = Nib { line_join: LineJoin::Miter, ..ROUNDED };
 
-const HIGHLIGHTER: Nib = Nib {
+const ON_LIGHT: Nib = Nib {
     line_cap: LineCap::Square,
     line_join: LineJoin::Round,
     blend_mode: BlendMode::Multiply,
 };
+
+const ON_DARK: Nib = Nib { blend_mode: BlendMode::Screen, ..ON_LIGHT };
+const HIGHLIGHTERS: [Nib; 2] = [ON_DARK, ON_LIGHT];
+const LIGHT_GROUND: u32 = 128;
+const LUMINANCE_WEIGHTS: [u32; 3] = [722, 7152, 2126];
+const LUMINANCE_SCALE: u32 = 10_000;
 
 #[derive(Clone, Copy)]
 struct Nib {
@@ -76,6 +82,17 @@ impl<'a> FrameCanvas<'a> {
         pixmap.stroke_path(path, &paint, &stroke, transform, None);
     }
 
+    fn mark(&mut self, points: &[Point], ink: Ink, line_cap: LineCap) {
+        let Some(path) = polylines(runs_touching(points, ink, self.painted().inflated(ink.width))) else {
+            return;
+        };
+
+        let ground = Rect::around(points).inflated(ink.width);
+        let nib = HIGHLIGHTERS[usize::from(is_light(self.screen.average(ground)))];
+        self.frame.make_opaque(ground.translated(self.origin.opposite()));
+        self.stroke_path(&path, ink, Nib { line_cap, ..nib });
+    }
+
     fn painted(&self) -> Rect {
         Rect::sized(self.origin, self.frame.size())
     }
@@ -101,15 +118,11 @@ impl Canvas for FrameCanvas<'_> {
     }
 
     fn highlight(&mut self, points: &[Point], ink: Ink) {
-        let square_ends = self.painted().inflated(ink.width);
+        self.mark(points, ink, LineCap::Round);
+    }
 
-        let Some(path) = polylines(runs_touching(points, ink, square_ends)) else {
-            return;
-        };
-
-        let under = Rect::around(points).inflated(ink.width).translated(self.origin.opposite());
-        self.frame.make_opaque(under);
-        self.stroke_path(&path, ink, HIGHLIGHTER);
+    fn highlight_square(&mut self, points: &[Point], ink: Ink) {
+        self.mark(points, ink, LineCap::Square);
     }
 
     fn stroke_rectangle(&mut self, area: Rect, ink: Ink) {
@@ -230,6 +243,13 @@ impl Canvas for FrameCanvas<'_> {
     }
 }
 
+fn is_light(pixel: u32) -> bool {
+    let channels =
+        LUMINANCE_WEIGHTS.iter().enumerate().map(|(channel, weight)| (pixel >> (8 * channel) & 0xFF) * weight);
+
+    channels.sum::<u32>() / LUMINANCE_SCALE >= LIGHT_GROUND
+}
+
 pub(super) fn paint_of(color: Color, opacity: u8) -> Paint<'static> {
     Paint {
         shader: Shader::SolidColor(in_bgra_order(color, opacity)),
@@ -328,9 +348,18 @@ mod tests {
         frame_of(20, &[WHITE; 400])
     }
 
+    fn screen_under(frame: &Frame) -> Frame {
+        let size = frame.size();
+        let mut screen = Frame::blank(Size { width: 2 * ORIGIN.x, height: 2 * ORIGIN.y }).unwrap();
+        screen.fill(screen.bounds(), Point::default(), frame.pixels()[0]);
+        screen.paste(Rect::sized(ORIGIN, size), Point::default(), frame.pixels());
+
+        screen
+    }
+
     fn draw(frame: &mut Frame, stroke: Stroke, from: Point, to: Point) {
         let fonts = Fonts::new(TEXT_FACE).unwrap();
-        let screen = white_frame();
+        let screen = screen_under(frame);
         let mut shape = stroke.start(from, Ink { color: RED, width: 4, opacity: FULL_OPACITY });
         shape.extend(to);
         shape.draw(&mut FrameCanvas::new(frame, ORIGIN, &screen, &fonts));
@@ -445,18 +474,48 @@ mod tests {
 
     #[test]
     fn a_marker_leaves_dark_text_under_it_dark() {
-        let mut frame = frame_of(20, &[0xFF00_0000; 400]);
+        let mut page = [WHITE; 400];
+        page[210] = 0xFF00_0000;
+        let mut frame = frame_of(20, &page);
         draw(&mut frame, Stroke::Marker, Point { x: 102, y: 210 }, Point { x: 118, y: 210 });
 
         assert_eq!(pixel_at(&frame, Point { x: 10, y: 10 }) & COLOR_BITS, 0);
     }
 
     #[test]
-    fn a_marker_ends_square_past_the_reach_of_a_round_end() {
-        let mut frame = white_frame();
-        draw(&mut frame, Stroke::Marker, Point { x: 104, y: 210 }, Point { x: 112, y: 210 });
+    fn a_marker_on_a_dark_ground_lightens_it_and_keeps_light_text_light() {
+        let dark = 0xFF1E_1F22;
+        let mut page = [dark; 400];
+        page[215] = WHITE;
+        let mut frame = frame_of(20, &page);
+        draw(&mut frame, Stroke::Marker, Point { x: 102, y: 210 }, Point { x: 118, y: 210 });
 
-        assert_ne!(pixel_at(&frame, Point { x: 19, y: 3 }) & COLOR_BITS, WHITE);
+        assert!(pixel_at(&frame, Point { x: 10, y: 10 }) & COLOR_BITS > dark & COLOR_BITS);
+        assert_eq!(pixel_at(&frame, Point { x: 15, y: 10 }) & COLOR_BITS, WHITE);
+    }
+
+    fn mark(paint: fn(&mut FrameCanvas, &[Point], Ink)) -> Frame {
+        let mut frame = white_frame();
+        let screen = screen_under(&frame);
+        let fonts = Fonts::new(TEXT_FACE).unwrap();
+        let points = [Point { x: 104, y: 210 }, Point { x: 112, y: 210 }];
+        paint(
+            &mut FrameCanvas::new(&mut frame, ORIGIN, &screen, &fonts),
+            &points,
+            Ink { color: RED, width: 16, opacity: FULL_OPACITY },
+        );
+
+        frame
+    }
+
+    #[test]
+    fn a_square_marker_ends_past_the_reach_of_a_round_one() {
+        let corner = Point { x: 19, y: 3 };
+        let square = mark(|canvas, points, ink| canvas.highlight_square(points, ink));
+        let round = mark(|canvas, points, ink| canvas.highlight(points, ink));
+
+        assert_ne!(pixel_at(&square, corner) & COLOR_BITS, WHITE);
+        assert_eq!(pixel_at(&round, corner) & COLOR_BITS, WHITE);
     }
 
     #[test]

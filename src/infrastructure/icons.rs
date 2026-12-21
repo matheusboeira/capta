@@ -18,6 +18,7 @@ pub const ARROW: Icon = Icon(arrow);
 pub const TWO_HEADS: Icon = Icon(two_heads);
 pub const FILLED: Icon = Icon(filled);
 pub const ROUNDED: Icon = Icon(rounded);
+pub const SQUARE_ENDS: Icon = Icon(square_ends);
 pub const RECTANGLE: Icon = Icon(rectangle);
 pub const ELLIPSE: Icon = Icon(ellipse);
 pub const MARKER: Icon = Icon(marker);
@@ -120,6 +121,12 @@ fn rounded(path: &mut PathBuilder) {
     path.line_to(5.0, 13.0);
     path.cubic_to(5.0, 8.6, 8.6, 5.0, 13.0, 5.0);
     path.line_to(19.0, 5.0);
+}
+
+fn square_ends(path: &mut PathBuilder) {
+    closed(path, &[at(5.0, 9.5), at(19.0, 9.5), at(19.0, 14.5), at(5.0, 14.5)]);
+    lines(path, &[at(6.0, 11.0), at(18.0, 11.0)]);
+    lines(path, &[at(6.0, 13.0), at(18.0, 13.0)]);
 }
 
 fn rectangle(path: &mut PathBuilder) {
