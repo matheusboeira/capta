@@ -22,7 +22,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="assets/screenshot-light.png">
-    <img src="assets/screenshot.png" alt="The capture overlay: an area picked over a window, a box and an arrow on a button, a highlighted line, two numbered steps and the toolbar">
+    <img src="assets/screenshot.png" alt="The capture overlay: an area picked over a window, a numbered step pointing at a title, a highlighted line, a small note on a blue background with an arrow pointing at another line, a circle around a card's title, a filled box with round corners on a button, hidden digits, a second numbered step and the toolbar">
   </picture>
 </p>
 
