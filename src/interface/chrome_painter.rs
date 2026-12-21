@@ -15,7 +15,7 @@ use windows::{
 use crate::{
     application::{
         caption::{CaptionAction, CaptionButton, TitleBar, ZOOM},
-        chrome::{Chrome, Label, Loupe, OptionsTitle, ToolbarChrome, ToolbarItem},
+        chrome::{Chrome, Guide, Label, Loupe, OptionsTitle, ToolbarChrome, ToolbarItem},
         copied_card::{CARD_ACTIONS, CardAction, CopiedCard},
         corner_bar::CornerButtons,
         notice::report_parts,
@@ -30,7 +30,7 @@ use crate::{
         geometry::{Point, Rect, Scale, Size},
         image::Image,
         settings::ColorFormat,
-        shapes::{Color, PALETTE, Stroke, Tool},
+        shapes::{Color, EXTRAS, PALETTE, Stroke, Tool},
         toolbar::{BarLook, Button},
     },
     infrastructure::{
@@ -84,6 +84,9 @@ const PRIVATE_OUTLINE_WIDTH: f32 = 1.6;
 const PRIVATE_DASH: f32 = 4.0;
 const PRIVATE_RADIUS: f32 = 6.0;
 const PICKED_OUTLINE_WIDTH: f32 = 2.0;
+const GUIDE_WIDTH: f32 = 1.5;
+const GUIDE_DASH: f32 = 5.0;
+const GUIDE_SHADOW: Tint = Tint { color: BLACK, opacity: 0x80 };
 const HOVERED_OUTLINE_WIDTH: f32 = 1.0;
 const ICON_SIZE: i32 = 18;
 const CARD_TEXT: i32 = 12;
@@ -94,6 +97,7 @@ const COUNTDOWN_RING: f32 = 26.0;
 const COUNTDOWN_WIDTH: f32 = 2.0;
 const SMALL_ICON: i32 = 8;
 const CARD_ICONS: [Icon; 4] = [icons::PEN, icons::PIN, icons::SAVE, icons::CLOSE];
+const EXTRA_ICONS: [Icon; EXTRAS.len()] = [icons::TWO_HEADS, icons::FILLED, icons::ROUNDED];
 const HALO_WIDTH: i32 = 2;
 const HALO_OPACITY: u8 = 0x40;
 const PICKED_CELL_RING: i32 = 1;
@@ -1019,6 +1023,10 @@ impl ChromePainter {
             self.paint_label(dc, canvas, tip);
         }
 
+        if let Some(guide) = &chrome.guide {
+            self.paint_label(dc, canvas, &guide.label);
+        }
+
         if let Some(area) = chrome.editing_box {
             let _ = unsafe { DrawFocusRect(dc, &win_rect(area)) };
         }
@@ -1033,6 +1041,10 @@ impl ChromePainter {
 
         if let Some(area) = chrome.marquee {
             self.paint_detected_line(canvas, area, PICKING);
+        }
+
+        if let Some(guide) = &chrome.guide {
+            self.paint_guide_line(canvas, guide);
         }
 
         if let Some(area) = chrome.hovered_outline {
@@ -1063,6 +1075,13 @@ impl ChromePainter {
 
             canvas.outline_dashed(*area, self.scale.exact_px(PRIVATE_RADIUS), Tint::opaque(PRIVATE), dashes);
         }
+    }
+
+    fn paint_guide_line(&self, canvas: &mut ChromeCanvas, guide: &Guide) {
+        let (width, length) = (self.scale.exact_px(GUIDE_WIDTH), self.scale.exact_px(GUIDE_DASH));
+        let shadow = Dashes { width: width + 2.0 * HAIRLINE, length };
+        canvas.line_dashed(guide.from, guide.to, GUIDE_SHADOW, shadow);
+        canvas.line_dashed(guide.from, guide.to, Tint::opaque(ACCENT), Dashes { width, length });
     }
 
     fn paint_selection_line(&self, canvas: &mut ChromeCanvas, area: Rect) {
@@ -1327,6 +1346,7 @@ impl BarPainter<'_> {
         let inset = match item.button {
             Button::Variant(_)
             | Button::Backing
+            | Button::Extra(_)
             | Button::Color(_)
             | Button::Size(_)
             | Button::HideData
@@ -1453,6 +1473,7 @@ fn icon(button: Button) -> Option<Icon> {
         Button::Tool(tool) | Button::Variant(tool) => Some(tool_icon(tool)),
         Button::Color(_) | Button::Size(_) | Button::HideData => None,
         Button::Backing => Some(icons::TEXT_ON_PLATE),
+        Button::Extra(extra) => Some(EXTRA_ICONS[extra as usize]),
         Button::Delete => Some(icons::TRASH),
         Button::Undo => Some(icons::UNDO),
         Button::Redo => Some(icons::REDO),
@@ -1750,6 +1771,7 @@ mod tests {
             gathered_frame: None,
             gathered_outlines: Vec::new(),
             marquee: None,
+            guide: None,
         }
     }
 

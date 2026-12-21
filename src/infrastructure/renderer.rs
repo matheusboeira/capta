@@ -1,4 +1,4 @@
-use tiny_skia::{FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Shader, Stroke, Transform};
+use tiny_skia::{BlendMode, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Shader, Stroke, Transform};
 
 use super::{
     blurring::{Blurring, Source, blurred},
@@ -17,6 +17,27 @@ const CIRCLE_CONTROL: f32 = 0.552_284_7;
 const HALF: f32 = 2.0;
 const HALVES: i32 = 2;
 
+const ROUNDED: Nib = Nib {
+    line_cap: LineCap::Round,
+    line_join: LineJoin::Round,
+    blend_mode: BlendMode::SourceOver,
+};
+
+const MITERED: Nib = Nib { line_join: LineJoin::Miter, ..ROUNDED };
+
+const HIGHLIGHTER: Nib = Nib {
+    line_cap: LineCap::Square,
+    line_join: LineJoin::Round,
+    blend_mode: BlendMode::Multiply,
+};
+
+#[derive(Clone, Copy)]
+struct Nib {
+    line_cap: LineCap,
+    line_join: LineJoin,
+    blend_mode: BlendMode,
+}
+
 pub struct FrameCanvas<'a> {
     frame: &'a mut Frame,
     origin: Point,
@@ -33,21 +54,30 @@ impl<'a> FrameCanvas<'a> {
         Transform::from_translate(-self.origin.x as f32, -self.origin.y as f32)
     }
 
-    fn stroke_path(&mut self, path: &Path, ink: Ink, line_join: LineJoin) {
+    fn stroke_path(&mut self, path: &Path, ink: Ink, nib: Nib) {
         let transform = self.transform();
 
         let stroke = Stroke {
             width: ink.width as f32,
-            line_cap: LineCap::Round,
-            line_join,
+            line_cap: nib.line_cap,
+            line_join: nib.line_join,
             ..Default::default()
+        };
+
+        let paint = Paint {
+            blend_mode: nib.blend_mode,
+            ..paint_of(ink.color, ink.opacity)
         };
 
         let Some(mut pixmap) = self.frame.pixmap() else {
             return;
         };
 
-        pixmap.stroke_path(path, &paint_of(ink.color, ink.opacity), &stroke, transform, None);
+        pixmap.stroke_path(path, &paint, &stroke, transform, None);
+    }
+
+    fn painted(&self) -> Rect {
+        Rect::sized(self.origin, self.frame.size())
     }
 
     fn fill_path(&mut self, path: &Path, color: Color, opacity: u8) {
@@ -63,13 +93,23 @@ impl<'a> FrameCanvas<'a> {
 
 impl Canvas for FrameCanvas<'_> {
     fn stroke(&mut self, points: &[Point], ink: Ink) {
-        let painted = Rect::sized(self.origin, self.frame.size());
-
-        let Some(path) = polylines(runs_touching(points, ink, painted)) else {
+        let Some(path) = polylines(runs_touching(points, ink, self.painted())) else {
             return;
         };
 
-        self.stroke_path(&path, ink, LineJoin::Round);
+        self.stroke_path(&path, ink, ROUNDED);
+    }
+
+    fn highlight(&mut self, points: &[Point], ink: Ink) {
+        let square_ends = self.painted().inflated(ink.width);
+
+        let Some(path) = polylines(runs_touching(points, ink, square_ends)) else {
+            return;
+        };
+
+        let under = Rect::around(points).inflated(ink.width).translated(self.origin.opposite());
+        self.frame.make_opaque(under);
+        self.stroke_path(&path, ink, HIGHLIGHTER);
     }
 
     fn stroke_rectangle(&mut self, area: Rect, ink: Ink) {
@@ -77,7 +117,15 @@ impl Canvas for FrameCanvas<'_> {
             return;
         };
 
-        self.stroke_path(&path, ink, LineJoin::Miter);
+        self.stroke_path(&path, ink, MITERED);
+    }
+
+    fn stroke_rounded(&mut self, area: Rect, radius: i32, ink: Ink) {
+        let Some(path) = rounded(area, radius) else {
+            return;
+        };
+
+        self.stroke_path(&path, ink, ROUNDED);
     }
 
     fn stroke_ellipse(&mut self, area: Rect, ink: Ink) {
@@ -85,7 +133,7 @@ impl Canvas for FrameCanvas<'_> {
             return;
         };
 
-        self.stroke_path(&path, ink, LineJoin::Round);
+        self.stroke_path(&path, ink, ROUNDED);
     }
 
     fn fill_triangle(&mut self, corners: [Vector; 3], color: Color) {
@@ -109,15 +157,23 @@ impl Canvas for FrameCanvas<'_> {
     }
 
     fn fill_rounded(&mut self, area: Rect, radius: i32, color: Color) {
-        let [from, _, to, _] = area.corners().map(Vector::from);
-        let mut builder = PathBuilder::new();
-        push_rounded(&mut builder, from, to, radius as f32);
+        self.tint_box(area, radius, color, FULL_OPACITY);
+    }
 
-        let Some(path) = builder.finish() else {
+    fn tint_box(&mut self, area: Rect, radius: i32, color: Color, opacity: u8) {
+        let Some(path) = rounded(area, radius) else {
             return;
         };
 
-        self.fill_path(&path, color, FULL_OPACITY);
+        self.fill_path(&path, color, opacity);
+    }
+
+    fn tint_oval(&mut self, area: Rect, color: Color, opacity: u8) {
+        let Some(path) = oval(area).and_then(PathBuilder::from_oval) else {
+            return;
+        };
+
+        self.fill_path(&path, color, opacity);
     }
 
     fn write(&mut self, at: Point, text: &str, font: Font) {
@@ -203,6 +259,14 @@ fn trace_onto(builder: &mut PathBuilder, points: impl IntoIterator<Item = Vector
     }
 
     Some(())
+}
+
+fn rounded(area: Rect, radius: i32) -> Option<Path> {
+    let [from, _, to, _] = area.corners().map(Vector::from);
+    let mut builder = PathBuilder::new();
+    push_rounded(&mut builder, from, to, radius as f32);
+
+    builder.finish()
 }
 
 fn oval(area: Rect) -> Option<tiny_skia::Rect> {
@@ -377,6 +441,22 @@ mod tests {
 
         assert_ne!(marked, WHITE);
         assert_ne!(marked & 0x00FF_FFFF, BGRA_RED & 0x00FF_FFFF);
+    }
+
+    #[test]
+    fn a_marker_leaves_dark_text_under_it_dark() {
+        let mut frame = frame_of(20, &[0xFF00_0000; 400]);
+        draw(&mut frame, Stroke::Marker, Point { x: 102, y: 210 }, Point { x: 118, y: 210 });
+
+        assert_eq!(pixel_at(&frame, Point { x: 10, y: 10 }) & COLOR_BITS, 0);
+    }
+
+    #[test]
+    fn a_marker_ends_square_past_the_reach_of_a_round_end() {
+        let mut frame = white_frame();
+        draw(&mut frame, Stroke::Marker, Point { x: 104, y: 210 }, Point { x: 112, y: 210 });
+
+        assert_ne!(pixel_at(&frame, Point { x: 19, y: 3 }) & COLOR_BITS, WHITE);
     }
 
     #[test]

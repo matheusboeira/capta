@@ -3,7 +3,7 @@ use std::rc::Rc;
 use super::{
     bar::Bar,
     bar_hover::{BarHover, Hovered},
-    chrome::{self, Chrome, ChromeText, LABEL_TEXT_HEIGHT, Label, Loupe},
+    chrome::{self, Chrome, ChromeText, Guide, LABEL_TEXT_HEIGHT, Label, Loupe},
     element_search::ElementSearch,
     gathering::{Gathering, toggled, touched_by},
     loupe::loupe_at,
@@ -15,7 +15,7 @@ use super::{
     recent_areas::{Recalled, RecentAreas, on_screen},
     size_form::{BadgeButton, FormLook, SizeBadge, SizeForm},
     text_editing::TextEditing,
-    tips::{blocked_tip, tip_text},
+    tips::{blocked_tip, tip_text, with_shift_hint},
     toolbar_view::ToolbarView,
     viewport::Viewport,
     window_targets::WindowTargets,
@@ -33,7 +33,7 @@ use crate::domain::{
     selection::{
         Adjustable, Croppable, Drag, Handle, Selecting, handle_at, handle_squares, label_origin, square_around,
     },
-    shapes::{Backing, Badge, Font, Ink, Measures, PALETTE, Shape, Stroke, Text, Thickening, Tool},
+    shapes::{Backing, Badge, Extra, Font, Ink, Measures, PALETTE, Shape, Stroke, Text, Thickening, Tool},
     spine::Spine,
     styles::{MINIMUM_THICKNESS, Style, StyleChange},
     texts::Texts,
@@ -43,6 +43,7 @@ use crate::domain::{
 type DraggedArea = fn(Drag, Point, Rect) -> Rect;
 type PulledArea = fn(&CaptureSession, Drag, Rect) -> Rect;
 type PickedEnd = fn(&dyn Shape, usize, Point) -> Point;
+type StrokeMove = fn(&mut dyn Shape, Point) -> Rect;
 type ChosenPlace = fn(usize, usize) -> usize;
 
 const GRIP_REACH: i32 = 6;
@@ -57,7 +58,7 @@ const OUTLINE_GAP: i32 = 4;
 const PRIVATE_GAP: i32 = 4;
 const DRAGGED_AREAS: [DraggedArea; 2] = [Drag::selection, Drag::proportional];
 const PULLED_AREAS: [PulledArea; 2] = [|_, _, area| area, CaptureSession::pulled];
-const STROKE_ENDS: [fn(&dyn Shape, Point) -> Point; 2] = [|_, at| at, |stroke, at| stroke.constrained(at)];
+const STROKE_MOVES: [StrokeMove; 2] = [|stroke, at| stroke.extend(at), |stroke, at| stroke.extend_straight(at)];
 const PICKED_ENDS: [PickedEnd; 2] = [|_, _, at| at, |shape, end, at| shape.constrained_end(end, at)];
 const PICKED_NUDGES: [i32; 2] = [1, 10];
 const DUPLICATE_OFFSET: i32 = 12;
@@ -66,6 +67,9 @@ const CHOSEN_IN_FRONT: ChosenPlace = |all, chosen| all - chosen;
 const CHOSEN_BEHIND: ChosenPlace = |_, _| 0;
 const ONE_PIXEL: Size = Size { width: 1, height: 1 };
 const FORM_SHADOW: i32 = 12;
+const GUIDE_RUN: i32 = 48;
+const GUIDE_LABEL_OFFSET: i32 = 16;
+const GUIDE_REACH: i32 = 3;
 
 const TOOL_KEYS: [(Key, Tool); 12] = [
     (Key::V, Tool::Select),
@@ -138,6 +142,7 @@ pub struct CaptureSession {
     picking: Picking,
     gathering: Gathering,
     stroke: Option<Box<dyn Shape>>,
+    is_straightening: bool,
     typing: TextEditing,
     choices: LastChoices,
     bar_hover: BarHover,
@@ -182,6 +187,7 @@ impl CaptureSession {
             picking: Picking::default(),
             gathering: Gathering::default(),
             stroke: None,
+            is_straightening: false,
             typing: TextEditing::new(text_measure),
             choices: LastChoices::default(),
             bar_hover: BarHover::default(),
@@ -392,6 +398,7 @@ impl CaptureSession {
     }
 
     pub fn move_to(&mut self, at: Point, modifiers: Modifiers) {
+        let guide_before = self.guide_areas();
         self.pointer = Some(at);
         self.hover(at, modifiers);
         let pixel = self.on_picture(at);
@@ -411,15 +418,12 @@ impl CaptureSession {
         self.extend_outlines(stretched);
         self.drag_gathered(pixel);
         self.drag_picked(pixel, dragged_area, PICKED_ENDS[usize::from(modifiers.is_shift)]);
-        let stroke_end = STROKE_ENDS[usize::from(modifiers.is_shift)];
+        let stroke_move = STROKE_MOVES[usize::from(modifiers.is_shift)];
         let pixel = self.kept_on_paper(pixel);
-
-        let changed = self.stroke.as_mut().map(|stroke| {
-            let end = stroke_end(stroke.as_ref(), pixel);
-            stroke.extend(end)
-        });
-
+        let changed = self.stroke.as_mut().map(|stroke| stroke_move(stroke.as_mut(), pixel));
+        self.is_straightening = modifiers.is_shift;
         self.dirty.extend(changed);
+        self.dirty_on_window.extend(guide_before.into_iter().chain(self.guide_areas()));
     }
 
     pub fn release(&mut self) {
@@ -449,6 +453,8 @@ impl CaptureSession {
             self.refresh_toolbar();
             return;
         }
+
+        self.dirty_on_window.extend(self.guide_areas());
 
         let Some(stroke) = self.stroke.take() else {
             return;
@@ -803,7 +809,30 @@ impl CaptureSession {
                 .map(|bounds| self.shown(self.outline(bounds)))
                 .collect(),
             marquee: self.gathering.marquee().map(|area| self.shown(area)),
+            guide: self.guide(),
         })
+    }
+
+    fn guide(&self) -> Option<Guide> {
+        let stroke = self.stroke.as_deref().filter(|_| self.is_straightening)?;
+        let span = stroke.guide().filter(|span| span.has_length())?;
+        let pointer = self.pointer?;
+        let offset = self.scale.px(GUIDE_LABEL_OFFSET);
+        let text = format!("{}°", span.degrees());
+        let origin = pointer.translated(Point { x: offset, y: offset });
+        let area = Rect::sized(origin, self.label_size(&text)).moved_inside(self.stage());
+
+        Some(Guide {
+            from: self.viewport.point_on_window(span.from),
+            to: self.viewport.point_on_window(span.stretched(self.picture_px(GUIDE_RUN)).to),
+            label: Label { text, area, text_height: self.scale.px(LABEL_TEXT_HEIGHT) },
+        })
+    }
+
+    fn guide_areas(&self) -> Vec<Rect> {
+        let reach = self.scale.px(GUIDE_REACH);
+
+        self.guide().map(|guide| guide.areas(reach)).into_iter().flatten().collect()
     }
 
     fn outlined(&self, area: Rect) -> Option<Rect> {
@@ -845,6 +874,7 @@ impl CaptureSession {
             gathered_frame: None,
             gathered_outlines: Vec::new(),
             marquee: None,
+            guide: None,
         }
     }
 
@@ -1101,14 +1131,14 @@ impl CaptureSession {
         Some(self.outline(layer.bounds()))
     }
 
-    fn picked_ends(&self) -> Option<[Point; 2]> {
+    fn picked_ends(&self) -> Option<Vec<Point>> {
         self.picking.current()?.ends()
     }
 
     fn picked_handles(&self) -> Vec<Rect> {
         let size = self.scale.px(HANDLE_SIZE);
         let shown_end = |end| square_around(self.viewport.point_on_window(end), size);
-        let ends = self.picked_ends().map(|ends| ends.map(shown_end).to_vec());
+        let ends = self.picked_ends().map(|ends| ends.into_iter().map(shown_end).collect());
 
         ends.or_else(|| self.picked_frame().map(|frame| handle_squares(self.shown(frame), size))).unwrap_or_default()
     }
@@ -1231,7 +1261,10 @@ impl CaptureSession {
     }
 
     fn start_stroke(&mut self, stroke: Stroke, at: Point) {
-        self.begin_shape(stroke.start(at, self.ink()));
+        let shape = stroke.start(at, self.ink());
+        let styled = shape.with_extras(self.style().extras);
+
+        self.begin_shape(styled.unwrap_or(shape));
     }
 
     fn start_badge(&mut self, at: Point) {
@@ -1329,6 +1362,7 @@ impl CaptureSession {
             Button::Tool(tool) => self.choose_tool(tool),
             Button::Variant(tool) => self.choose_variant(tool),
             Button::Backing => self.choose_backing(self.toolbar().shown_backing().other()),
+            Button::Extra(extra) => self.toggle_extra(extra),
             Button::Color(index) => self.choose_color(index),
             Button::Size(index) => self.choose_size(index),
             Button::HideData => self.hide_all(),
@@ -1574,6 +1608,15 @@ impl CaptureSession {
         });
 
         self.edit_text(|text| *text = text.clone().on(backing));
+        self.refresh_toolbar();
+
+        Reaction::Continue
+    }
+
+    fn toggle_extra(&mut self, extra: Extra) -> Reaction {
+        let extras = self.toolbar().shown_extras().toggled(extra);
+        self.restyle(StyleChange { extras: Some(extras), ..StyleChange::default() });
+        self.change_picked(|layer| layer.with_extras(extras).map_or_else(|| Rc::clone(layer), Rc::from));
         self.refresh_toolbar();
 
         Reaction::Continue
@@ -2114,7 +2157,7 @@ impl CaptureSession {
         let (button, place) = self.bar_hover.tip_on()?;
         let anchor = Anchor { button: place, panel: self.panel_around(area, place) };
         let told = if self.toolbar().is_enabled(button) { tip_text } else { blocked_tip };
-        let text = told(button, self.texts).to_string();
+        let text = with_shift_hint(told(button, self.texts), button, self.texts);
         let size = self.label_size(&text);
         let origin = self.bar.tip_origin(anchor, size, self.stage());
 
@@ -2254,7 +2297,7 @@ mod tests {
         domain::{
             elements::Element,
             shapes::{
-                Color,
+                Color, Extras,
                 tests::{Drawn, colors_of, drawing_of},
             },
             texts::PORTUGUESE,
@@ -4143,7 +4186,7 @@ mod tests {
         let shown = twice.area_on_window(shape_bounds(&session)[0]);
         let painted = session.take_dirty().into_iter().reduce(Rect::union).unwrap();
 
-        assert_eq!(ends, Some([point(120, 70), point(220, 170)]));
+        assert_eq!(ends, Some(vec![point(120, 70), point(220, 170)]));
         assert_eq!(painted.intersection(shown), Some(shown));
     }
 
@@ -4340,6 +4383,73 @@ mod tests {
         drag(&mut session, point(500, 200), point(700, 200));
 
         session
+    }
+
+    fn with_arrow() -> CaptureSession {
+        let mut session = selected();
+        click(&mut session, Button::Tool(Tool::Stroke(Stroke::Arrow)));
+        drag(&mut session, point(500, 200), point(700, 200));
+
+        session
+    }
+
+    fn extras_drawn(session: &CaptureSession) -> Vec<Extras> {
+        session.shapes().filter_map(|shape| shape.extras()).collect()
+    }
+
+    const TWO_HEADS: Button = Button::Extra(Extra::TwoHeads);
+
+    #[test]
+    fn the_second_head_lights_up_and_stays_for_the_next_arrows() {
+        let mut session = selected();
+        click(&mut session, Button::Tool(Tool::Stroke(Stroke::Arrow)));
+        click(&mut session, TWO_HEADS);
+        drag(&mut session, point(500, 200), point(700, 200));
+
+        assert!(is_active(&session, TWO_HEADS));
+        assert_eq!(extras_drawn(&session), vec![Extras::NONE.toggled(Extra::TwoHeads)]);
+        assert!(session.choices().style_of(Tool::Stroke(Stroke::Arrow)).extras.has(Extra::TwoHeads));
+    }
+
+    #[test]
+    fn the_second_head_goes_on_a_picked_arrow_and_undo_takes_it_off() {
+        let mut session = with_arrow();
+        drag(&mut session, point(560, 200), point(560, 200));
+        click(&mut session, TWO_HEADS);
+
+        assert_eq!(extras_drawn(&session), vec![Extras::NONE.toggled(Extra::TwoHeads)]);
+
+        session.key(Key::Z, CONTROL);
+
+        assert_eq!(extras_drawn(&session), vec![Extras::NONE]);
+    }
+
+    #[test]
+    fn a_rectangle_takes_a_fill_and_round_corners_and_the_ellipse_keeps_its_own_choice() {
+        let mut session = selected();
+        click(&mut session, Button::Tool(Tool::Stroke(Stroke::Rectangle)));
+        click(&mut session, Button::Extra(Extra::Filled));
+        click(&mut session, Button::Extra(Extra::Rounded));
+        drag(&mut session, point(500, 200), point(600, 260));
+        click(&mut session, Button::Tool(Tool::Stroke(Stroke::Ellipse)));
+        let ellipse_lit = is_active(&session, Button::Extra(Extra::Filled));
+        drag(&mut session, point(500, 300), point(600, 360));
+        let filled_and_rounded = Extras::NONE.toggled(Extra::Filled).toggled(Extra::Rounded);
+
+        assert!(!ellipse_lit);
+        assert_eq!(extras_drawn(&session), vec![filled_and_rounded, Extras::NONE]);
+    }
+
+    #[test]
+    fn a_picked_arrow_has_a_handle_in_the_middle_that_bends_it() {
+        let mut session = with_arrow();
+        drag(&mut session, point(560, 200), point(560, 200));
+        let handles = session.chrome().map(|chrome| chrome.picked_handles.len());
+        drag(&mut session, point(600, 200), point(600, 140));
+        let ends = session.shapes().find_map(|shape| shape.ends());
+
+        assert_eq!(handles, Some(3));
+        assert_eq!(ends, Some(vec![point(500, 200), point(700, 200), point(600, 140)]));
     }
 
     fn shape_bounds(session: &CaptureSession) -> Vec<Rect> {
@@ -4809,6 +4919,60 @@ mod tests {
     }
 
     #[test]
+    fn shift_lays_a_pen_stroke_straight_from_where_it_started() {
+        let mut session = selected();
+        click(&mut session, PEN);
+        session.press(point(500, 200), NO_MODIFIERS);
+        session.move_to(point(560, 260), NO_MODIFIERS);
+        session.move_to(point(700, 206), SHIFT);
+        session.release();
+
+        assert_eq!(shape_bounds(&session), vec![Rect::spanning(point(500, 200), point(700, 200)).inflated(4)]);
+    }
+
+    #[test]
+    fn while_shift_holds_a_stroke_straight_a_guide_runs_on_past_it_with_its_angle_by_the_pointer() {
+        let mut session = selected();
+        click(&mut session, Button::Tool(Tool::Stroke(Stroke::Marker)));
+        session.press(point(500, 300), NO_MODIFIERS);
+        session.move_to(point(600, 204), SHIFT);
+        let guide = session.chrome().and_then(|chrome| chrome.guide).expect("a guide");
+
+        assert_eq!(guide.from, point(500, 300));
+        assert_eq!(guide.to, point(500 + 98 + 34, 300 - 98 - 34));
+        assert_eq!(guide.label.text, "45°");
+        assert_eq!(guide.label.area.origin(), point(616, 220));
+    }
+
+    #[test]
+    fn the_guide_goes_away_when_shift_is_let_go_and_when_the_stroke_ends() {
+        let mut session = selected();
+        click(&mut session, LINE);
+        session.press(point(500, 300), NO_MODIFIERS);
+        session.move_to(point(700, 310), SHIFT);
+        session.take_dirty();
+        session.move_to(point(700, 320), NO_MODIFIERS);
+        let cleared = session.take_dirty();
+
+        assert_eq!(session.chrome().and_then(|chrome| chrome.guide), None);
+        assert!(cleared.iter().any(|area| area.contains(point(730, 300))));
+
+        session.move_to(point(700, 310), SHIFT);
+        session.release();
+
+        assert_eq!(session.chrome().and_then(|chrome| chrome.guide), None);
+    }
+
+    #[test]
+    fn the_tip_of_a_drawing_tool_says_what_shift_does() {
+        let mut session = selected();
+        session.move_to(center_of(&session, PEN), NO_MODIFIERS);
+        session.show_tip();
+
+        assert_eq!(tip(&session).map(|tip| tip.text), Some("Caneta (P) · Shift deixa reto".to_owned()));
+    }
+
+    #[test]
     fn shift_with_an_arrow_key_nudges_the_picked_shape_ten_pixels() {
         let mut session = with_line();
         drag(&mut session, point(600, 200), point(600, 200));
@@ -4994,13 +5158,14 @@ mod tests {
     }
 
     #[test]
-    fn n_picks_the_badge_tool_and_each_click_places_the_next_number_where_it_is_let_go() {
+    fn n_picks_the_badge_tool_and_a_drag_points_the_next_number_at_where_it_is_let_go() {
         let mut session = badges_at(&[500]);
         drag(&mut session, point(600, 200), point(700, 300));
+        let second = session.shapes().nth(1);
 
         assert!(is_active(&session, BADGE));
         assert_eq!(numbers(&session), vec![Some(1), Some(2)]);
-        assert!(session.shapes().nth(1).is_some_and(|badge| badge.is_hit(point(700, 300), 0)));
+        assert!(second.is_some_and(|badge| badge.is_hit(point(600, 200), 0) && badge.is_hit(point(700, 300), 0)));
         assert_eq!(session.shapes().next().map(|badge| badge.bounds().width()), Some(30));
     }
 

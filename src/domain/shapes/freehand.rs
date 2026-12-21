@@ -1,26 +1,46 @@
-use super::{Canvas, Color, Ink, Measure, Shape, Stroke, Thickening, Tool, is_near_path, reach};
+use std::f32::consts::FRAC_1_SQRT_2;
+
+use super::{
+    ANTIALIAS_MARGIN, Canvas, Color, Ink, Measure, Shape, Span, Stroke, Thickening, Tool, is_near_path, reach,
+};
 use crate::domain::geometry::{Point, Rect};
 
-const PEN_WIDTH_FACTOR: i32 = 1;
 const MARKER_WIDTH_FACTOR: i32 = 4;
 const MARKER_OPACITY: u8 = 0x66;
+const STRAIGHT_POINTS: usize = 2;
+
+const PEN: Nib = Nib {
+    stroke: Stroke::Pen,
+    widening: 1,
+    trace: |canvas, points, ink| canvas.stroke(points, ink),
+    reach,
+};
+
+const MARKER: Nib = Nib {
+    stroke: Stroke::Marker,
+    widening: MARKER_WIDTH_FACTOR,
+    trace: |canvas, points, ink| canvas.highlight(points, ink),
+    reach: square_end_reach,
+};
+
+#[derive(Clone, Copy)]
+struct Nib {
+    stroke: Stroke,
+    widening: i32,
+    trace: fn(&mut dyn Canvas, &[Point], Ink),
+    reach: fn(Ink) -> i32,
+}
 
 #[derive(Clone)]
 pub struct Freehand {
     points: Vec<Point>,
     ink: Ink,
-    widening: i32,
-    stroke: Stroke,
+    nib: Nib,
 }
 
 impl Freehand {
     pub fn pen(at: Point, ink: Ink) -> Freehand {
-        Freehand {
-            points: vec![at, at],
-            ink,
-            widening: PEN_WIDTH_FACTOR,
-            stroke: Stroke::Pen,
-        }
+        Freehand { points: vec![at, at], ink, nib: PEN }
     }
 
     pub fn marker(at: Point, ink: Ink) -> Freehand {
@@ -30,16 +50,15 @@ impl Freehand {
             ..ink
         };
 
-        Freehand {
-            points: vec![at, at],
-            ink,
-            widening: MARKER_WIDTH_FACTOR,
-            stroke: Stroke::Marker,
-        }
+        Freehand { points: vec![at, at], ink, nib: MARKER }
     }
 
     fn last_point(&self) -> Point {
         self.points[self.points.len() - 1]
+    }
+
+    fn reach(&self) -> i32 {
+        (self.nib.reach)(self.ink)
     }
 }
 
@@ -51,11 +70,25 @@ impl Shape for Freehand {
             self.points.push(to);
         }
 
-        Rect::spanning(last, to).inflated(reach(self.ink))
+        Rect::spanning(last, to).inflated(self.reach())
+    }
+
+    fn extend_straight(&mut self, to: Point) -> Rect {
+        let before = self.bounds();
+        let start = self.points[0];
+        self.points = vec![start, Span::starting_at(start).angled(to)];
+
+        before.union(self.bounds())
+    }
+
+    fn guide(&self) -> Option<Span> {
+        let [from, to] = <[Point; STRAIGHT_POINTS]>::try_from(self.points.as_slice()).ok()?;
+
+        Some(Span { from, to })
     }
 
     fn bounds(&self) -> Rect {
-        Rect::around(&self.points).inflated(reach(self.ink))
+        Rect::around(&self.points).inflated(self.reach())
     }
 
     fn is_visible(&self) -> bool {
@@ -63,11 +96,11 @@ impl Shape for Freehand {
     }
 
     fn draw(&self, canvas: &mut dyn Canvas) {
-        canvas.stroke(&self.points, self.ink);
+        (self.nib.trace)(canvas, &self.points, self.ink);
     }
 
     fn is_hit(&self, at: Point, slop: i32) -> bool {
-        is_near_path(&self.points, at, reach(self.ink) + slop)
+        is_near_path(&self.points, at, self.reach() + slop)
     }
 
     fn recolored(&self, color: Color) -> Box<dyn Shape> {
@@ -79,21 +112,25 @@ impl Shape for Freehand {
     }
 
     fn tool(&self) -> Tool {
-        Tool::Stroke(self.stroke)
+        Tool::Stroke(self.nib.stroke)
     }
 
     fn thickened(&self, by: Thickening, _measure: Measure<'_>) -> Box<dyn Shape> {
-        let width = by.stroke.times(self.widening).stepped(self.ink.width, by.steps);
+        let width = by.stroke.times(self.nib.widening).stepped(self.ink.width, by.steps);
 
         Box::new(Freehand { ink: Ink { width, ..self.ink }, ..self.clone() })
     }
 
     fn reshaped(&self, to: Rect, _measure: Measure<'_>) -> Box<dyn Shape> {
-        let (area, onto) = (Rect::around(&self.points), to.deflated(reach(self.ink)));
+        let (area, onto) = (Rect::around(&self.points), to.deflated(self.reach()));
         let points = self.points.iter().map(|point| area.carry(*point, onto)).collect();
 
         Box::new(Freehand { points, ..self.clone() })
     }
+}
+
+fn square_end_reach(ink: Ink) -> i32 {
+    (ink.width as f32 * FRAC_1_SQRT_2).ceil() as i32 + ANTIALIAS_MARGIN
 }
 
 #[cfg(test)]
@@ -116,6 +153,49 @@ mod tests {
         let marker = Freehand::marker(point(0, 0), ink(3));
         let expected = Ink { width: 12, opacity: MARKER_OPACITY, ..ink(3) };
 
-        assert_eq!(drawing_of(&marker), vec![Drawn::Stroke(vec![point(0, 0), point(0, 0)], expected)]);
+        assert_eq!(drawing_of(&marker), vec![Drawn::Highlight(vec![point(0, 0), point(0, 0)], expected)]);
+    }
+
+    #[test]
+    fn a_straightened_stroke_runs_from_where_it_started_on_the_nearest_eighth_of_a_turn() {
+        let mut pen = Freehand::pen(point(10, 10), ink(4));
+        pen.extend(point(40, 30));
+        pen.extend(point(80, 15));
+        pen.extend_straight(point(110, 20));
+
+        assert_eq!(drawing_of(&pen), vec![Drawn::Stroke(vec![point(10, 10), point(110, 10)], ink(4))]);
+        assert_eq!(pen.guide(), Some(Span { from: point(10, 10), to: point(110, 10) }));
+    }
+
+    #[test]
+    fn letting_go_of_the_straight_line_carries_on_by_hand_from_its_end() {
+        let mut marker = Freehand::marker(point(0, 0), ink(3));
+        marker.extend_straight(point(100, 104));
+        marker.extend(point(130, 90));
+
+        let [Drawn::Highlight(points, _)] = &drawing_of(&marker)[..] else { panic!("one highlight") };
+
+        assert_eq!(marker.guide(), None);
+        assert_eq!(points, &vec![point(0, 0), point(102, 102), point(130, 90)]);
+    }
+
+    #[test]
+    fn straightening_repaints_the_hand_drawn_part_it_replaces() {
+        let mut pen = Freehand::pen(point(10, 10), ink(4));
+        pen.extend(point(10, 200));
+        let repainted = pen.extend_straight(point(200, 12));
+
+        assert!(repainted.contains(point(10, 200)));
+        assert!(repainted.contains(point(200, 10)));
+    }
+
+    #[test]
+    fn the_square_ends_of_a_marker_stay_inside_its_bounds_on_a_diagonal() {
+        let mut marker = Freehand::marker(point(100, 100), ink(10));
+        marker.extend_straight(point(200, 0));
+        let corner_reach = (40.0 * FRAC_1_SQRT_2).round() as i32;
+
+        assert!(marker.bounds().contains(point(200 + corner_reach, 0)));
+        assert!(marker.bounds().contains(point(200, -corner_reach)));
     }
 }

@@ -8,6 +8,7 @@ pub fn tip_text(button: Button, texts: &Texts) -> &'static str {
     match button {
         Button::Tool(tool) | Button::Variant(tool) => tool_tip(tool, texts),
         Button::Backing => texts.backing,
+        Button::Extra(extra) => texts.extras[extra as usize],
         Button::Color(index) => texts.colors.get(index).copied().unwrap_or_default(),
         Button::Size(index) => texts.sizes.get(index).copied().unwrap_or_default(),
         Button::HideData => texts.hide_one,
@@ -53,6 +54,25 @@ pub fn tool_tip(tool: Tool, texts: &Texts) -> &'static str {
     }
 }
 
+pub fn with_shift_hint(tip: &str, button: Button, texts: &Texts) -> String {
+    let (Button::Tool(tool) | Button::Variant(tool)) = button else {
+        return tip.to_owned();
+    };
+
+    shift_hint(tool, texts).map_or_else(|| tip.to_owned(), |hint| format!("{tip} · {hint}"))
+}
+
+fn shift_hint(tool: Tool, texts: &Texts) -> Option<&'static str> {
+    match tool {
+        Tool::Stroke(Stroke::Pen | Stroke::Line | Stroke::Arrow | Stroke::Marker) => Some(texts.shift_straight),
+        Tool::Stroke(Stroke::Rectangle | Stroke::Pixelate | Stroke::Spotlight | Stroke::Blur) => {
+            Some(texts.shift_square)
+        }
+        Tool::Stroke(Stroke::Ellipse) => Some(texts.shift_circle),
+        Tool::Text | Tool::Badge | Tool::Measure | Tool::Select => None,
+    }
+}
+
 pub fn name_and_key(tip: &'static str) -> (&'static str, Option<&'static str>) {
     let parts = tip.strip_suffix(')').and_then(|tip| tip.split_once(" ("));
 
@@ -73,6 +93,25 @@ mod tests {
         assert_eq!(tip_text(Button::Size(2), &PORTUGUESE), "Grossa");
         assert_eq!(tip_text(Button::Color(3), &ENGLISH), "Blue");
         assert_eq!(tip_text(Button::Color(4), &PORTUGUESE), "Roxo");
+    }
+
+    #[test]
+    fn the_tip_of_a_drawing_tool_says_what_shift_does() {
+        let marker = Button::Tool(Tool::Stroke(Stroke::Marker));
+        let ellipse = Button::Variant(Tool::Stroke(Stroke::Ellipse));
+
+        assert_eq!(
+            with_shift_hint(tip_text(marker, &PORTUGUESE), marker, &PORTUGUESE),
+            "Marca-texto (M) · Shift deixa reto"
+        );
+
+        assert_eq!(
+            with_shift_hint(tip_text(ellipse, &ENGLISH), ellipse, &ENGLISH),
+            "Ellipse (E) · Shift makes a circle"
+        );
+
+        assert_eq!(with_shift_hint("Desfazer (Ctrl+Z)", Button::Undo, &PORTUGUESE), "Desfazer (Ctrl+Z)");
+        assert_eq!(with_shift_hint("Texto (T)", Button::Tool(Tool::Text), &PORTUGUESE), "Texto (T)");
     }
 
     #[test]

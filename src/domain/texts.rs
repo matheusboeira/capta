@@ -1,4 +1,4 @@
-use super::settings::Language;
+use super::{settings::Language, shapes::EXTRAS};
 
 pub const PLACEHOLDER: &str = "{}";
 pub const DAY: &str = "{day}";
@@ -13,6 +13,9 @@ pub struct Texts {
     pub rectangle: &'static str,
     pub ellipse: &'static str,
     pub marker: &'static str,
+    pub shift_straight: &'static str,
+    pub shift_square: &'static str,
+    pub shift_circle: &'static str,
     pub pixelate: &'static str,
     pub spotlight: &'static str,
     pub blur: &'static str,
@@ -25,6 +28,7 @@ pub struct Texts {
     pub measure: &'static str,
     pub colors: [&'static str; 7],
     pub backing: &'static str,
+    pub extras: [&'static str; EXTRAS.len()],
     pub sizes: [&'static str; 3],
     pub delete: &'static str,
     pub undo: &'static str,
@@ -266,6 +270,9 @@ pub const PORTUGUESE: Texts = Texts {
     rectangle: "Retângulo (R)",
     ellipse: "Elipse (E)",
     marker: "Marca-texto (M)",
+    shift_straight: "Shift deixa reto",
+    shift_square: "Shift deixa quadrado",
+    shift_circle: "Shift faz um círculo",
     pixelate: "Pixelar (X)",
     spotlight: "Destacar (S)",
     blur: "Desfocar (B)",
@@ -278,6 +285,7 @@ pub const PORTUGUESE: Texts = Texts {
     measure: "Medir distâncias (Alt)",
     colors: ["Vermelho", "Amarelo", "Verde", "Azul", "Roxo", "Branco", "Preto"],
     backing: "Fundo no texto",
+    extras: ["Ponta nos dois lados", "Fundo da mesma cor", "Cantos arredondados"],
     sizes: ["Fina", "Média", "Grossa"],
     delete: "Apagar (Delete)",
     undo: "Desfazer (Ctrl+Z)",
@@ -529,6 +537,9 @@ pub const ENGLISH: Texts = Texts {
     rectangle: "Rectangle (R)",
     ellipse: "Ellipse (E)",
     marker: "Highlighter (M)",
+    shift_straight: "Shift keeps it straight",
+    shift_square: "Shift makes it square",
+    shift_circle: "Shift makes a circle",
     pixelate: "Pixelate (X)",
     spotlight: "Spotlight (S)",
     blur: "Blur (B)",
@@ -541,6 +552,7 @@ pub const ENGLISH: Texts = Texts {
     measure: "Measure distances (Alt)",
     colors: ["Red", "Yellow", "Green", "Blue", "Purple", "White", "Black"],
     backing: "Text background",
+    extras: ["Head at both ends", "Fill in the same color", "Round corners"],
     sizes: ["Thin", "Medium", "Thick"],
     delete: "Delete (Del)",
     undo: "Undo (Ctrl+Z)",

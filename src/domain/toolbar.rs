@@ -2,7 +2,7 @@ use std::slice;
 
 use super::{
     geometry::{Point, Rect, Size},
-    shapes::{PALETTE, Stroke, Tool},
+    shapes::{Extra, PALETTE, Stroke, Tool},
     styles::{Style, StyleChange, TOOL_ORDER, ToolStyles},
 };
 
@@ -11,6 +11,7 @@ pub enum Button {
     Tool(Tool),
     Variant(Tool),
     Backing,
+    Extra(Extra),
     Color(usize),
     Size(usize),
     HideData,
@@ -30,7 +31,7 @@ pub enum Button {
 
 impl Button {
     pub fn restyles(self) -> bool {
-        matches!(self, Button::Backing | Button::Color(_) | Button::Size(_))
+        matches!(self, Button::Backing | Button::Extra(_) | Button::Color(_) | Button::Size(_))
     }
 }
 
@@ -45,6 +46,11 @@ const LINES: [Tool; 2] = [Tool::Stroke(Stroke::Arrow), Tool::Stroke(Stroke::Line
 const BOXES: [Tool; 2] = [Tool::Stroke(Stroke::Rectangle), Tool::Stroke(Stroke::Ellipse)];
 const FAMILIES: [&[Tool]; 7] = [&[PEN], &LINES, &BOXES, &[MARKER], &[Tool::Text], &[Tool::Badge], &EFFECTS];
 const FAMILIES_WITH_VARIANTS: [&[Tool]; 3] = [&LINES, &BOXES, &EFFECTS];
+const TOOL_EXTRAS: [(Tool, &[Extra]); 3] = [
+    (Tool::Stroke(Stroke::Arrow), &[Extra::TwoHeads]),
+    (Tool::Stroke(Stroke::Rectangle), &[Extra::Filled, Extra::Rounded]),
+    (Tool::Stroke(Stroke::Ellipse), &[Extra::Filled]),
+];
 
 const COLORS: [Button; PALETTE.len()] = [
     Button::Color(0),
@@ -95,7 +101,7 @@ impl Metrics {
             Button::Variant(tool) => self.variant_width(tool),
             Button::Color(_) => self.color,
             Button::Size(_) => self.size,
-            Button::Backing | Button::Delete => self.option,
+            Button::Backing | Button::Extra(_) | Button::Delete => self.option,
             _ => self.button,
         }
     }
@@ -410,14 +416,21 @@ pub fn option_slots(subject: Subject) -> Slots {
     let variants: Vec<Button> =
         family.into_iter().flat_map(|family| family.iter().map(|variant| Button::Variant(*variant))).collect();
     let backing: Vec<Button> = [Button::Backing].into_iter().filter(|_| tool == Tool::Text).collect();
+    let extras = [backing, extras_of(tool).iter().map(|extra| Button::Extra(*extra)).collect()].concat();
     let sizes = SIZES.into_iter().filter(|_| tool != SPOTLIGHT).collect();
 
     match (EFFECTS.contains(&tool), is_picked) {
-        (false, false) => [COLORS.to_vec(), sizes, [variants, backing].concat()],
-        (false, true) => [COLORS.to_vec(), sizes, [backing, vec![Button::Delete]].concat()],
+        (false, false) => [COLORS.to_vec(), sizes, [variants, extras].concat()],
+        (false, true) => [COLORS.to_vec(), sizes, [extras, vec![Button::Delete]].concat()],
         (true, false) => [variants, sizes, Vec::new()],
         (true, true) => [variants, sizes, vec![Button::Delete]],
     }
+}
+
+pub fn extras_of(tool: Tool) -> &'static [Extra] {
+    let found = TOOL_EXTRAS.iter().find(|(owner, _)| *owner == tool);
+
+    found.map_or(&[], |(_, extras)| extras)
 }
 
 fn group_options(is_picked: bool) -> Slots {
@@ -679,7 +692,7 @@ pub mod tests {
         let count = |tool: Tool| offered(tool).len();
 
         assert_eq!(count(PEN), 7 + 3);
-        assert_eq!(count(ARROW), 2 + 7 + 3);
+        assert_eq!(count(ARROW), 2 + 7 + 3 + 1);
         assert_eq!(count(PIXELATE), 3 + 3);
         assert_eq!(offered(SPOTLIGHT), EFFECTS.map(Button::Variant));
     }
@@ -697,6 +710,16 @@ pub mod tests {
         let distance = |layout: &Layout| area_of(layout, Button::Scroll).left - layout.dividers[0].left;
 
         assert_eq!(distance(&as_wide_as_the_widest(None)), distance(&floating(SELECTION, None)));
+    }
+
+    #[test]
+    fn an_arrow_offers_its_second_head_in_hand_and_picked_and_a_line_does_not() {
+        let slots = |tool, is_picked| option_slots(Subject { tool, is_picked });
+        let two_heads = Button::Extra(Extra::TwoHeads);
+
+        assert_eq!(slots(ARROW, false)[2], [LINES.map(Button::Variant).to_vec(), vec![two_heads]].concat());
+        assert_eq!(slots(ARROW, true)[2], [two_heads, Button::Delete]);
+        assert!(!slots(Tool::Stroke(Stroke::Line), false)[2].contains(&two_heads));
     }
 
     #[test]

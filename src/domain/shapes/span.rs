@@ -3,6 +3,7 @@ use std::f32::consts::FRAC_PI_4;
 use crate::domain::geometry::{Point, Rect};
 
 const SNAP_ANGLE: f32 = FRAC_PI_4;
+const HALF_TURN_DEGREES: i32 = 180;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {
@@ -64,6 +65,28 @@ impl Span {
         }
     }
 
+    pub fn degrees(self) -> u32 {
+        let (across, up) = ((self.to.x - self.from.x) as f32, (self.from.y - self.to.y) as f32);
+
+        (up.atan2(across).to_degrees().round() as i32).rem_euclid(HALF_TURN_DEGREES) as u32
+    }
+
+    pub fn stretched(self, by: i32) -> Span {
+        let (across, down) = ((self.to.x - self.from.x) as f32, (self.to.y - self.from.y) as f32);
+        let length = across.hypot(down);
+
+        if length == 0.0 {
+            return self;
+        }
+
+        let to = Point {
+            x: self.to.x + (across / length * by as f32).round() as i32,
+            y: self.to.y + (down / length * by as f32).round() as i32,
+        };
+
+        Span { to, ..self }
+    }
+
     pub fn carried(self, onto: Rect) -> Span {
         let area = self.area();
 
@@ -104,6 +127,22 @@ mod tests {
         assert_eq!(span.angled(point(110, 20)), point(110, 10));
         assert_eq!(span.angled(point(110, 100)), point(105, 105));
         assert_eq!(span.angled(point(5, -70)), point(10, -70));
+    }
+
+    #[test]
+    fn the_angle_reads_counterclockwise_from_the_right_and_ignores_the_direction() {
+        let angle = |x, y| Span { from: START, to: point(x, y) }.degrees();
+
+        assert_eq!([angle(110, 10), angle(-90, 10), angle(10, -90), angle(10, 110)], [0, 0, 90, 90]);
+        assert_eq!([angle(60, -40), angle(-40, 60), angle(-40, -40)], [45, 45, 135]);
+    }
+
+    #[test]
+    fn stretching_runs_on_past_the_end_in_the_same_direction() {
+        let span = Span { from: START, to: point(40, 50) };
+
+        assert_eq!(span.stretched(25), Span { from: START, to: point(55, 70) });
+        assert_eq!(Span::starting_at(START).stretched(25), Span::starting_at(START));
     }
 
     #[test]

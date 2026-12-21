@@ -2,6 +2,7 @@ mod arrow;
 mod badge;
 mod blur;
 mod ellipse;
+mod extras;
 mod freehand;
 mod line;
 mod measures;
@@ -12,7 +13,9 @@ mod spotlight;
 mod text;
 
 pub use badge::Badge;
+pub use extras::{EXTRAS, Extra, Extras};
 pub use measures::Measures;
+pub use span::Span;
 pub use text::{Backing, Text};
 
 use self::{
@@ -22,6 +25,7 @@ use self::{
 use super::geometry::{Point, Rect, Size, Vector};
 
 pub const FULL_OPACITY: u8 = u8::MAX;
+pub const FILL_OPACITY: u8 = 0x24;
 
 const ANTIALIAS_MARGIN: i32 = 2;
 
@@ -155,11 +159,15 @@ pub struct Thickening {
 
 pub trait Canvas {
     fn stroke(&mut self, points: &[Point], ink: Ink);
+    fn highlight(&mut self, points: &[Point], ink: Ink);
     fn stroke_rectangle(&mut self, area: Rect, ink: Ink);
+    fn stroke_rounded(&mut self, area: Rect, radius: i32, ink: Ink);
     fn stroke_ellipse(&mut self, area: Rect, ink: Ink);
     fn fill_triangle(&mut self, corners: [Vector; 3], color: Color);
     fn fill_circle(&mut self, area: Rect, color: Color, opacity: u8);
     fn fill_rounded(&mut self, area: Rect, radius: i32, color: Color);
+    fn tint_box(&mut self, area: Rect, radius: i32, color: Color, opacity: u8);
+    fn tint_oval(&mut self, area: Rect, color: Color, opacity: u8);
     fn write(&mut self, at: Point, text: &str, font: Font);
     fn write_centered(&mut self, area: Rect, text: &str, font: Font);
     fn pixelate(&mut self, area: Rect, block: i32);
@@ -184,7 +192,22 @@ pub trait Shape {
         to
     }
 
-    fn ends(&self) -> Option<[Point; 2]> {
+    fn extend_straight(&mut self, to: Point) -> Rect {
+        let end = self.constrained(to);
+
+        self.extend(end)
+    }
+
+    fn guide(&self) -> Option<Span> {
+        let ends = self.ends()?;
+        let [from, to, ..] = ends[..] else {
+            return None;
+        };
+
+        Some(Span { from, to })
+    }
+
+    fn ends(&self) -> Option<Vec<Point>> {
         None
     }
 
@@ -209,6 +232,14 @@ pub trait Shape {
     }
 
     fn spotlit(&self) -> Option<Rect> {
+        None
+    }
+
+    fn extras(&self) -> Option<Extras> {
+        None
+    }
+
+    fn with_extras(&self, _extras: Extras) -> Option<Box<dyn Shape>> {
         None
     }
 }
@@ -325,8 +356,12 @@ pub mod tests {
     #[derive(Debug, PartialEq)]
     pub enum Drawn {
         Stroke(Vec<Point>, Ink),
+        Highlight(Vec<Point>, Ink),
         Rectangle(Rect, Ink),
+        RoundedRectangle(Rect, i32, Ink),
         Ellipse(Rect, Ink),
+        TintedBox(Rect, i32, Color, u8),
+        TintedOval(Rect, Color, u8),
         Triangle([Vector; 3], Color),
         Circle(Rect, Color, u8),
         Rounded(Rect, i32, Color),
@@ -346,8 +381,16 @@ pub mod tests {
             self.drawn.push(Drawn::Stroke(points.to_vec(), ink));
         }
 
+        fn highlight(&mut self, points: &[Point], ink: Ink) {
+            self.drawn.push(Drawn::Highlight(points.to_vec(), ink));
+        }
+
         fn stroke_rectangle(&mut self, area: Rect, ink: Ink) {
             self.drawn.push(Drawn::Rectangle(area, ink));
+        }
+
+        fn stroke_rounded(&mut self, area: Rect, radius: i32, ink: Ink) {
+            self.drawn.push(Drawn::RoundedRectangle(area, radius, ink));
         }
 
         fn stroke_ellipse(&mut self, area: Rect, ink: Ink) {
@@ -364,6 +407,14 @@ pub mod tests {
 
         fn fill_rounded(&mut self, area: Rect, radius: i32, color: Color) {
             self.drawn.push(Drawn::Rounded(area, radius, color));
+        }
+
+        fn tint_box(&mut self, area: Rect, radius: i32, color: Color, opacity: u8) {
+            self.drawn.push(Drawn::TintedBox(area, radius, color, opacity));
+        }
+
+        fn tint_oval(&mut self, area: Rect, color: Color, opacity: u8) {
+            self.drawn.push(Drawn::TintedOval(area, color, opacity));
         }
 
         fn write(&mut self, at: Point, text: &str, font: Font) {
@@ -393,8 +444,16 @@ pub mod tests {
 
     pub fn colors_of(shape: &(dyn Shape + 'static)) -> Vec<Color> {
         let colors = drawing_of(shape).into_iter().filter_map(|drawn| match drawn {
-            Drawn::Stroke(_, ink) | Drawn::Rectangle(_, ink) | Drawn::Ellipse(_, ink) => Some(ink.color),
-            Drawn::Triangle(_, color) | Drawn::Circle(_, color, _) | Drawn::Rounded(_, _, color) => Some(color),
+            Drawn::Stroke(_, ink)
+            | Drawn::Highlight(_, ink)
+            | Drawn::Rectangle(_, ink)
+            | Drawn::RoundedRectangle(_, _, ink)
+            | Drawn::Ellipse(_, ink) => Some(ink.color),
+            Drawn::Triangle(_, color)
+            | Drawn::Circle(_, color, _)
+            | Drawn::Rounded(_, _, color)
+            | Drawn::TintedBox(_, _, color, _)
+            | Drawn::TintedOval(_, color, _) => Some(color),
             Drawn::Text(_, _, font) | Drawn::CenteredText(_, _, font) => Some(font.color),
             Drawn::Pixelated(_, _) | Drawn::Blurred(_, _) => None,
         });

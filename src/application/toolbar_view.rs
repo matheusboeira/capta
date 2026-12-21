@@ -7,7 +7,7 @@ use crate::domain::{
     drawing_sizes::nearest_preset,
     geometry::Rect,
     layers::Layers,
-    shapes::{Backing, Color, PALETTE, Shape, Tool},
+    shapes::{Backing, Color, Extras, PALETTE, Shape, Tool},
     styles::Style,
     toolbar::{Button, LastChoices, Layout, Place, Subject, has_color},
 };
@@ -58,6 +58,10 @@ impl ToolbarView<'_> {
         self.restyled.and_then(Shape::editable_text).map_or(self.style.backing, |text| text.backing())
     }
 
+    pub fn shown_extras(&self) -> Extras {
+        self.restyled.and_then(Shape::extras).unwrap_or(self.style.extras)
+    }
+
     fn item(&self, button: Button, area: Rect) -> ToolbarItem {
         ToolbarItem {
             button,
@@ -89,6 +93,7 @@ impl ToolbarView<'_> {
             Button::Variant(tool) => self.subject.map(|subject| subject.tool) == Some(tool),
             Button::Color(index) => PALETTE.get(index) == Some(&self.shown_color()),
             Button::Backing => self.shown_backing() == Backing::Plate,
+            Button::Extra(extra) => self.shown_extras().has(extra),
             Button::Size(index) => nearest_preset(self.style.thickness) == Some(index),
             _ => false,
         }

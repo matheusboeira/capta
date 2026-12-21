@@ -298,8 +298,8 @@ impl ChoiceMemory for RegistrySettings {
 }
 
 fn written_styles(styles: ToolStyles) -> String {
-    let written = |StyleNumbers { color, thickness, backing }| {
-        format!("{color}{NUMBER_SEPARATOR}{thickness}{NUMBER_SEPARATOR}{backing}")
+    let written = |StyleNumbers { color, thickness, backing, extras }| {
+        format!("{color}{NUMBER_SEPARATOR}{thickness}{NUMBER_SEPARATOR}{backing}{NUMBER_SEPARATOR}{extras}")
     };
 
     styles.numbers().map(written).join(STYLE_SEPARATOR)
@@ -313,6 +313,7 @@ fn parsed_styles(text: &str) -> Option<ToolStyles> {
             color: numbers.next()?.parse().ok()?,
             thickness: numbers.next()?.parse().ok()?,
             backing: numbers.next().and_then(|number| number.parse().ok()).unwrap_or_default(),
+            extras: numbers.next().and_then(|number| number.parse().ok()).unwrap_or_default(),
         })
     };
 
@@ -327,7 +328,7 @@ mod tests {
     use crate::{
         domain::{
             settings::{ColorFormat, ImageFormat, VideoEncoder, VideoFormat, VideoQuality},
-            shapes::{Backing, PALETTE, Tool},
+            shapes::{Backing, Extra, Extras, PALETTE, Tool},
             styles::StyleChange,
         },
         infrastructure::registry::tests::clean_up,
@@ -466,6 +467,7 @@ mod tests {
             color: Some(PALETTE[3]),
             thickness: Some(8),
             backing: Some(Backing::Plate),
+            extras: Some(Extras::NONE.toggled(Extra::TwoHeads)),
         };
         let chosen = LastChoices::from_positions([1, 0, 1]).with_tool_at(8).styling(Tool::Text, thick_blue);
         store.remember_choices(chosen);

@@ -77,9 +77,14 @@ pub fn nearest_preset(thickness: i32) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::shapes::{Backing, PALETTE};
+    use crate::domain::shapes::{Backing, Extras, PALETTE};
 
-    const STYLE: Style = Style { color: PALETTE[0], thickness: 4, backing: Backing::Bare };
+    const STYLE: Style = Style {
+        color: PALETTE[0],
+        thickness: 4,
+        backing: Backing::Bare,
+        extras: Extras::NONE,
+    };
 
     #[test]
     fn a_style_grows_its_ink_text_and_badge_with_the_screen_zoom() {

@@ -1,10 +1,15 @@
-use super::shapes::{Backing, Color, PALETTE, Stroke, Tool};
+use super::shapes::{Backing, Color, Extras, PALETTE, Stroke, Tool};
 
 pub const MINIMUM_THICKNESS: i32 = 1;
 pub const MAXIMUM_THICKNESS: i32 = 20;
 pub const BACKINGS: [Backing; 2] = [Backing::Bare, Backing::Plate];
 
-const FIRST_STYLE: Style = Style { color: PALETTE[0], thickness: 4, backing: Backing::Bare };
+const FIRST_STYLE: Style = Style {
+    color: PALETTE[0],
+    thickness: 4,
+    backing: Backing::Bare,
+    extras: Extras::NONE,
+};
 const FIRST_MARKER_STYLE: Style = Style { color: PALETTE[1], ..FIRST_STYLE };
 
 pub const TOOL_ORDER: [Tool; 11] = [
@@ -26,6 +31,7 @@ pub struct Style {
     pub color: Color,
     pub thickness: i32,
     pub backing: Backing,
+    pub extras: Extras,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -33,6 +39,7 @@ pub struct StyleChange {
     pub color: Option<Color>,
     pub thickness: Option<i32>,
     pub backing: Option<Backing>,
+    pub extras: Option<Extras>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +50,7 @@ pub struct StyleNumbers {
     pub color: usize,
     pub thickness: i32,
     pub backing: usize,
+    pub extras: u8,
 }
 
 impl Style {
@@ -51,6 +59,7 @@ impl Style {
             color: by.color.unwrap_or(self.color),
             thickness: by.thickness.unwrap_or(self.thickness),
             backing: by.backing.unwrap_or(self.backing),
+            extras: by.extras.unwrap_or(self.extras),
         }
     }
 }
@@ -72,6 +81,7 @@ impl ToolStyles {
                 color: *PALETTE.get(numbers.color)?,
                 thickness: numbers.thickness.clamp(MINIMUM_THICKNESS, MAXIMUM_THICKNESS),
                 backing: BACKINGS.get(numbers.backing).copied().unwrap_or_default(),
+                extras: Extras::from_bits(numbers.extras),
             })
         };
 
@@ -85,6 +95,7 @@ impl ToolStyles {
             color: swatch(style.color),
             thickness: style.thickness,
             backing: style.backing as usize,
+            extras: style.extras.bits(),
         })
     }
 
@@ -106,12 +117,13 @@ fn position_of(tool: Tool) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::shapes::Extra;
 
     const ARROW: Tool = Tool::Stroke(Stroke::Arrow);
     const MARKER: Tool = Tool::Stroke(Stroke::Marker);
 
     fn numbers(color: usize, thickness: i32) -> StyleNumbers {
-        StyleNumbers { color, thickness, backing: 9 }
+        StyleNumbers { color, thickness, backing: 9, extras: 0 }
     }
 
     #[test]
@@ -135,8 +147,17 @@ mod tests {
     #[test]
     fn styles_survive_being_written_as_numbers() {
         let plated = Style { backing: Backing::Plate, ..FIRST_STYLE };
+        let two_heads = Extras::NONE.toggled(Extra::TwoHeads);
         let styles = ToolStyles::default()
-            .with(ARROW, Style { color: PALETTE[5], thickness: 13, ..FIRST_STYLE })
+            .with(
+                ARROW,
+                Style {
+                    color: PALETTE[5],
+                    thickness: 13,
+                    extras: two_heads,
+                    ..FIRST_STYLE
+                },
+            )
             .with(Tool::Text, plated);
 
         assert_eq!(ToolStyles::from_numbers(&styles.numbers()), styles);

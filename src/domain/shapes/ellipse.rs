@@ -1,6 +1,9 @@
 use std::f32::consts::TAU;
 
-use super::{Canvas, Color, Ink, Measure, Shape, Stroke, Thickening, Tool, is_near_path, reach, span::Span, thicker};
+use super::{
+    Canvas, Color, Extra, Extras, FILL_OPACITY, Ink, Measure, Shape, Stroke, Thickening, Tool, is_near_path, reach,
+    span::Span, thicker,
+};
 use crate::domain::geometry::{Point, Rect, Vector};
 
 const OUTLINE_SEGMENTS: u16 = 64;
@@ -10,11 +13,12 @@ const HALF: f32 = 2.0;
 pub struct Ellipse {
     span: Span,
     ink: Ink,
+    extras: Extras,
 }
 
 impl Ellipse {
     pub fn new(at: Point, ink: Ink) -> Ellipse {
-        Ellipse { span: Span::starting_at(at), ink }
+        Ellipse { span: Span::starting_at(at), ink, extras: Extras::NONE }
     }
 }
 
@@ -39,6 +43,10 @@ impl Shape for Ellipse {
     }
 
     fn draw(&self, canvas: &mut dyn Canvas) {
+        if self.extras.has(Extra::Filled) {
+            canvas.tint_oval(self.span.area(), self.ink.color, FILL_OPACITY);
+        }
+
         canvas.stroke_ellipse(self.span.area(), self.ink);
     }
 
@@ -67,6 +75,14 @@ impl Shape for Ellipse {
             span: self.span.carried(to.deflated(reach(self.ink))),
             ..self.clone()
         })
+    }
+
+    fn extras(&self) -> Option<Extras> {
+        Some(self.extras)
+    }
+
+    fn with_extras(&self, extras: Extras) -> Option<Box<dyn Shape>> {
+        Some(Box::new(Ellipse { extras, ..self.clone() }))
     }
 }
 
@@ -111,6 +127,17 @@ mod tests {
         let area = Rect { left: 10, top: 20, right: 50, bottom: 40 };
 
         assert_eq!(drawing_of(&dragged(point(50, 40), point(10, 20))), vec![Drawn::Ellipse(area, ink(2))]);
+    }
+
+    #[test]
+    fn a_filled_ellipse_is_tinted_with_its_own_color_under_its_outline() {
+        let area = Rect { left: 10, top: 20, right: 50, bottom: 40 };
+        let filled = dragged(point(10, 20), point(50, 40)).with_extras(Extras::NONE.toggled(Extra::Filled)).unwrap();
+
+        assert_eq!(
+            drawing_of(filled.as_ref()),
+            vec![Drawn::TintedOval(area, ink(2).color, FILL_OPACITY), Drawn::Ellipse(area, ink(2))]
+        );
     }
 
     #[test]

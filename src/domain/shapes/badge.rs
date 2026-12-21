@@ -1,6 +1,6 @@
-use super::{ANTIALIAS_MARGIN, Canvas, Color, FULL_OPACITY, Font, Measure, Shape, Thickening, Tool};
+use super::{ANTIALIAS_MARGIN, Canvas, Color, FULL_OPACITY, Font, Measure, Shape, Span, Thickening, Tool};
 use crate::domain::{
-    geometry::{Point, Rect},
+    geometry::{Point, Rect, Vector},
     selection::square_around,
 };
 
@@ -11,6 +11,8 @@ const HALO_OPACITY: u8 = 0x60;
 const NUMBER_PERCENT: i32 = 65;
 const PERCENT: i32 = 100;
 const SMALLEST_DIAMETER: i32 = 8;
+const TAIL_BASE_SHARE: f32 = 0.25;
+const TAIL_REACH_SHARE: i32 = 4;
 const HALO: Color = Color { red: 0x00, green: 0x00, blue: 0x00 };
 const RING: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
 
@@ -20,11 +22,24 @@ pub struct Badge {
     number: usize,
     color: Color,
     diameter: i32,
+    tip: Option<Point>,
 }
 
 impl Badge {
     pub fn new(center: Point, number: usize, color: Color, diameter: i32) -> Badge {
-        Badge { center, number, color, diameter }
+        Badge { center, number, color, diameter, tip: None }
+    }
+
+    fn tail(&self) -> Option<[Vector; 3]> {
+        let tip = Vector::from(self.tip?);
+        let center = Vector::from(self.center);
+        let (across, down) = (tip.x - center.x, tip.y - center.y);
+        let length = across.hypot(down);
+        let half = self.diameter as f32 * TAIL_BASE_SHARE / length;
+        let side = Vector { x: -down * half, y: across * half };
+        let corner = |sign: f32| Vector { x: center.x + side.x * sign, y: center.y + side.y * sign };
+
+        Some([tip, corner(1.0), corner(-1.0)])
     }
 
     fn area(&self) -> Rect {
@@ -42,13 +57,19 @@ impl Badge {
 impl Shape for Badge {
     fn extend(&mut self, to: Point) -> Rect {
         let before = self.bounds();
-        self.center = to;
+        self.tip = Some(to).filter(|tip| !tip.is_near_segment(self.center, self.center, self.diameter));
 
         before.union(self.bounds())
     }
 
+    fn constrained(&self, to: Point) -> Point {
+        Span::starting_at(self.center).angled(to)
+    }
+
     fn bounds(&self) -> Rect {
-        self.area().inflated(ANTIALIAS_MARGIN)
+        let tip = self.tip.map(|tip| Rect::spanning(tip, tip));
+
+        tip.into_iter().fold(self.area(), Rect::union).inflated(ANTIALIAS_MARGIN)
     }
 
     fn is_visible(&self) -> bool {
@@ -58,6 +79,7 @@ impl Shape for Badge {
     fn draw(&self, canvas: &mut dyn Canvas) {
         let ring = self.area().deflated(edge(self.diameter, HALO_SHARE));
         let disc = ring.deflated(edge(self.diameter, RING_SHARE));
+        self.tail().iter().for_each(|tail| canvas.fill_triangle(*tail, self.color));
         canvas.fill_circle(self.area(), HALO, HALO_OPACITY);
         canvas.fill_circle(ring, RING, FULL_OPACITY);
         canvas.fill_circle(disc, self.color, FULL_OPACITY);
@@ -65,10 +87,22 @@ impl Shape for Badge {
     }
 
     fn is_hit(&self, at: Point, slop: i32) -> bool {
-        at.is_near_segment(self.center, self.center, self.diameter / 2 + slop)
+        let on_the_tail = |tip| at.is_near_segment(self.center, tip, self.diameter / TAIL_REACH_SHARE + slop);
+
+        at.is_near_segment(self.center, self.center, self.diameter / 2 + slop) || self.tip.is_some_and(on_the_tail)
     }
 
     fn reshaped(&self, to: Rect, _measure: Measure<'_>) -> Box<dyn Shape> {
+        if let Some(tip) = self.tip {
+            let carried = |point: Point| self.bounds().carry(point, to);
+
+            return Box::new(Badge {
+                center: carried(self.center),
+                tip: Some(carried(tip)),
+                ..self.clone()
+            });
+        }
+
         let inside = to.deflated(ANTIALIAS_MARGIN);
         let diameter = inside.width().min(inside.height()).max(SMALLEST_DIAMETER);
 
@@ -160,13 +194,41 @@ mod tests {
     }
 
     #[test]
-    fn dragging_carries_the_badge_and_reports_both_places() {
-        let mut moved = badge(1, RED);
-        let changed = moved.extend(point(150, 100));
+    fn dragging_out_of_the_badge_pulls_a_tail_to_the_pointer_under_the_disc() {
+        let mut pointing = badge(1, RED);
+        let changed = pointing.extend(point(160, 100));
+        let Some(Drawn::Triangle([tip, _, _], color)) = drawing_of(&pointing).into_iter().next() else {
+            panic!("the tail first")
+        };
 
-        assert_eq!(changed, Rect { left: 85, top: 85, right: 165, bottom: 115 });
-        assert!(moved.is_hit(point(160, 100), 0));
-        assert!(!moved.is_hit(point(100, 100), 0));
+        assert_eq!(changed, Rect { left: 85, top: 85, right: 162, bottom: 115 });
+        assert_eq!((tip, color), (Vector { x: 160.0, y: 100.0 }, RED));
+        assert!(pointing.is_hit(point(150, 102), 0));
+        assert!(!pointing.is_hit(point(150, 112), 0));
+    }
+
+    #[test]
+    fn a_drag_that_stays_on_the_badge_leaves_it_without_a_tail() {
+        let mut plain = badge(1, RED);
+        plain.extend(point(150, 100));
+        plain.extend(point(110, 104));
+
+        assert_eq!(drawing_of(&plain), drawing_of(&badge(1, RED)));
+    }
+
+    #[test]
+    fn shift_lays_the_tail_on_the_nearest_eighth_of_a_turn() {
+        assert_eq!(badge(1, RED).constrained(point(160, 108)), point(160, 100));
+    }
+
+    #[test]
+    fn moving_a_badge_with_a_tail_carries_both() {
+        let mut pointing = badge(1, RED);
+        pointing.extend(point(160, 140));
+        let moved = pointing.reshaped(pointing.bounds().translated(point(-50, 10)), &no_measure);
+
+        assert_eq!(moved.bounds(), pointing.bounds().translated(point(-50, 10)));
+        assert!(moved.is_hit(point(110, 150), 0));
     }
 
     #[test]

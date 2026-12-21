@@ -75,6 +75,26 @@ impl<'a> ChromeCanvas<'a> {
         self.stroke(&path, &stroke, tint, Transform::identity());
     }
 
+    pub fn line_dashed(&mut self, from: Point, to: Point, tint: Tint, dashes: Dashes) {
+        let [start, end] = [from, to].map(|point| self.local(point));
+        let mut builder = PathBuilder::new();
+        builder.move_to(start.x, start.y);
+        builder.line_to(end.x, end.y);
+
+        let Some(path) = builder.finish() else {
+            return;
+        };
+
+        let stroke = Stroke {
+            width: dashes.width,
+            line_cap: LineCap::Round,
+            dash: StrokeDash::new(vec![dashes.length, dashes.length], 0.0),
+            ..Default::default()
+        };
+
+        self.stroke(&path, &stroke, tint, Transform::identity());
+    }
+
     pub fn fill_circle(&mut self, area: Rect, diameter: f32, tint: Tint) {
         let Some(path) = self.circle(area, diameter / 2.0) else {
             return;

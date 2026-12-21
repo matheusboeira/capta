@@ -15,6 +15,9 @@ pub const PEN: Icon = Icon(pen);
 pub const POINTER: Icon = Icon(pointer);
 pub const LINE: Icon = Icon(line);
 pub const ARROW: Icon = Icon(arrow);
+pub const TWO_HEADS: Icon = Icon(two_heads);
+pub const FILLED: Icon = Icon(filled);
+pub const ROUNDED: Icon = Icon(rounded);
 pub const RECTANGLE: Icon = Icon(rectangle);
 pub const ELLIPSE: Icon = Icon(ellipse);
 pub const MARKER: Icon = Icon(marker);
@@ -97,6 +100,26 @@ fn line(path: &mut PathBuilder) {
 fn arrow(path: &mut PathBuilder) {
     lines(path, &[at(5.0, 19.0), at(18.0, 6.0)]);
     lines(path, &[at(9.0, 6.0), at(18.0, 6.0), at(18.0, 15.0)]);
+}
+
+fn two_heads(path: &mut PathBuilder) {
+    lines(path, &[at(6.0, 18.0), at(18.0, 6.0)]);
+    lines(path, &[at(10.0, 6.0), at(18.0, 6.0), at(18.0, 14.0)]);
+    lines(path, &[at(6.0, 10.0), at(6.0, 18.0), at(14.0, 18.0)]);
+}
+
+fn filled(path: &mut PathBuilder) {
+    push_rounded(path, at(4.0, 5.0), at(20.0, 19.0), 2.5);
+    lines(path, &[at(4.5, 12.5), at(11.5, 5.5)]);
+    lines(path, &[at(7.0, 18.5), at(19.5, 6.0)]);
+    lines(path, &[at(14.0, 18.5), at(19.5, 13.0)]);
+}
+
+fn rounded(path: &mut PathBuilder) {
+    path.move_to(5.0, 19.0);
+    path.line_to(5.0, 13.0);
+    path.cubic_to(5.0, 8.6, 8.6, 5.0, 13.0, 5.0);
+    path.line_to(19.0, 5.0);
 }
 
 fn rectangle(path: &mut PathBuilder) {

@@ -39,6 +39,20 @@ pub struct Chrome {
     pub gathered_frame: Option<Rect>,
     pub gathered_outlines: Vec<Rect>,
     pub marquee: Option<Rect>,
+    pub guide: Option<Guide>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Guide {
+    pub from: Point,
+    pub to: Point,
+    pub label: Label,
+}
+
+impl Guide {
+    pub fn areas(&self, reach: i32) -> [Rect; 2] {
+        [Rect::spanning(self.from, self.to).inflated(reach), self.label.area]
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

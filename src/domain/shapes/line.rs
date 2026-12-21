@@ -56,8 +56,8 @@ impl Shape for Line {
         Box::new(Line { ink: thicker(self.ink, by), ..self.clone() })
     }
 
-    fn ends(&self) -> Option<[Point; 2]> {
-        Some(self.span.ends())
+    fn ends(&self) -> Option<Vec<Point>> {
+        Some(self.span.ends().to_vec())
     }
 
     fn with_end(&self, end: usize, at: Point) -> Option<Box<dyn Shape>> {

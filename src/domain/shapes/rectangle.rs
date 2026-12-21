@@ -1,15 +1,35 @@
-use super::{Canvas, Color, Ink, Measure, Shape, Stroke, Thickening, Tool, is_near_path, reach, span::Span, thicker};
+use super::{
+    Canvas, Color, Extra, Extras, FILL_OPACITY, Ink, Measure, Shape, Stroke, Thickening, Tool, is_near_path, reach,
+    span::Span, thicker,
+};
 use crate::domain::geometry::{Point, Rect};
+
+const CORNER_PER_WIDTH: i32 = 2;
+const SMALLEST_CORNER: i32 = 6;
+
+const OUTLINES: [Outline; 2] = [
+    |canvas, area, _, ink| canvas.stroke_rectangle(area, ink),
+    |canvas, area, radius, ink| canvas.stroke_rounded(area, radius, ink),
+];
+
+type Outline = fn(&mut dyn Canvas, Rect, i32, Ink);
 
 #[derive(Clone)]
 pub struct Rectangle {
     span: Span,
     ink: Ink,
+    extras: Extras,
 }
 
 impl Rectangle {
     pub fn new(at: Point, ink: Ink) -> Rectangle {
-        Rectangle { span: Span::starting_at(at), ink }
+        Rectangle { span: Span::starting_at(at), ink, extras: Extras::NONE }
+    }
+
+    fn radius(&self) -> i32 {
+        let is_rounded = self.extras.has(Extra::Rounded);
+
+        [0, self.ink.width * CORNER_PER_WIDTH + SMALLEST_CORNER][usize::from(is_rounded)]
     }
 }
 
@@ -34,7 +54,13 @@ impl Shape for Rectangle {
     }
 
     fn draw(&self, canvas: &mut dyn Canvas) {
-        canvas.stroke_rectangle(self.span.area(), self.ink);
+        let (area, radius) = (self.span.area(), self.radius());
+
+        if self.extras.has(Extra::Filled) {
+            canvas.tint_box(area, radius, self.ink.color, FILL_OPACITY);
+        }
+
+        OUTLINES[usize::from(self.extras.has(Extra::Rounded))](canvas, area, radius, self.ink);
     }
 
     fn is_hit(&self, at: Point, slop: i32) -> bool {
@@ -66,6 +92,14 @@ impl Shape for Rectangle {
             ..self.clone()
         })
     }
+
+    fn extras(&self) -> Option<Extras> {
+        Some(self.extras)
+    }
+
+    fn with_extras(&self, extras: Extras) -> Option<Box<dyn Shape>> {
+        Some(Box::new(Rectangle { extras, ..self.clone() }))
+    }
 }
 
 #[cfg(test)]
@@ -82,6 +116,31 @@ mod tests {
             drawing_of(&rectangle),
             vec![Drawn::Rectangle(Rect { left: 10, top: 20, right: 50, bottom: 40 }, ink(2))]
         );
+    }
+
+    #[test]
+    fn a_filled_rectangle_is_tinted_with_its_own_color_under_its_outline() {
+        let mut rectangle = Rectangle::new(point(10, 20), ink(2));
+        rectangle.extend(point(50, 40));
+        let filled = rectangle.with_extras(Extras::NONE.toggled(Extra::Filled)).unwrap();
+        let area = Rect { left: 10, top: 20, right: 50, bottom: 40 };
+
+        assert_eq!(
+            drawing_of(filled.as_ref()),
+            vec![Drawn::TintedBox(area, 0, ink(2).color, FILL_OPACITY), Drawn::Rectangle(area, ink(2))]
+        );
+    }
+
+    #[test]
+    fn rounded_corners_grow_with_the_line() {
+        let mut rectangle = Rectangle::new(point(10, 20), ink(4));
+        rectangle.extend(point(90, 80));
+        let rounded = rectangle.with_extras(Extras::NONE.toggled(Extra::Rounded)).unwrap();
+        let both = rectangle.with_extras(Extras::NONE.toggled(Extra::Rounded).toggled(Extra::Filled)).unwrap();
+        let area = Rect { left: 10, top: 20, right: 90, bottom: 80 };
+
+        assert_eq!(drawing_of(rounded.as_ref()), vec![Drawn::RoundedRectangle(area, 14, ink(4))]);
+        assert_eq!(drawing_of(both.as_ref())[0], Drawn::TintedBox(area, 14, ink(4).color, FILL_OPACITY));
     }
 
     #[test]
