@@ -330,7 +330,7 @@ const DARK_TOOLBAR: ToolbarPalette = ToolbarPalette {
     name: gray(0xB4),
     key: gray(0x34),
     key_text: gray(0xC9),
-    delete: Color { red: 0xFF, green: 0xB0, blue: 0xA8 },
+    delete: Color { red: 0xF8, green: 0x71, blue: 0x71 },
     swatch_edge: Tint { color: WHITE, opacity: 0x4D },
 };
 
@@ -1459,7 +1459,7 @@ impl BarPainter<'_> {
         match (item.button, item.is_enabled, item.is_active) {
             (Button::Copy | Button::HideData, ..) => WHITE,
             (_, false, _) => self.colors.disabled,
-            (Button::Delete, ..) => self.colors.delete,
+            (Button::Delete, ..) if item.is_hovered => self.colors.delete,
             (_, true, true) => self.colors.chosen_icon,
             (_, true, false) => self.colors.icon,
         }
@@ -1730,6 +1730,17 @@ mod tests {
         let rings = [RecordPhase::Ready, RecordPhase::Starting, RecordPhase::Recording].map(record_ring);
 
         assert_eq!(rings, [colorref(ACCENT), colorref(STARTING), colorref(ROLLING)]);
+    }
+
+    #[test]
+    fn the_trash_turns_red_only_under_the_pointer() {
+        let painter = painter();
+        let trash = item(Button::Delete, Rect { left: 0, top: 0, right: 30, bottom: 30 });
+        let hovered = ToolbarItem { is_hovered: true, ..trash.clone() };
+        let bar = painter.bar_painter(BarLook::Floating);
+
+        assert_eq!(bar.icon_color(&trash), DARK_TOOLBAR.icon);
+        assert_eq!(bar.icon_color(&hovered), DARK_TOOLBAR.delete);
     }
 
     #[test]

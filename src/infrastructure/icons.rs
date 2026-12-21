@@ -275,9 +275,16 @@ fn copy_text(path: &mut PathBuilder) {
 }
 
 fn trash(path: &mut PathBuilder) {
-    lines(path, &[at(5.0, 7.0), at(19.0, 7.0)]);
-    lines(path, &[at(9.5, 7.0), at(9.5, 4.5), at(14.5, 4.5), at(14.5, 7.0)]);
-    lines(path, &[at(7.0, 7.0), at(8.0, 20.0), at(16.0, 20.0), at(17.0, 7.0)]);
+    lines(path, &[at(4.5, 7.0), at(19.5, 7.0)]);
+    lines(path, &[at(10.0, 7.0), at(10.0, 5.0), at(14.0, 5.0), at(14.0, 7.0)]);
+    path.move_to(6.5, 7.0);
+    path.line_to(6.5, 18.0);
+    path.quad_to(6.5, 20.0, 8.5, 20.0);
+    path.line_to(15.5, 20.0);
+    path.quad_to(17.5, 20.0, 17.5, 18.0);
+    path.line_to(17.5, 7.0);
+    lines(path, &[at(10.5, 11.0), at(10.5, 16.0)]);
+    lines(path, &[at(13.5, 11.0), at(13.5, 16.0)]);
 }
 
 fn search(path: &mut PathBuilder) {
