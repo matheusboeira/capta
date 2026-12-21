@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.13.0 — 2026-12-21
+
+### App
+
+- **Shift draws straight.** The pen and the highlighter keep to 0°, 45° or 90° while Shift is held, with a guide and the angle beside it.
+- **Arrows bend and take a second head.** A picked arrow has a handle in the middle that curves it, and the second row adds a head at the other end.
+- **Rectangles and ellipses take a fill** in their own color, and rectangles can have round corners.
+- **A numbered step can point.** Drag while placing it, or pull the orange dot on its edge, to give it a pointer; drop the pointer back on the number to take it off.
+- **The highlighter shows on dark screens.** It multiplies its color over a light background and lightens a dark one, so the text under it stays readable either way. Its ends are round, with square ends as an option.
+- **The trash in the toolbar is red only under the pointer**, so it no longer reads as one more color.
+
 ## 0.12.0 — 2026-12-20
 
 ### App
