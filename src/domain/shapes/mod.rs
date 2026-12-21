@@ -192,6 +192,14 @@ pub trait Shape {
         to
     }
 
+    fn frame(&self) -> Rect {
+        self.bounds()
+    }
+
+    fn framed(&self, to: Rect, measure: Measure<'_>) -> Box<dyn Shape> {
+        self.reshaped(to, measure)
+    }
+
     fn extend_straight(&mut self, to: Point) -> Rect {
         let end = self.constrained(to);
 
@@ -217,6 +225,18 @@ pub trait Shape {
 
     fn constrained_end(&self, _end: usize, to: Point) -> Point {
         to
+    }
+
+    fn pointer(&self) -> Option<Point> {
+        None
+    }
+
+    fn rim_toward(&self, _at: Point, _reach: i32) -> Option<Point> {
+        None
+    }
+
+    fn with_pointer(&self, _at: Point) -> Option<Box<dyn Shape>> {
+        None
     }
 
     fn editable_text(&self) -> Option<Text> {

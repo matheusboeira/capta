@@ -31,6 +31,7 @@ pub struct Chrome {
     pub tip: Option<Label>,
     pub picked_outline: Option<Rect>,
     pub picked_handles: Vec<Rect>,
+    pub pull_handle: Option<Rect>,
     pub hovered_outline: Option<Rect>,
     pub editing_box: Option<Rect>,
     pub window_outline: Option<Rect>,

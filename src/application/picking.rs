@@ -12,13 +12,14 @@ use crate::domain::{
 pub enum Grab {
     Frame(Drag),
     End(usize),
+    Pointer,
 }
 
 impl Grab {
     pub fn cursor(self) -> Cursor {
         match self {
             Grab::Frame(drag) => drag.cursor(),
-            Grab::End(_) => Cursor::Crosshair,
+            Grab::End(_) | Grab::Pointer => Cursor::Crosshair,
         }
     }
 }
@@ -42,6 +43,10 @@ impl Picking {
 
     pub fn is_editing(&self) -> bool {
         self.editing.is_some()
+    }
+
+    pub fn grabbed(&self) -> Option<Grab> {
+        self.editing.as_ref().map(|editing| editing.grab)
     }
 
     pub fn cursor(&self) -> Option<Cursor> {

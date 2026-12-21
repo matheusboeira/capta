@@ -31,7 +31,8 @@ use crate::domain::{
     paper::paper_around,
     private_data::Word,
     selection::{
-        Adjustable, Croppable, Drag, Handle, Selecting, handle_at, handle_squares, label_origin, square_around,
+        Adjustable, Croppable, Drag, Handle, Selecting, handle_at, handle_points, handle_squares, label_origin,
+        square_around,
     },
     shapes::{Backing, Badge, Extra, Font, Ink, Measures, PALETTE, Shape, Stroke, Text, Thickening, Tool},
     spine::Spine,
@@ -43,12 +44,14 @@ use crate::domain::{
 type DraggedArea = fn(Drag, Point, Rect) -> Rect;
 type PulledArea = fn(&CaptureSession, Drag, Rect) -> Rect;
 type PickedEnd = fn(&dyn Shape, usize, Point) -> Point;
+type PickedPointer = fn(&dyn Shape, Point) -> Point;
 type StrokeMove = fn(&mut dyn Shape, Point) -> Rect;
 type ChosenPlace = fn(usize, usize) -> usize;
 
 const GRIP_REACH: i32 = 6;
 const MAGNET_REACH: i32 = 6;
 const HANDLE_SIZE: i32 = 8;
+const PULL_HANDLE_SIZE: i32 = 12;
 const CLICK_SLOP: i32 = 4;
 const WINDOW_OUTLINE_REACH: i32 = 2;
 const LABEL_GAP: i32 = 10;
@@ -60,6 +63,7 @@ const DRAGGED_AREAS: [DraggedArea; 2] = [Drag::selection, Drag::proportional];
 const PULLED_AREAS: [PulledArea; 2] = [|_, _, area| area, CaptureSession::pulled];
 const STROKE_MOVES: [StrokeMove; 2] = [|stroke, at| stroke.extend(at), |stroke, at| stroke.extend_straight(at)];
 const PICKED_ENDS: [PickedEnd; 2] = [|_, _, at| at, |shape, end, at| shape.constrained_end(end, at)];
+const PICKED_POINTERS: [PickedPointer; 2] = [|_, at| at, |shape, at| shape.constrained(at)];
 const PICKED_NUDGES: [i32; 2] = [1, 10];
 const DUPLICATE_OFFSET: i32 = 12;
 const TAB_STEPS: [isize; 2] = [1, -1];
@@ -143,6 +147,7 @@ pub struct CaptureSession {
     gathering: Gathering,
     stroke: Option<Box<dyn Shape>>,
     is_straightening: bool,
+    pull_shown: Vec<Rect>,
     typing: TextEditing,
     choices: LastChoices,
     bar_hover: BarHover,
@@ -188,6 +193,7 @@ impl CaptureSession {
             gathering: Gathering::default(),
             stroke: None,
             is_straightening: false,
+            pull_shown: Vec::new(),
             typing: TextEditing::new(text_measure),
             choices: LastChoices::default(),
             bar_hover: BarHover::default(),
@@ -417,13 +423,14 @@ impl CaptureSession {
         let stretched = self.gathering.stretch_to(pixel);
         self.extend_outlines(stretched);
         self.drag_gathered(pixel);
-        self.drag_picked(pixel, dragged_area, PICKED_ENDS[usize::from(modifiers.is_shift)]);
+        self.drag_picked(pixel, dragged_area, modifiers.is_shift);
         let stroke_move = STROKE_MOVES[usize::from(modifiers.is_shift)];
         let pixel = self.kept_on_paper(pixel);
         let changed = self.stroke.as_mut().map(|stroke| stroke_move(stroke.as_mut(), pixel));
         self.is_straightening = modifiers.is_shift;
         self.dirty.extend(changed);
         self.dirty_on_window.extend(guide_before.into_iter().chain(self.guide_areas()));
+        self.refresh_pull();
     }
 
     pub fn release(&mut self) {
@@ -793,10 +800,11 @@ impl CaptureSession {
             size_badge: self.labeled(area).and_then(|area| self.size_badge(area)),
             size_form: self.form_panel().map(|panel| self.form_look().chrome(panel, &self.size_form)),
             toolbar: Some(self.toolbar().chrome(&self.place_of(area))),
-            tip: self.tip(area),
+            tip: self.tip(area).or_else(|| self.pull_hint()),
             picked_outline: self.picked_frame().map(|frame| self.shown(frame)),
             gathered_frame: self.gathered_frame().map(|frame| self.shown(frame)),
             picked_handles: self.picked_handles(),
+            pull_handle: self.pull_handle(),
             hovered_outline: self.picking.hovered_bounds().map(|bounds| self.shown(self.outline(bounds))),
             editing_box: self.typing.text().map(|text| self.shown(text.editing_box())),
             window_outline: self.hovered_window.map(|window| self.shown(window)),
@@ -866,6 +874,7 @@ impl CaptureSession {
             tip: None,
             picked_outline: None,
             picked_handles: Vec::new(),
+            pull_handle: None,
             hovered_outline: None,
             editing_box: None,
             window_outline: self.measures.is_none().then_some(self.shown(window)),
@@ -1112,13 +1121,19 @@ impl CaptureSession {
         true
     }
 
-    fn drag_picked(&mut self, at: Point, dragged_area: DraggedArea, picked_end: PickedEnd) {
+    fn drag_picked(&mut self, at: Point, dragged_area: DraggedArea, is_straight: bool) {
         let (bounds, gap) = (self.room_to_draw(), self.picture_px(OUTLINE_GAP));
         let text_measure = Rc::clone(&self.text_measure);
+        let picked_end = PICKED_ENDS[usize::from(is_straight)];
+        let picked_pointer = PICKED_POINTERS[usize::from(is_straight)];
 
         let fit = |layer: &Layer, grab: Grab| match grab {
+            Grab::Frame(drag @ Drag::Resize { .. }) => {
+                reframe(layer, dragged_area(drag, at, bounds).deflated(gap), text_measure.as_ref())
+            }
             Grab::Frame(drag) => refit(layer, dragged_area(drag, at, bounds).deflated(gap), text_measure.as_ref()),
             Grab::End(end) => with_end_at(layer, end, picked_end(layer.as_ref(), end, at).clamped(bounds)),
+            Grab::Pointer => with_pointer_at(layer, picked_pointer(layer.as_ref(), at).clamped(bounds)),
         };
 
         let dragged = self.picking.drag_to(fit);
@@ -1128,7 +1143,7 @@ impl CaptureSession {
     fn picked_frame(&self) -> Option<Rect> {
         let layer = self.picking.current().filter(|layer| layer.ends().is_none())?;
 
-        Some(self.outline(layer.bounds()))
+        Some(self.outline(layer.frame()))
     }
 
     fn picked_ends(&self) -> Option<Vec<Point>> {
@@ -1145,15 +1160,84 @@ impl CaptureSession {
 
     fn picked_grab(&self, at: Point) -> Option<Grab> {
         let reach = self.picture_px(GRIP_REACH);
+        let is_near = |point: Point| at.is_near_segment(point, point, reach);
 
         if let Some(ends) = self.picked_ends() {
-            return ends.iter().position(|end| at.is_near_segment(*end, *end, reach)).map(Grab::End);
+            return ends.into_iter().position(is_near).map(Grab::End);
+        }
+
+        if self.picked_pointer().is_some_and(is_near) {
+            return Some(Grab::Pointer);
         }
 
         let frame = self.picked_frame()?;
-        let handle = handle_at(frame, at, reach).filter(|handle| *handle != Handle::BODY)?;
+        let corner = handle_points(frame).into_iter().find(|point| is_near(*point));
+        let resize = |point: Point| handle_at(frame, point, reach).filter(|handle| *handle != Handle::BODY);
+
+        if let Some(handle) = corner.and_then(resize) {
+            return Some(Grab::Frame(Drag::Resize { handle, start: frame }));
+        }
+
+        if self.rim_grip(at).is_some() {
+            return Some(Grab::Pointer);
+        }
+
+        let handle = resize(at)?;
 
         Some(Grab::Frame(Drag::Resize { handle, start: frame }))
+    }
+
+    fn picked_pointer(&self) -> Option<Point> {
+        self.picking.current()?.pointer()
+    }
+
+    fn rim_grip(&self, at: Point) -> Option<Point> {
+        let reach = self.picture_px(GRIP_REACH);
+        let frame = self.picked_frame()?;
+        let is_on_a_handle = handle_points(frame).into_iter().any(|point| at.is_near_segment(point, point, reach));
+
+        self.picking.current()?.rim_toward(at, reach).filter(|_| !is_on_a_handle)
+    }
+
+    fn pull_grip(&self) -> Option<Point> {
+        let rim = || self.pointer_on_picture().filter(|_| !self.picking.is_editing()).and_then(|at| self.rim_grip(at));
+
+        self.picked_pointer().or_else(rim)
+    }
+
+    fn pull_handle(&self) -> Option<Rect> {
+        let grip = self.viewport.point_on_window(self.pull_grip()?);
+
+        Some(square_around(grip, self.scale.px(PULL_HANDLE_SIZE)))
+    }
+
+    fn pull_hint(&self) -> Option<Label> {
+        let hovered = || self.pointer_on_picture().and_then(|at| self.picked_grab(at));
+        let grab = self.picking.grabbed().or_else(hovered);
+        let pointer = self.pointer.filter(|_| grab == Some(Grab::Pointer))?;
+        let text = [self.texts.pull_pointer, self.texts.drop_pointer][usize::from(self.picked_pointer().is_some())];
+        let offset = self.scale.px(GUIDE_LABEL_OFFSET);
+        let origin = pointer.translated(Point { x: offset, y: offset });
+        let area = Rect::sized(origin, self.label_size(text)).moved_inside(self.stage());
+
+        Some(Label {
+            text: text.to_owned(),
+            area,
+            text_height: self.scale.px(LABEL_TEXT_HEIGHT),
+        })
+    }
+
+    fn pull_areas(&self) -> Vec<Rect> {
+        let edge = self.scale.px(GRIP_REACH);
+        let handle = self.pull_handle().map(|handle| handle.inflated(edge));
+
+        handle.into_iter().chain(self.pull_hint().map(|hint| hint.area)).collect()
+    }
+
+    fn refresh_pull(&mut self) {
+        let now = self.pull_areas();
+        let before = std::mem::replace(&mut self.pull_shown, now.clone());
+        self.dirty_on_window.extend(before.into_iter().chain(now));
     }
 
     fn clear_picking(&mut self) -> Reaction {
@@ -2268,6 +2352,16 @@ fn refit(layer: &Layer, bounds: Rect, text_measure: &dyn TextMeasure) -> Layer {
     Rc::from(layer.reshaped(bounds, &measure))
 }
 
+fn reframe(layer: &Layer, frame: Rect, text_measure: &dyn TextMeasure) -> Layer {
+    if layer.frame() == frame {
+        return Rc::clone(layer);
+    }
+
+    let measure = |text: &str, height: i32| text_measure.measure(text, height);
+
+    Rc::from(layer.framed(frame, &measure))
+}
+
 fn with_end_at(layer: &Layer, end: usize, to: Point) -> Layer {
     let is_in_place = layer.ends().is_some_and(|ends| ends.get(end) == Some(&to));
 
@@ -2276,6 +2370,14 @@ fn with_end_at(layer: &Layer, end: usize, to: Point) -> Layer {
     }
 
     layer.with_end(end, to).map_or_else(|| Rc::clone(layer), Rc::from)
+}
+
+fn with_pointer_at(layer: &Layer, to: Point) -> Layer {
+    if layer.pointer() == Some(to) {
+        return Rc::clone(layer);
+    }
+
+    layer.with_pointer(to).map_or_else(|| Rc::clone(layer), Rc::from)
 }
 
 fn is_same_text(before: &Text, after: &Text) -> bool {
@@ -5155,6 +5257,60 @@ mod tests {
         xs.iter().for_each(|x| place(&mut session, point(*x, 200)));
 
         session
+    }
+
+    #[test]
+    fn a_picked_number_keeps_its_frame_and_moves_or_drops_its_pointer_by_the_pointer_handle() {
+        let mut session = badges_at(&[]);
+        drag(&mut session, point(500, 200), point(600, 200));
+        place(&mut session, point(500, 200));
+        let handles = session.chrome().map(|chrome| (chrome.picked_handles.len(), chrome.pull_handle.is_some()));
+        drag(&mut session, point(600, 200), point(500, 300));
+        let moved = session.shapes().find_map(|shape| shape.pointer());
+        drag(&mut session, point(500, 300), point(505, 205));
+
+        assert_eq!(handles, Some((8, true)));
+        assert_eq!(moved, Some(point(500, 300)));
+        assert_eq!(numbers(&session), vec![Some(1)]);
+        assert_eq!(session.shapes().map(|shape| shape.bounds().width()).collect::<Vec<_>>(), vec![30]);
+    }
+
+    #[test]
+    fn hovering_the_rim_of_a_picked_number_shows_a_grip_and_a_hint_that_pull_out_a_pointer() {
+        let mut session = badges_at(&[500]);
+        place(&mut session, point(500, 200));
+        let before = session.chrome().map(|chrome| chrome.pull_handle.is_some());
+        session.move_to(point(509, 209), NO_MODIFIERS);
+        let on_the_rim = session.chrome().map(|chrome| (chrome.pull_handle.is_some(), chrome.tip.is_some()));
+        drag(&mut session, point(509, 209), point(600, 300));
+
+        assert_eq!(before, Some(false));
+        assert_eq!(on_the_rim, Some((true, true)));
+        assert_eq!(numbers(&session), vec![Some(1)]);
+        assert_eq!(session.shapes().find_map(|shape| shape.pointer()), Some(point(600, 300)));
+    }
+
+    #[test]
+    fn the_frame_of_a_picked_number_leaves_its_pointer_out_and_resizing_keeps_the_tip() {
+        let mut session = badges_at(&[]);
+        drag(&mut session, point(500, 200), point(600, 300));
+        place(&mut session, point(500, 200));
+        let outline = session.chrome().and_then(|chrome| chrome.picked_outline);
+        drag(&mut session, point(519, 219), point(539, 239));
+
+        assert!(outline.is_some_and(|outline| outline.right < 540 && outline.bottom < 240));
+        assert_eq!(session.shapes().find_map(|shape| shape.pointer()), Some(point(600, 300)));
+        assert!(session.shapes().all(|shape| shape.frame().width() > 30));
+    }
+
+    #[test]
+    fn a_corner_of_a_picked_number_still_resizes_it() {
+        let mut session = badges_at(&[500]);
+        place(&mut session, point(500, 200));
+        drag(&mut session, point(519, 219), point(549, 249));
+
+        assert!(session.shapes().all(|shape| shape.bounds().width() > 30));
+        assert_eq!(session.shapes().find_map(|shape| shape.pointer()), None);
     }
 
     #[test]

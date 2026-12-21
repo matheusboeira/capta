@@ -56,6 +56,10 @@ fn nearest_side(start: i32, end: i32, at: i32, reach: i32) -> Option<Side> {
 }
 
 pub fn handle_squares(selection: Rect, size: i32) -> Vec<Rect> {
+    handle_points(selection).into_iter().map(|center| square_around(center, size)).collect()
+}
+
+pub fn handle_points(selection: Rect) -> Vec<Point> {
     let middle = Point {
         x: (selection.left + selection.right) / 2,
         y: (selection.top + selection.bottom) / 2,
@@ -65,7 +69,7 @@ pub fn handle_squares(selection: Rect, size: i32) -> Vec<Rect> {
     let rows = [selection.top, middle.y, selection.bottom];
     let centers = columns.into_iter().flat_map(|x| rows.into_iter().map(move |y| Point { x, y }));
 
-    centers.filter(|center| *center != middle).map(|center| square_around(center, size)).collect()
+    centers.filter(|center| *center != middle).collect()
 }
 
 pub fn square_around(center: Point, size: i32) -> Rect {

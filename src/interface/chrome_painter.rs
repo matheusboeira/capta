@@ -67,6 +67,7 @@ const COLOR_MARK_INSET: i32 = 5;
 const COLOR_MARK_EDGE: f32 = 1.5;
 const LOST_COLOR_DISTANCE: u32 = 0x60;
 const HANDLE_EDGE: f32 = 1.5;
+const PULL_HANDLE_RING: f32 = 2.5;
 const GRIP_DOT: i32 = 8;
 const GRIP_PILL_LENGTH: i32 = 16;
 const GRIP_PILL_THICKNESS: i32 = 6;
@@ -1067,6 +1068,10 @@ impl ChromePainter {
             self.paint_handle(canvas, *handle);
         }
 
+        if let Some(handle) = chrome.pull_handle {
+            self.paint_pull_handle(canvas, handle);
+        }
+
         for area in &chrome.private_outlines {
             let dashes = Dashes {
                 width: self.scale.exact_px(PRIVATE_OUTLINE_WIDTH),
@@ -1117,6 +1122,12 @@ impl ChromePainter {
     fn paint_handle(&self, canvas: &mut ChromeCanvas, handle: Rect) {
         canvas.fill_rounded(handle, CIRCLE, Tint::opaque(WHITE));
         canvas.outline_rounded(handle, CIRCLE, Tint::opaque(PICKING), self.scale.exact_px(HANDLE_EDGE));
+    }
+
+    fn paint_pull_handle(&self, canvas: &mut ChromeCanvas, handle: Rect) {
+        let ring = self.scale.exact_px(PULL_HANDLE_RING).round() as i32;
+        canvas.fill_rounded(handle, CIRCLE, Tint::opaque(WHITE));
+        canvas.fill_rounded(handle.inflated(-ring), CIRCLE, Tint::opaque(PICKING));
     }
 
     pub fn paint_tip(&self, scene: &mut Frame, label: &Label) {
@@ -1763,6 +1774,7 @@ mod tests {
             tip: None,
             picked_outline: None,
             picked_handles: Vec::new(),
+            pull_handle: None,
             hovered_outline: None,
             editing_box: None,
             window_outline: None,
@@ -2068,6 +2080,7 @@ mod tests {
         let chrome = Chrome {
             picked_outline: Some(picked),
             picked_handles: vec![handle],
+            pull_handle: None,
             hovered_outline: Some(hovered),
             ..chrome_with(Vec::new())
         };

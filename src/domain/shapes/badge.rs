@@ -42,6 +42,10 @@ impl Badge {
         Some([tip, corner(1.0), corner(-1.0)])
     }
 
+    fn tip_at(&self, at: Point) -> Option<Point> {
+        Some(at).filter(|tip| !tip.is_near_segment(self.center, self.center, self.diameter))
+    }
+
     fn area(&self) -> Rect {
         square_around(self.center, self.diameter)
     }
@@ -57,7 +61,7 @@ impl Badge {
 impl Shape for Badge {
     fn extend(&mut self, to: Point) -> Rect {
         let before = self.bounds();
-        self.tip = Some(to).filter(|tip| !tip.is_near_segment(self.center, self.center, self.diameter));
+        self.tip = self.tip_at(to);
 
         before.union(self.bounds())
     }
@@ -92,17 +96,29 @@ impl Shape for Badge {
         at.is_near_segment(self.center, self.center, self.diameter / 2 + slop) || self.tip.is_some_and(on_the_tail)
     }
 
-    fn reshaped(&self, to: Rect, _measure: Measure<'_>) -> Box<dyn Shape> {
+    fn reshaped(&self, to: Rect, measure: Measure<'_>) -> Box<dyn Shape> {
         if let Some(tip) = self.tip {
-            let carried = |point: Point| self.bounds().carry(point, to);
+            let from = self.bounds();
+            let carried = |point: Point| from.carry(point, to);
+            let scale = (to.width() as f32 / from.width() as f32).min(to.height() as f32 / from.height() as f32);
+            let diameter = ((self.diameter as f32 * scale).round() as i32).max(SMALLEST_DIAMETER);
 
             return Box::new(Badge {
                 center: carried(self.center),
                 tip: Some(carried(tip)),
+                diameter,
                 ..self.clone()
             });
         }
 
+        self.framed(to, measure)
+    }
+
+    fn frame(&self) -> Rect {
+        self.area().inflated(ANTIALIAS_MARGIN)
+    }
+
+    fn framed(&self, to: Rect, _measure: Measure<'_>) -> Box<dyn Shape> {
         let inside = to.deflated(ANTIALIAS_MARGIN);
         let diameter = inside.width().min(inside.height()).max(SMALLEST_DIAMETER);
 
@@ -131,6 +147,25 @@ impl Shape for Badge {
             diameter: by.badge.stepped(self.diameter, by.steps),
             ..self.clone()
         })
+    }
+
+    fn pointer(&self) -> Option<Point> {
+        self.tip
+    }
+
+    fn rim_toward(&self, at: Point, reach: i32) -> Option<Point> {
+        let (center, toward) = (Vector::from(self.center), Vector::from(at));
+        let (across, down) = (toward.x - center.x, toward.y - center.y);
+        let distance = across.hypot(down);
+        let radius = self.diameter as f32 / 2.0;
+        let is_on_the_rim = self.tip.is_none() && distance > 0.0 && (distance - radius).abs() <= reach as f32;
+        let share = radius / distance;
+
+        is_on_the_rim.then(|| Vector { x: center.x + across * share, y: center.y + down * share }.rounded())
+    }
+
+    fn with_pointer(&self, at: Point) -> Option<Box<dyn Shape>> {
+        Some(Box::new(Badge { tip: self.tip_at(at), ..self.clone() }))
     }
 
     fn number(&self) -> Option<usize> {
@@ -222,13 +257,59 @@ mod tests {
     }
 
     #[test]
-    fn moving_a_badge_with_a_tail_carries_both() {
+    fn the_end_of_the_tail_is_its_pointer_and_dropping_it_on_the_badge_takes_the_tail_off() {
+        let mut pointing = badge(1, RED);
+        pointing.extend(point(160, 100));
+        let moved = pointing.with_pointer(point(100, 170)).unwrap();
+        let taken_off = pointing.with_pointer(point(104, 96)).unwrap();
+
+        assert_eq!(pointing.pointer(), Some(point(160, 100)));
+        assert_eq!(pointing.ends(), None);
+        assert_eq!(moved.pointer(), Some(point(100, 170)));
+        assert_eq!(taken_off.pointer(), None);
+        assert_eq!(drawing_of(taken_off.as_ref()), drawing_of(&badge(1, RED)));
+    }
+
+    #[test]
+    fn the_rim_offers_the_point_nearest_the_mouse_only_while_there_is_no_tail() {
+        let mut pointing = badge(1, RED);
+        pointing.extend(point(160, 100));
+
+        assert_eq!(badge(1, RED).rim_toward(point(100, 85), 3), Some(point(100, 87)));
+        assert_eq!(badge(1, RED).rim_toward(point(130, 130), 3), None);
+        assert_eq!(badge(1, RED).rim_toward(point(100, 100), 3), None);
+        assert_eq!(pointing.rim_toward(point(100, 85), 3), None);
+    }
+
+    #[test]
+    fn moving_a_badge_with_a_tail_carries_both_and_resizing_scales_the_disc() {
         let mut pointing = badge(1, RED);
         pointing.extend(point(160, 140));
         let moved = pointing.reshaped(pointing.bounds().translated(point(-50, 10)), &no_measure);
+        let bounds = pointing.bounds();
+        let doubled = Rect {
+            right: bounds.left + bounds.width() * 2,
+            bottom: bounds.top + bounds.height() * 2,
+            ..bounds
+        };
+
+        let grown = pointing.reshaped(doubled, &no_measure);
 
         assert_eq!(moved.bounds(), pointing.bounds().translated(point(-50, 10)));
         assert!(moved.is_hit(point(110, 150), 0));
+        assert!(grown.is_hit(point(113, 92), 0));
+        assert!(!pointing.is_hit(point(113, 92), 0));
+    }
+
+    #[test]
+    fn the_frame_holds_only_the_disc_and_resizing_it_leaves_the_tip_in_place() {
+        let mut pointing = badge(1, RED);
+        pointing.extend(point(160, 140));
+        let grown = pointing.framed(Rect { left: 80, top: 80, right: 124, bottom: 124 }, &no_measure);
+
+        assert_eq!(pointing.frame(), badge(1, RED).bounds());
+        assert_eq!(grown.frame(), Rect { left: 80, top: 80, right: 124, bottom: 124 });
+        assert_eq!(grown.pointer(), Some(point(160, 140)));
     }
 
     #[test]

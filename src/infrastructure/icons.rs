@@ -103,9 +103,9 @@ fn arrow(path: &mut PathBuilder) {
 }
 
 fn two_heads(path: &mut PathBuilder) {
-    lines(path, &[at(6.0, 18.0), at(18.0, 6.0)]);
-    lines(path, &[at(10.0, 6.0), at(18.0, 6.0), at(18.0, 14.0)]);
-    lines(path, &[at(6.0, 10.0), at(6.0, 18.0), at(14.0, 18.0)]);
+    lines(path, &[at(5.0, 19.0), at(19.0, 5.0)]);
+    lines(path, &[at(14.0, 5.0), at(19.0, 5.0), at(19.0, 10.0)]);
+    lines(path, &[at(5.0, 14.0), at(5.0, 19.0), at(10.0, 19.0)]);
 }
 
 fn filled(path: &mut PathBuilder) {
