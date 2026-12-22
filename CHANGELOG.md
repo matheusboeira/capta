@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.14.0 — 2026-12-22
+
+### App
+
+- **Edit a recording before sending it.** The pencil on the card shown after a recording opens an editor that cuts the start and the end, draws over the video (pen, arrow, rectangle, highlighter, text, numbered steps, pixelate), sets when each drawing shows and can take the sound out. It saves a second file ending in "(edited)", so the recording itself never changes. It cannot cut a piece out of the middle or join videos yet.
+- **Open an edited video again and go on.** "Edit a video…" in the tray menu opens any MP4. One saved by the editor comes back with its cut and its drawings, as long as the original recording is still where it was.
+- **Recordings have sound.** The computer sound is on by default and the microphone is off, each with a button on the panel. With both on, Windows takes out of the microphone what the speakers play.
+- **Ctrl+Shift+G records from anywhere.** It opens the screen to pick an area, starts after a 3-second count, and stops the recording when pressed again. Like the other hotkeys, it can be changed in the settings.
+- **Choose 15, 30 or 60 frames a second and the quality on the recording panel.** Sharp writes areas of up to 1280×720 at twice the width and height, which keeps small colored text readable.
+- **Clicks can show in the video** as a yellow circle on the pointer. It is off by default, and its button is on the panel.
+- **The recording panel holds still.** Record, the count and Stop share one spot, and the sound, microphone and clicks stay in sight while recording. The trash turns into an X with a check beside it, and only the check deletes, so a double click no longer throws a recording away.
+- **Change the drawings of a capture later.** A capture saved or copied with drawings opens again from the Captures window, or from its file, with each drawing still separate. The picture without them stays on your computer and never goes inside the file, so what was pixelated cannot be uncovered by whoever receives it. "Keep the drawings" in the settings turns this off.
+
+### Speed
+
+- **60 frames a second holds in full HD.** The graphics card copies the screen now, and no frame was missed in 6 seconds at 1920×1080. Without it, as in a virtual machine, a recording goes at 30 at most.
+- **A recording gives its memory back.** It runs in a process of its own, so the 150 MB or so it takes are gone once its last window closes.
+
+### Fixes
+
+- **The smaller copy of a recording no longer comes out slanted** when the width of the area is not a multiple of 16.
+- **Quitting, updating or shutting Windows down in the middle of a recording saves the video first**, and opening a newer capta no longer ends it.
+
 ## 0.13.0 — 2026-12-21
 
 ### App
