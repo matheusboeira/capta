@@ -44,10 +44,8 @@ use crate::{
         chrome::Label,
         ports::{FilmCamera, Readiness, SettingsStore, VideoRecorder},
         press::Press,
-        recording::{RecordPhase, ScreenRecording, count_left},
-        scroll_panel::{
-            Choice, PanelControl, PanelLayout, Pointing, RecordingLook, ScrollPanel, panel_place, ring_width,
-        },
+        recording::{COUNTDOWN, RecordPhase, ScreenRecording},
+        scroll_panel::{Choice, PanelControl, PanelLayout, Pointing, RecordingLook, ScrollPanel, ring_width},
         scrolling::Tick,
     },
     domain::{
@@ -55,6 +53,7 @@ use crate::{
         input::Cursor,
         selection::{Drag, handle_at},
         settings::{RecordingOptions, Settings, Switch},
+        sound::Sound,
         texts::texts,
     },
     infrastructure::{
@@ -78,6 +77,7 @@ const TIP_CLASS: PCWSTR = w!("capta.record.tip");
 const NO_CLASS_STYLE: WNDCLASS_STYLES = WNDCLASS_STYLES(0);
 const TICK_TIMER: usize = 1;
 const TICK_MS: u32 = 15;
+const COUNT_STEP: Duration = Duration::from_millis(40);
 const TIP_TIMER: usize = 2;
 const TIP_DELAY_MS: u32 = 500;
 const BLINK: Duration = Duration::from_millis(500);
@@ -92,6 +92,7 @@ const NEAR_THE_PANEL: i32 = 40;
 const SELECT_GAP: i32 = 4;
 const SOUND_SWITCHES: [Switch; 2] = [Switch::HearsComputer, Switch::HearsMicrophone];
 const FADE_AFTER: Duration = Duration::from_secs(3);
+const DISCARD_QUESTION: Duration = Duration::from_secs(3);
 const OPAQUE: u8 = 0xFF;
 const FADED: u8 = 0x5A;
 
@@ -146,7 +147,7 @@ struct LiveRecording {
     ring: HWND,
     tip: HWND,
     asked_at: Cell<Option<Instant>>,
-    shown_count: Cell<u64>,
+    discard_asked_at: Cell<Option<Instant>>,
     options: Cell<RecordingOptions>,
     open_select: Cell<Option<PanelControl>>,
     started: Cell<Option<Instant>>,
@@ -216,7 +217,7 @@ fn live_recording(
         ring,
         tip,
         asked_at: Cell::new(None),
-        shown_count: Cell::new(0),
+        discard_asked_at: Cell::new(None),
         options: Cell::new(settings.recording_options()),
         open_select: Cell::new(None),
         started: Cell::new(None),
@@ -356,12 +357,13 @@ impl LiveRecording {
         RecordingLook {
             phase,
             elapsed,
-            count_left: self.shown_count.get(),
+            waited: in_count_steps(self.waited()),
             options: self.options.get(),
             is_locked: recording.is_locked(),
             is_hidden: self.is_hidden.get(),
             is_paused: self.is_paused(),
             is_dot_dim: is_blinking && beat_of(elapsed) % 2 == 1,
+            asks_to_discard: self.discard_asked_at.get().is_some(),
             pointing: Pointing {
                 hovered: self.hovered.get(),
                 pressed: self.pressed.get().or(self.open_select.get()),
@@ -378,6 +380,10 @@ impl LiveRecording {
         self.press.start(control);
         self.pressed.set(control);
         self.hide_tip(window);
+
+        if ![Some(PanelControl::Keep), Some(PanelControl::Delete)].contains(&control) {
+            self.discard_asked_at.set(None);
+        }
 
         if control.is_none() {
             let corner = self.shown_panel.get().origin();
@@ -428,8 +434,11 @@ impl LiveRecording {
         }
 
         self.hovered.set(control);
-        self.options.set(self.kit.settings.load().recording_options());
         self.hide_tip(window);
+
+        if self.recording.borrow().phase() == RecordPhase::Ready {
+            self.options.set(self.kit.settings.load().recording_options());
+        }
 
         if control.is_some() {
             unsafe { SetTimer(Some(window), TIP_TIMER, TIP_DELAY_MS, None) };
@@ -687,7 +696,9 @@ impl LiveRecording {
         match self.press.finish(self.panel().control_at(at))? {
             PanelControl::Start => self.start(window),
             PanelControl::Stop => self.finish(window),
-            PanelControl::Cancel => self.discard(window),
+            PanelControl::Cancel => self.cancel(window),
+            PanelControl::Keep => self.take_the_question_back(window),
+            PanelControl::Delete => self.discard(window),
             PanelControl::Lock => self.toggle_lock(window),
             PanelControl::Hide => self.show_or_hide(window, true),
             PanelControl::Pause => self.pause(window),
@@ -707,7 +718,6 @@ impl LiveRecording {
         }
 
         self.asked_at.set(Some(Instant::now()));
-        self.shown_count.set(self.count_left());
         self.hovered.set(None);
         self.hide_tip(window);
         self.place_ring();
@@ -717,18 +727,13 @@ impl LiveRecording {
         HANDLED
     }
 
-    fn count_left(&self) -> u64 {
-        count_left(self.asked_at.get().map(|asked_at| asked_at.elapsed()).unwrap_or_default())
+    fn waited(&self) -> Duration {
+        self.asked_at.get().map(|asked_at| asked_at.elapsed()).unwrap_or_default().min(COUNTDOWN)
     }
 
     fn count_down(&self, window: HWND) -> Option<LRESULT> {
-        let left = self.count_left();
-
-        if self.shown_count.replace(left) != left {
+        if self.waited() < COUNTDOWN {
             self.refresh(window);
-        }
-
-        if left > 0 {
             return HANDLED;
         }
 
@@ -739,7 +744,10 @@ impl LiveRecording {
         let readiness = self.recording.borrow_mut().settle();
 
         match readiness {
-            Readiness::Opening => HANDLED,
+            Readiness::Opening => {
+                self.refresh(window);
+                HANDLED
+            }
             Readiness::Ready => self.roll(window),
             Readiness::Failed => self.fail(window),
         }
@@ -759,9 +767,14 @@ impl LiveRecording {
     }
 
     fn warn_of_the_missing_microphone(&self) {
-        if self.recording.borrow().misses_microphone() {
-            recorder::tell(self.kit.app_window, MICROPHONE_MISSING);
+        if !self.recording.borrow().misses_microphone() {
+            return;
         }
+
+        let mut options = self.options.get();
+        options.sounds[Sound::Microphone as usize] = false;
+        self.options.set(options);
+        recorder::tell(self.kit.app_window, MICROPHONE_MISSING);
     }
 
     fn tick(&self, window: HWND) -> Option<LRESULT> {
@@ -773,6 +786,10 @@ impl LiveRecording {
 
         if self.shoot() == Tick::Finish {
             return self.finish(window);
+        }
+
+        if self.discard_asked_at.get().is_some_and(|asked_at| asked_at.elapsed() >= DISCARD_QUESTION) {
+            self.take_the_question_back(window);
         }
 
         let is_faded = self.fades();
@@ -865,6 +882,24 @@ impl LiveRecording {
         close(window)
     }
 
+    fn cancel(&self, window: HWND) -> Option<LRESULT> {
+        if self.recording.borrow().phase() != RecordPhase::Recording {
+            return self.discard(window);
+        }
+
+        self.discard_asked_at.set(Some(Instant::now()));
+        self.refresh(window);
+
+        HANDLED
+    }
+
+    fn take_the_question_back(&self, window: HWND) -> Option<LRESULT> {
+        self.discard_asked_at.set(None);
+        self.refresh(window);
+
+        HANDLED
+    }
+
     fn discard(&self, window: HWND) -> Option<LRESULT> {
         self.recording.borrow_mut().discard();
 
@@ -894,7 +929,7 @@ impl LiveRecording {
     fn refresh(&self, window: HWND) {
         let look = self.look();
         let (area, panel) = (self.recording.borrow().area(), self.layout.recording_panel(look));
-        let placed = panel_place(panel.size, area, self.screen.get(), self.layout.scale);
+        let placed = self.layout.recording_place(look, area, self.screen.get());
         let chosen = self.panel_spot.get().map(|spot| Rect::sized(spot, panel.size).moved_inside(self.bounds));
         let shown = chosen.unwrap_or(placed);
         self.shown_panel.set(shown);
@@ -950,6 +985,10 @@ fn cursor() -> Point {
     let _ = unsafe { GetCursorPos(&mut point) };
 
     Point { x: point.x, y: point.y }
+}
+
+fn in_count_steps(waited: Duration) -> Duration {
+    COUNT_STEP * waited.div_duration_f64(COUNT_STEP) as u32
 }
 
 fn beat_of(elapsed: Duration) -> u128 {
@@ -1150,6 +1189,76 @@ mod tests {
             assert_eq!((kept.options, kept.pointing.pressed), (Settings::default().recording_options(), None));
             assert_eq!(live.look().options.rate, FrameRate::Sixty);
         });
+    }
+
+    fn place_of(panel: HWND, control: PanelControl) -> LPARAM {
+        let live = window_state::state_of::<LiveRecording>(panel).unwrap();
+        let at = live.panel().area_of(control).unwrap().center().translated(shadow_room(live.layout.scale));
+
+        LPARAM(((at.y << 16) | at.x) as isize)
+    }
+
+    fn click(panel: HWND, place: LPARAM) {
+        for press in [WM_LBUTTONDOWN, WM_LBUTTONUP] {
+            unsafe { SendMessageW(panel, press, None, Some(place)) };
+        }
+    }
+
+    fn click_the_trash(panel: HWND) {
+        click(panel, place_of(panel, PanelControl::Cancel));
+    }
+
+    fn is_asking(panel: HWND) -> bool {
+        window_state::state_of::<LiveRecording>(panel).unwrap().look().asks_to_discard
+    }
+
+    #[test]
+    fn only_the_check_deletes_a_recording_and_a_double_click_on_the_trash_keeps_it() {
+        let double_click = |panel: HWND| {
+            let trash = place_of(panel, PanelControl::Cancel);
+            click(panel, trash);
+            assert!(is_asking(panel));
+            click(panel, trash);
+            assert!(!is_asking(panel));
+        };
+
+        let trash_then_check = |panel: HWND| {
+            click_the_trash(panel);
+            click(panel, place_of(panel, PanelControl::Delete));
+        };
+
+        assert!(end_of(true, double_click).is_empty());
+        assert_eq!(end_of(true, trash_then_check), ["discarded"]);
+        assert_eq!(end_of(false, click_the_trash), ["discarded"]);
+    }
+
+    #[test]
+    fn the_question_of_the_trash_goes_away_by_itself_or_with_a_press_elsewhere() {
+        let ended = end_of(true, |panel| {
+            let live = window_state::state_of::<LiveRecording>(panel).unwrap();
+            let tick = || unsafe { SendMessageW(panel, WM_TIMER, Some(WPARAM(TICK_TIMER)), None) };
+            click_the_trash(panel);
+            tick();
+            assert!(is_asking(panel));
+
+            live.discard_asked_at.set(Instant::now().checked_sub(DISCARD_QUESTION));
+            tick();
+            assert!(!is_asking(panel));
+
+            click_the_trash(panel);
+            live.hold(panel, live.panel().area_of(PanelControl::Pause).unwrap().center());
+            assert!(!is_asking(panel));
+        });
+
+        assert!(ended.is_empty());
+    }
+
+    #[test]
+    fn the_count_is_drawn_25_times_a_second_up_to_its_very_end() {
+        let mut drawn: Vec<Duration> = (0..=3_000).map(|ms| in_count_steps(Duration::from_millis(ms))).collect();
+        drawn.dedup();
+
+        assert_eq!((drawn.len(), drawn.last()), (76, Some(&COUNTDOWN)));
     }
 
     fn save_and_close(panel: HWND) {

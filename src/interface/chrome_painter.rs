@@ -156,6 +156,7 @@ struct WindowPalette {
     text: Color,
     well: Tint,
     quiet_button: Tint,
+    waiting: Color,
     shadow: Tint,
     desk: u32,
     column: ToolbarPalette,
@@ -183,6 +184,7 @@ const DARK_WINDOW: WindowPalette = WindowPalette {
     text: WHITE,
     well: Tint { color: WHITE, opacity: 0x0D },
     quiet_button: Tint { color: WHITE, opacity: 0x1A },
+    waiting: BY_HAND,
     shadow: Tint { color: BLACK, opacity: 0x0C },
     desk: 0xFF2B_2D31,
     column: ToolbarPalette {
@@ -231,6 +233,7 @@ const LIGHT_WINDOW: WindowPalette = WindowPalette {
     text: gray(0x1A),
     well: Tint { color: BLACK, opacity: 0x0A },
     quiet_button: Tint { color: BLACK, opacity: 0x0F },
+    waiting: DARK_AMBER,
     shadow: Tint { color: BLACK, opacity: 0x04 },
     desk: 0xFFE3_E5E9,
     column: ToolbarPalette {
@@ -251,7 +254,7 @@ const LIGHT_WINDOW: WindowPalette = WindowPalette {
 const WINDOWS: [WindowPalette; 2] = [DARK_WINDOW, LIGHT_WINDOW];
 
 const PIN_KIND_ICONS: [Icon; 2] = [icons::PIN, icons::SCROLL];
-const PANEL_ICONS: [Icon; 16] = [
+const PANEL_ICONS: [Icon; 18] = [
     icons::RECORD,
     icons::LOCK,
     icons::UNLOCK,
@@ -259,6 +262,7 @@ const PANEL_ICONS: [Icon; 16] = [
     icons::STOP,
     icons::TRASH,
     icons::CLOSE,
+    icons::CHECK,
     icons::PAUSE,
     icons::RESUME,
     icons::CHEVRON_DOWN,
@@ -267,7 +271,8 @@ const PANEL_ICONS: [Icon; 16] = [
     icons::SPEAKER_OFF,
     icons::MICROPHONE,
     icons::MICROPHONE_OFF,
-    icons::POINTER,
+    icons::CLICKS,
+    icons::CLICKS_OFF,
 ];
 const PREVIEW_RADIUS: f32 = 10.0;
 const NEWEST_FRAME_LINE: f32 = 1.5;
@@ -290,7 +295,9 @@ const ROLLING_HOVER: Color = Color { red: 0xDC, green: 0x26, blue: 0x26 };
 const ROLLING_PRESSED: Color = Color { red: 0xB9, green: 0x1C, blue: 0x1C };
 const STARTING: Color = Color { red: 0x8A, green: 0x8A, blue: 0x8A };
 const DIM_DOT_OPACITY: u8 = 0x59;
-const OFF_OPACITY: u8 = 0x73;
+const DARK_AMBER: Color = Color { red: 0xB4, green: 0x53, blue: 0x09 };
+const TIME_GONE: Tint = Tint { color: WHITE, opacity: 0x4D };
+const TIME_LEFT_WIDTH: f32 = 2.0;
 const PRESSED_STRENGTH: [u16; 2] = [5, 3];
 const STOP_SQUARE: f32 = 12.0;
 const STOP_RADIUS: f32 = 2.5;
@@ -697,7 +704,6 @@ impl ChromePainter {
 
     fn piece_look(&self, look: PanelLook, state: PieceState) -> (Option<Tint>, Color) {
         let quiet = self.window.titles[1].info;
-        let off = faded(ROLLING, self.window.surface);
 
         match look {
             PanelLook::Primary => (Some(Tint::opaque([PRIMARY, DEEP_BLUE, DEEP_BLUE][state as usize])), WHITE),
@@ -708,12 +714,15 @@ impl ChromePainter {
             }
             PanelLook::Hint | PanelLook::Size | PanelLook::Grip => (None, quiet),
             PanelLook::Quiet => (self.quiet_fill(state), self.window.text),
+            PanelLook::Unlit => (self.quiet_fill(state), quiet),
+            PanelLook::Sign => (None, self.window.chosen_icon),
+            PanelLook::Divider => (Some(Tint::opaque(self.window.divider)), quiet),
             PanelLook::Danger => (Some(Tint::opaque([ROLLING, ROLLING_HOVER, ROLLING_PRESSED][state as usize])), WHITE),
-            PanelLook::DangerOff => (Some(Tint::opaque(off)), faded(WHITE, off)),
+            PanelLook::Counting => (Some(Tint::opaque(ROLLING_PRESSED)), WHITE),
             PanelLook::Rolling | PanelLook::ByHand | PanelLook::Clock => (None, self.window.text),
+            PanelLook::PausedClock => (None, self.window.waiting),
             PanelLook::RollingDot => (Some(Tint::opaque(ROLLING)), WHITE),
             PanelLook::ByHandDot => (Some(Tint::opaque(BY_HAND)), WHITE),
-            PanelLook::StartingDot => (Some(Tint::opaque(STARTING)), WHITE),
             PanelLook::DimDot => (Some(Tint { color: ROLLING, opacity: DIM_DOT_OPACITY }), WHITE),
         }
     }
@@ -761,7 +770,17 @@ impl ChromePainter {
     }
 
     fn paint_panel_icon(&self, canvas: &mut ChromeCanvas, piece: &PanelPiece, color: Color) {
-        let (Some(icon), Some(area)) = (piece.icon, piece.icon_area) else {
+        let Some(area) = piece.icon_area else {
+            return;
+        };
+
+        if let Some(share) = piece.time_left {
+            let (ring, width) = (area.width() as f32, self.scale.exact_px(TIME_LEFT_WIDTH));
+            canvas.outline_circle(area, ring, TIME_GONE, width);
+            canvas.outline_arc(area, ring, share, Tint::opaque(color), width);
+        }
+
+        let Some(icon) = piece.icon else {
             return;
         };
 
@@ -798,7 +817,6 @@ impl ChromePainter {
         let color = match look {
             PanelLook::RollingDot => ROLLING,
             PanelLook::ByHandDot => BY_HAND,
-            PanelLook::StartingDot => STARTING,
             _ => return,
         };
 
@@ -1665,20 +1683,6 @@ pub fn write_left(dc: HDC, text: &str, area: Rect, font: HFONT, color: COLORREF)
     let format = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
     unsafe { SetTextColor(dc, color) };
     with_selected(dc, font.into(), || draw_text(dc, text, &mut bounds, format));
-}
-
-fn faded(color: Color, over: Color) -> Color {
-    let mix = |top: u8, bottom: u8| {
-        let (top, bottom, opacity) = (u16::from(top), u16::from(bottom), u16::from(OFF_OPACITY));
-
-        ((top * opacity + bottom * (FULL - opacity)) / FULL) as u8
-    };
-
-    Color {
-        red: mix(color.red, over.red),
-        green: mix(color.green, over.green),
-        blue: mix(color.blue, over.blue),
-    }
 }
 
 fn panel_icon(icon: PanelIcon) -> Icon {

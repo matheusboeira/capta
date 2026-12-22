@@ -70,6 +70,8 @@ pub const SPEAKER: Icon = Icon(speaker);
 pub const SPEAKER_OFF: Icon = Icon(speaker_off);
 pub const MICROPHONE: Icon = Icon(microphone);
 pub const MICROPHONE_OFF: Icon = Icon(microphone_off);
+pub const CLICKS: Icon = Icon(clicks);
+pub const CLICKS_OFF: Icon = Icon(clicks_off);
 pub const DIGITS: [Icon; 5] = [Icon(one), Icon(two), Icon(three), Icon(four), Icon(five)];
 
 const QUARTER_TURN: f32 = 90.0;
@@ -242,19 +244,17 @@ fn padlock_body(path: &mut PathBuilder) {
 }
 
 fn speaker(path: &mut PathBuilder) {
-    speaker_body(path);
+    closed(path, &[at(3.5, 9.5), at(7.0, 9.5), at(11.5, 5.5), at(11.5, 18.5), at(7.0, 14.5), at(3.5, 14.5)]);
     arc(path, at(11.5, 12.0), 4.5, -40.0, 40.0);
     arc(path, at(11.5, 12.0), 8.5, -42.0, 42.0);
 }
 
 fn speaker_off(path: &mut PathBuilder) {
-    speaker_body(path);
-    lines(path, &[at(15.5, 9.5), at(20.5, 14.5)]);
-    lines(path, &[at(20.5, 9.5), at(15.5, 14.5)]);
-}
-
-fn speaker_body(path: &mut PathBuilder) {
-    closed(path, &[at(3.5, 9.5), at(7.0, 9.5), at(11.5, 5.5), at(11.5, 18.5), at(7.0, 14.5), at(3.5, 14.5)]);
+    lines(path, &[at(4.0, 4.0), at(20.0, 20.0)]);
+    lines(path, &[at(11.5, 11.5), at(11.5, 18.5), at(7.0, 14.5), at(3.5, 14.5), at(3.5, 9.5), at(6.5, 9.5)]);
+    lines(path, &[at(9.6, 7.2), at(11.5, 5.5), at(11.5, 9.1)]);
+    arc(path, at(11.5, 12.0), 4.5, -40.0, 0.0);
+    arc(path, at(11.5, 12.0), 8.5, -42.0, 16.0);
 }
 
 fn microphone(path: &mut PathBuilder) {
@@ -272,6 +272,21 @@ fn microphone_off(path: &mut PathBuilder) {
     arc(path, at(12.0, 11.0), 6.5, 180.0, 65.0);
     arc(path, at(12.0, 11.0), 6.5, 0.0, 25.0);
     lines(path, &[at(12.0, 17.5), at(12.0, 21.0)]);
+}
+
+fn clicks(path: &mut PathBuilder) {
+    closed(path, &[at(9.5, 9.5), at(14.0, 20.5), at(16.0, 16.0), at(20.5, 14.0)]);
+    lines(path, &[at(5.0, 5.0), at(6.8, 6.8)]);
+    lines(path, &[at(10.5, 3.0), at(10.5, 5.2)]);
+    lines(path, &[at(3.0, 10.5), at(5.2, 10.5)]);
+}
+
+fn clicks_off(path: &mut PathBuilder) {
+    lines(path, &[at(4.0, 4.0), at(20.0, 20.0)]);
+    lines(path, &[at(13.5, 9.6), at(20.5, 12.6), at(18.3, 13.9)]);
+    lines(path, &[at(10.0, 13.2), at(14.0, 21.2), at(15.2, 17.8)]);
+    lines(path, &[at(10.5, 3.0), at(10.5, 5.2)]);
+    lines(path, &[at(3.0, 10.5), at(5.2, 10.5)]);
 }
 
 fn stop(path: &mut PathBuilder) {
@@ -568,11 +583,13 @@ fn handle(center: Vector, radius: f32, degrees: f32, reach: f32) -> Vector {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 54] = [
+    const ALL: [Icon; 56] = [
         SPEAKER,
         SPEAKER_OFF,
         MICROPHONE,
         MICROPHONE_OFF,
+        CLICKS,
+        CLICKS_OFF,
         SCROLL,
         PAUSE,
         RESUME,

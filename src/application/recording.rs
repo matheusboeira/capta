@@ -10,6 +10,8 @@ use crate::domain::{
     selection::{Drag, handle_at},
 };
 
+pub const COUNTDOWN: Duration = Duration::from_secs(3);
+
 const MILLISECONDS_PER_SECOND: u64 = 1_000;
 const NANOSECONDS_PER_SECOND: u64 = 1_000_000_000;
 const SECONDS_PER_MINUTE: u64 = 60;
@@ -19,7 +21,6 @@ const EVEN: i32 = !1;
 const PHASES: [[RecordPhase; 2]; 2] =
     [[RecordPhase::Ready, RecordPhase::Ready], [RecordPhase::Starting, RecordPhase::Recording]];
 const SMALLEST_SIDE: i32 = 16;
-const COUNTDOWN: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecordPhase {
@@ -200,6 +201,10 @@ pub fn clock(elapsed: Duration) -> String {
 
 pub fn count_left(waited: Duration) -> u64 {
     (COUNTDOWN.saturating_sub(waited).as_millis() as u64).div_ceil(MILLISECONDS_PER_SECOND)
+}
+
+pub fn share_left(waited: Duration) -> f32 {
+    COUNTDOWN.saturating_sub(waited).div_duration_f32(COUNTDOWN)
 }
 
 fn slot_at(elapsed: Duration, frames_per_second: u64) -> u64 {
@@ -615,6 +620,7 @@ pub mod tests {
         let counts = [0, 999, 1_000, 2_000, 2_999, 3_000, 9_000].map(|waited| count_left(ms(waited)));
 
         assert_eq!(counts, [3, 3, 2, 1, 1, 0, 0]);
+        assert_eq!([0, 1_500, 3_000, 9_000].map(|waited| share_left(ms(waited))), [1.0, 0.5, 0.0, 0.0]);
     }
 
     #[test]
