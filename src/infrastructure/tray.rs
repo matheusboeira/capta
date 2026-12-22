@@ -38,8 +38,9 @@ pub const UPDATE_COMMAND: i32 = 6;
 pub const CAPTURES_COMMAND: i32 = 7;
 pub const PASTE_COMMAND: i32 = 8;
 pub const OPEN_COMMAND: i32 = 9;
+pub const EDIT_VIDEO_COMMAND: i32 = 10;
 
-const FIRST_DELAYED_COMMAND: i32 = 10;
+const FIRST_DELAYED_COMMAND: i32 = 11;
 const CAPTURES: [(i32, Icon); 3] =
     [(CAPTURE_COMMAND, icons::VIEWFINDER), (SCREEN_COMMAND, icons::MONITOR), (WINDOW_COMMAND, icons::WINDOW)];
 const DELAYS: [usize; 2] = [3, 5];
@@ -290,7 +291,12 @@ fn pictures(texts: &Texts, has_image_to_paste: bool) -> Vec<Entry> {
     ];
     let paste = pastes.into_iter().nth(usize::from(has_image_to_paste));
 
-    paste.into_iter().chain([Entry::command(OPEN_COMMAND, texts.open_menu, icons::FOLDER)]).collect()
+    let opened = [
+        Entry::command(OPEN_COMMAND, texts.open_menu, icons::FOLDER),
+        Entry::command(EDIT_VIDEO_COMMAND, texts.edit_video_menu, icons::PEN),
+    ];
+
+    paste.into_iter().chain(opened).collect()
 }
 
 fn recent_captures(texts: &Texts, recent: &[RecentEntry]) -> Vec<Entry> {
@@ -446,7 +452,7 @@ mod tests {
                 "Capturar em 5 s"
             ]
         );
-        assert_eq!(labels(&pictures), ["Colar como pin", "Abrir imagem…"]);
+        assert_eq!(labels(&pictures), ["Colar como pin", "Abrir imagem…", "Editar vídeo…"]);
         assert_eq!(labels(&recent), ["Capturas recentes"]);
         let version = format!("Versão {BUILD_NAME}");
         assert_eq!(labels(&app), [version, "Procurar atualizações".into(), "Configurações".into()]);
@@ -586,6 +592,7 @@ mod tests {
             CAPTURES_COMMAND,
             PASTE_COMMAND,
             OPEN_COMMAND,
+            EDIT_VIDEO_COMMAND,
         ];
 
         assert!(fixed.iter().all(|command| delay_of(*command).is_none() && recent_of(*command).is_none()));

@@ -139,7 +139,20 @@ pub struct EditOrder {
     pub is_silent: bool,
 }
 
+pub enum Recollection {
+    Nothing,
+    Edit { edited: PathBuf, order: EditOrder },
+    OriginalGone,
+}
+
+pub trait EditMemory {
+    fn remember(&self, edited: &Path, order: &EditOrder);
+    fn recall(&self, file: &Path) -> Recollection;
+    fn tidy(&self);
+}
+
 pub trait VideoStudio {
+    fn facts_of(&self, video: &Path) -> Option<FilmFacts>;
     fn open(&self, video: &Path, wake: Wake) -> Box<dyn Film>;
     fn render(&self, order: EditOrder) -> Box<dyn ShrinkJob>;
 }

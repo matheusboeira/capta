@@ -50,6 +50,10 @@ impl Stay {
     pub fn with_end(self, at: Millis, shortest: Millis, length: Millis) -> Stay {
         Stay { to: at.max(self.from + shortest).min(length), ..self }
     }
+
+    pub fn fitted(self, shortest: Millis, length: Millis) -> Stay {
+        Stay { to: self.to.min(length), ..self }.with_start(self.from, shortest)
+    }
 }
 
 #[derive(Clone)]
@@ -68,6 +72,18 @@ pub struct Montage {
 impl Montage {
     pub fn whole(length: Millis) -> Montage {
         Montage { cut: Stay { from: 0, to: length }, clips: Vec::new() }
+    }
+
+    pub fn fitted(&self, length: Millis) -> Montage {
+        let fitted = |clip: &Clip| Clip {
+            stay: clip.stay.fitted(SHORTEST_STAY, length),
+            ..clip.clone()
+        };
+
+        Montage {
+            cut: self.cut.fitted(SHORTEST_CUT.min(length), length),
+            clips: self.clips.iter().map(fitted).collect(),
+        }
     }
 
     pub fn shown_at(&self, at: Millis) -> impl DoubleEndedIterator<Item = (usize, &Clip)> {
@@ -217,6 +233,17 @@ mod tests {
         assert!(montage.is_same_as(&montage.clone()));
         assert!(![&later, &shorter, &montage.without(0)].into_iter().any(|other| montage.is_same_as(other)));
         assert_eq!(montage.next_number(), 2);
+    }
+
+    #[test]
+    fn a_montage_fitted_to_its_own_length_is_the_same_and_to_a_shorter_one_ends_with_it() {
+        let montage =
+            Montage::whole(LENGTH).adding(badge(1, stay(2_000, 9_000))).adding(badge(2, stay(20_000, 23_000)));
+        let shorter = montage.fitted(5_000);
+
+        assert!(montage.fitted(LENGTH).is_same_as(&montage));
+        assert_eq!(shorter.cut, stay(0, 5_000));
+        assert_eq!([shorter.clips[0].stay, shorter.clips[1].stay], [stay(2_000, 5_000), stay(4_600, 5_000)]);
     }
 
     #[test]

@@ -863,7 +863,6 @@ fn close(window: HWND) -> Option<LRESULT> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::infrastructure::video_file::VideoFiles;
     use crate::{
         application::{
             ports::SettingsNotSaved,
@@ -871,6 +870,7 @@ mod tests {
         },
         domain::settings::Settings,
         infrastructure::fonts::CHROME_FACE,
+        interface::video_editor_window::tests::kit_keeping_edits_in,
     };
 
     const AREA: Rect = Rect { left: 0, top: 0, right: 320, bottom: 240 };
@@ -887,19 +887,6 @@ mod tests {
         }
     }
 
-    fn video_kit() -> Rc<VideoKit> {
-        let fonts = Rc::new(Fonts::new(CHROME_FACE).unwrap());
-
-        Rc::new(VideoKit {
-            app_window: HWND::default(),
-            settings: Rc::new(Defaults),
-            studio: Rc::new(VideoFiles::new(Rc::new(Defaults))),
-            plain: fonts.clone(),
-            strong: fonts.clone(),
-            drawn: fonts,
-        })
-    }
-
     fn end_of(is_rolling: bool, end: impl Fn(HWND)) -> Vec<&'static str> {
         let _ = register_classes();
         let reel = Rc::new(Reel::default());
@@ -909,7 +896,7 @@ mod tests {
             settings: Rc::new(Defaults),
             camera: Rc::new(CountingCamera::default()),
             recorder: Rc::new(Rc::clone(&reel)),
-            video: video_kit(),
+            video: kit_keeping_edits_in(std::env::temp_dir().join("capta-test-no-edits")),
             fonts: Rc::new(Fonts::new(CHROME_FACE).unwrap()),
         });
 

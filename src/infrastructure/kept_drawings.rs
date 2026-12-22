@@ -1,6 +1,7 @@
 use std::{
     cell::RefCell,
-    fs, io,
+    fs::{self, File},
+    io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -21,11 +22,13 @@ use crate::{
     },
 };
 
+pub const NOTES: &str = "txt";
+
 const DRAWINGS_FOLDER: &str = "drawings";
-const NOTES: &str = "txt";
 const ORIGINAL: &str = "png";
 const HASH_START: u64 = 0xCBF2_9CE4_8422_2325;
 const HASH_PRIME: u64 = 0x0000_0100_0000_01B3;
+const END_READ: u64 = 1 << 20;
 
 pub struct KeptDrawings {
     folder: PathBuf,
@@ -148,16 +151,30 @@ impl DrawingsToKeep {
 }
 
 impl Fingerprint {
-    fn name(self) -> String {
+    pub fn name(self) -> String {
         format!("{:016x}-{:x}", self.hash, self.length)
     }
 }
 
 pub fn fingerprint(file: &Path) -> Option<Fingerprint> {
     let content = fs::read(file).ok()?;
-    let hash = content.iter().fold(HASH_START, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(HASH_PRIME));
 
-    Some(Fingerprint { hash, length: content.len() as u64 })
+    Some(Fingerprint { hash: hash_of(&content), length: content.len() as u64 })
+}
+
+pub fn fingerprint_of_the_ends(file: &Path) -> Option<Fingerprint> {
+    let mut opened = File::open(file).ok()?;
+    let length = opened.metadata().ok()?.len();
+    let mut ends = Vec::new();
+    opened.by_ref().take(END_READ).read_to_end(&mut ends).ok()?;
+    opened.seek(SeekFrom::Start(length.saturating_sub(END_READ))).ok()?;
+    opened.take(END_READ).read_to_end(&mut ends).ok()?;
+
+    Some(Fingerprint { hash: hash_of(&ends), length })
+}
+
+fn hash_of(content: &[u8]) -> u64 {
+    content.iter().fold(HASH_START, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(HASH_PRIME))
 }
 
 fn remove(kept: &Path) {
@@ -172,7 +189,7 @@ fn files_in(folder: &Path) -> Vec<PathBuf> {
     entries.filter_map(|entry| entry.ok().map(|entry| entry.path())).collect()
 }
 
-fn remove_the_oldest(folder: &Path) {
+pub fn remove_the_oldest(folder: &Path) {
     let written_at = |file: &PathBuf| -> io::Result<SystemTime> { file.metadata()?.modified() };
     let notes = files_in(folder).into_iter().filter(|file| file.extension().is_some_and(|kind| kind == NOTES));
     let mut kept: Vec<(SystemTime, PathBuf)> =

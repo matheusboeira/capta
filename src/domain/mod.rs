@@ -8,6 +8,7 @@ pub mod groups;
 pub mod history;
 pub mod image;
 pub mod input;
+pub mod kept_edit;
 pub mod layers;
 pub mod magnet;
 pub mod montage;

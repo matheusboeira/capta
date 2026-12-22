@@ -11,7 +11,7 @@ use windows::{Win32::Foundation::HWND, core::Result};
 
 use application::{
     delivery::Destinations,
-    ports::{Destination, ReleaseFeed},
+    ports::{Destination, EditMemory, ReleaseFeed},
     same_file::SameFile,
     update::Updates,
 };
@@ -25,6 +25,7 @@ use infrastructure::{
     framing::Framed,
     kept_copies::{KeepingCopy, KeptCopies},
     kept_drawings::{KeepingDrawings, KeptDrawings},
+    kept_edits::KeptEdits,
     last_update::LastUpdate,
     logical_size::LogicalSize,
     other_copies,
@@ -192,11 +193,14 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
     });
 
     let videos = Rc::new(VideoFiles::new(settings.clone()));
+    let edits = Rc::new(KeptEdits::new(settings.clone()));
+    edits.tidy();
 
     let video_kit = Rc::new(VideoKit {
         app_window: window,
         settings: settings.clone(),
         studio: videos.clone(),
+        edits,
         plain: chrome_fonts.clone(),
         strong: Rc::new(Fonts::new(HEADING_FACE)?),
         drawn: Rc::new(Fonts::new(TEXT_FACE)?),
@@ -207,7 +211,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         settings: settings.clone(),
         camera: Rc::new(ScreenCamera::with_the_pointer(settings.clone())),
         recorder: videos,
-        video: video_kit,
+        video: video_kit.clone(),
         fonts: chrome_fonts.clone(),
     });
 
@@ -226,6 +230,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         recent_captures: kept_copies.clone(),
         kept_copies,
         kept_drawings,
+        video: video_kit,
         last_choices: settings.clone(),
         elements: Rc::new(Blueprint::default()),
         words: Rc::new(ScreenWords::new(settings.clone())),

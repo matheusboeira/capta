@@ -37,10 +37,16 @@ use windows::{
     core::{Error, GUID, HRESULT, HSTRING, Interface, PCSTR, PCWSTR, Result, s, w},
 };
 
-use super::{film::Mp4Film, screenshots, sound_capture::SoundCapture, video_export::export};
+use super::{
+    film::{self, Mp4Film},
+    screenshots,
+    sound_capture::SoundCapture,
+    video_export::export,
+};
 use crate::{
     application::ports::{
-        EditOrder, Film, Readiness, SettingsStore, ShrinkJob, Shrinking, VideoRecorder, VideoStudio, VideoTake, Wake,
+        EditOrder, Film, FilmFacts, Readiness, SettingsStore, ShrinkJob, Shrinking, VideoRecorder, VideoStudio,
+        VideoTake, Wake,
     },
     domain::{
         geometry::Size,
@@ -122,6 +128,10 @@ impl VideoRecorder for VideoFiles {
 }
 
 impl VideoStudio for VideoFiles {
+    fn facts_of(&self, video: &Path) -> Option<FilmFacts> {
+        film::facts_of(video)
+    }
+
     fn open(&self, video: &Path, wake: Wake) -> Box<dyn Film> {
         Box::new(Mp4Film::open(video, wake))
     }
@@ -158,6 +168,10 @@ fn recordings_folder(chosen: Option<PathBuf>) -> Result<PathBuf> {
 pub struct Shot {
     pub pixels: Vec<u32>,
     pub at: Duration,
+}
+
+pub fn folder_of_recordings(settings: &Settings) -> Option<PathBuf> {
+    settings.video_folder.clone().or_else(|| default_recordings_folder().ok())
 }
 
 pub fn default_recordings_folder() -> Result<PathBuf> {

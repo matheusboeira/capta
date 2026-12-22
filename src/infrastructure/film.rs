@@ -114,6 +114,34 @@ impl Film for Mp4Film {
     }
 }
 
+pub fn facts_of(video: &Path) -> Option<FilmFacts> {
+    let video = video.to_path_buf();
+
+    let reading = thread::spawn(move || {
+        let mut facts = None;
+
+        in_media_foundation(|foundation| {
+            let sound = SoundReel::open(foundation, &video, SOUND_BITRATE).ok();
+            let reel = Reel::open(foundation, &video).ok();
+            facts = reel.map(|reel| facts_in(&reel, sound.is_some())).filter(|facts| facts.length > 0);
+
+            facts.is_some()
+        });
+
+        facts
+    });
+
+    reading.join().ok().flatten()
+}
+
+fn facts_in(reel: &Reel, has_sound: bool) -> FilmFacts {
+    FilmFacts {
+        size: reel.picture().size,
+        length: reel.length() / UNITS_PER_MILLISECOND,
+        has_sound,
+    }
+}
+
 fn play_film(video: &Path, orders: Receiver<Order>, bulletin: Arc<Bulletin>) {
     let has_played = in_media_foundation(|foundation| {
         let Ok(mut player) = Player::open(foundation, video, orders, Arc::clone(&bulletin)) else {
@@ -148,11 +176,7 @@ impl Player {
         let reel = Reel::open(foundation, video)?.remembering(ROOM_FOR_NEIGHBORS);
         let sound = SoundReel::open(foundation, video, SOUND_BITRATE).ok().map(Soundtrack::new);
 
-        bulletin.tell(FilmNews::Opened(FilmFacts {
-            size: reel.picture().size,
-            length: reel.length() / UNITS_PER_MILLISECOND,
-            has_sound: sound.is_some(),
-        }));
+        bulletin.tell(FilmNews::Opened(facts_in(&reel, sound.is_some())));
 
         Ok(Player { reel, sound, orders, bulletin, is_silent: false })
     }

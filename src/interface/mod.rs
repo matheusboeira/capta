@@ -32,6 +32,7 @@ use std::{
 
 use windows::core::Result;
 
+use self::video_editor_window::VideoKit;
 use crate::{
     application::{
         delivery::Destinations,
@@ -60,6 +61,7 @@ pub struct CaptureKit {
     pub recent_captures: Rc<dyn CaptureMemory>,
     pub kept_copies: Rc<KeptCopies>,
     pub kept_drawings: Rc<KeptDrawings>,
+    pub video: Rc<VideoKit>,
     pub last_choices: Rc<dyn ChoiceMemory>,
     pub elements: Rc<dyn ElementFinder>,
     pub words: Rc<dyn WordReader>,

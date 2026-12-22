@@ -25,12 +25,27 @@ const OPENED_TYPES: [COMDLG_FILTERSPEC; 1] = [COMDLG_FILTERSPEC {
     pszSpec: w!("*.png;*.jpg;*.jpeg;*.bmp;*.gif"),
 }];
 
+const VIDEO_TYPES: [COMDLG_FILTERSPEC; 1] = [COMDLG_FILTERSPEC { pszName: w!("MP4"), pszSpec: w!("*.mp4") }];
+
 pub fn pick_image_to_open(owner: HWND) -> Option<PathBuf> {
+    pick_file_to_open(owner, None, &OPENED_TYPES)
+}
+
+pub fn pick_video_to_open(owner: HWND, start: Option<&Path>) -> Option<PathBuf> {
+    pick_file_to_open(owner, start, &VIDEO_TYPES)
+}
+
+fn pick_file_to_open(owner: HWND, start: Option<&Path>, types: &[COMDLG_FILTERSPEC]) -> Option<PathBuf> {
     unsafe {
         let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
         let options = dialog.GetOptions().ok()?;
         dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST).ok()?;
-        dialog.SetFileTypes(&OPENED_TYPES).ok()?;
+        dialog.SetFileTypes(types).ok()?;
+
+        if let Some(folder) = start.and_then(shell_item) {
+            dialog.SetFolder(&folder).ok()?;
+        }
+
         dialog.Show(Some(owner)).ok()?;
 
         file_system_path(&dialog.GetResult().ok()?)

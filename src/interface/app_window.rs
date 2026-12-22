@@ -56,7 +56,7 @@ use crate::{
         clipboard, explorer, folder_picker, keys,
         popup_menu::{self, Menu},
         saved_captures::{self, SavedCapture},
-        screen_areas, screenshots, theme, tray,
+        screen_areas, screenshots, theme, tray, video_file,
     },
 };
 
@@ -511,6 +511,7 @@ impl App {
             Ok(tray::CAPTURES_COMMAND) => self.open_captures(window),
             Ok(tray::PASTE_COMMAND) => self.pin_pasted_image(window),
             Ok(tray::OPEN_COMMAND) => self.pin_opened_image(window),
+            Ok(tray::EDIT_VIDEO_COMMAND) => self.edit_a_video(window),
             Ok(tray::UPDATE_COMMAND) => self.update(window),
             Ok(tray::EXIT_COMMAND) => quit_unless_drawings_would_be_lost(window),
             Ok(command) => {
@@ -545,6 +546,20 @@ impl App {
         };
 
         self.pin_in_the_middle(window, &picture);
+    }
+
+    fn edit_a_video(&self, window: HWND) {
+        let texts = self.kit.texts();
+        let work_area = screen_areas::work_area_under_cursor().unwrap_or_default();
+        let folder = video_file::folder_of_recordings(&self.kit.settings.load());
+
+        let Some(file) = folder_picker::pick_video_to_open(window, folder.as_deref()) else {
+            return;
+        };
+
+        if video_editor_window::open_file(&self.kit.video, &file, work_area).is_err() {
+            announce_failure(window, texts.video_editor.not_opened, texts);
+        }
     }
 
     fn pin_in_the_middle(&self, window: HWND, picture: &Picture) {

@@ -20,7 +20,7 @@ use windows::{
             },
         },
     },
-    core::Result,
+    core::{Error, Result},
 };
 
 use super::{
@@ -39,7 +39,7 @@ use super::{
 use crate::{
     application::{
         caption::WindowState,
-        ports::{FilmFacts, FilmNews, SettingsStore, VideoStudio},
+        ports::{EditMemory, FilmFacts, FilmNews, Recollection, SettingsStore, VideoStudio},
         video_editor::{EditorFonts, Footage, Outcome, Purpose, Reaction, VideoEditor},
         video_layout::{first_window, smallest_window},
         video_transport::inside_the_field,
@@ -68,6 +68,7 @@ const JOB_TIMER: usize = 2;
 const JOB_MS: u32 = 33;
 const NOTICE_TIMER: usize = 3;
 const NOTICE_MS: u32 = 3_000;
+const LONG_NOTICE_MS: u32 = 8_000;
 const LONGEST_TEXT: usize = 200;
 const HEAD_REACH: i32 = 8;
 const OUTLINE_REACH: i32 = 6;
@@ -76,6 +77,7 @@ pub struct VideoKit {
     pub app_window: HWND,
     pub settings: Rc<dyn SettingsStore>,
     pub studio: Rc<dyn VideoStudio>,
+    pub edits: Rc<dyn EditMemory>,
     pub plain: Rc<Fonts>,
     pub strong: Rc<Fonts>,
     pub drawn: Rc<Fonts>,
@@ -96,27 +98,49 @@ struct EditingWindow {
 }
 
 pub fn open(kit: &Rc<VideoKit>, video: &Path, facts: FilmFacts, near: Rect) -> Result<()> {
+    show_editing(kit, Footage { path: video.to_path_buf(), facts }, Recollection::Nothing, near)
+}
+
+pub fn open_file(kit: &Rc<VideoKit>, file: &Path, near: Rect) -> Result<()> {
+    let (footage, recollection) = recalled(kit, file).ok_or_else(Error::empty)?;
+
+    show_editing(kit, footage, recollection, near)
+}
+
+fn recalled(kit: &VideoKit, file: &Path) -> Option<(Footage, Recollection)> {
+    let recollection = kit.edits.recall(file);
+    let path = match &recollection {
+        Recollection::Edit { order, .. } => order.video.clone(),
+        Recollection::Nothing | Recollection::OriginalGone => file.to_path_buf(),
+    };
+    let facts = kit.studio.facts_of(&path)?;
+
+    Some((Footage { path, facts }, recollection))
+}
+
+fn show_editing(kit: &Rc<VideoKit>, footage: Footage, recollection: Recollection, near: Rect) -> Result<()> {
     let work = work_area_around(near).unwrap_or(near);
-    let (window, area) = create(kit, video, facts, work)?;
+    let (window, area) = create(kit, footage, recollection, work)?;
     editor_window::lead_the_other_windows(window);
     editor_window::show_at(window, area);
 
     Ok(())
 }
 
-fn create(kit: &Rc<VideoKit>, video: &Path, facts: FilmFacts, work: Rect) -> Result<(HWND, Rect)> {
+fn create(kit: &Rc<VideoKit>, footage: Footage, recollection: Recollection, work: Rect) -> Result<(HWND, Rect)> {
     let texts = texts(kit.settings.load().language);
     let window = editor_window::create(work, texts.video_editor.edit)?;
     let scale = editor_window::scale_of(window);
     let area = first_window(work, scale);
-    let film = kit.studio.open(video, wake_of(window));
-    let footage = Footage { path: video.to_path_buf(), facts };
+    let film = kit.studio.open(&footage.path, wake_of(window));
+    let is_original_gone = matches!(recollection, Recollection::OriginalGone);
     let fonts = EditorFonts {
         plain: kit.plain.clone(),
         strong: kit.strong.clone(),
         drawn: kit.drawn.clone(),
     };
-    let editor = VideoEditor::new(Rc::clone(&kit.studio), film, footage, (area.size(), scale), (fonts, texts));
+    let editor = VideoEditor::new(Rc::clone(&kit.studio), film, footage, (area.size(), scale), (fonts, texts))
+        .recalling(recollection);
     let painter = VideoPainter {
         plain: kit.plain.clone(),
         strong: kit.strong.clone(),
@@ -141,6 +165,10 @@ fn create(kit: &Rc<VideoKit>, video: &Path, facts: FilmFacts, work: Rect) -> Res
     state.compose_strip();
     editor_window::cut_out_the_children(window);
     window_state::become_window_of(window, state, editing_proc);
+
+    if is_original_gone {
+        unsafe { SetTimer(Some(window), NOTICE_TIMER, LONG_NOTICE_MS, None) };
+    }
 
     Ok((window, area))
 }
@@ -433,6 +461,7 @@ impl EditingWindow {
         let outcome = self.editor.borrow_mut().check_the_rendering();
 
         if let Outcome::Finished { file, purpose } = &outcome {
+            self.remember_the_edit(file);
             self.deliver(file, *purpose);
         }
 
@@ -446,6 +475,12 @@ impl EditingWindow {
         self.end_notice_later(window);
 
         self.refresh(window)
+    }
+
+    fn remember_the_edit(&self, file: &Path) {
+        if let Some(order) = self.editor.borrow().rendered_edit() {
+            self.kit.edits.remember(file, &order);
+        }
     }
 
     fn deliver(&self, file: &Path, purpose: Purpose) {
@@ -667,8 +702,11 @@ fn repaint_now(window: HWND, area: Rect) {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::time::{Duration, Instant};
+pub mod tests {
+    use std::{
+        path::PathBuf,
+        time::{Duration, Instant},
+    };
 
     use windows::Win32::UI::WindowsAndMessaging::{
         DestroyWindow, DispatchMessageW, IsWindow, PM_REMOVE, PeekMessageW, SendMessageW,
@@ -688,6 +726,7 @@ mod tests {
         },
         infrastructure::{
             fonts::{CHROME_FACE, TEXT_FACE},
+            kept_edits::KeptEdits,
             video_file::{
                 VideoFiles,
                 tests::{record_a_white_screen_with_a_tone_after_the_cue, with_media_foundation},
@@ -711,13 +750,14 @@ mod tests {
         }
     }
 
-    fn kit() -> Rc<VideoKit> {
+    pub fn kit_keeping_edits_in(folder: PathBuf) -> Rc<VideoKit> {
         let fonts = Rc::new(Fonts::new(CHROME_FACE).unwrap());
 
         Rc::new(VideoKit {
             app_window: HWND::default(),
             settings: Rc::new(Defaults),
             studio: Rc::new(VideoFiles::new(Rc::new(Defaults))),
+            edits: Rc::new(KeptEdits::in_folder(folder, Rc::new(Defaults))),
             plain: fonts.clone(),
             strong: fonts,
             drawn: Rc::new(Fonts::new(TEXT_FACE).unwrap()),
@@ -750,13 +790,26 @@ mod tests {
     }
 
     fn opened_on(video: &Path) -> HWND {
-        let _ = editor_window::register_class();
+        let kit = kit_keeping_edits_in(video.with_file_name("edits"));
         let facts = FilmFacts {
             size: Size { width: 320, height: 240 },
             length: 3_000,
             has_sound: true,
         };
-        let (window, area) = create(&kit(), video, facts, WORK).unwrap();
+
+        created(&kit, Footage { path: video.to_path_buf(), facts }, Recollection::Nothing)
+    }
+
+    fn opened_again(file: &Path) -> HWND {
+        let kit = kit_keeping_edits_in(file.with_file_name("edits"));
+        let (footage, recollection) = recalled(&kit, file).unwrap();
+
+        created(&kit, footage, recollection)
+    }
+
+    fn created(kit: &Rc<VideoKit>, footage: Footage, recollection: Recollection) -> HWND {
+        let _ = editor_window::register_class();
+        let (window, area) = create(kit, footage, recollection, WORK).unwrap();
         editor_window::place(window, area);
         assert_eq!(editor_window::size_of_client(window), area.size());
         let editing = window_state::state_of::<EditingWindow>(window).unwrap();
@@ -794,12 +847,34 @@ mod tests {
 
         click(window, place(Control::Save));
         pump_until(|| editing.editor.borrow().saving() == Saving::Done);
-        assert!(folder.join("take (editado).mp4").exists());
+        let edited = folder.join("take (editado).mp4");
+        assert!(edited.exists());
         assert!(!editing.editor.borrow().has_unsaved_changes());
-
+        let saved = described(editing);
         unsafe { DestroyWindow(window) }.unwrap();
         assert!(!unsafe { IsWindow(Some(window)) }.as_bool());
+
+        let window = opened_again(&edited);
+        let editing = window_state::state_of::<EditingWindow>(window).unwrap();
+        assert_eq!(described(editing), saved);
+        assert_eq!(editing.editor.borrow().name(), "take.mp4");
+        assert!(!editing.editor.borrow().has_unsaved_changes());
+        unsafe { DestroyWindow(window) }.unwrap();
+
+        std::fs::remove_file(&video).unwrap();
+        let window = opened_again(&edited);
+        let editing = window_state::state_of::<EditingWindow>(window).unwrap();
+        assert!(editing.editor.borrow().notice().is_some() && described(editing).is_empty());
+        assert_eq!(editing.editor.borrow().name(), "take (editado).mp4");
+        unsafe { DestroyWindow(window) }.unwrap();
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    fn described(editing: &EditingWindow) -> Vec<(String, Rect, Option<String>)> {
+        let editor = editing.editor.borrow();
+        let bars = editor.bars().into_iter().zip(&editor.montage().clips);
+
+        bars.map(|(bar, clip)| (bar.name, bar.area, clip.shape.noted())).collect()
     }
 
     fn place_of(editing: &EditingWindow, control: Control) -> Point {

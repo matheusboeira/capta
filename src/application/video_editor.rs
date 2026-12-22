@@ -6,7 +6,7 @@ use std::{
 
 use super::{
     picking::Grab,
-    ports::{EditOrder, Film, FilmFacts, FilmNews, ShrinkJob, Shrinking, TextMeasure, VideoStudio},
+    ports::{EditOrder, Film, FilmFacts, FilmNews, Recollection, ShrinkJob, Shrinking, TextMeasure, VideoStudio},
     tips::{name_and_key, tool_tip},
     video_layout::EditorLayout,
     video_transport::{Lettering, PickedWords, Transport, TransportWords},
@@ -229,6 +229,32 @@ impl VideoEditor {
         }
     }
 
+    pub fn recalling(self, recollection: Recollection) -> VideoEditor {
+        match recollection {
+            Recollection::Nothing => self,
+            Recollection::Edit { edited, order } => self.going_on_from(edited, order),
+            Recollection::OriginalGone => {
+                let told = Notice::Failure(self.texts.video_editor.original_gone.into());
+
+                VideoEditor { notice: Some(told), ..self }
+            }
+        }
+    }
+
+    fn going_on_from(mut self, file: PathBuf, order: EditOrder) -> VideoEditor {
+        let montage = order.montage.fitted(self.layout.length);
+        let rendered = Rendered { montage: montage.clone(), is_silent: order.is_silent, file };
+        self.is_silent = order.is_silent;
+        self.film.silence(order.is_silent);
+        self.seek(montage.cut.from);
+
+        VideoEditor {
+            history: History::starting_at(montage),
+            rendered: Some(rendered),
+            ..self
+        }
+    }
+
     pub fn layout(&self) -> &EditorLayout {
         &self.layout
     }
@@ -382,11 +408,17 @@ impl VideoEditor {
 
     fn settle(&mut self, facts: FilmFacts) {
         let has_changed = facts.length != self.footage.facts.length || facts.size != self.footage.facts.size;
+        let before = self.layout.length;
         self.footage.facts = facts;
         self.layout = EditorLayout { video: facts.size, length: facts.length, ..self.layout };
 
         if has_changed {
-            self.history = History::starting_at(Montage::whole(facts.length));
+            let settled = |montage: &Montage| match montage.is_same_as(&Montage::whole(before)) {
+                true => Montage::whole(facts.length),
+                false => montage.fitted(facts.length),
+            };
+            self.history = History::starting_at(settled(self.montage()));
+            self.rendered.iter_mut().for_each(|rendered| rendered.montage = settled(&rendered.montage));
             self.film.look_over(self.layout.strip_slots().len(), self.layout.strip().height());
         }
     }
@@ -1295,6 +1327,16 @@ impl VideoEditor {
         self.rendered.as_ref().filter(is_the_same).map(|rendered| rendered.file.as_path())
     }
 
+    pub fn rendered_edit(&self) -> Option<EditOrder> {
+        let rendered = self.rendered.as_ref().filter(|rendered| rendered.file != self.footage.path)?;
+
+        Some(EditOrder {
+            video: self.footage.path.clone(),
+            montage: rendered.montage.clone(),
+            is_silent: rendered.is_silent,
+        })
+    }
+
     pub fn has_unsaved_changes(&self) -> bool {
         !self.is_as_recorded() && self.rendered_file().is_none()
     }
@@ -1482,6 +1524,10 @@ pub mod tests {
     struct Studio(Rc<Projector>);
 
     impl VideoStudio for Studio {
+        fn facts_of(&self, _video: &Path) -> Option<FilmFacts> {
+            None
+        }
+
         fn open(&self, _video: &Path, _wake: Wake) -> Box<dyn Film> {
             Box::new(FakeFilm(Rc::clone(&self.0)))
         }
@@ -1945,6 +1991,94 @@ pub mod tests {
         assert_eq!(editor.key(Key::Escape, NONE), Reaction::Repaint);
         assert_eq!(editor.tool(), None);
         assert_eq!(editor.key(Key::Escape, NONE), Reaction::Close);
+    }
+
+    fn reopened() -> (VideoEditor, Rc<Projector>) {
+        let mut drawn = with_an_arrow();
+        let start = center(&drawn, Control::CutStart);
+        drag(&mut drawn, start, sideways(start, 2_000));
+        press(&mut drawn, Control::Sound);
+        drawn.key(Key::S, CONTROL);
+        drawn.check_the_rendering();
+        let order = drawn.rendered_edit().unwrap();
+        let (editor, projector) = editor();
+
+        (editor.recalling(Recollection::Edit { edited: Path::new(file!()).into(), order }), projector)
+    }
+
+    #[test]
+    fn a_reopened_edit_goes_on_where_it_was_saved_with_nothing_to_undo_or_save() {
+        let (editor, projector) = reopened();
+        let cut = editor.montage().cut;
+
+        assert!(cut.from > 1_000 && cut.to == LENGTH);
+        assert_eq!((editor.at(), editor.is_silent(), editor.montage().clips.len()), (cut.from, true, 1));
+        assert!(!editor.has_unsaved_changes() && editor.is_dim(Control::Undo) && editor.is_dim(Control::Redo));
+        assert!(projector.asked.borrow().ends_with(&["silent true".into(), format!("show {}", cut.from)]));
+    }
+
+    #[test]
+    fn learning_the_facts_again_does_not_wipe_a_reopened_edit() {
+        for length in [LENGTH, 23_000, 25_000] {
+            let (mut editor, _) = reopened();
+            editor.hear(&FilmNews::Opened(FilmFacts { length, ..editor.footage.facts }));
+
+            assert_eq!(editor.montage().clips.len(), 1);
+            assert!(!editor.has_unsaved_changes(), "{length}");
+        }
+    }
+
+    #[test]
+    fn a_reopened_edit_is_copied_as_it_is_and_written_again_only_after_a_change() {
+        let (mut editor, projector) = reopened();
+        editor.key(Key::C, CONTROL);
+        let file = PathBuf::from(file!());
+        assert_eq!(editor.check_the_rendering(), Outcome::Finished { file, purpose: Purpose::Copy });
+        assert!(projector.orders.borrow().is_empty());
+
+        press(&mut editor, Control::Sound);
+        assert!(editor.has_unsaved_changes());
+        editor.key(Key::S, CONTROL);
+        let orders = projector.orders.borrow();
+        assert_eq!((orders.len(), orders[0].video.file_name().unwrap().to_str()), (1, Some("take.mp4")));
+    }
+
+    #[test]
+    fn what_is_kept_is_what_was_rendered_and_a_copy_of_the_recording_itself_is_not() {
+        let mut editor = with_an_arrow();
+        editor.key(Key::S, CONTROL);
+        editor.seek(4_000);
+        editor.key(Key::N, NONE);
+        editor.press(MIDDLE, NONE);
+        editor.release();
+        editor.check_the_rendering();
+
+        assert_eq!((editor.montage().clips.len(), editor.rendered_edit().unwrap().montage.clips.len()), (2, 1));
+
+        let mut untouched = super::tests::editor().0;
+        untouched.key(Key::C, CONTROL);
+        untouched.check_the_rendering();
+        assert!(untouched.rendered_edit().is_none());
+    }
+
+    #[test]
+    fn a_video_whose_recording_is_gone_opens_flat_says_so_and_still_warns_before_dropping_changes() {
+        let mut editor = editor().0.recalling(Recollection::OriginalGone);
+
+        assert!(matches!(editor.notice(), Some(Notice::Failure(_))) && editor.montage().clips.is_empty());
+
+        press(&mut editor, Control::Sound);
+        assert!(editor.warn_of_unsaved_changes());
+    }
+
+    #[test]
+    fn learning_the_real_length_of_the_video_keeps_what_was_drawn() {
+        let mut editor = with_an_arrow();
+        let facts = FilmFacts { length: 6_000, ..editor.footage.facts };
+        editor.hear(&FilmNews::Opened(facts));
+
+        assert_eq!(editor.montage().cut, Stay { from: 0, to: 6_000 });
+        assert_eq!(editor.montage().clips[0].stay, Stay { from: 4_000, to: 6_000 });
     }
 
     #[test]

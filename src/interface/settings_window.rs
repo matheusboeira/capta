@@ -448,6 +448,7 @@ impl SettingsWindow {
         self.change(window, |settings| toggle(&mut settings.keeps_drawings));
         self.kit.kept_copies.finish_writing();
         self.kit.kept_drawings.tidy();
+        self.kit.video.edits.tidy();
     }
 
     fn change(&self, window: HWND, change: impl FnOnce(&mut Settings)) {
@@ -579,6 +580,7 @@ pub mod tests {
             kept_copies::KeptCopies,
             kept_drawings::KeptDrawings,
         },
+        interface::video_editor_window::tests::kit_keeping_edits_in,
     };
 
     const MESSAGE_LIMIT: usize = 1000;
@@ -667,6 +669,7 @@ pub mod tests {
                 Rc::new(KeptDrawings::new(Rc::new(NoArea), Rc::new(DefaultSettings))),
             )),
             kept_drawings: Rc::new(KeptDrawings::new(Rc::new(NoArea), Rc::new(DefaultSettings))),
+            video: kit_keeping_edits_in(std::env::temp_dir().join("capta-test-no-edits")),
             last_choices: Rc::new(NoArea),
             elements: Rc::new(NoElements),
             words: Rc::new(NoWords),
