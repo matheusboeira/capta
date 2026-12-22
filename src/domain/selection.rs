@@ -23,6 +23,20 @@ impl Handle {
         self.horizontal.is_some() && self.vertical.is_some()
     }
 
+    pub fn point_on(self, area: Rect) -> Point {
+        let middle = area.center();
+        let place = |side: Option<Side>, [start, middle, end]: [i32; 3]| match side {
+            Some(Side::Start) => start,
+            Some(Side::End) => end,
+            None => middle,
+        };
+
+        Point {
+            x: place(self.horizontal, [area.left, middle.x, area.right]),
+            y: place(self.vertical, [area.top, middle.y, area.bottom]),
+        }
+    }
+
     pub fn cursor(self) -> Cursor {
         match (self.horizontal, self.vertical) {
             (None, None) => Cursor::Move,

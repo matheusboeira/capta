@@ -70,7 +70,7 @@ const NOTICE_TIMER: usize = 3;
 const NOTICE_MS: u32 = 3_000;
 const LONGEST_TEXT: usize = 200;
 const HEAD_REACH: i32 = 8;
-const OUTLINE_REACH: i32 = 3;
+const OUTLINE_REACH: i32 = 6;
 
 pub struct VideoKit {
     pub app_window: HWND,
@@ -866,6 +866,8 @@ mod tests {
         let drawn = layout.on_the_window(drawn).center();
         click(window, drawn);
         assert_a_drag_repaints_enough(editing, window, drawn, aslant);
+        let end = editing.editor.borrow().picked_grips()[1].center();
+        assert_a_drag_repaints_enough(editing, window, end, aslant);
         assert_a_drag_repaints_enough(editing, window, place_of(editing, Control::BarEnd(0)), along);
         assert_a_drag_repaints_enough(editing, window, layout.ruler().center(), along);
 

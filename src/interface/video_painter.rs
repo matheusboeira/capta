@@ -70,6 +70,7 @@ const SMALL_RADIUS: f32 = 6.0;
 const PICTURE_RADIUS: i32 = 3;
 const OUTLINE_WIDTH: f32 = 1.65;
 const OUTLINE_DASH: f32 = 5.0;
+const GRIP_LINE: f32 = 1.5;
 const PLAY_ICON: i32 = 22;
 const ACTION_LINE: f32 = 1.9;
 const HAIRLINE: f32 = 1.0;
@@ -374,7 +375,7 @@ impl VideoPainter {
             }
         });
 
-        let Some(outline) = editor.picked_outline().and_then(|outline| outline.intersection(area)) else {
+        let Some(outline) = editor.picked_outline() else {
             return;
         };
 
@@ -383,6 +384,11 @@ impl VideoPainter {
             length: self.exact(OUTLINE_DASH),
         };
         brush.canvas().outline_dashed(outline, 0.0, Tint::opaque(BLUE), dashes);
+
+        for grip in editor.picked_grips() {
+            brush.fill(grip, CIRCLE, Tint::opaque(WHITE));
+            brush.canvas().outline_rounded(grip, CIRCLE, Tint::opaque(BLUE), self.exact(GRIP_LINE));
+        }
     }
 
     fn paint_title(&self, brush: &mut Brush, editor: &VideoEditor) {
@@ -464,16 +470,16 @@ impl VideoPainter {
         let icon = Rect { bottom: pile.top + side, ..pile };
         brush.icon(TOOL_ICONS[index], icon, Tint::opaque(ink), self.exact(TOOL_LINE) * 0.75);
 
-        if TOOLS[index].is_some_and(|tool| tool != Tool::Stroke(Stroke::Pixelate)) {
+        if let Some(tool) = TOOLS[index].filter(|tool| *tool != Tool::Stroke(Stroke::Pixelate)) {
             let line = centered(Rect { top: pile.bottom - trace.height, bottom: pile.bottom, ..area }, trace);
-            brush.fill(line, CIRCLE, Tint::opaque(PALETTE[editor.color_in_hand()]));
+            brush.fill(line, CIRCLE, Tint::opaque(editor.style_of(tool).color));
         }
     }
 
     fn paint_swatch(&self, brush: &mut Brush, editor: &VideoEditor, index: usize, area: Rect) {
         let dot = centered_square(area, self.px(SWATCH_DOT));
 
-        if editor.chosen_color() == Some(index) {
+        if editor.chosen_color() == Some(PALETTE[index]) {
             brush.fill(dot.inflated(self.px(RING_REACH)), CIRCLE, Tint::opaque(self.colors.chosen_icon));
             brush.fill(dot.inflated(self.px(RING_GAP)), CIRCLE, Tint::opaque(self.colors.bar));
         } else {
@@ -485,7 +491,7 @@ impl VideoPainter {
 
     fn paint_size(&self, brush: &mut Brush, editor: &VideoEditor, index: usize, area: Rect) {
         let is_hovered = editor.hovered() == Some(Control::Size(index));
-        let ink = self.paint_cell(brush, area, SMALL_RADIUS, [editor.chosen_size() == index, is_hovered]);
+        let ink = self.paint_cell(brush, area, SMALL_RADIUS, [editor.chosen_size() == Some(index), is_hovered]);
         brush.canvas().fill_circle(area, self.exact(SIZE_DOTS[index]), Tint::opaque(ink));
     }
 

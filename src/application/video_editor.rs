@@ -5,19 +5,21 @@ use std::{
 };
 
 use super::{
+    picking::Grab,
     ports::{EditOrder, Film, FilmFacts, FilmNews, ShrinkJob, Shrinking, TextMeasure, VideoStudio},
     tips::{name_and_key, tool_tip},
     video_layout::EditorLayout,
     video_transport::{Lettering, PickedWords, Transport, TransportWords},
 };
 use crate::domain::{
-    drawing_sizes::{badge_diameter, font, ink, preset_thickness, thickening},
+    drawing_sizes::{badge_diameter, font, ink, nearest_preset, preset_thickness, thickening},
     geometry::{Point, Rect, Scale, Size},
     history::History,
     input::{Cursor, Key, Modifiers},
     montage::{Clip, Drawing, Millis, Montage, SHORTEST_CUT, SHORTEST_STAY, Stay, clock_of, fine_clock_of, lanes},
-    shapes::{Backing, Badge, Extra, Extras, PALETTE, Stroke, Text, Tool},
-    styles::Style,
+    selection::{self, handle_at, handle_points, square_around},
+    shapes::{Backing, Badge, Color, Extra, Extras, PALETTE, Stroke, Text, Tool},
+    styles::{Style, StyleChange, ToolStyles},
     texts::Texts,
 };
 
@@ -34,11 +36,13 @@ pub const TOOLS: [Option<Tool>; 8] = [
 pub const SIZES: usize = 3;
 
 const PIXELATE: Tool = Tool::Stroke(Stroke::Pixelate);
-const FIRST_SIZE: usize = 1;
 const END_REACH: Millis = 50;
 const STICKING_REACH: i32 = 6;
 const NUDGE: Millis = 100;
 const PICK_REACH: i32 = 8;
+const GRIP_SIZE: i32 = 8;
+const GRIP_REACH: i32 = 6;
+const GRIP_SHARE: i32 = 3;
 const USUAL_VIDEO: Size = Size { width: 1280, height: 720 };
 const DPI: i32 = 96;
 const DPI_ON_A_USUAL_VIDEO: i32 = 168;
@@ -122,6 +126,7 @@ enum Drag {
     BarEnd(usize),
     Bar { index: usize, grab: Millis, start: Stay },
     Shape { index: usize, grab: Point, start: Drawing },
+    Grip { index: usize, grab: Grab, from: Point, start: Drawing },
     Stroke { stroke: Stroke, points: Vec<Point>, stay: Stay },
     Scroll { grab: i32, start: i32 },
 }
@@ -161,8 +166,7 @@ pub struct VideoEditor {
     is_silent: bool,
     is_active: bool,
     tool: Option<Tool>,
-    color: usize,
-    size: usize,
+    styles: ToolStyles,
     picked: Option<usize>,
     is_retyping: bool,
     drag: Option<Drag>,
@@ -211,8 +215,7 @@ impl VideoEditor {
             is_silent: false,
             is_active: true,
             tool: None,
-            color: 0,
-            size: FIRST_SIZE,
+            styles: ToolStyles::default(),
             picked: None,
             is_retyping: false,
             drag: None,
@@ -293,9 +296,49 @@ impl VideoEditor {
     }
 
     pub fn picked_outline(&self) -> Option<Rect> {
-        let (_, clip) = self.montage().shown_at(self.at).find(|(index, _)| Some(*index) == self.picked)?;
+        let outline = self.layout.on_the_window(self.reach_of(self.picked_on_the_picture()?));
 
-        Some(self.layout.on_the_window(self.reach_of(clip)))
+        outline.intersection(self.layout.picture())
+    }
+
+    fn picked_on_the_picture(&self) -> Option<&Clip> {
+        self.montage().shown_at(self.at).find(|(index, _)| Some(*index) == self.picked).map(|(_, clip)| clip)
+    }
+
+    pub fn picked_grips(&self) -> Vec<Rect> {
+        let size = self.layout.scale.px(GRIP_SIZE);
+
+        self.grips().into_iter().map(|(_, at)| square_around(at, size)).collect()
+    }
+
+    fn grips(&self) -> Vec<(Grab, Point)> {
+        let Some((clip, outline)) = self.picked_on_the_picture().zip(self.picked_outline()) else {
+            return Vec::new();
+        };
+
+        if let Some(ends) = clip.shape.ends() {
+            let shown = |at: Point| self.layout.whole_video().carry(at, self.layout.picture());
+
+            return ends.into_iter().enumerate().map(|(end, at)| (Grab::End(end), shown(at))).collect();
+        }
+
+        let start = clip.shape.frame();
+        let resizing = |at: Point| {
+            let handle = handle_at(outline, at, 0)?;
+
+            Some((Grab::Frame(selection::Drag::Resize { handle, start }), at))
+        };
+
+        handle_points(outline).into_iter().filter_map(resizing).collect()
+    }
+
+    fn grip_at(&self, at: Point) -> Option<Grab> {
+        let outline = self.picked_outline()?;
+        let is_a_frame = self.picked_clip()?.shape.ends().is_none();
+        let shorter = [i32::MAX, outline.width().min(outline.height())][usize::from(is_a_frame)];
+        let reach = self.layout.scale.px(GRIP_REACH).min(shorter / GRIP_SHARE);
+
+        self.grips().into_iter().find(|(_, grip)| at.is_near_segment(*grip, *grip, reach)).map(|(grab, _)| grab)
     }
 
     fn reach_of(&self, clip: &Clip) -> Rect {
@@ -352,26 +395,38 @@ impl VideoEditor {
         self.tool
     }
 
-    pub fn color_in_hand(&self) -> usize {
-        self.color
+    pub fn style_of(&self, tool: Tool) -> Style {
+        Style { backing: Backing::Plate, ..self.styles.of(tool) }
+    }
+
+    fn styled_tool(&self) -> Option<Tool> {
+        self.picked_clip().map(|clip| clip.shape.tool()).or(self.tool)
+    }
+
+    fn restyle(&mut self, change: StyleChange) {
+        if let Some(tool) = self.styled_tool() {
+            self.styles = self.styles.with(tool, self.styles.of(tool).changed(change));
+        }
     }
 
     fn has_styles(&self) -> bool {
-        let tool = self.picked_clip().map(|clip| clip.shape.tool()).or(self.tool);
-
-        tool.is_some_and(|tool| tool != PIXELATE)
+        self.styled_tool().is_some_and(|tool| tool != PIXELATE)
     }
 
-    pub fn chosen_color(&self) -> Option<usize> {
-        let Some(clip) = self.picked_clip() else {
-            return Some(self.color);
-        };
+    pub fn chosen_color(&self) -> Option<Color> {
+        let in_hand = || self.tool.map(|tool| self.style_of(tool).color);
 
-        PALETTE.iter().position(|color| Some(*color) == clip.shape.color())
+        self.picked_clip().map_or_else(in_hand, |clip| clip.shape.color())
     }
 
-    pub fn chosen_size(&self) -> usize {
-        self.picked_clip().map_or(self.size, |clip| clip.size)
+    pub fn chosen_size(&self) -> Option<usize> {
+        let in_hand = || self.tool.map(|tool| self.size_of(tool));
+
+        self.picked_clip().map_or_else(in_hand, |clip| Some(clip.size))
+    }
+
+    fn size_of(&self, tool: Tool) -> usize {
+        nearest_preset(self.style_of(tool).thickness).unwrap_or_default()
     }
 
     pub fn dividers(&self) -> Vec<Rect> {
@@ -556,7 +611,13 @@ impl VideoEditor {
     }
 
     pub fn cursor_at(&self, at: Point) -> Cursor {
-        match self.control_at(at) {
+        let control = self.control_at(at);
+
+        if let Some(grab) = self.grip_under(control, at) {
+            return grab.cursor();
+        }
+
+        match control {
             None | Some(Control::Minimize | Control::Maximize | Control::Close | Control::Kept) => Cursor::Arrow,
             Some(Control::Picture) => [Cursor::Arrow, Cursor::Crosshair][usize::from(self.tool.is_some())],
             Some(Control::CutStart | Control::CutEnd | Control::BarStart(_) | Control::BarEnd(_)) => {
@@ -564,6 +625,10 @@ impl VideoEditor {
             }
             Some(_) => Cursor::Hand,
         }
+    }
+
+    fn grip_under(&self, control: Option<Control>, at: Point) -> Option<Grab> {
+        matches!(control, None | Some(Control::Picture)).then(|| self.grip_at(at)).flatten()
     }
 
     pub fn hover(&mut self, at: Option<Point>) -> bool {
@@ -632,6 +697,11 @@ impl VideoEditor {
             self.withdraw_the_warning();
         }
 
+        if let Some((grab, index)) = self.grip_under(control, at).zip(self.picked) {
+            self.hold_a_grip(index, grab, at);
+            return Reaction::Repaint;
+        }
+
         control.map_or(Reaction::Repaint, |control| self.press_control(control, at, modifiers))
     }
 
@@ -698,7 +768,7 @@ impl VideoEditor {
     }
 
     fn choose_color(&mut self, color: usize) {
-        self.color = color;
+        self.restyle(StyleChange { color: Some(PALETTE[color]), ..StyleChange::default() });
 
         self.change_picked(|clip| Clip {
             shape: Arc::from(clip.shape.recolored(PALETTE[color])),
@@ -707,7 +777,7 @@ impl VideoEditor {
     }
 
     fn choose_size(&mut self, size: usize) {
-        self.size = size;
+        self.restyle(StyleChange { thickness: preset_thickness(size), ..StyleChange::default() });
         let (scale, drawn) = (self.drawing_scale(), Rc::clone(&self.fonts.drawn));
 
         self.change_picked(|clip| {
@@ -811,6 +881,16 @@ impl VideoEditor {
         self.pick(Some(index));
     }
 
+    fn hold_a_grip(&mut self, index: usize, grab: Grab, at: Point) {
+        let start = Arc::clone(&self.montage().clips[index].shape);
+        self.pick(Some(index));
+        self.hold(Drag::Grip { index, grab, from: self.around_the_video(at), start });
+    }
+
+    fn around_the_video(&self, at: Point) -> Point {
+        self.layout.picture().carry(at, self.layout.whole_video())
+    }
+
     fn press_picture(&mut self, at: Point, modifiers: Modifiers) -> Reaction {
         match self.tool {
             None => self.press_a_drawing(at),
@@ -833,21 +913,12 @@ impl VideoEditor {
         }
     }
 
-    fn style(&self) -> Style {
-        Style {
-            color: PALETTE[self.color],
-            thickness: thickness_of(self.size),
-            backing: Backing::Plate,
-            extras: Extras::NONE,
-        }
-    }
-
     fn stay_from_here(&self) -> Stay {
         Stay::starting_at(self.at, self.montage().cut, self.layout.length)
     }
 
     fn first_text(&self, at: Point) -> Drawing {
-        let text = Text::new(at, font(self.style(), self.drawing_scale())).on(Backing::Plate);
+        let text = Text::new(at, font(self.style_of(Tool::Text), self.drawing_scale())).on(Backing::Plate);
 
         self.written(text, self.texts.video_editor.first_words)
     }
@@ -861,7 +932,7 @@ impl VideoEditor {
     }
 
     fn next_badge(&self, at: Point) -> Drawing {
-        let style = self.style();
+        let style = self.style_of(Tool::Badge);
         let diameter = badge_diameter(style, self.drawing_scale());
 
         Arc::new(Badge::new(at, self.montage().next_number(), style.color, diameter))
@@ -869,7 +940,11 @@ impl VideoEditor {
 
     fn place(&mut self, shape: Drawing) {
         self.pause();
-        let clip = Clip { shape, size: self.size, stay: self.stay_from_here() };
+        let clip = Clip {
+            size: self.size_of(shape.tool()),
+            shape,
+            stay: self.stay_from_here(),
+        };
         self.change(self.montage().adding(clip));
         self.pick_the_newest();
         self.tool = None;
@@ -895,7 +970,7 @@ impl VideoEditor {
     }
 
     pub fn is_dragging_on_the_picture(&self) -> bool {
-        matches!(self.drag, Some(Drag::Shape { .. } | Drag::Stroke { .. }))
+        matches!(self.drag, Some(Drag::Shape { .. } | Drag::Grip { .. } | Drag::Stroke { .. }))
     }
 
     pub fn is_dragging_the_playhead(&self) -> bool {
@@ -935,6 +1010,10 @@ impl VideoEditor {
             Drag::Bar { index, grab, start } => self.stay_put(*index, start.moved(time - grab, self.layout.length)),
             Drag::Shape { index, grab, start } => {
                 self.move_drawing(*index, start, self.layout.on_the_video(at).translated(grab.opposite()));
+            }
+            Drag::Grip { index, grab, from, start } => {
+                let by = self.around_the_video(at).translated(from.opposite());
+                self.pull_a_grip(*index, start, (*grab, by), modifiers.is_shift);
             }
             Drag::Stroke { stroke, points, stay } => {
                 let points = [points.as_slice(), &[self.layout.on_the_video(at)]].concat();
@@ -995,9 +1074,42 @@ impl VideoEditor {
         let drawn = Rc::clone(&self.fonts.drawn);
         let measure = |text: &str, height| drawn.measure(text, height);
         let shape: Drawing = Arc::from(start.reshaped(start.bounds().translated(by), &measure));
-        self.change_while_dragging(
-            self.montage().changing(index, |clip| Clip { shape: Arc::clone(&shape), ..clip.clone() }),
-        );
+        self.redraw_while_dragging(index, shape);
+    }
+
+    fn redraw_while_dragging(&mut self, index: usize, shape: Drawing) {
+        self.change_while_dragging(self.montage().changing(index, |clip| Clip { shape, ..clip.clone() }));
+    }
+
+    fn pull_a_grip(&mut self, index: usize, start: &Drawing, (grab, by): (Grab, Point), is_shift: bool) {
+        let pulled = match grab {
+            Grab::Frame(sizing) => self.resized(start, sizing, by, is_shift),
+            Grab::End(end) => self.with_end_moved(start, end, by, is_shift),
+            Grab::Pointer => None,
+        };
+
+        if let Some(shape) = pulled.filter(|shape| shape.is_visible()) {
+            self.redraw_while_dragging(index, shape);
+        }
+    }
+
+    fn resized(&self, start: &Drawing, sizing: selection::Drag, by: Point, keeps_its_shape: bool) -> Option<Drawing> {
+        let selection::Drag::Resize { handle, start: frame } = sizing else {
+            return None;
+        };
+
+        let (to, whole) = (handle.point_on(frame).translated(by), self.layout.whole_video());
+        let area = [selection::Drag::selection, selection::Drag::proportional][usize::from(keeps_its_shape)];
+        let measure = |text: &str, height| self.fonts.drawn.measure(text, height);
+
+        Some(Arc::from(start.framed(area(sizing, to, whole), &measure)))
+    }
+
+    fn with_end_moved(&self, start: &Drawing, end: usize, by: Point, is_straight: bool) -> Option<Drawing> {
+        let free = start.ends()?.get(end)?.translated(by);
+        let to = [free, start.constrained_end(end, free)][usize::from(is_straight)];
+
+        start.with_end(end, to.clamped(self.layout.whole_video())).map(Arc::from)
     }
 
     fn draw_on(&mut self, at: Point, modifiers: Modifiers) {
@@ -1013,7 +1125,7 @@ impl VideoEditor {
             return;
         }
 
-        let clip = Clip { shape, size: self.size, stay };
+        let clip = Clip { shape, size: self.size_of(Tool::Stroke(stroke)), stay };
         let montage = self.montage();
 
         let next = match self.has_recorded {
@@ -1027,7 +1139,8 @@ impl VideoEditor {
 
     fn stroke_through(&self, stroke: Stroke, points: &[Point], modifiers: Modifiers) -> Drawing {
         let (first, last) = (points[0], points[points.len() - 1]);
-        let mut shape = stroke.start(first, ink(self.style(), self.drawing_scale()));
+        let style = self.style_of(Tool::Stroke(stroke));
+        let mut shape = stroke.start(first, ink(style, self.drawing_scale()));
 
         match (stroke, modifiers.is_shift) {
             (_, true) => _ = shape.extend_straight(last),
@@ -1308,7 +1421,11 @@ pub mod tests {
     use super::*;
     use crate::{
         application::ports::Wake,
-        domain::{settings::Language, texts::texts},
+        domain::{
+            selection::{Handle, Side},
+            settings::Language,
+            texts::texts,
+        },
     };
 
     const LENGTH: Millis = 24_000;
@@ -1428,6 +1545,114 @@ pub mod tests {
         editor.key(Key::V, NONE);
 
         editor
+    }
+
+    fn with_a_rectangle() -> VideoEditor {
+        let (mut editor, _) = editor();
+        editor.seek(4_000);
+        editor.key(Key::R, NONE);
+        let on_the_window = |editor: &VideoEditor, at| editor.layout.whole_video().carry(at, editor.layout.picture());
+        let (from, to) = (Point { x: 400, y: 200 }, Point { x: 800, y: 400 });
+        let (from, to) = (on_the_window(&editor, from), on_the_window(&editor, to));
+        drag(&mut editor, from, to);
+
+        editor
+    }
+
+    fn grip(editor: &VideoEditor, handle: Handle) -> Point {
+        let is_it = |grab: &Grab| matches!(grab, Grab::Frame(selection::Drag::Resize { handle: found, .. }) if *found == handle);
+
+        editor.grips().into_iter().find(|(grab, _)| is_it(grab)).unwrap().1
+    }
+
+    fn frame(editor: &VideoEditor) -> Rect {
+        editor.montage().clips[0].shape.frame()
+    }
+
+    const CORNER: Handle = Handle { horizontal: Some(Side::End), vertical: Some(Side::End) };
+    const RIGHT: Handle = Handle { horizontal: Some(Side::End), vertical: None };
+    const SHIFT: Modifiers = Modifiers { is_shift: true, ..NONE };
+
+    #[test]
+    fn pulling_a_corner_resizes_the_drawing_and_leaves_the_opposite_one_in_place() {
+        let mut editor = with_a_rectangle();
+        let before = frame(&editor);
+        let corner = grip(&editor, CORNER);
+
+        assert_eq!(editor.picked_grips().len(), 8);
+        assert_eq!(editor.cursor_at(corner), Cursor::ResizeDiagonal);
+        drag(&mut editor, corner, Point { x: corner.x - 60, y: corner.y - 20 });
+        let after = frame(&editor);
+        assert_eq!((after.left, after.top), (before.left, before.top));
+        assert!(after.right < before.right - 60 && after.bottom < before.bottom - 20);
+        assert_eq!(editor.montage().clips.len(), 1);
+
+        editor.key(Key::Z, Modifiers { is_control: true, ..NONE });
+        assert_eq!(frame(&editor), before);
+    }
+
+    #[test]
+    fn a_side_moves_alone_and_reaches_the_edge_of_the_video() {
+        let mut editor = with_a_rectangle();
+        let before = frame(&editor);
+        let side = grip(&editor, RIGHT);
+        drag(&mut editor, side, Point { x: side.x + 2_000, y: side.y + 50 });
+
+        assert_eq!(frame(&editor), Rect { right: editor.layout.video.width, ..before });
+    }
+
+    #[test]
+    fn shift_keeps_the_proportions_of_the_drawing() {
+        let mut editor = with_a_rectangle();
+        let before = frame(&editor);
+        let corner = grip(&editor, CORNER);
+        editor.press(corner, SHIFT);
+        editor.move_to(Point { x: corner.x + 90, y: corner.y }, SHIFT);
+        editor.release();
+        let after = frame(&editor);
+
+        assert!(after.width() != before.width());
+        assert!((after.width() * before.height() - after.height() * before.width()).abs() <= before.width());
+    }
+
+    #[test]
+    fn an_arrow_is_pulled_by_its_ends() {
+        let mut editor = with_an_arrow();
+        drag(&mut editor, MIDDLE, Point { x: MIDDLE.x + 1, y: MIDDLE.y });
+        let ends = |editor: &VideoEditor| editor.montage().clips[0].shape.ends().unwrap();
+        let (before, grips) = (ends(&editor), editor.grips());
+        assert_eq!(grips.len(), before.len());
+
+        drag(&mut editor, grips[1].1, Point { x: grips[1].1.x + 40, y: grips[1].1.y + 30 });
+        assert_eq!(ends(&editor)[0], before[0]);
+        assert!(ends(&editor)[1].x > before[1].x + 40 && ends(&editor)[1].y > before[1].y + 30);
+    }
+
+    #[test]
+    fn a_text_a_number_a_stroke_and_a_mosaic_grow_from_their_corner() {
+        for key in [Key::T, Key::N, Key::P, Key::X] {
+            let (mut editor, _) = editor();
+            editor.seek(4_000);
+            editor.key(key, NONE);
+            drag(&mut editor, MIDDLE, Point { x: MIDDLE.x + 60, y: MIDDLE.y + 50 });
+            let before = frame(&editor);
+            let corner = grip(&editor, CORNER);
+            drag(&mut editor, corner, Point { x: corner.x + 50, y: corner.y + 50 });
+            let after = frame(&editor);
+
+            assert!(after.width() > before.width() && after.height() > before.height(), "{key:?} {before:?} {after:?}");
+            assert_eq!(editor.montage().clips.len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_drawing_away_from_the_playhead_has_no_grips() {
+        let mut editor = with_a_rectangle();
+        let corner = grip(&editor, CORNER);
+        editor.seek(0);
+
+        assert!(editor.picked_grips().is_empty());
+        assert_ne!(editor.cursor_at(corner), Cursor::ResizeDiagonal);
     }
 
     #[test]
@@ -1612,6 +1837,37 @@ pub mod tests {
     }
 
     #[test]
+    fn each_tool_keeps_its_own_color_and_size() {
+        let (mut editor, _) = editor();
+        let chosen = |editor: &VideoEditor| (editor.chosen_color(), editor.chosen_size());
+        editor.key(Key::M, NONE);
+        assert_eq!(chosen(&editor), (Some(PALETTE[1]), Some(1)));
+
+        editor.key(Key::A, NONE);
+        press(&mut editor, Control::Color(3));
+        press(&mut editor, Control::Size(2));
+        editor.key(Key::R, NONE);
+        assert_eq!(chosen(&editor), (Some(PALETTE[0]), Some(1)));
+
+        editor.key(Key::A, NONE);
+        assert_eq!(chosen(&editor), (Some(PALETTE[3]), Some(2)));
+        drag(&mut editor, MIDDLE, Point { x: 800, y: 300 });
+        let clip = &editor.montage().clips[0];
+        assert_eq!((clip.shape.color(), clip.size), (Some(PALETTE[3]), 2));
+    }
+
+    #[test]
+    fn a_color_chosen_for_a_picked_drawing_goes_to_the_tool_that_made_it() {
+        let mut editor = with_an_arrow();
+        editor.key(Key::R, NONE);
+        press(&mut editor, Control::Bar(0));
+        press(&mut editor, Control::Color(3));
+
+        assert_eq!(editor.style_of(Tool::Stroke(Stroke::Arrow)).color, PALETTE[3]);
+        assert_eq!(editor.style_of(Tool::Stroke(Stroke::Rectangle)).color, PALETTE[0]);
+    }
+
+    #[test]
     fn a_color_a_size_and_the_whole_video_change_the_picked_drawing() {
         let mut editor = with_an_arrow();
         press(&mut editor, Control::Bar(0));
@@ -1622,7 +1878,7 @@ pub mod tests {
 
         assert_eq!((clip.shape.color(), clip.size), (Some(PALETTE[3]), 2));
         assert_eq!(clip.stay, Stay { from: 0, to: LENGTH });
-        assert_eq!((editor.chosen_color(), editor.chosen_size()), (Some(3), 2));
+        assert_eq!((editor.chosen_color(), editor.chosen_size()), (Some(PALETTE[3]), Some(2)));
 
         press(&mut editor, Control::Delete);
         assert!(editor.montage().clips.is_empty() && editor.picked().is_none());
@@ -1694,7 +1950,8 @@ pub mod tests {
     #[test]
     fn drawings_keep_the_same_look_on_a_video_twice_as_large() {
         let (mut editor, _) = editor();
-        let medium = |editor: &VideoEditor| ink(editor.style(), editor.drawing_scale()).width;
+        let medium =
+            |editor: &VideoEditor| ink(editor.style_of(Tool::Stroke(Stroke::Pen)), editor.drawing_scale()).width;
         assert_eq!(medium(&editor), 7);
 
         let size = Size { width: 2560, height: 1440 };
