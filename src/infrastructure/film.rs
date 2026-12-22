@@ -31,6 +31,7 @@ const NANOSECONDS_PER_UNIT: u64 = 100;
 const SHORT_NAP: Duration = Duration::from_millis(4);
 const LONGEST_FREEZE: Duration = Duration::from_millis(250);
 const LOUDNESS_STEPS: usize = 2_000;
+const ROOM_FOR_NEIGHBORS: usize = 96_000_000;
 
 enum Order {
     Show(Millis),
@@ -144,7 +145,7 @@ impl Player {
         orders: Receiver<Order>,
         bulletin: Arc<Bulletin>,
     ) -> Result<Player> {
-        let reel = Reel::open(foundation, video)?;
+        let reel = Reel::open(foundation, video)?.remembering(ROOM_FOR_NEIGHBORS);
         let sound = SoundReel::open(foundation, video, SOUND_BITRATE).ok().map(Soundtrack::new);
 
         bulletin.tell(FilmNews::Opened(FilmFacts {

@@ -36,6 +36,7 @@ pub const SIZES: usize = 3;
 const PIXELATE: Tool = Tool::Stroke(Stroke::Pixelate);
 const FIRST_SIZE: usize = 1;
 const END_REACH: Millis = 50;
+const STICKING_REACH: i32 = 6;
 const NUDGE: Millis = 100;
 const PICK_REACH: i32 = 8;
 const USUAL_VIDEO: Size = Size { width: 1280, height: 720 };
@@ -893,6 +894,18 @@ impl VideoEditor {
         self.drag.is_some()
     }
 
+    pub fn is_dragging_on_the_picture(&self) -> bool {
+        matches!(self.drag, Some(Drag::Shape { .. } | Drag::Stroke { .. }))
+    }
+
+    pub fn is_dragging_the_playhead(&self) -> bool {
+        matches!(self.drag, Some(Drag::Head))
+    }
+
+    pub fn has_recorded(&self) -> bool {
+        self.has_recorded
+    }
+
     pub fn move_to(&mut self, at: Point, modifiers: Modifiers) -> bool {
         if self.pressed_at == Some(at) {
             return false;
@@ -917,8 +930,8 @@ impl VideoEditor {
             Drag::Head => self.seek(time),
             Drag::CutStart => self.cut_from(time),
             Drag::CutEnd => self.cut_to(time),
-            Drag::BarStart(index) => self.start_showing(*index, time),
-            Drag::BarEnd(index) => self.stop_showing(*index, time),
+            Drag::BarStart(index) => self.start_showing(*index, self.stuck_to_the_playhead(at.x)),
+            Drag::BarEnd(index) => self.stop_showing(*index, self.stuck_to_the_playhead(at.x)),
             Drag::Bar { index, grab, start } => self.stay_put(*index, start.moved(time - grab, self.layout.length)),
             Drag::Shape { index, grab, start } => {
                 self.move_drawing(*index, start, self.layout.on_the_video(at).translated(grab.opposite()));
@@ -930,6 +943,12 @@ impl VideoEditor {
             }
             Drag::Scroll { grab, start } => self.scroll_lanes_by(at.y - grab, *start),
         }
+    }
+
+    fn stuck_to_the_playhead(&self, x: i32) -> Millis {
+        let is_near = (x - self.layout.x_of(self.at)).abs() <= self.layout.scale.px(STICKING_REACH);
+
+        [self.layout.time_at(x), self.at][usize::from(is_near)]
     }
 
     fn scroll_lanes_by(&mut self, pulled: i32, start: i32) {
@@ -1550,11 +1569,28 @@ pub mod tests {
             editor.release();
             assert_eq!(editor.at(), 12_000);
         }
+    }
 
-        let mark = editor.layout().head(12_000).center();
+    #[test]
+    fn the_end_of_a_bar_sticks_to_the_playhead_when_it_comes_near() {
+        let mut editor = with_an_arrow();
+        editor.seek(5_510);
+        let line = editor.layout().x_of(5_510);
         let end = center(&editor, Control::BarEnd(0));
-        drag(&mut editor, end, Point { x: mark.x, y: end.y });
-        assert!((11_970..=12_030).contains(&editor.montage().clips[0].stay.to));
+
+        drag(&mut editor, end, Point { x: line + STICKING_REACH, ..end });
+        assert_eq!(editor.montage().clips[0].stay, Stay { from: 4_000, to: 5_510 });
+
+        let end = center(&editor, Control::BarEnd(0));
+        drag(&mut editor, end, Point { x: line + STICKING_REACH + 1, ..end });
+        assert!(editor.montage().clips[0].stay.to > 5_600);
+
+        let start = center(&editor, Control::BarStart(0));
+        editor.seek(4_730);
+        let line = editor.layout().x_of(4_730);
+        drag(&mut editor, start, Point { x: line - STICKING_REACH, ..start });
+        assert_eq!(editor.montage().clips[0].stay.from, 4_730);
+        assert_eq!(editor.at(), 4_730);
     }
 
     #[test]

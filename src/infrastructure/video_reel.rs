@@ -1,10 +1,13 @@
-use std::path::Path;
+use std::{collections::VecDeque, path::Path};
 
 use windows::{Win32::Media::MediaFoundation::IMFSourceReader, core::Result};
 
-use super::video_file::{
-    FIRST_SOUND_STREAM, FIRST_VIDEO_STREAM, MediaFoundation, Picture, SoundTypes, TimedSample, frame_duration,
-    length_of, next_sample, pixels_of, seek, sound_in,
+use super::{
+    nv12::bgra_from,
+    video_file::{
+        FIRST_SOUND_STREAM, FIRST_VIDEO_STREAM, MediaFoundation, Picture, SoundTypes, frame_duration, length_of,
+        next_sample, seek, sound_in, stored_bytes, stored_width,
+    },
 };
 use crate::domain::image::Image;
 
@@ -12,20 +15,38 @@ pub const UNITS_PER_MILLISECOND: i64 = 10_000;
 
 const SHORTLY_AHEAD: i64 = 2_000 * UNITS_PER_MILLISECOND;
 
+struct FilmFrame {
+    at: i64,
+    ends: i64,
+    bytes: Vec<u8>,
+}
+
 pub struct Reel {
     reader: IMFSourceReader,
     picture: Picture,
     length: i64,
-    current: Option<TimedSample>,
+    frames: VecDeque<FilmFrame>,
+    current: usize,
+    room: usize,
 }
 
 impl Reel {
     pub fn open(foundation: &MediaFoundation, video: &Path) -> Result<Reel> {
-        let (reader, picture) = foundation.open_reader(video)?;
-
+        let (reader, picture) = foundation.open_quick_reader(video)?;
         let length = length_of(&reader)?;
 
-        Ok(Reel { reader, picture, length, current: None })
+        Ok(Reel {
+            reader,
+            picture,
+            length,
+            frames: VecDeque::new(),
+            current: 0,
+            room: 0,
+        })
+    }
+
+    pub fn remembering(self, room: usize) -> Reel {
+        Reel { room, ..self }
     }
 
     pub fn picture(&self) -> Picture {
@@ -37,43 +58,65 @@ impl Reel {
     }
 
     pub fn span(&self) -> Option<(i64, i64)> {
-        self.current.as_ref().map(|current| (current.at, current.at + current.duration))
+        self.frames.get(self.current).map(|frame| (frame.at, frame.ends))
     }
 
     pub fn step(&mut self) -> bool {
-        let Ok(Some(next)) = next_sample(&self.reader, FIRST_VIDEO_STREAM) else {
-            return false;
-        };
+        if self.current + 1 < self.frames.len() {
+            self.current += 1;
+            return true;
+        }
 
-        let usual = frame_duration(self.picture.frames_per_second);
-        let duration = [next.duration, usual][usize::from(next.duration <= 0)];
-        self.current = Some(TimedSample { duration, ..next });
-
-        true
+        self.read_next().is_some()
     }
 
-    fn is_ahead_of(&self, at: i64) -> bool {
-        self.current.as_ref().is_some_and(|current| current.at <= at && at - current.at < SHORTLY_AHEAD)
+    fn read_next(&mut self) -> Option<()> {
+        let next = next_sample(&self.reader, FIRST_VIDEO_STREAM).ok()??;
+        let usual = frame_duration(self.picture.frames_per_second);
+        let duration = [next.duration, usual][usize::from(next.duration <= 0)];
+        let mut bytes = self.bytes_to_write_over();
+        stored_bytes(&next.sample, &mut bytes).ok()?;
+        self.frames.push_back(FilmFrame { at: next.at, ends: next.at + duration, bytes });
+        self.current = self.frames.len() - 1;
+
+        Some(())
+    }
+
+    fn bytes_to_write_over(&mut self) -> Vec<u8> {
+        let taken = self.frames.front().map_or(0, |frame| frame.bytes.len());
+        let is_full = (self.frames.len() + 1) * taken > self.room;
+
+        self.frames.pop_front_if(|_| is_full).map(|frame| frame.bytes).unwrap_or_default()
+    }
+
+    fn is_shortly_ahead(&self, at: i64) -> bool {
+        self.frames.back().is_some_and(|newest| newest.at <= at && at - newest.at < SHORTLY_AHEAD)
     }
 
     fn has_reached(&self, at: i64) -> bool {
-        self.current.as_ref().is_some_and(|current| current.at + current.duration > at)
+        self.span().is_some_and(|(_, ends)| ends > at)
     }
 
     pub fn go_to(&mut self, at: i64) {
-        if !self.is_ahead_of(at) && seek(&self.reader, at).is_ok() {
-            self.current = None;
+        if let Some(kept) = self.frames.iter().position(|frame| frame.at <= at && at < frame.ends) {
+            self.current = kept;
+            return;
+        }
+
+        if !self.is_shortly_ahead(at) && seek(&self.reader, at).is_ok() {
+            self.frames.clear();
+            self.current = 0;
         }
 
         while !self.has_reached(at) && self.step() {}
     }
 
     pub fn image(&self) -> Option<(Image, i64)> {
-        let current = self.current.as_ref()?;
+        let frame = self.frames.get(self.current)?;
         let size = self.picture.size;
-        let bgra_pixels = pixels_of(&self.reader, &current.sample, size).ok()?;
+        let bgra_pixels = bgra_from(&frame.bytes, stored_width(&self.reader).ok()?, size);
 
-        Some((Image { width: size.width, height: size.height, bgra_pixels }, current.at))
+        Some((Image { width: size.width, height: size.height, bgra_pixels }, frame.at))
     }
 }
 
@@ -97,5 +140,81 @@ impl SoundReel {
         let heard = next_sample(&self.reader, FIRST_SOUND_STREAM).ok()??;
 
         Some((sound_in(&heard.sample).unwrap_or_default(), heard.at))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infrastructure::video_file::{
+        pixels_of,
+        tests::{record_a_white_screen_with_a_tone_after_the_cue, with_media_foundation},
+    };
+
+    const ROOM: usize = 64_000_000;
+    const ROUNDING: i32 = 1;
+
+    fn recorded(name: &str) -> std::path::PathBuf {
+        let video = std::env::temp_dir().join(name);
+        assert!(record_a_white_screen_with_a_tone_after_the_cue(&video));
+
+        std::env::var("VIDEO").map_or(video, Into::into)
+    }
+
+    fn farthest(one: &[u32], other: &[u32]) -> i32 {
+        let channels = |pixel: u32| [16, 8, 0].map(|shift| (pixel >> shift & 0xFF) as i32);
+        let distance = |(one, other): (&u32, &u32)| {
+            let pairs = channels(*one).into_iter().zip(channels(*other));
+
+            pairs.map(|(one, other)| (one - other).abs()).max().unwrap()
+        };
+
+        one.iter().zip(other).map(distance).max().unwrap()
+    }
+
+    #[test]
+    #[ignore]
+    fn the_quick_reader_gives_the_pictures_windows_gives() {
+        let video = recorded("capta-quick-reader.mp4");
+
+        with_media_foundation(|foundation| {
+            let mut reel = Reel::open(foundation, &video).unwrap().remembering(ROOM);
+            let (slow, picture) = foundation.open_reader(&video).unwrap();
+            assert_eq!(picture, reel.picture());
+
+            while let Some(sample) =
+                next_sample(&slow, FIRST_VIDEO_STREAM).unwrap().filter(|sample| sample.at < 25_000_000)
+            {
+                let wanted = pixels_of(&slow, &sample.sample, picture.size).unwrap();
+                reel.go_to(sample.at + 1);
+                let (image, at) = reel.image().unwrap();
+
+                assert_eq!(at, sample.at);
+                assert!(farthest(&image.bgra_pixels, &wanted) <= ROUNDING, "{at}");
+            }
+        });
+    }
+
+    #[test]
+    #[ignore]
+    fn going_back_to_a_picture_just_read_gives_the_same_one_as_reading_it_again() {
+        let video = recorded("capta-going-back.mp4");
+
+        with_media_foundation(|foundation| {
+            let mut reel = Reel::open(foundation, &video).unwrap().remembering(ROOM);
+            reel.go_to(20_000_000);
+            assert!(reel.frames.len() > 1);
+            assert!(reel.frames.iter().map(|frame| frame.bytes.len()).sum::<usize>() <= ROOM);
+
+            for tenth in (14..20).rev() {
+                let mut fresh = Reel::open(foundation, &video).unwrap();
+                reel.go_to(tenth * 1_000_000);
+                fresh.go_to(tenth * 1_000_000);
+
+                assert_eq!(reel.span(), fresh.span());
+                assert!(reel.image().unwrap().0.bgra_pixels == fresh.image().unwrap().0.bgra_pixels);
+                assert_eq!((reel.step(), reel.span()), (fresh.step(), fresh.span()));
+            }
+        });
     }
 }

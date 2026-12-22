@@ -33,6 +33,7 @@ use super::{
     picture_scene::show,
     text_field::{self, FOCUS_LOST, TEXT_CHANGED, TextField},
     video_painter::{Reel, VideoPainter, colors_for},
+    video_preview::VideoPreview,
     window_state::{self, Message},
 };
 use crate::{
@@ -44,9 +45,8 @@ use crate::{
         video_transport::inside_the_field,
     },
     domain::{
-        geometry::{Point, Rect, Size},
+        geometry::{Point, Rect},
         image::Image,
-        montage::Clip,
         texts::texts,
     },
     infrastructure::{
@@ -55,10 +55,9 @@ use crate::{
         frame::Frame,
         gdi::{from_win_rect, win_rect},
         process::release_free_heap_memory,
-        resampling::{Zooming, resample},
         screen_areas::work_area_around,
         theme::system_theme,
-        video_export::drawn_over,
+        window_frame::wait_for_the_next_frame,
     },
 };
 
@@ -71,7 +70,7 @@ const NOTICE_TIMER: usize = 3;
 const NOTICE_MS: u32 = 3_000;
 const LONGEST_TEXT: usize = 200;
 const HEAD_REACH: i32 = 8;
-const WHOLE: i32 = 1_000;
+const OUTLINE_REACH: i32 = 3;
 
 pub struct VideoKit {
     pub app_window: HWND,
@@ -87,8 +86,8 @@ struct EditingWindow {
     editor: RefCell<VideoEditor>,
     painter: VideoPainter,
     field: TextField,
-    shown: RefCell<Option<Image>>,
-    picture: RefCell<Option<Frame>>,
+    preview: RefCell<Option<VideoPreview>>,
+    outline: Cell<Option<Rect>>,
     pictures: RefCell<Vec<Option<Image>>>,
     strip: RefCell<Image>,
     loudness: RefCell<Vec<f32>>,
@@ -130,8 +129,8 @@ fn create(kit: &Rc<VideoKit>, video: &Path, facts: FilmFacts, work: Rect) -> Res
         editor: RefCell::new(editor),
         painter,
         field: TextField::create(window, LONGEST_TEXT)?,
-        shown: RefCell::default(),
-        picture: RefCell::default(),
+        preview: RefCell::default(),
+        outline: Cell::default(),
         pictures: RefCell::default(),
         strip: RefCell::new(Image { width: 0, height: 0, bgra_pixels: Vec::new() }),
         loudness: RefCell::default(),
@@ -223,7 +222,8 @@ impl EditingWindow {
 
         match news {
             FilmNews::Shown { picture, .. } => {
-                self.shown.replace(Some(picture));
+                let size = self.editor.borrow().layout().picture().size();
+                self.preview.replace(VideoPreview::of(&picture, size));
                 self.follow_the_playing(window);
             }
             FilmNews::StripPicture { index, picture } => self.keep_in_the_strip(window, index, picture),
@@ -238,18 +238,17 @@ impl EditingWindow {
     }
 
     fn follow_the_playing(&self, window: HWND) {
-        self.compose_picture();
-        let (layout, clock) = {
-            let editor = self.editor.borrow();
-            let [now, total] = editor.transport().clock;
+        self.draw_on_the_picture();
+        let picture = self.editor.borrow().layout().picture();
+        repaint_now(window, picture);
+        self.areas_of_the_playhead().into_iter().for_each(|area| repaint_now(window, area));
+    }
 
-            (*editor.layout(), now.1.union(total.1).inflated(HEAD_REACH))
-        };
+    fn areas_of_the_playhead(&self) -> [Rect; 3] {
+        let [now, total] = self.editor.borrow().transport().clock;
         let head = self.head_area();
-        repaint_now(window, layout.picture());
-        repaint_now(window, clock);
-        repaint_now(window, self.head.replace(head));
-        repaint_now(window, head);
+
+        [now.1.union(total.1).inflated(HEAD_REACH), self.head.replace(head), head]
     }
 
     fn head_area(&self) -> Rect {
@@ -259,13 +258,36 @@ impl EditingWindow {
         layout.head(at).union(layout.head_knob(at)).inflated(self.painter.scale.px(HEAD_REACH / 2))
     }
 
-    fn compose_picture(&self) {
+    fn draw_on_the_picture(&self) -> Option<Rect> {
         let editor = self.editor.borrow();
-        let size = editor.layout().picture().size();
-        let shown = self.shown.borrow();
-        let clips = editor.shown();
-        let fitted = shown.as_ref().and_then(|picture| fitted(picture, clips, (&self.kit.drawn, size)));
-        self.picture.replace(fitted);
+        let picture = editor.layout().picture();
+        let mut preview = self.preview.take()?.resized(picture.size())?;
+        let changed = preview.draw(editor.shown(), &self.kit.drawn);
+        self.preview.replace(Some(preview));
+        let outline = editor.picked_outline().map(|outline| outline.inflated(self.painter.scale.px(OUTLINE_REACH)));
+        let outlines = [self.outline.replace(outline), outline].into_iter().flatten();
+
+        changed.map(|area| area.translated(picture.origin())).into_iter().chain(outlines).reduce(Rect::union)
+    }
+
+    fn follow_the_drag(&self, window: HWND) {
+        self.follow_the_field();
+        self.areas_dragged_over().into_iter().for_each(|area| repaint_now(window, area));
+        wait_for_the_next_frame();
+    }
+
+    fn areas_dragged_over(&self) -> Vec<Rect> {
+        let on_the_picture = self.draw_on_the_picture();
+        let playhead = self.areas_of_the_playhead();
+        let editor = self.editor.borrow();
+
+        let on_the_panel = match (editor.is_dragging_on_the_picture(), editor.is_dragging_the_playhead()) {
+            (true, _) => Vec::new(),
+            (_, true) => playhead.to_vec(),
+            _ => vec![editor.layout().panel()],
+        };
+
+        on_the_picture.into_iter().chain(on_the_panel).collect()
     }
 
     fn keep_in_the_strip(&self, window: HWND, index: usize, picture: Image) {
@@ -302,7 +324,7 @@ impl EditingWindow {
     }
 
     fn refresh(&self, window: HWND) -> Option<LRESULT> {
-        self.compose_picture();
+        self.draw_on_the_picture();
         self.follow_the_field();
         self.head.set(self.head_area());
         repaint(window);
@@ -452,9 +474,17 @@ impl EditingWindow {
             return self.hover(window, Some(at));
         }
 
-        if self.editor.borrow_mut().move_to(at, held_modifiers()) {
-            self.refresh(window);
+        let had_recorded = self.editor.borrow().has_recorded();
+
+        if !self.editor.borrow_mut().move_to(at, held_modifiers()) {
+            return HANDLED;
         }
+
+        if self.editor.borrow().has_recorded() != had_recorded {
+            return self.refresh(window);
+        }
+
+        self.follow_the_drag(window);
 
         HANDLED
     }
@@ -605,39 +635,14 @@ impl EditingWindow {
     }
 
     fn compose(&self, scene: &mut Frame, origin: Point) {
-        let (picture, strip, loudness) = (self.picture.borrow(), self.strip.borrow(), self.loudness.borrow());
+        let (preview, strip, loudness) = (self.preview.borrow(), self.strip.borrow(), self.loudness.borrow());
         let reel = Reel {
-            picture: picture.as_ref(),
+            picture: preview.as_ref().map(VideoPreview::picture),
             strip: &strip,
             loudness: &loudness,
         };
         self.painter.paint(scene, origin, &self.editor.borrow(), reel);
     }
-}
-
-pub fn fitted<'a>(
-    picture: &Image,
-    clips: impl Iterator<Item = &'a Clip>,
-    (fonts, size): (&Fonts, Size),
-) -> Option<Frame> {
-    let drawn = drawn_over(picture, clips, fonts)?;
-
-    if drawn.size() == size {
-        return Some(drawn);
-    }
-
-    let mut fitted = Frame::blank(size).ok()?;
-    let zooming = Zooming {
-        zoom: size.width * WHOLE / picture.width,
-        corner: Point::default(),
-        from: Point::default(),
-        to: fitted.bounds(),
-        origin: Point::default(),
-    };
-
-    resample(&mut fitted, &drawn, zooming);
-
-    Some(fitted)
 }
 
 fn show_as(window: HWND, command: SHOW_WINDOW_CMD) -> Option<LRESULT> {
@@ -676,6 +681,8 @@ mod tests {
             video_editor::{Control, Saving, TOOLS},
         },
         domain::{
+            geometry::Size,
+            input::Modifiers,
             settings::Settings,
             shapes::{Stroke, Tool},
         },
@@ -689,6 +696,7 @@ mod tests {
     };
 
     const WORK: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1040 };
+    const ROUNDING_OF_AN_EDGE: i32 = 64;
     const LONGEST_WAIT: Duration = Duration::from_secs(20);
 
     struct Defaults;
@@ -741,6 +749,22 @@ mod tests {
         tell(window, WM_LBUTTONUP, at);
     }
 
+    fn opened_on(video: &Path) -> HWND {
+        let _ = editor_window::register_class();
+        let facts = FilmFacts {
+            size: Size { width: 320, height: 240 },
+            length: 3_000,
+            has_sound: true,
+        };
+        let (window, area) = create(&kit(), video, facts, WORK).unwrap();
+        editor_window::place(window, area);
+        assert_eq!(editor_window::size_of_client(window), area.size());
+        let editing = window_state::state_of::<EditingWindow>(window).unwrap();
+        pump_until(|| editing.preview.borrow().is_some() && !editing.loudness.borrow().is_empty());
+
+        window
+    }
+
     #[test]
     #[ignore]
     fn a_drawing_made_in_a_hidden_window_is_saved_beside_the_recording() {
@@ -749,25 +773,9 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let video = folder.join("take.mp4");
         assert!(with_media_foundation(|_| record_a_white_screen_with_a_tone_after_the_cue(&video)));
-        let _ = editor_window::register_class();
-        let facts = FilmFacts {
-            size: Size { width: 320, height: 240 },
-            length: 3_000,
-            has_sound: true,
-        };
-
-        let (window, area) = create(&kit(), &video, facts, WORK).unwrap();
-        editor_window::place(window, area);
+        let window = opened_on(&video);
         let editing = window_state::state_of::<EditingWindow>(window).unwrap();
-        pump_until(|| editing.picture.borrow().is_some() && !editing.loudness.borrow().is_empty());
-        assert_eq!(editor_window::size_of_client(window), area.size());
-
-        let place = |control: Control| {
-            let editor = editing.editor.borrow();
-            let mut places = editor.column().into_iter().chain([(Control::Save, editor.transport().save)]);
-
-            places.find(|(place, _)| *place == control).unwrap().1.center()
-        };
+        let place = |control: Control| place_of(editing, control);
         let text = TOOLS.iter().position(|tool| *tool == Some(Tool::Text)).unwrap();
         let middle = editing.editor.borrow().layout().picture().center();
         click(window, place(Control::Tool(text)));
@@ -792,5 +800,76 @@ mod tests {
         unsafe { DestroyWindow(window) }.unwrap();
         assert!(!unsafe { IsWindow(Some(window)) }.as_bool());
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    fn place_of(editing: &EditingWindow, control: Control) -> Point {
+        let editor = editing.editor.borrow();
+        let (bars, transport) = (editor.bars(), editor.transport());
+        let ends = bars.iter().map(|bar| (Control::BarEnd(bar.index), editor.layout().bar_ends(bar.area)[1]));
+        let mut places = editor.column().into_iter().chain([(Control::Save, transport.save)]).chain(ends);
+
+        places.find(|(place, _)| *place == control).unwrap().1.center()
+    }
+
+    fn farthest(one: &Frame, other: &Frame) -> i32 {
+        let channels = |pixel: u32| [16, 8, 0].map(|shift| (pixel >> shift & 0xFF) as i32);
+
+        let distance = |(one, other): (&u32, &u32)| {
+            let pairs = channels(*one).into_iter().zip(channels(*other));
+
+            pairs.map(|(one, other)| (one - other).abs()).max().unwrap()
+        };
+
+        one.pixels().iter().zip(other.pixels()).map(distance).max().unwrap()
+    }
+
+    fn assert_a_drag_repaints_enough(editing: &EditingWindow, window: HWND, from: Point, by: Point) {
+        let whole = Rect::sized(Point::default(), editing.editor.borrow().layout().window);
+        let mut kept = Frame::blank(whole.size()).unwrap();
+        tell(window, WM_LBUTTONDOWN, from);
+        tell(window, WM_MOUSEMOVE, from.translated(by));
+        editing.compose(&mut kept, Point::default());
+
+        for step in 2..6 {
+            let at = Point { x: from.x + by.x * step, y: from.y + by.y * step };
+            assert!(editing.editor.borrow_mut().move_to(at, Modifiers::default()));
+
+            for area in editing.areas_dragged_over().into_iter().filter_map(|area| area.intersection(whole)) {
+                let mut piece = Frame::blank(area.size()).unwrap();
+                editing.compose(&mut piece, area.origin());
+                kept.copy_area(&piece, piece.bounds(), area.origin().opposite(), std::convert::identity);
+            }
+
+            let mut fresh = Frame::blank(whole.size()).unwrap();
+            editing.compose(&mut fresh, Point::default());
+            assert!(farthest(&kept, &fresh) <= ROUNDING_OF_AN_EDGE, "from {from:?} step {step}");
+        }
+
+        tell(window, WM_LBUTTONUP, from);
+    }
+
+    #[test]
+    #[ignore]
+    fn repainting_what_a_drag_touches_leaves_the_window_as_a_whole_repaint_would() {
+        let video = std::env::temp_dir().join("capta-dragged.mp4");
+        assert!(record_a_white_screen_with_a_tone_after_the_cue(&video));
+        let window = opened_on(&video);
+        let editing = window_state::state_of::<EditingWindow>(window).unwrap();
+        let layout = *editing.editor.borrow().layout();
+        let (middle, along, aslant) = (layout.picture().center(), Point { x: -9, y: 0 }, Point { x: 11, y: 7 });
+        let arrow = TOOLS.iter().position(|tool| *tool == Some(Tool::Stroke(Stroke::Arrow))).unwrap();
+
+        click(window, place_of(editing, Control::Tool(arrow)));
+        assert_a_drag_repaints_enough(editing, window, middle, aslant);
+        click(window, place_of(editing, Control::Tool(0)));
+        let drawn = editing.editor.borrow().shown().next().unwrap().shape.bounds();
+        let drawn = layout.on_the_window(drawn).center();
+        click(window, drawn);
+        assert_a_drag_repaints_enough(editing, window, drawn, aslant);
+        assert_a_drag_repaints_enough(editing, window, place_of(editing, Control::BarEnd(0)), along);
+        assert_a_drag_repaints_enough(editing, window, layout.ruler().center(), along);
+
+        unsafe { DestroyWindow(window) }.unwrap();
+        std::fs::remove_file(&video).unwrap();
     }
 }

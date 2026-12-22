@@ -20,6 +20,7 @@ mod text_field;
 pub mod video_card;
 pub mod video_editor_window;
 pub mod video_painter;
+pub mod video_preview;
 pub mod welcome_window;
 mod window_state;
 

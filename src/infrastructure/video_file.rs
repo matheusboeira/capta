@@ -26,7 +26,7 @@ use windows::{
             MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READER_MEDIASOURCE, MF_SOURCE_READERF_ENDOFSTREAM,
             MF_SOURCE_READERF_ERROR, MF_TRANSCODE_CONTAINERTYPE, MF_VERSION, MFAudioFormat_AAC, MFAudioFormat_PCM,
             MFMediaType_Audio, MFMediaType_Video, MFSTARTUP_LITE, MFTranscodeContainerType_MPEG4, MFVideoFormat_H264,
-            MFVideoFormat_HEVC, MFVideoFormat_RGB32, MFVideoInterlace_Progressive,
+            MFVideoFormat_HEVC, MFVideoFormat_NV12, MFVideoFormat_RGB32, MFVideoInterlace_Progressive,
         },
         System::{
             Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize, StructuredStorage::PROPVARIANT},
@@ -587,6 +587,14 @@ impl MediaFoundation {
     }
 
     pub fn open_reader(&self, source: &Path) -> Result<(IMFSourceReader, Picture)> {
+        self.reader_in(source, &MFVideoFormat_RGB32)
+    }
+
+    pub fn open_quick_reader(&self, source: &Path) -> Result<(IMFSourceReader, Picture)> {
+        self.reader_in(source, &MFVideoFormat_NV12)
+    }
+
+    fn reader_in(&self, source: &Path, colors: &GUID) -> Result<(IMFSourceReader, Picture)> {
         let attributes: IMFAttributes = made(|raw| unsafe { (self.create_attributes)(raw, READER_ATTRIBUTES) })?;
         unsafe { attributes.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)? };
 
@@ -599,7 +607,7 @@ impl MediaFoundation {
             reader.SetStreamSelection(ALL_STREAMS, false)?;
             reader.SetStreamSelection(FIRST_VIDEO_STREAM, true)?;
             wanted.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
-            wanted.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
+            wanted.SetGUID(&MF_MT_SUBTYPE, colors)?;
             reader.SetCurrentMediaType(FIRST_VIDEO_STREAM, None, &wanted)?;
 
             let current = reader.GetCurrentMediaType(FIRST_VIDEO_STREAM)?;
@@ -804,6 +812,21 @@ pub fn pixels_of(reader: &IMFSourceReader, sample: &IMFSample, read: Size) -> Re
     let rows = stored_rows(reader)?;
 
     with_bytes_of(sample, |bytes| top_down_pixels(bytes, rows, read))
+}
+
+pub fn stored_bytes(sample: &IMFSample, kept: &mut Vec<u8>) -> Result<()> {
+    kept.clear();
+
+    with_bytes_of(sample, |bytes| kept.extend_from_slice(bytes))
+}
+
+pub fn stored_width(reader: &IMFSourceReader) -> Result<usize> {
+    unsafe {
+        let current = reader.GetCurrentMediaType(FIRST_VIDEO_STREAM)?;
+        let width = current.GetUINT64(&MF_MT_FRAME_SIZE)? >> HIGH_HALF;
+
+        Ok(current.GetUINT32(&MF_MT_DEFAULT_STRIDE).unwrap_or(width as u32) as usize)
+    }
 }
 
 pub fn sound_in(sample: &IMFSample) -> Result<Vec<i16>> {
