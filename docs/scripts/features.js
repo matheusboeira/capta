@@ -1,0 +1,181 @@
+import { ILLUSTRATIONS } from "./illustrations.js";
+import { bilingual } from "./language.js";
+
+const FEATURES = [
+  {
+    illustration: "capture",
+    title: { pt: "Pegue o que está sob o ponteiro", en: "Take what is under the pointer" },
+    about: {
+      pt: "A tela congela enquanto você escolhe. Arraste uma área ou clique na janela, botão ou texto que acende. Alt mostra o tamanho e as distâncias.",
+      en: "The screen freezes while you pick. Drag an area, or click the window, button or text that lights up. Alt shows its size and distances.",
+    },
+  },
+  {
+    illustration: "draw",
+    title: { pt: "Uma barra, sem menus", en: "One bar, no menus" },
+    about: {
+      pt: "Cada ferramenta tem 7 cores e 3 espessuras e lembra a sua escolha na próxima captura. Os passos numerados se renumeram sozinhos.",
+      en: "Each tool has 7 colors and 3 sizes, and keeps your choice for the next capture. Numbered steps renumber themselves.",
+    },
+  },
+  {
+    illustration: "bend",
+    title: { pt: "Setas que curvam, passos que apontam", en: "Arrows that bend, steps that point" },
+    about: {
+      pt: "Puxe o meio da seta para curvar, ou ligue uma ponta em cada lado. Arraste um passo numerado para apontar. Retângulos e elipses aceitam fundo.",
+      en: "Pull the middle of an arrow to bend it, or give it a head at each end. Drag a numbered step to make it point. Rectangles and ellipses take a fill.",
+    },
+  },
+  {
+    illustration: "hide",
+    title: { pt: "Esconda dados antes de enviar", en: "Hide data before you send" },
+    about: {
+      pt: "Com o Pixelar, e-mail, telefone, cartão e CPF ganham contorno. Um clique esconde cada um, ou todos de uma vez. Confira antes de enviar.",
+      en: "With Pixelate, e-mails, phones, cards and CPF numbers get an outline. One click hides each, or all at once. Check before you send.",
+    },
+  },
+  {
+    illustration: "pin",
+    title: { pt: "Fixe na tela e copie o texto", en: "Pin it and copy its text" },
+    about: {
+      pt: "F deixa a captura por cima das janelas, com zoom até 400%. Ctrl+Shift+C copia o texto da área. O histórico guarda as últimas 50.",
+      en: "F keeps the capture above every window, with zoom up to 400%. Ctrl+Shift+C copies the text in the area. The history keeps the last 50.",
+    },
+  },
+  {
+    illustration: "reopen",
+    title: { pt: "Mude os desenhos depois", en: "Change the drawings later" },
+    about: {
+      pt: "Uma captura salva ou copiada abre de novo com cada desenho separado. A imagem sem eles fica só no seu computador, nunca dentro do arquivo que você envia.",
+      en: "A saved or copied capture opens again with each drawing separate. The picture without them stays on your computer, never inside the file you send.",
+    },
+  },
+  {
+    illustration: "scroll",
+    title: { pt: "Páginas longas numa imagem só", en: "Long pages in one picture" },
+    about: {
+      pt: "Automático rola até você clicar em Parar. Manual deixa a roda com você, nos dois sentidos. Uma coluna ao lado mostra o que já foi pego.",
+      en: "Automatic scrolls until you click Stop. Manual leaves the wheel to you, either way. A column beside it shows what is taken so far.",
+    },
+  },
+  {
+    illustration: "record",
+    title: { pt: "Grave a área com som", en: "Record the area with sound" },
+    about: {
+      pt: "Ctrl+Shift+G grava em MP4 a 15, 30 ou 60 quadros por segundo, com o som do computador e, se você ligar, o microfone. Depois, faça uma cópia menor para enviar.",
+      en: "Ctrl+Shift+G records it as MP4 at 15, 30 or 60 frames a second, with the computer sound and, if you turn it on, the microphone. Then make a smaller copy to send.",
+    },
+  },
+  {
+    illustration: "edit",
+    title: { pt: "Corte e desenhe no vídeo", en: "Cut the video and draw on it" },
+    about: {
+      pt: "O lápis no cartão da gravação abre o editor. Corte o início e o fim, desenhe por cima e escolha quando cada desenho aparece. A gravação original não muda.",
+      en: "The pencil on the recording's card opens the editor. Cut the start and the end, draw on top and choose when each drawing shows. The original recording never changes.",
+    },
+  },
+];
+
+const EXTRAS = [
+  {
+    name: { pt: "Lupa", en: "Magnifier" },
+    about: {
+      pt: "mostra o pixel sob o ponteiro, e C copia a cor em HEX, RGB ou HSL",
+      en: "shows the pixel under the pointer, and C copies its color as HEX, RGB or HSL",
+    },
+  },
+  {
+    name: { pt: "Timer", en: "Timer" },
+    about: { pt: "de 3 ou 5 segundos, pelo menu da bandeja", en: "of 3 or 5 seconds, from the tray menu" },
+  },
+  {
+    name: { pt: "U", en: "U" },
+    about: { pt: "traz de volta qualquer uma das últimas 10 áreas", en: "brings back any of the last 10 areas" },
+  },
+  {
+    name: { pt: "Shift", en: "Shift" },
+    about: { pt: "deixa o traço reto, em 0°, 45° ou 90°", en: "keeps a stroke straight, at 0°, 45° or 90°" },
+  },
+  {
+    name: { pt: "Selecionar (V)", en: "Select (V)" },
+    about: {
+      pt: "move, recolore e apaga vários desenhos juntos",
+      en: "moves, recolors and deletes several drawings at once",
+    },
+  },
+  {
+    name: { pt: "Desfocar e destacar", en: "Blur and spotlight" },
+    about: { pt: "ao lado do pixelar, com raios de 4, 8 e 16 px", en: "beside pixelate, with radii of 4, 8 and 16 px" },
+  },
+  {
+    name: { pt: "Tamanho exato", en: "Exact size" },
+    about: {
+      pt: "largura e altura digitadas, ou 1:1, 4:3, 16:9, 21:9",
+      en: "typed width and height, or 1:1, 4:3, 16:9, 21:9",
+    },
+  },
+  {
+    name: { pt: "Cadeado", en: "Lock" },
+    about: { pt: "segura a área no lugar para desenhar na borda", en: "holds the area in place to draw on its edge" },
+  },
+  {
+    name: { pt: "Ímã", en: "Magnet" },
+    about: {
+      pt: "com Ctrl, os lados grudam em bordas a até 6 px",
+      en: "with Ctrl, the sides stick to edges within 6 px",
+    },
+  },
+  {
+    name: { pt: "Cliques no vídeo", en: "Clicks in the video" },
+    about: { pt: "um círculo amarelo em cada um, se você ligar", en: "a yellow circle on each, if you turn it on" },
+  },
+  {
+    name: { pt: "Editar vídeo…", en: "Edit a video…" },
+    about: { pt: "na bandeja, abre qualquer MP4 no editor", en: "in the tray, opens any MP4 in the editor" },
+  },
+  {
+    name: { pt: "Fixar o que foi copiado", en: "Pin what you copied" },
+    about: {
+      pt: "imagem de outro app ou PNG, JPEG, BMP e GIF do disco",
+      en: "an image from another app or a PNG, JPEG, BMP or GIF from disk",
+    },
+  },
+  {
+    name: { pt: "Copiar com moldura", en: "Copy with a frame" },
+    about: {
+      pt: "48 px de margem, cantos de 12 px e sombra suave",
+      en: "48 px of margin, 12 px corners and a soft shadow",
+    },
+  },
+  {
+    name: { pt: "Miniatura", en: "Thumbnail" },
+    about: {
+      pt: "fica 5 segundos no canto, para arrastar a uma pasta",
+      en: "stays 5 seconds in the corner, to drag into a folder",
+    },
+  },
+  {
+    name: { pt: "Claro e escuro", en: "Light and dark" },
+    about: { pt: "seguindo o Windows, em português e inglês", en: "following Windows, in Portuguese and English" },
+  },
+  {
+    name: { pt: "Atualiza sozinho", en: "Updates itself" },
+    about: { pt: "e confere a assinatura de cada download antes", en: "and checks each download's signature first" },
+  },
+];
+
+const featureHtml = ({ illustration, title, about }) => `
+  <article class="feature">
+    <div class="illustration">${ILLUSTRATIONS[illustration]()}</div>
+    <div class="about">
+      <h3>${bilingual(title)}</h3>
+      <p>${bilingual(about)}</p>
+    </div>
+  </article>`;
+
+const extraHtml = ({ name, about }) => `<li><b>${bilingual(name)}</b> ${bilingual(about)}</li>`;
+
+export function drawFeatures() {
+  document.querySelector("#features").innerHTML = FEATURES.map(featureHtml).join("");
+  document.querySelector("#extras").innerHTML = EXTRAS.map(extraHtml).join("");
+}

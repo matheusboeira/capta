@@ -1,1084 +1,530 @@
-<!DOCTYPE html>
-<html lang="pt-BR" data-l="pt">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>capta site preview</title>
-<meta name="claude:search" content="A one-page website for capta, a screen capture tool for Windows that waits in the tray. The top of the page is a working demo: press a key, pick an area of a pretend desktop, draw on it and copy it. Below are what the app does, its numbers, a shortcut finder, what is new and how to install it, in Portuguese or English.">
-<meta name="description" content="capta: captura de tela para Windows que espera na bandeja. Ctrl+Shift+S, escolha uma área, desenhe, copie ou salve.">
-<link rel="icon" href="capta.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<style>
-:root{color-scheme:light dark;
---bg:light-dark(#ffffff,#0e1014);--alt:light-dark(#f2f4f7,#15181e);--card:light-dark(#ffffff,#1a1d24);
---ink:light-dark(#12151b,#e9ebef);--soft:light-dark(#4a5160,#a4abb8);--line:light-dark(#dfe3ea,#2a2e37);
---blue:#3b82f6;--link:light-dark(#2459d6,#8db4ff);--hi:light-dark(#e8f0fe,#1b2a45);
---key:light-dark(#ffffff,#23272f);--keyb:light-dark(#c9cfd9,#3a404b);--night:#0f1115}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
-[data-l=pt] .en,[data-l=en] .pt{display:none!important}
-*{box-sizing:border-box;min-width:0}
-*{scrollbar-width:thin;scrollbar-color:light-dark(#c3c9d3,#3d424c) transparent}
-::-webkit-scrollbar{width:8px;height:8px}
-::-webkit-scrollbar-thumb{background:light-dark(#c3c9d3,#3d424c);border-radius:8px}
-::-webkit-scrollbar-track{background:transparent}
-html{scroll-padding-top:72px;scroll-behavior:smooth}
-body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.6 Figtree,system-ui,"Segoe UI",sans-serif;overflow-x:clip}
-a{color:var(--link)}
-h1,h2,h3{margin:0;line-height:1.08;font-weight:800;letter-spacing:-.01em}
-h2{font-size:clamp(30px,4.2vw,44px)}
-h3{font-size:19px;font-weight:700;line-height:1.25}
-p{margin:0}
-pre,.scroll{overflow-x:auto}
-code{overflow-wrap:anywhere;font-family:ui-monospace,"Cascadia Code",Consolas,monospace;font-size:.92em}
-.wrap{max-width:1240px;margin:0 auto;padding:0 max(16px,4vw)}
-section{padding:clamp(56px,8vw,96px) 0}
-section.alt{background:var(--alt)}
-.lead{color:var(--soft);font-size:18px;max-width:62ch;margin-top:14px}
-kbd{display:inline-block;min-width:28px;text-align:center;padding:2px 8px;border-radius:7px;background:var(--key);border:1px solid var(--keyb);border-bottom-width:3px;color:var(--ink);font:600 14px/1.35 Figtree,system-ui,sans-serif;white-space:nowrap}
-.next{display:inline-block;font-size:13px;font-weight:600;color:light-dark(#9a5b00,#f5b453);background:light-dark(#fff4dc,#33260f);border-radius:999px;padding:1px 9px;white-space:nowrap;vertical-align:2px}
-button{font:inherit;color:inherit}
-:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+<!doctype html>
+<html lang="pt-BR" data-language="pt">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>capta · captura de tela para Windows</title>
+    <meta
+      name="description"
+      content="capta: captura e gravação de tela para Windows que espera na bandeja. Ctrl+Shift+S, escolha uma área, desenhe, copie ou salve."
+    />
+    <link rel="icon" href="capta.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap"
+    />
+    <link rel="stylesheet" href="styles/page.css" />
+    <link rel="stylesheet" href="styles/demo.css" />
+    <script type="module" src="scripts/main.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="container">
+        <a class="brand" href="#top"><img src="capta.png" alt="" />capta</a>
+        <nav aria-label="Seções">
+          <a href="#recursos">
+            <span class="pt">Recursos</span>
+            <span class="en">Features</span>
+          </a>
+          <a href="#numeros">
+            <span class="pt">Números</span>
+            <span class="en">Numbers</span>
+          </a>
+          <a href="#atalhos">
+            <span class="pt">Atalhos</span>
+            <span class="en">Shortcuts</span>
+          </a>
+          <a href="#novidades">
+            <span class="pt">Novidades</span>
+            <span class="en">What's new</span>
+          </a>
+          <a href="#instalar">
+            <span class="pt">Instalar</span>
+            <span class="en">Install</span>
+          </a>
+        </nav>
+        <div class="tools">
+          <div class="languages" role="group" aria-label="Idioma / Language">
+            <button type="button" data-choose="pt" aria-pressed="true">PT</button>
+            <button type="button" data-choose="en" aria-pressed="false">EN</button>
+          </div>
+          <a class="github" href="https://github.com/matheusboeira/capta" aria-label="GitHub">
+            <svg viewBox="0 0 24 24" fill="currentColor">
+              <path
+                d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.46-1.11-1.46-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.56-1.11-4.56-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02a9.6 9.6 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.69-4.57 4.93.36.31.68.92.68 1.85v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2Z"
+              />
+            </svg>
+          </a>
+          <a
+            class="download"
+            href="https://github.com/matheusboeira/capta/releases/latest/download/capta-setup.exe"
+            aria-label="Baixar / Download"
+          >
+            <svg class="strokes" viewBox="0 0 24 24"><path d="M12 4v11m0 0-5-5m5 5 5-5M5 20h14" /></svg>
+            <span class="pt">Baixar</span>
+            <span class="en">Download</span>
+          </a>
+        </div>
+      </div>
+    </header>
 
-/* header */
-header{position:sticky;top:0;z-index:20;background:var(--night);color:#e8eaee;border-bottom:1px solid #22252c}
-header .wrap{display:flex;align-items:center;gap:12px;height:64px}
-.brand{display:flex;align-items:center;gap:10px;color:#e8eaee;text-decoration:none;font-weight:800;font-size:20px;margin-right:8px}
-.brand img{width:28px;height:28px}
-nav{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none}
-nav a{color:#a4abb8;text-decoration:none;font-weight:500;padding:8px 11px;border-radius:6px;white-space:nowrap}
-nav a:hover{color:#e8eaee;background:#1b1e24}
-.tools{margin-left:auto;display:flex;align-items:center;gap:8px}
-.lang{display:flex;border:1px solid #343842;border-radius:8px;overflow:hidden}
-.lang button{background:none;border:0;color:#a4abb8;padding:6px 10px;font-size:14px;font-weight:600;cursor:pointer;min-height:36px}
-.lang button[aria-pressed=true]{background:#262a33;color:#fff}
-.gh{display:grid;place-items:center;width:38px;height:38px;color:#c9ced6;border-radius:8px}
-.gh:hover{background:#1b1e24;color:#fff}
-.gh svg{width:20px;height:20px}
-.dl{display:inline-flex;align-items:center;gap:8px;background:var(--blue);color:#fff;text-decoration:none;font-weight:600;padding:0 14px;height:38px;border-radius:8px;white-space:nowrap}
-.dl:hover{background:#2f6fe0}
-.dl svg{width:16px;height:16px}
-@media(max-width:860px){nav{display:none}}
-@media(max-width:480px){.dl span{display:none}.dl{padding:0 11px}}
+    <main id="top">
+      <section class="hero">
+        <div class="container">
+          <div class="intro">
+            <h1 id="headline">
+              <span class="pt">
+                <span class="snap">
+                  <i class="highlight"></i><span class="words">Captura de tela</span><i class="selection"></i
+                  ><i class="size"></i>
+                </span>
+                para Windows que espera na bandeja
+              </span>
+              <span class="en">
+                A
+                <span class="snap">
+                  <i class="highlight"></i><span class="words">screen capture</span><i class="selection"></i
+                  ><i class="size"></i>
+                </span>
+                tool for Windows that waits in the tray
+              </span>
+            </h1>
+            <p class="lead">
+              <span class="pt">
+                Aperte <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>S</kbd>, escolha uma área, desenhe e copie, salve ou grave
+                em vídeo. Feito em Rust, usa cerca de 2 MB de memória enquanto espera.
+              </span>
+              <span class="en">
+                Press <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>S</kbd>, pick an area, draw on it, then copy, save or record
+                it. Written in Rust, it uses about 2 MB of memory while it waits.
+              </span>
+            </p>
+            <div class="downloads">
+              <a
+                class="button main"
+                href="https://github.com/matheusboeira/capta/releases/latest/download/capta-setup.exe"
+              >
+                <svg class="strokes" viewBox="0 0 24 24"><path d="M12 4v11m0 0-5-5m5 5 5-5M5 20h14" /></svg>
+                <span class="pt">Baixar o instalador</span>
+                <span class="en">Download the installer</span>
+              </a>
+              <a class="button ghost" href="https://github.com/matheusboeira/capta/releases/latest/download/capta.exe">
+                <span class="pt">capta.exe sem instalar</span>
+                <span class="en">capta.exe, no installer</span>
+              </a>
+            </div>
+            <ul class="facts">
+              <li>
+                <span class="pt">Versão 0.14.0</span>
+                <span class="en">Version 0.14.0</span>
+              </li>
+              <li>
+                <span class="pt">Windows 64 bits</span>
+                <span class="en">64-bit Windows</span>
+              </li>
+              <li>
+                <span class="pt">Instalador de 3,0 MB</span>
+                <span class="en">3.0 MB installer</span>
+              </li>
+              <li>
+                <span class="pt">Sem administrador</span>
+                <span class="en">No admin rights</span>
+              </li>
+              <li>
+                <span class="pt">Sem conta</span>
+                <span class="en">No account</span>
+              </li>
+              <li>GPL-3.0</li>
+            </ul>
+          </div>
+          <div class="demo">
+            <div id="stage" class="idle" tabindex="0" aria-label="Demonstração do capta">
+              <canvas id="screen"></canvas>
+              <div id="hint"></div>
+              <button type="button" id="start">
+                <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>S</kbd>
+                <span class="pt">Experimente aqui: capture esta tela de mentira</span>
+                <span class="en">Try it here: capture this pretend screen</span>
+              </button>
+              <div id="size-badge"></div>
+              <div id="size-panel"></div>
+              <div id="toolbar"></div>
+              <div id="tip"></div>
+              <input id="typing" aria-label="Texto / Text" autocomplete="off" />
+              <div id="copied-card" role="status"></div>
+              <div id="toast" role="status"></div>
+            </div>
+            <div class="demo-note">
+              <span class="pt">
+                Demonstração no navegador, com uma tela de exemplo. O capta de verdade congela todos os monitores.
+              </span>
+              <span class="en">A browser demo on a sample screen. The real capta freezes every monitor.</span>
+              <span class="keys">
+                <span>
+                  <kbd>Enter</kbd>
+                  <span class="pt">copia</span>
+                  <span class="en">copies</span>
+                </span>
+                <span>
+                  <kbd>F</kbd>
+                  <span class="pt">fixa</span>
+                  <span class="en">pins</span>
+                </span>
+                <span>
+                  <kbd>Ctrl</kbd><kbd>Z</kbd>
+                  <span class="pt">desfaz</span>
+                  <span class="en">undoes</span>
+                </span>
+                <span>
+                  <kbd>Esc</kbd>
+                  <span class="pt">sai</span>
+                  <span class="en">leaves</span>
+                </span>
+              </span>
+            </div>
+          </div>
+        </div>
+      </section>
 
-/* hero */
-.hero{background:var(--night);color:#e8eaee;padding:clamp(36px,5vw,64px) 0 clamp(40px,5vw,64px)}
-.intro{max-width:880px;margin:0 auto;text-align:center;padding-top:clamp(8px,2vw,24px)}
-.hero h1{font-size:clamp(34px,5.4vw,62px);line-height:1.08;max-width:17ch;margin:0 auto}
-.snap{position:relative;display:inline-block;white-space:nowrap;isolation:isolate}
-.snap .w{position:relative;z-index:1;animation:ink .3s 1.35s both}
-.snap .hl{position:absolute;z-index:0;left:-.1em;right:-.1em;top:.12em;bottom:-.02em;background:#fdd835;border-radius:.08em;transform-origin:0 50%;animation:sweep .5s 1.05s cubic-bezier(.3,.7,.25,1) both}
-.snap .sel{position:absolute;z-index:2;left:-.2em;top:-.1em;width:calc(100% + .4em);height:calc(100% + .2em);border:1.5px solid #3b82f6;pointer-events:none;animation:pick .55s .25s cubic-bezier(.4,0,.2,1) both}
-.snap .sel::before,.snap .sel::after{content:"";position:absolute;width:7px;height:7px;border-radius:50%;background:#fff;border:1.5px solid #3b82f6;animation:show .2s .8s both}
-.snap .sel::before{left:-5px;top:-5px}
-.snap .sel::after{right:-5px;bottom:-5px}
-.snap .lbl{position:absolute;z-index:2;left:-.2em;bottom:calc(100% + .1em + 8px);background:#1f1f1f;border:1px solid rgba(255,255,255,.12);border-radius:6px;padding:3px 7px;font:500 12px/1.2 "Segoe UI",Figtree,system-ui,sans-serif;color:#fff;letter-spacing:0;animation:show .2s .8s both}
-.snap .lbl:empty{display:none}
-@keyframes pick{from{width:0;height:0;opacity:1}}
-@keyframes sweep{from{transform:scaleX(0)}}
-@keyframes ink{from{color:#e8eaee}to{color:#14171c}}
-@keyframes show{from{opacity:0}}
-.snap .w{color:#14171c}
-.hero .lead{color:#a9b0bd;margin:22px auto 0;font-size:clamp(17px,1.8vw,19px);max-width:54ch}
-.ctas{display:flex;flex-wrap:wrap;gap:10px;margin-top:28px;justify-content:center}
-.btn{display:inline-flex;align-items:center;gap:10px;min-height:46px;padding:0 18px;border-radius:8px;font-weight:600;text-decoration:none;font-size:16px}
-.btn.main{background:var(--blue);color:#fff}
-.btn.main:hover{background:#2f6fe0}
-.btn.ghost{color:#e8eaee;border:1px solid #363a44}
-.btn.ghost:hover{background:#1b1e24}
-.btn svg{width:18px;height:18px;flex:none}
-.facts{list-style:none;margin:22px auto 0;padding:0;display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
-.facts li{color:#9aa1ad;font-size:13.5px;line-height:1;padding:7px 12px;border:1px solid #2a2e37;border-radius:999px}
-.hero kbd{background:#1c1f25;color:#e8eaee;border-color:#3a404b}
+      <section id="recursos">
+        <div class="container">
+          <h2>
+            <span class="pt">Do atalho à área de transferência</span>
+            <span class="en">From the hotkey to the clipboard</span>
+          </h2>
+          <p class="lead">
+            <span class="pt">Uma barra sem menus, sem conta e sem envio para servidor.</span>
+            <span class="en">One bar with no menus, no account and nothing uploaded.</span>
+          </p>
+          <div class="features" id="features"></div>
+          <div class="extras">
+            <h3>
+              <span class="pt">E também</span>
+              <span class="en">And also</span>
+            </h3>
+            <ul id="extras"></ul>
+          </div>
+        </div>
+      </section>
 
-/* demo */
-.demo{margin-top:clamp(28px,4vw,44px)}
-#stage{position:relative;aspect-ratio:16/9;border-radius:12px;overflow:hidden;background:#0c1a2e;box-shadow:0 30px 80px rgba(0,0,0,.55),0 0 0 1px #262a33;user-select:none;-webkit-user-select:none;touch-action:none;outline:none}
-#stage:focus-visible{box-shadow:0 30px 80px rgba(0,0,0,.55),0 0 0 2px var(--blue)}
-#cv{position:absolute;inset:0;width:100%;height:100%;display:block}
-#stage.pick #cv{cursor:crosshair}
-#stage.edit #cv{cursor:default}
-#stage.edit.drawing #cv{cursor:crosshair}
-#stage.flash::after{content:"";position:absolute;inset:0;background:#fff;opacity:0;animation:flash .28s ease-out;pointer-events:none}
-@keyframes flash{0%{opacity:.35}100%{opacity:0}}
-#start{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:center;background:rgba(15,17,21,.86);border:1px solid rgba(255,255,255,.12);color:#fff;border-radius:14px;padding:14px 18px;cursor:pointer;font-weight:600;font-size:16px;max-width:calc(100% - 32px);text-align:center;backdrop-filter:blur(6px)}
-#start:hover{background:rgba(25,28,34,.92)}
-#start kbd{background:#2a2e36;color:#fff;border-color:#4a505c}
-#stage:not(.idle) #start{display:none}
-#hint{position:absolute;left:50%;top:10px;transform:translateX(-50%);background:rgba(31,31,31,.92);color:#e8eaee;font-size:13px;border-radius:999px;padding:5px 12px;white-space:nowrap;pointer-events:none;max-width:calc(100% - 20px);overflow:hidden;text-overflow:ellipsis}
-#hint:empty{display:none}
-.bar,#badge,#sizep,#tip{transform:scale(var(--k,1));transform-origin:0 0}
-.bar{position:absolute;z-index:3;display:none;background:#1f1f1f;border:1px solid #3a3a3a;border-radius:14px;color:#fff;box-shadow:0 8px 24px rgba(0,0,0,.45);font:12px/1 "Segoe UI",Figtree,system-ui,sans-serif;white-space:nowrap}
-.bar .row{display:flex;align-items:center}
-.bar .main{padding:3px}
-.bar .opts{height:34px;padding:0 7px 0 5px;border-top:1px solid #353535}
-.bar .grp,.bar .slot{display:flex;align-items:center}
-.bar .sep{flex:none;width:1px;height:18px;background:#454545;margin:0 4px}
-.bar .sep.wide{margin:0 7px}
-.bar .fill{flex:1 1 auto;min-width:9px}
-.bar button{position:relative;flex:none;width:30px;height:30px;border:0;background:none;padding:0;display:grid;place-items:center;cursor:pointer;color:#fff;border-radius:50%}
-.bar button::before{content:"";position:absolute;inset:2px;border-radius:50%}
-.bar button:hover::before{background:#3f3f3f}
-.bar button.on{color:#93c5fd}
-.bar button.on::before{background:#263752}
-.bar button.on:hover::before{background:#29426b}
-.bar button.off{color:#6b6b6b;cursor:default}
-.bar button.off:hover::before{background:none}
-.bar button.primary::before{background:#3b82f6}
-.bar button.primary:hover::before{background:#5b95f7}
-.bar svg{position:relative;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.bar .tr{position:absolute;left:10px;bottom:3px;width:10px;height:2px;border-radius:1px}
-.bar .opt{width:28px;height:28px}
-.bar .opt::before{inset:1px}
-.bar .ring.on::before{background:none}
-.bar .ring.on:hover::before{background:#3f3f3f}
-.bar .sw{position:relative;width:14px;height:14px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(255,255,255,.3)}
-.bar .dot{position:relative;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(255,255,255,.3)}
-.bar .ring.on .sw,.bar .ring.on .dot{box-shadow:0 0 0 3.5px #1f1f1f,0 0 0 5px #fff}
-.bar .opt.word{width:auto;padding:0 9px}
-.bar .opt.word::before,.bar .hide::before{border-radius:14px}
-.bar .word{position:relative}
-.bar .del{color:#ffb0a8}
-.bar .hide{width:auto;height:26px;padding:0 11px;margin-left:8px}
-.bar .hide::before{inset:0;background:#2563eb}
-.bar .hide:hover::before{background:#3b82f6}
-.bar .title{display:flex;align-items:center;gap:6px;color:#b4b4b4;margin-left:8px}
-.bar kbd,#tip kbd{display:inline-block;min-width:22px;height:18px;padding:0 5px;border:0;border-radius:4px;background:#343434;color:#c9c9c9;font:600 11px/18px "Segoe UI",Figtree,sans-serif;text-align:center}
-#tip{position:absolute;z-index:8;display:none;align-items:center;gap:6px;background:#1f1f1f;border:1px solid #3a3a3a;border-radius:6px;padding:4px 5px 4px 8px;color:#fff;font:12px/1.2 "Segoe UI",Figtree,sans-serif;white-space:nowrap;pointer-events:none}
-#tip.show{display:flex}
-#badge{position:absolute;z-index:3;display:none;align-items:stretch;height:28px;background:#1f1f1f;border:1px solid rgba(255,255,255,.1);border-radius:6px;color:#fff;font:12px/26px "Segoe UI",Figtree,system-ui,sans-serif;white-space:nowrap}
-#badge.confirmed{border-color:#3b82f6}
-#badge .t,#badge .chip{padding:0 7px}
-#badge .chip{color:#c3c3c3}
-#badge .d{width:1px;background:rgba(255,255,255,.1)}
-#badge .ok{width:12px;height:12px;align-self:center;margin-left:7px;fill:none;stroke:#22a559;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
-#badge button{position:relative;width:24px;border:0;background:none;padding:0;display:grid;place-items:center;color:#c3c3c3;cursor:pointer}
-#badge button::before{content:"";position:absolute;inset:3px 2px;border-radius:4px}
-#badge button:hover::before,#badge button[aria-expanded=true]::before{background:#393939}
-#badge button.on{color:#93c5fd}
-#badge button svg{position:relative;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-#sizep{position:absolute;z-index:4;display:none;width:268px;background:#1f1f1f;border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:10px;color:#fff;font:12px/1.3 "Segoe UI",Figtree,system-ui,sans-serif;box-shadow:0 12px 30px rgba(0,0,0,.5)}
-#sizep.show{display:block}
-#sizep .f{display:flex;align-items:flex-end;gap:6px}
-#sizep label span,#sizep .cap{display:block;color:#a3a3a3;margin-bottom:3px}
-#sizep .cap{margin:10px 0 4px}
-#sizep input{width:70px;height:28px;background:#2a2a2a;border:1px solid #3a3a3a;border-radius:6px;color:#fff;padding:0 8px;font:14px "Segoe UI",Figtree,sans-serif}
-#sizep input:focus{border-color:#3b82f6;outline:0}
-#sizep .x{color:#a3a3a3;line-height:28px}
-#sizep button{font:inherit;cursor:pointer;border:0}
-#sizep .ap{margin-left:auto;height:28px;padding:0 10px;border-radius:6px;background:#3b82f6;color:#fff}
-#sizep .ap:hover{background:#5b95f7}
-#sizep .seg{display:flex;gap:2px;background:#2a2a2a;border-radius:7px;padding:2px}
-#sizep .seg button{flex:1;height:26px;border-radius:5px;background:none;color:#ddd}
-#sizep .seg button.on{background:#3d3d3d;color:#fff}
-#sizep .pr{display:block;width:100%;height:28px;margin-top:2px;padding:0 8px;border-radius:6px;background:none;color:#ddd;text-align:left}
-#sizep .pr:hover,#sizep .seg button:hover{background:#393939}
-#typing{position:absolute;z-index:4;background:rgba(0,0,0,.15);border:1px dashed #93c5fd;outline:0;padding:0 2px;font-weight:600;font-family:Figtree,system-ui,sans-serif;min-width:60px;display:none}
-#card{position:absolute;z-index:6;right:12px;bottom:calc(6.7% + 12px);width:236px;max-width:calc(100% - 24px);background:#1f1f1f;border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:6px;color:#fff;box-shadow:0 12px 30px rgba(0,0,0,.5);display:none}
-#card.show{display:block;animation:rise .18s ease-out}
-@keyframes rise{from{transform:translateY(8px);opacity:0}}
-#card .well{background:rgba(255,255,255,.05);border-radius:10px;height:112px;display:grid;place-items:center;overflow:hidden}
-#card .well img{max-width:100%;max-height:112px;border-radius:3px;display:block}
-#card .foot{display:flex;align-items:center;gap:2px;padding:6px 2px 0 6px}
-#card .foot .t{margin-right:auto;font-size:12px;line-height:1.25}
-#card .foot .t small{display:block;color:#a3a3a3;font-size:12px}
-#card button{position:relative;width:30px;height:30px;border:0;border-radius:50%;background:none;color:#c3c3c3;display:grid;place-items:center;cursor:pointer;padding:0}
-#card button:hover{background:#393939;color:#fff}
-#card button svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-#card button[data-tip]:hover::after{content:attr(data-tip);position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);background:#2a2a2a;color:#fff;font-size:12px;padding:3px 8px;border-radius:6px;white-space:nowrap;pointer-events:none}
-#card .ring{position:absolute;inset:2px;width:26px;height:26px;transform:rotate(-90deg)}
-#card .ring circle{fill:none;stroke-width:2}
-#card .ring .tr{stroke:#3b3b3b}
-#card .ring .ar{stroke:#3b82f6;stroke-dasharray:75.4;stroke-dashoffset:0}
-#card.show .ring .ar{animation:ring 5s linear forwards}
-@keyframes ring{to{stroke-dashoffset:75.4}}
-.pin{position:absolute;z-index:5;box-shadow:0 10px 28px rgba(0,0,0,.55),0 0 0 1px rgba(59,130,246,.5);cursor:move;touch-action:none}
-.pin img{display:block;width:100%;height:100%;pointer-events:none}
-.pin .pill{position:absolute;top:6px;right:6px;display:none;gap:2px;background:rgba(31,31,31,.82);border-radius:999px;padding:2px}
-.pin:hover .pill{display:flex}
-.pin .pill button{width:24px;height:24px;border:0;border-radius:50%;background:none;color:#ddd;display:grid;place-items:center;cursor:pointer;padding:0}
-.pin .pill button:hover{background:#c42b1c;color:#fff}
-.pin .pill svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round}
-#toast{position:absolute;z-index:7;left:50%;bottom:calc(6.7% + 14px);transform:translateX(-50%);background:#1f1f1f;color:#fff;font-size:13px;padding:6px 12px;border-radius:999px;display:none;align-items:center;gap:6px;white-space:nowrap;max-width:calc(100% - 20px)}
-#toast.show{display:flex}
-#toast svg{width:14px;height:14px;fill:none;stroke:#22a559;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
-.under{display:flex;flex-wrap:wrap;gap:6px 18px;justify-content:space-between;margin-top:14px;color:#8b92a0;font-size:14px}
-.under .k{display:flex;flex-wrap:wrap;gap:4px 14px}
-.under kbd{font-size:12.5px;padding:0 6px;min-width:22px}
+      <section id="numeros" class="shaded">
+        <div class="container">
+          <h2>
+            <span class="pt">O capta em números</span>
+            <span class="en">capta in numbers</span>
+          </h2>
+          <p class="lead">
+            <span class="pt">
+              Tirados dos arquivos da versão 0.14.0 no GitHub e do código-fonte, sem arredondar para cima.
+            </span>
+            <span class="en">Taken from the version 0.14.0 files on GitHub and from the source, not rounded up.</span>
+          </p>
+          <div class="numbers">
+            <div class="number accent">
+              <div class="value"><span class="pt">2,4</span><span class="en">2.4</span><small>MB</small></div>
+              <p>
+                <span class="pt"
+                  >o <code>capta.exe</code> inteiro, sem instalador (2&nbsp;456&nbsp;064&nbsp;bytes)</span
+                >
+                <span class="en">the whole <code>capta.exe</code>, no installer (2,456,064&nbsp;bytes)</span>
+              </p>
+            </div>
+            <div class="number">
+              <div class="value">≈2<small>MB</small></div>
+              <p>
+                <span class="pt">de memória enquanto espera na bandeja</span>
+                <span class="en">of memory while it waits in the tray</span>
+              </p>
+            </div>
+            <div class="number">
+              <div class="value"><span class="pt">3,0</span><span class="en">3.0</span><small>MB</small></div>
+              <p>
+                <span class="pt"
+                  >o instalador, só para o seu usuário, sem administrador (3&nbsp;074&nbsp;024&nbsp;bytes)</span
+                >
+                <span class="en">the installer, for your user only, no admin rights (3,074,024&nbsp;bytes)</span>
+              </p>
+            </div>
+            <div class="number">
+              <div class="value">1</div>
+              <p>
+                <span class="pt">endereço na internet: o arquivo de versões no GitHub, para atualizar</span>
+                <span class="en">address on the internet: the release file on GitHub, for updates</span>
+              </p>
+            </div>
+          </div>
+          <div class="details">
+            <div>
+              <b>7 × 3</b>
+              <span class="pt">cores e espessuras por ferramenta</span>
+              <span class="en">colors and sizes per tool</span>
+            </div>
+            <div>
+              <b>60</b>
+              <span class="pt">quadros por segundo ao gravar em Full HD</span>
+              <span class="en">frames a second when recording in full HD</span>
+            </div>
+            <div>
+              <b>50</b>
+              <span class="pt">capturas no histórico, com busca no texto</span>
+              <span class="en">captures in the history, text searchable</span>
+            </div>
+            <div>
+              <b>10</b>
+              <span class="pt">últimas áreas de volta com U</span>
+              <span class="en">last areas back with U</span>
+            </div>
+            <div>
+              <b>400%</b>
+              <span class="pt">de zoom num pin</span>
+              <span class="en">zoom on a pin</span>
+            </div>
+            <div>
+              <b>3 s · 5 s</b>
+              <span class="pt">no timer</span>
+              <span class="en">on the timer</span>
+            </div>
+          </div>
+          <p class="source">
+            <span class="pt">
+              Tamanhos: arquivos da versão 0.14.0 no GitHub. Memória: README do projeto. Quadros: medidos em 1920×1080
+              com uma placa NVIDIA. Endereço: o único no código-fonte fora dos testes.
+            </span>
+            <span class="en">
+              Sizes: the 0.14.0 files on GitHub. Memory: the project's README. Frames: measured at 1920×1080 with an
+              NVIDIA card. Address: the only one in the source outside the tests.
+            </span>
+          </p>
+        </div>
+      </section>
 
-/* features */
-.feats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-top:40px}
-@media(max-width:1000px){.feats{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:640px){.feats{grid-template-columns:minmax(0,1fr)}}
-.feat{background:var(--card);border-radius:14px;overflow:hidden;box-shadow:0 1px 0 var(--line),0 0 0 1px var(--line)}
-.feat .art{background:#16191f;aspect-ratio:16/9;display:block}
-.feat .art svg{display:block;width:100%;height:100%}
-.feat .txt{padding:18px 20px 22px}
-.feat p{color:var(--soft);margin-top:8px;font-size:16px}
-.feat h3 .next{margin-left:6px}
-.more{margin-top:36px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:24px;align-items:start}
-@media(max-width:800px){.more{grid-template-columns:minmax(0,1fr)}}
-.more ul{margin:0;padding:0;list-style:none;columns:2;column-gap:32px}
-@media(max-width:560px){.more ul{columns:1}}
-.more li{break-inside:avoid;padding:7px 0;border-bottom:1px solid var(--line);color:var(--soft);font-size:15.5px}
-.more li b{color:var(--ink);font-weight:600}
+      <section id="atalhos">
+        <div class="container columns">
+          <div>
+            <h2>
+              <span class="pt">Atalhos</span>
+              <span class="en">Shortcuts</span>
+            </h2>
+            <p class="lead">
+              <span class="pt">
+                Os quatro atalhos com Ctrl+Shift que abrem o capta mudam nas configurações, inclusive para o PrtSc.
+              </span>
+              <span class="en">
+                The four Ctrl+Shift hotkeys that open capta can be changed in the settings, PrtSc included.
+              </span>
+            </p>
+            <div id="key-tester" tabindex="0" aria-live="polite">
+              <p class="question">
+                <span class="pt">
+                  Clique aqui e aperte uma tecla, como <kbd>F</kbd> ou <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>C</kbd>,
+                  para ver o que ela faz no capta.
+                </span>
+                <span class="en">
+                  Click here and press a key, such as <kbd>F</kbd> or <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>C</kbd>, to
+                  see what it does in capta.
+                </span>
+              </p>
+              <p class="answer" id="key-answer"></p>
+            </div>
+            <p class="note">
+              <span class="pt">
+                No Windows 11, o PrtSc abre a Ferramenta de Captura. Para o capta usar essa tecla, desligue
+                Configurações &gt; Acessibilidade &gt; Teclado &gt; "Usar a tecla Print Screen para abrir a captura de
+                tela".
+              </span>
+              <span class="en">
+                On Windows 11, PrtSc opens the Snipping Tool. To let capta take it, turn off Settings &gt; Accessibility
+                &gt; Keyboard &gt; "Use the Print screen key to open screen capture".
+              </span>
+            </p>
+          </div>
+          <div>
+            <label class="search-label" for="shortcut-search">
+              <span class="pt">Procurar um atalho</span>
+              <span class="en">Find a shortcut</span>
+            </label>
+            <input id="shortcut-search" type="search" autocomplete="off" />
+            <div class="shortcuts" id="shortcuts"></div>
+          </div>
+        </div>
+      </section>
 
-/* numbers */
-.nums{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:28px;margin-top:40px}
-@media(max-width:900px){.nums{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.num{border-top:3px solid var(--ink);padding-top:14px}
-.num.b{border-color:var(--blue)}
-.num .v{font-size:clamp(40px,5.4vw,64px);font-weight:800;line-height:1;letter-spacing:-.02em}
-.num .v small{font-size:.42em;font-weight:700;margin-left:4px;letter-spacing:0}
-.num p{color:var(--soft);font-size:15.5px;margin-top:10px}
-.small{display:flex;flex-wrap:wrap;gap:10px 28px;margin-top:36px;padding-top:20px;border-top:1px solid var(--line)}
-.small div{font-size:15.5px;color:var(--soft)}
-.small b{color:var(--ink);font-size:22px;margin-right:6px}
-.src{margin-top:18px;color:var(--soft);font-size:14px}
+      <section id="novidades" class="shaded">
+        <div class="container">
+          <h2>
+            <span class="pt">Novidades</span>
+            <span class="en">What's new</span>
+          </h2>
+          <p class="lead">
+            <span class="pt">
+              O que mudou nas últimas versões, em poucas palavras. O registro completo está no
+              <a href="https://github.com/matheusboeira/capta/blob/main/CHANGELOG.md">CHANGELOG</a>.
+            </span>
+            <span class="en">
+              What changed in the latest versions, briefly. The full record is in the
+              <a href="https://github.com/matheusboeira/capta/blob/main/CHANGELOG.md">CHANGELOG</a>.
+            </span>
+          </p>
+          <div class="filters" id="news-filters"></div>
+          <div id="releases"></div>
+        </div>
+      </section>
 
-/* shortcuts */
-.split{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,7fr);gap:clamp(24px,4vw,56px);align-items:start}
-@media(max-width:900px){.split{grid-template-columns:minmax(0,1fr)}}
-#press{margin-top:24px;border:2px dashed var(--line);border-radius:14px;padding:18px;min-height:120px;cursor:text;background:var(--card)}
-#press:focus{border-color:var(--blue);border-style:solid;outline:0}
-#press .q{color:var(--soft);font-size:15px}
-#press .ans{margin-top:10px;font-size:20px;font-weight:700;line-height:1.3}
-#press .ans kbd{font-size:16px;margin-right:2px}
-.note{color:var(--soft);font-size:15px;margin-top:16px}
-#find{width:100%;font:inherit;font-size:16px;padding:11px 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);min-height:46px}
-.sc{margin-top:12px;border-top:1px solid var(--line);max-height:560px;overflow:auto}
-.sc .r{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:14px;padding:9px 6px;border-bottom:1px solid var(--line);align-items:center;font-size:15.5px;border-radius:6px}
-.sc .r.hit{background:var(--hi)}
-.sc .r .ks{display:flex;flex-wrap:wrap;gap:4px;align-items:center;color:var(--soft);font-size:14px}
-.sc .empty{padding:14px 6px;color:var(--soft)}
+      <section id="instalar">
+        <div class="container">
+          <h2>
+            <span class="pt">Instalar</span>
+            <span class="en">Install</span>
+          </h2>
+          <p class="lead">
+            <span class="pt">
+              Os dois links apontam sempre para a última versão no GitHub. O capta roda no Windows 64 bits.
+            </span>
+            <span class="en">
+              Both links always point to the latest release on GitHub. capta runs on 64-bit Windows.
+            </span>
+          </p>
+          <div class="choices">
+            <div class="choice recommended">
+              <div class="heading">
+                <h3>
+                  <span class="pt">Instalador</span>
+                  <span class="en">Installer</span>
+                </h3>
+                <span>capta-setup.exe · <span class="pt">3,0 MB</span><span class="en">3.0 MB</span></span>
+              </div>
+              <p>
+                <span class="pt">
+                  Só para o seu usuário, sem administrador. Coloca o capta no menu Iniciar, pode abrir com o Windows e
+                  desinstala em Aplicativos instalados.
+                </span>
+                <span class="en">
+                  For your user only, with no admin rights. Adds capta to the Start menu, can start it with Windows and
+                  uninstalls from Installed apps.
+                </span>
+              </p>
+              <a class="button" href="https://github.com/matheusboeira/capta/releases/latest/download/capta-setup.exe">
+                <span class="pt">Baixar o instalador</span>
+                <span class="en">Download the installer</span>
+              </a>
+            </div>
+            <div class="choice">
+              <div class="heading">
+                <h3>
+                  <span class="pt">Um arquivo só</span>
+                  <span class="en">Single file</span>
+                </h3>
+                <span>capta.exe · <span class="pt">2,4 MB</span><span class="en">2.4 MB</span></span>
+              </div>
+              <p>
+                <span class="pt">
+                  O mesmo app sem instalador. Deixe numa pasta sua, como <code>C:\Tools\capta</code>, e não em Arquivos
+                  de Programas, porque ele se atualiza no lugar.
+                </span>
+                <span class="en">
+                  The same app with no installer. Keep it in a folder of your own, such as <code>C:\Tools\capta</code>,
+                  not Program Files, since it updates itself in place.
+                </span>
+              </p>
+              <a
+                class="button outlined"
+                href="https://github.com/matheusboeira/capta/releases/latest/download/capta.exe"
+              >
+                <span class="pt">Baixar o capta.exe</span>
+                <span class="en">Download capta.exe</span>
+              </a>
+            </div>
+          </div>
+          <ol class="steps">
+            <li>
+              <b>
+                <span class="pt">Baixe</span>
+                <span class="en">Download</span>
+              </b>
+              <span class="pt">O instalador ou o arquivo único, acima.</span>
+              <span class="en">The installer or the single file, above.</span>
+            </li>
+            <li class="warn">
+              <b>
+                <span class="pt">Passe pelo aviso</span>
+                <span class="en">Get past the warning</span>
+              </b>
+              <span class="pt">
+                O Windows pode dizer que não conhece o editor. Escolha Mais informações e depois Executar assim mesmo.
+              </span>
+              <span class="en">Windows may say it doesn't know the publisher. Choose More info, then Run anyway.</span>
+              <span class="dialog" aria-hidden="true">
+                <span class="pt">Mais informações</span>
+                <span class="en">More info</span>
+                <span class="pt run">Executar assim mesmo</span>
+                <span class="en run">Run anyway</span>
+              </span>
+            </li>
+            <li>
+              <b>
+                <span class="pt">Primeira vez</span>
+                <span class="en">First run</span>
+              </b>
+              <span class="pt">
+                Uma janela pequena mostra o atalho e pergunta sobre o PrtSc, abrir com o Windows e o idioma.
+              </span>
+              <span class="en">
+                A small window shows the hotkey and asks about PrtSc, starting with Windows and the language.
+              </span>
+            </li>
+            <li>
+              <b>
+                <span class="pt">Capture</span>
+                <span class="en">Capture</span>
+              </b>
+              <span class="pt">
+                Ctrl+Shift+S ou um clique no ícone da bandeja. O botão direito abre o menu e as configurações.
+              </span>
+              <span class="en">
+                Ctrl+Shift+S or a click on the tray icon. A right click opens the menu and settings.
+              </span>
+            </li>
+          </ol>
+        </div>
+      </section>
+    </main>
 
-/* news */
-.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:28px}
-.chips button{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:0 14px;min-height:40px;cursor:pointer;font-weight:600;font-size:15px;color:var(--soft)}
-.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-.rel{margin-top:30px;display:grid;grid-template-columns:minmax(0,220px) minmax(0,1fr);gap:8px 32px}
-@media(max-width:700px){.rel{grid-template-columns:minmax(0,1fr)}}
-.rel h3{font-size:22px}
-.rel .d{color:var(--soft);font-size:15px;margin-top:4px}
-.rel ul{margin:0;padding:0;list-style:none}
-.rel li{padding:12px 0;border-bottom:1px solid var(--line);display:grid;grid-template-columns:110px minmax(0,1fr);gap:14px}
-@media(max-width:520px){.rel li{grid-template-columns:minmax(0,1fr);gap:2px}}
-.rel li .c{font-size:13px;font-weight:700;color:var(--soft);padding-top:3px}
-.rel li b{font-weight:600}
-.rel+.rel{margin-top:40px}
-.rel.gone{display:none}
-
-/* install */
-.choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-top:36px}
-@media(max-width:760px){.choices{grid-template-columns:minmax(0,1fr)}}
-.choice{background:var(--card);border-radius:14px;padding:24px;box-shadow:0 0 0 1px var(--line)}
-.choice.pick{box-shadow:0 0 0 2px var(--blue)}
-.choice .top{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:baseline}
-.choice .top span{color:var(--soft);font-size:15px}
-.choice p{color:var(--soft);margin:10px 0 18px}
-.choice .btn{background:var(--blue);color:#fff}
-.choice .btn.out{background:none;color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
-.flow{list-style:none;margin:36px 0 0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px;counter-reset:s}
-@media(max-width:900px){.flow{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:520px){.flow{grid-template-columns:minmax(0,1fr)}}
-.flow li{counter-increment:s;border-top:3px solid var(--line);padding-top:12px;color:var(--soft);font-size:15.5px}
-.flow li::before{content:counter(s);display:block;font-weight:800;font-size:28px;color:var(--ink);line-height:1.1}
-.flow li b{display:block;color:var(--ink);margin:4px 0}
-.flow li.warn{border-color:#d29922}
-.dlg{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
-.dlg span{font-size:13px;border-radius:4px;padding:3px 10px;background:light-dark(#e8eaee,#2a2e37);color:var(--ink)}
-.dlg span+span{background:#2f6fe0;color:#fff}
-.build{margin-top:28px;color:var(--soft);font-size:15px}
-
-footer{background:var(--night);color:#a4abb8;padding:40px 0}
-footer .wrap{display:flex;flex-wrap:wrap;gap:20px 40px;justify-content:space-between;align-items:flex-start}
-footer .brand{margin-bottom:6px}
-footer p{font-size:14.5px;max-width:52ch}
-footer .nw{white-space:nowrap}
-footer ul{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px 22px}
-footer ul a{color:#c9ced6;text-decoration:none}
-footer ul a:hover{color:#fff;text-decoration:underline}
-@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.snap *,.snap .sel::before,.snap .sel::after{animation:none!important}#stage.flash::after,#card.show{animation:none}#card.show .ring .ar{animation-duration:5s}}
-</style>
-</head>
-<body>
-<header>
- <div class="wrap">
-  <a class="brand" href="#top"><img src="capta.png" alt="">capta</a>
-  <nav aria-label="Seções">
-   <a href="#recursos"><span class="pt">Recursos</span><span class="en">Features</span></a>
-   <a href="#numeros"><span class="pt">Números</span><span class="en">Numbers</span></a>
-   <a href="#atalhos"><span class="pt">Atalhos</span><span class="en">Shortcuts</span></a>
-   <a href="#novidades"><span class="pt">Novidades</span><span class="en">What's new</span></a>
-   <a href="#instalar"><span class="pt">Instalar</span><span class="en">Install</span></a>
-  </nav>
-  <div class="tools">
-   <div class="lang" role="group" aria-label="Idioma / Language"><button type="button" id="lpt" aria-pressed="true">PT</button><button type="button" id="len" aria-pressed="false">EN</button></div>
-   <a class="gh" href="https://github.com/matheusboeira/capta" aria-label="GitHub"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.46-1.11-1.46-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.56-1.11-4.56-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02a9.6 9.6 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.69-4.57 4.93.36.31.68.92.68 1.85v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2Z"/></svg></a>
-   <a class="dl" href="https://github.com/matheusboeira/capta/releases/latest/download/capta-setup.exe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0-5-5m5 5 5-5M5 20h14"/></svg><span class="pt">Baixar</span><span class="en">Download</span></a>
-  </div>
- </div>
-</header>
-
-<main id="top">
-<section class="hero">
- <div class="wrap">
-  <div class="intro">
-   <h1 id="h1"><span class="pt"><span class="snap"><i class="hl"></i><span class="w">Captura de tela</span><i class="sel"></i><i class="lbl"></i></span> para Windows que espera na bandeja</span><span class="en">A <span class="snap"><i class="hl"></i><span class="w">screen capture</span><i class="sel"></i><i class="lbl"></i></span> tool for Windows that waits in the tray</span></h1>
-   <p class="lead"><span class="pt">Aperte <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>S</kbd>, escolha uma área, desenhe e copie ou salve. Feito em Rust, usa cerca de 2 MB de memória enquanto espera.</span><span class="en">Press <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>S</kbd>, pick an area, draw on it, then copy or save. Written in Rust, it uses about 2 MB of memory while it waits.</span></p>
-   <div class="ctas">
-    <a class="btn main" href="https://github.com/matheusboeira/capta/releases/latest/download/capta-setup.exe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0-5-5m5 5 5-5M5 20h14"/></svg><span class="pt">Baixar o instalador</span><span class="en">Download the installer</span></a>
-    <a class="btn ghost" href="https://github.com/matheusboeira/capta/releases/latest/download/capta.exe"><span class="pt">capta.exe sem instalar</span><span class="en">capta.exe, no installer</span></a>
-   </div>
-   <ul class="facts"><li><span class="pt">Versão 0.12.0</span><span class="en">Version 0.12.0</span></li><li><span class="pt">Windows 64 bits</span><span class="en">64-bit Windows</span></li><li><span class="pt">Instalador de 2,9 MB</span><span class="en">2.9 MB installer</span></li><li><span class="pt">Sem administrador</span><span class="en">No admin rights</span></li><li><span class="pt">Sem conta</span><span class="en">No account</span></li><li>GPL-3.0</li></ul>
-  </div>
-  <div class="demo">
-   <div id="stage" class="idle" tabindex="0" aria-label="Demonstração do capta">
-    <canvas id="cv"></canvas>
-    <div id="hint"></div>
-    <button type="button" id="start"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>S</kbd><span class="pt">Experimente aqui: capture esta tela de mentira</span><span class="en">Try it here: capture this pretend screen</span></button>
-    <div id="badge"></div>
-    <div id="sizep"></div>
-    <div class="bar" id="bar"></div>
-    <div id="tip"></div>
-    <input id="typing" aria-label="Texto" autocomplete="off">
-    <div id="card" role="status"></div>
-    <div id="toast"></div>
-   </div>
-   <div class="under">
-    <span class="pt">Demonstração no navegador, com uma tela de exemplo. O capta de verdade congela todos os monitores.</span><span class="en">A browser demo on a sample screen. The real capta freezes every monitor.</span>
-    <span class="k"><span><kbd>Enter</kbd> <span class="pt">copia</span><span class="en">copies</span></span><span><kbd>F</kbd> <span class="pt">fixa</span><span class="en">pins</span></span><span><kbd>Ctrl</kbd><kbd>Z</kbd> <span class="pt">desfaz</span><span class="en">undoes</span></span><span><kbd>Esc</kbd> <span class="pt">sai</span><span class="en">leaves</span></span></span>
-   </div>
-  </div>
- </div>
-</section>
-
-<section id="recursos">
- <div class="wrap">
-  <h2><span class="pt">Do atalho à área de transferência</span><span class="en">From the hotkey to the clipboard</span></h2>
-  <p class="lead"><span class="pt">Uma barra sem menus, sem conta e sem envio para servidor.</span><span class="en">One bar with no menus, no account and nothing uploaded.</span></p>
-  <div class="feats" id="feats"></div>
-  <div class="more">
-   <h3><span class="pt">E também</span><span class="en">And also</span></h3>
-   <ul id="more"></ul>
-  </div>
- </div>
-</section>
-
-<section id="numeros" class="alt">
- <div class="wrap">
-  <h2><span class="pt">O capta em números</span><span class="en">capta in numbers</span></h2>
-  <p class="lead"><span class="pt">Tirados dos arquivos da versão 0.12.0 no GitHub e do código-fonte, sem arredondar para cima.</span><span class="en">Taken from the version 0.12.0 files on GitHub and from the source, not rounded up.</span></p>
-  <div class="nums">
-   <div class="num b"><div class="v"><span class="pt">2,0</span><span class="en">2.0</span><small>MB</small></div><p><span class="pt">o <code>capta.exe</code> inteiro, sem instalador (2 032 640 bytes)</span><span class="en">the whole <code>capta.exe</code>, no installer (2,032,640 bytes)</span></p></div>
-   <div class="num"><div class="v">≈2<small>MB</small></div><p><span class="pt">de memória enquanto espera na bandeja</span><span class="en">of memory while it waits in the tray</span></p></div>
-   <div class="num"><div class="v"><span class="pt">2,9</span><span class="en">2.9</span><small>MB</small></div><p><span class="pt">o instalador, só para o seu usuário, sem administrador (2 923 537 bytes)</span><span class="en">the installer, for your user only, no admin rights (2,923,537 bytes)</span></p></div>
-   <div class="num"><div class="v">1</div><p><span class="pt">endereço na internet: o arquivo de versões no GitHub, para atualizar</span><span class="en">address on the internet: the release file on GitHub, for updates</span></p></div>
-  </div>
-  <div class="small">
-   <div><b>7 × 3</b><span class="pt">cores e espessuras por ferramenta</span><span class="en">colors and sizes per tool</span></div>
-   <div><b>50</b><span class="pt">capturas no histórico, com busca no texto</span><span class="en">captures in the history, text searchable</span></div>
-   <div><b>10</b><span class="pt">últimas áreas de volta com U</span><span class="en">last areas back with U</span></div>
-   <div><b>400%</b><span class="pt">de zoom num pin</span><span class="en">zoom on a pin</span></div>
-   <div><b>3 s · 5 s</b><span class="pt">no timer</span><span class="en">on the timer</span></div>
-  </div>
-  <p class="src"><span class="pt">Tamanhos: arquivos da versão 0.12.0 no GitHub. Memória: README do projeto. Endereço: o único no código-fonte fora dos testes.</span><span class="en">Sizes: the 0.12.0 files on GitHub. Memory: the project's README. Address: the only one in the source outside the tests.</span></p>
- </div>
-</section>
-
-<section id="atalhos">
- <div class="wrap split">
-  <div>
-   <h2><span class="pt">Atalhos</span><span class="en">Shortcuts</span></h2>
-   <p class="lead"><span class="pt">Os três atalhos de captura mudam nas configurações, inclusive para o PrtSc.</span><span class="en">The three capture hotkeys can be changed in the settings, PrtSc included.</span></p>
-   <div id="press" tabindex="0" aria-live="polite">
-    <p class="q"><span class="pt">Clique aqui e aperte uma tecla, como <kbd>F</kbd> ou <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>C</kbd>, para ver o que ela faz no capta.</span><span class="en">Click here and press a key, such as <kbd>F</kbd> or <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>C</kbd>, to see what it does in capta.</span></p>
-    <p class="ans" id="ans"></p>
-   </div>
-   <p class="note"><span class="pt">No Windows 11, o PrtSc abre a Ferramenta de Captura. Para o capta usar essa tecla, desligue Configurações &gt; Acessibilidade &gt; Teclado &gt; "Usar a tecla Print Screen para abrir a captura de tela".</span><span class="en">On Windows 11, PrtSc opens the Snipping Tool. To let capta take it, turn off Settings &gt; Accessibility &gt; Keyboard &gt; "Use the Print screen key to open screen capture".</span></p>
-  </div>
-  <div>
-   <label for="find" class="pt" style="display:block;font-weight:600;margin-bottom:8px">Procurar um atalho</label><label for="find" class="en" style="display:block;font-weight:600;margin-bottom:8px">Find a shortcut</label>
-   <input id="find" type="search" autocomplete="off">
-   <div class="sc" id="sc"></div>
-  </div>
- </div>
-</section>
-
-<section id="novidades" class="alt">
- <div class="wrap">
-  <h2><span class="pt">Novidades</span><span class="en">What's new</span></h2>
-  <p class="lead"><span class="pt">O que mudou nas últimas versões, em poucas palavras. O registro completo está no <a href="https://github.com/matheusboeira/capta/blob/main/CHANGELOG.md">CHANGELOG</a>.</span><span class="en">What changed in the latest versions, briefly. The full record is in the <a href="https://github.com/matheusboeira/capta/blob/main/CHANGELOG.md">CHANGELOG</a>.</span></p>
-  <div class="chips" id="chips"></div>
-  <div id="rels"></div>
- </div>
-</section>
-
-<section id="instalar">
- <div class="wrap">
-  <h2><span class="pt">Instalar</span><span class="en">Install</span></h2>
-  <p class="lead"><span class="pt">Os dois links apontam sempre para a última versão no GitHub. O capta roda no Windows 64 bits.</span><span class="en">Both links always point to the latest release on GitHub. capta runs on 64-bit Windows.</span></p>
-  <div class="choices">
-   <div class="choice pick">
-    <div class="top"><h3><span class="pt">Instalador</span><span class="en">Installer</span></h3><span>capta-setup.exe · 2,9 MB</span></div>
-    <p><span class="pt">Só para o seu usuário, sem administrador. Coloca o capta no menu Iniciar, pode abrir com o Windows e desinstala em Aplicativos instalados.</span><span class="en">For your user only, with no admin rights. Adds capta to the Start menu, can start it with Windows and uninstalls from Installed apps.</span></p>
-    <a class="btn" href="https://github.com/matheusboeira/capta/releases/latest/download/capta-setup.exe"><span class="pt">Baixar o instalador</span><span class="en">Download the installer</span></a>
-   </div>
-   <div class="choice">
-    <div class="top"><h3><span class="pt">Um arquivo só</span><span class="en">Single file</span></h3><span>capta.exe · 2,0 MB</span></div>
-    <p><span class="pt">O mesmo app sem instalador. Deixe numa pasta sua, como <code>C:\Tools\capta</code>, e não em Arquivos de Programas, porque ele se atualiza no lugar.</span><span class="en">The same app with no installer. Keep it in a folder of your own, such as <code>C:\Tools\capta</code>, not Program Files, since it updates itself in place.</span></p>
-    <a class="btn out" href="https://github.com/matheusboeira/capta/releases/latest/download/capta.exe"><span class="pt">Baixar o capta.exe</span><span class="en">Download capta.exe</span></a>
-   </div>
-  </div>
-  <ol class="flow">
-   <li><b><span class="pt">Baixe</span><span class="en">Download</span></b><span class="pt">O instalador ou o arquivo único, acima.</span><span class="en">The installer or the single file, above.</span></li>
-   <li class="warn"><b><span class="pt">Passe pelo aviso</span><span class="en">Get past the warning</span></b><span class="pt">O Windows pode dizer que não conhece o editor. Escolha Mais informações e depois Executar assim mesmo.</span><span class="en">Windows may say it doesn't know the publisher. Choose More info, then Run anyway.</span><span class="dlg" aria-hidden="true"><span class="pt">Mais informações</span><span class="en">More info</span><span class="pt">Executar assim mesmo</span><span class="en">Run anyway</span></span></li>
-   <li><b><span class="pt">Primeira vez</span><span class="en">First run</span></b><span class="pt">Uma janela pequena mostra o atalho e pergunta sobre o PrtSc, abrir com o Windows e o idioma.</span><span class="en">A small window shows the hotkey and asks about PrtSc, starting with Windows and the language.</span></li>
-   <li><b><span class="pt">Capture</span><span class="en">Capture</span></b><span class="pt">Ctrl+Shift+S ou um clique no ícone da bandeja. O botão direito abre o menu e as configurações.</span><span class="en">Ctrl+Shift+S or a click on the tray icon. A right click opens the menu and settings.</span></li>
-  </ol>
- </div>
-</section>
-</main>
-
-<footer>
- <div class="wrap">
-  <div>
-   <a class="brand" href="#top"><img src="capta.png" alt="">capta</a>
-   <p><span class="pt">Software livre sob a GNU GPL, versão 3 ou posterior.<br><span class="nw">Copyright © 2026 Matheus Boeira Dias.</span></span><span class="en">Free software under the GNU GPL, version 3 or later.<br><span class="nw">Copyright © 2026 Matheus Boeira Dias.</span></span></p>
-  </div>
-  <ul>
-   <li><a href="https://github.com/matheusboeira/capta">GitHub</a></li>
-   <li><a href="https://github.com/matheusboeira/capta/releases"><span class="pt">Versões</span><span class="en">Releases</span></a></li>
-   <li><a href="https://github.com/matheusboeira/capta/blob/main/CHANGELOG.md">Changelog</a></li>
-   <li><a href="https://github.com/matheusboeira/capta/issues"><span class="pt">Problemas e ideias</span><span class="en">Issues</span></a></li>
-   <li><a href="https://github.com/matheusboeira/capta/blob/main/LICENSE"><span class="pt">Licença</span><span class="en">License</span></a></li>
-  </ul>
- </div>
-</footer>
-
-<script>
-{
-const $=s=>document.querySelector(s);
-const root=document.documentElement;
-let L='pt';
-const T=o=>o[L];
-
-const IC={
- pointer:'<path d="M6 3.5V19l4-4 2.8 6 2.6-1.2L12.6 14H18Z"/>',
- pen:'<path d="M4 20v-4L15 5l4 4L8 20Z M4 16l4 4 M12.5 7.5l4 4"/>',
- line:'<path d="M5 19 19 5"/>',
- arrow:'<path d="M5 19 18 6 M9 6h9v9"/>',
- rect:'<rect x="4" y="5" width="16" height="14" rx="2.5"/>',
- ellipse:'<ellipse cx="12" cy="12" rx="8.5" ry="7"/>',
- marker:'<path d="M11 3.8l7.6 3.5-4.2 9.1-7.6-3.5Z M6.8 12.9l.1 3.8L5.4 20h5.3l.6-1.3 3.1-2.3"/>',
- pixelate:'<rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M9.5 4v16M14.5 4v16M4 9.5h16M4 14.5h16"/>',
- text:'<path d="M6 7V5h12v2 M12 5v14 M9.5 19h5"/>',
- badge:'<circle cx="12" cy="12" r="9"/><path d="M10.5 9.5 12.5 8v8"/>',
- undo:'<path d="M9 14 4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
- redo:'<path d="M15 14l5-5-5-5 M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>',
- scroll:'<path d="M8 8l4-4 4 4 M8 16l4 4 4-4"/><circle cx="12" cy="12" r="1.5"/>',
- record:'<rect x="3" y="6.5" width="12.5" height="11" rx="2.5"/><path d="M15.5 10.5 21 7.5v9l-5.5-3"/>',
- copytext:'<path d="M4 8V4h4 M16 4h4v4 M20 16v4h-4 M8 20H4v-4 M8 9.5h8 M8 14.5h5"/>',
- pin:'<path d="M8.5 3h7 M10 3v6l-3.5 4.5h11L14 9V3Z M12 13.5V21"/>',
- save:'<path d="M4 4h12l4 4v12H4Z M8 4v4h7V4"/><circle cx="12" cy="14.5" r="2.5"/>',
- copy:'<path d="M16 8V4H4v12h4"/><rect x="8" y="8" width="12" height="12" rx="2"/>',
- close:'<path d="M6 6l12 12M18 6 6 18"/>',
- check:'<path d="M5 12.5l4.5 4.5L19 7.5"/>',
- spotlight:'<rect x="7" y="8" width="10" height="8" rx="2"/><path d="M12 3v2M12 19v2M2.5 12h2M19.5 12h2M4.5 4.5l1 1M19.5 4.5l-1 1M4.5 19.5l1-1M19.5 19.5l-1-1"/>',
- blur:'<path d="M16.91 10.56A6 6 0 1 1 7.09 10.56L12 3.5Z M11.48 16.95A3 3 0 0 1 9.05 14.52"/>',
- plate:'<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M8 8.5h8M12 8.5V16"/>',
- trash:'<path d="M5 7h14M9.5 7V4.5h5V7M7 7l1 13h8l1-13"/>',
- lock:'<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
- unlock:'<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 7.78-1.3"/>',
- chevron:'<path d="M7 9.5l5 5 5-5"/>'
-};
-const svg=(k,a='')=>`<svg viewBox="0 0 24 24" aria-hidden="true"${a}>${IC[k]}</svg>`;
-
-/* ---------- demo ---------- */
-const W=960,H=540,TB=36;
-const PAL=['#E53935','#FDD835','#43A047','#1E88E5','#9C4DE0','#FFFFFF','#000000'];
-const WID=[2,4,8];
-const tt=(pt,en)=>({pt,en});
-const NM={
- select:tt('Selecionar anotações (V)','Select annotations (V)'),
- pen:tt('Caneta (P)','Pen (P)'),line:tt('Linha (L)','Line (L)'),arrow:tt('Seta (A)','Arrow (A)'),
- rect:tt('Retângulo (R)','Rectangle (R)'),ellipse:tt('Elipse (E)','Ellipse (E)'),marker:tt('Marca-texto (M)','Highlighter (M)'),
- text:tt('Texto (T)','Text (T)'),badge:tt('Numerar (N)','Numbered steps (N)'),
- pixelate:tt('Pixelar (X)','Pixelate (X)'),spotlight:tt('Destacar (S)','Spotlight (S)'),blur:tt('Desfocar (B)','Blur (B)'),
- undo:tt('Desfazer (Ctrl+Z)','Undo (Ctrl+Z)'),redo:tt('Refazer (Ctrl+Y)','Redo (Ctrl+Y)'),
- record:tt('Gravar a tela (G)','Record the screen (G)'),recordNo:tt('Gravar a tela (só antes de desenhar)','Record the screen (only before drawing)'),
- scroll:tt('Rolar a página','Scroll the page'),scrollNo:tt('Rolar a página (só antes de desenhar)','Scroll the page (only before drawing)'),
- copytext:tt('Copiar o texto (Ctrl+Shift+C)','Copy the text (Ctrl+Shift+C)'),pin:tt('Fixar na tela (F)','Pin to the screen (F)'),
- save:tt('Salvar (Ctrl+S)','Save (Ctrl+S)'),copy:tt('Copiar (Ctrl+C)','Copy (Ctrl+C)'),close:tt('Fechar (Esc)','Close (Esc)'),
- backing:tt('Fundo no texto','Text background'),del:tt('Apagar (Delete)','Delete (Del)'),
- hideOne:tt('Esconder o dado','Hide the detail'),hideAll:tt('Esconder os dados','Hide the details'),
- lock:tt('Travar a área (não move nem redimensiona)','Lock the area (no moving or resizing)'),unlock:tt('Destravar a área','Unlock the area'),
- exact:tt('Tamanho exato e proporção','Exact size and ratio')
-};
-const COLN={pt:['Vermelho','Amarelo','Verde','Azul','Roxo','Branco','Preto'],en:['Red','Yellow','Green','Blue','Purple','White','Black']};
-const SIZN={pt:['Fina','Média','Grossa'],en:['Thin','Medium','Thick']};
-const KEY={select:'v',pen:'p',line:'l',arrow:'a',rect:'r',ellipse:'e',marker:'m',text:'t',badge:'n',pixelate:'x',spotlight:'s',blur:'b'};
-const FAMS={lines:['arrow','line'],boxes:['rect','ellipse'],fx:['pixelate','spotlight','blur']};
-const famOf=t=>Object.keys(FAMS).find(f=>FAMS[f].includes(t));
-const isFx=t=>famOf(t)==='fx';
-const face={lines:'arrow',boxes:'rect',fx:'pixelate'};
-const nameKey=o=>{const m=T(o).match(/^(.*) \(([^()\s]{1,14})\)$/);return m?[m[1],m[2]]:[T(o),null]};
-const S={
- start:tt('Arraste uma área ou clique num elemento aceso · Esc sai','Drag an area or click a lit element · Esc leaves'),
- edit:tt('Escolha uma ferramenta na barra · Enter copia · F fixa','Pick a tool on the bar · Enter copies · F pins'),
- copied:tt('Copiada','Copied'),textCopied:tt('Texto copiado','Text copied'),noText:tt('Nenhum texto nesta área','No text in this area'),
- saved:tt('PNG baixado · no app vai para Imagens\\Capturas de tela','PNG downloaded · the app saves to Pictures\\Screenshots'),
- appOnly:tt('Isso só no app de verdade','That one is in the real app only'),
- actions:tt(['Desenhar','Fixar na tela','Salvar','Fechar'],['Draw','Pin to the screen','Save','Close']),
- closePin:tt('Fechar','Close'),
- width:tt('Largura','Width'),height:tt('Altura','Height'),apply:tt('Aplicar','Apply'),ratio:tt('Proporção, liga largura e altura','Ratio, ties width and height'),
- free:tt('Livre','Free'),presets:tt('Tamanhos prontos','Common sizes'),
- words:tt(['Pixelar','Destacar','Desfocar'],['Pixelate','Spotlight','Blur'])
-};
-const RATIOS=[null,[1,1],[4,3],[16,9],[21,9]];
-const PRESETS=[[1280,720],[1920,1080],[1080,1080],[800,600]];
-
-const stage=$('#stage'),cv=$('#cv'),ctx=cv.getContext('2d'),bar=$('#bar'),hint=$('#hint'),card=$('#card'),toastEl=$('#toast'),typing=$('#typing'),badgeEl=$('#badge'),sizeP=$('#sizep'),tipEl=$('#tip');
-const sceneCv=document.createElement('canvas');sceneCv.width=W*2;sceneCv.height=H*2;
-const sctx=sceneCv.getContext('2d');
-let EL=[],TX=[];
-let state='idle',area=null,hover=null,drag=null,tool=null,shapes=[],past=[],future=[],live=null,last=null,typingAt=null,picked=[],locked=false,sizeOpen=false,ratio=0,confirmed=0;
-const styles={};Object.keys(KEY).forEach(k=>styles[k]={c:k==='marker'?1:0,s:1,plate:false});
-let scale=1,chromeK=1;
-
-function rr(c,x,y,w,h,r){c.beginPath();c.roundRect(x,y,w,h,r)}
-function font(px,w=500){return `${w} ${px}px Figtree, "Segoe UI", system-ui, sans-serif`}
-function tx(c,s,x,y,px,col,w=500,keep=true){c.font=font(px,w);c.fillStyle=col;c.fillText(s,x,y);if(keep)TX.push({x,y:y-px,w:c.measureText(s).width,h:px*1.3,s,px,wt:w,col})}
-function el(x,y,w,h){EL.push({x,y,w,h})}
-
-const BOARD=[
- {h:{pt:'A fazer',en:'To do'},cards:[[{pt:'Tela de login',en:'Login screen'},{pt:'2 tarefas',en:'2 tasks'},'design','#fde68a'],[{pt:'Ícones novos',en:'New icons'},{pt:'para sexta',en:'due Friday'},'ui','#bfdbfe'],[{pt:'Revisar textos',en:'Proofread copy'},{pt:'Rafa',en:'Rafa'},'docs','#ddd6fe']]},
- {h:{pt:'Fazendo',en:'Doing'},cards:[[{pt:'Exportar PDF',en:'Export to PDF'},{pt:'3 de 5',en:'3 of 5'},'core','#fecaca'],[{pt:'Atalhos',en:'Shortcuts'},{pt:'Ana',en:'Ana'},'ui','#bfdbfe']]},
- {h:{pt:'Feito',en:'Done'},cards:[[{pt:'Tema escuro',en:'Dark theme'},{pt:'entregue',en:'shipped'},'ui','#bfdbfe'],[{pt:'Contato',en:'Contact'},{pt:'ana@exemplo.com',en:'ana@example.com'},'docs','#ddd6fe']]}
-];
-const MENU={pt:['Início','Quadros','Calendário','Equipe','Ajustes'],en:['Home','Boards','Calendar','Team','Settings']};
-const NOTES={pt:['Reunião às 14h','Mandar o print do bug','para o Rafa até 16h','Build 0.12.0 ok','Rafa: (11) 5555-0142'],en:['Meeting at 2 pm','Send the bug screenshot','to Rafa by 4 pm','Build 0.12.0 ok','Rafa: (11) 5555-0142']};
-
-function win(c,x,y,w,h,title,bg,barBg){
- c.save();c.shadowColor='rgba(0,0,0,.45)';c.shadowBlur=34;c.shadowOffsetY=12;rr(c,x,y,w,h,10);c.fillStyle=bg;c.fill();c.restore();
- c.save();rr(c,x,y,w,h,10);c.clip();c.fillStyle=barBg;c.fillRect(x,y,w,34);c.restore();
- tx(c,title,x+14,y+22,13,'#30343b',600);
- c.strokeStyle='#6b7280';c.lineWidth=1.3;const r=x+w-16;
- c.beginPath();c.moveTo(r-4,y+13);c.lineTo(r+4,y+21);c.moveTo(r+4,y+13);c.lineTo(r-4,y+21);c.moveTo(r-36,y+17);c.lineTo(r-28,y+17);c.rect(r-20,y+13,8,8);c.stroke();
- el(x,y,w,h);el(x,y,w,34);
-}
-
-function scene(){
- const c=sctx;c.setTransform(2,0,0,2,0,0);EL=[];TX=[];
- const g=c.createLinearGradient(0,0,W,H);g.addColorStop(0,'#1f4778');g.addColorStop(1,'#0b1a2f');c.fillStyle=g;c.fillRect(0,0,W,H);
- c.fillStyle='rgba(120,180,255,.10)';c.beginPath();c.arc(860,70,230,0,7);c.fill();
- c.fillStyle='rgba(20,40,70,.55)';c.beginPath();c.ellipse(160,560,420,170,0,0,7);c.fill();
- const x=60,y=40,w=610,h=410;
- win(c,x,y,w,h,L==='pt'?'Lançamento 2.0 · Quadro':'Launch 2.0 · Board','#ffffff','#f1f3f6');
- c.fillStyle='#f7f8fa';c.save();rr(c,x,y,w,h,10);c.clip();c.fillRect(x,y+34,146,h-34);c.restore();
- el(x,y+34,146,h-34);
- MENU[L].forEach((m,i)=>{const iy=y+48+i*34;if(!i){rr(c,x+10,iy,126,28,7);c.fillStyle='#e3ecfd';c.fill()}
-  rr(c,x+20,iy+8,12,12,3);c.fillStyle=i?'#c3c8d1':'#3b82f6';c.fill();
-  tx(c,m,x+42,iy+19,12.5,i?'#4b5160':'#1d4ed8',i?500:600);el(x+10,iy,126,28)});
- tx(c,L==='pt'?'Lançamento 2.0':'Launch 2.0',x+164,y+74,18,'#14171c',800);el(x+160,y+52,170,30);
- rr(c,x+w-128,y+50,112,30,7);c.fillStyle='#3b82f6';c.fill();
- c.font=font(12.5,600);const bt=L==='pt'?'+ Novo cartão':'+ New card';tx(c,bt,x+w-72-c.measureText(bt).width/2,y+69,12.5,'#fff',600);el(x+w-128,y+50,112,30);
- BOARD.forEach((col,i)=>{const cx=x+160+i*148,cy=y+96;rr(c,cx,cy,138,300,8);c.fillStyle='#f1f3f6';c.fill();el(cx,cy,138,300);
-  tx(c,T(col.h),cx+10,cy+20,12,'#4b5160',700);
-  c.font=font(12,700);tx(c,String(col.cards.length),cx+16+c.measureText(T(col.h)).width,cy+20,12,'#9aa1ad',600,false);
-  col.cards.forEach((k,j)=>{const kx=cx+8,ky=cy+32+j*86;
-   c.save();c.shadowColor='rgba(15,23,42,.08)';c.shadowBlur=4;c.shadowOffsetY=1;rr(c,kx,ky,122,76,7);c.fillStyle='#fff';c.fill();c.restore();
-   rr(c,kx,ky,122,76,7);c.strokeStyle='#e3e6eb';c.lineWidth=1;c.stroke();el(kx,ky,122,76);
-   tx(c,T(k[0]),kx+10,ky+22,12.5,'#1f2328',600);
-   tx(c,T(k[1]),kx+10,ky+40,11,'#6b7280',500);
-   c.font=font(10,700);const tw=c.measureText(k[2]).width+14;rr(c,kx+10,ky+50,tw,16,8);c.fillStyle=k[3];c.fill();
-   tx(c,k[2],kx+17,ky+62,10,'#374151',700,false)})});
- const nx=702,ny=96,nw=212,nh=226;
- win(c,nx,ny,nw,nh,L==='pt'?'Notas':'Notes','#fff8d9','#fbeeb3');
- NOTES[L].forEach((s,i)=>{const ly=ny+62+i*28;tx(c,s,nx+16,ly,13,'#3d3a2e',500);c.font=font(13);el(nx+12,ly-17,c.measureText(s).width+8,22)});
- c.strokeStyle='#43a047';c.lineWidth=2.2;c.beginPath();c.moveTo(nx+128,ny+140);c.lineTo(nx+133,ny+145);c.lineTo(nx+142,ny+134);c.stroke();
- c.fillStyle='rgba(16,18,24,.94)';c.fillRect(0,H-TB,W,TB);el(0,H-TB,W,TB);
- ['#3b82f6','#f59e0b','#22c55e','#e5e7eb','#a855f7'].forEach((col,i)=>{const ix=W/2-70+i*30;rr(c,ix,H-TB+8,20,20,5);c.fillStyle=col;c.globalAlpha=.85;c.fill();c.globalAlpha=1;el(ix-3,H-TB+5,26,26)});
- rr(c,W-96,H-TB+9,18,18,5);c.fillStyle='#3b82f6';c.fill();c.strokeStyle='#fff';c.lineWidth=1.6;c.beginPath();
- [[W-92,H-TB+16,W-92,H-TB+13,W-89,H-TB+13],[W-85,H-TB+13,W-82,H-TB+13,W-82,H-TB+16],[W-82,H-TB+20,W-82,H-TB+23,W-85,H-TB+23],[W-89,H-TB+23,W-92,H-TB+23,W-92,H-TB+20]].forEach(p=>{c.moveTo(p[0],p[1]);c.lineTo(p[2],p[3]);c.lineTo(p[4],p[5])});c.stroke();el(W-99,H-TB+6,24,24);
- tx(c,'09:41',W-62,H-TB+23,12,'#e5e7eb',600);
-}
-
-const PRIVATE=[/[\w.+-]+@[\w-]+\.[\w.]+/,/\(\d{2}\)\s?\d{4,5}-\d{4}/];
-function spots(){if(!area)return[];const out=[];sctx.save();sctx.setTransform(1,0,0,1,0,0);
- TX.forEach(t=>PRIVATE.forEach(re=>{const m=t.s.match(re);if(!m)return;sctx.font=font(t.px,t.wt);
-  const x=t.x+sctx.measureText(t.s.slice(0,m.index)).width,w=sctx.measureText(m[0]).width,r={x:x-3,y:t.y-1,w:w+6,h:t.px+6};
-  if(r.x>=area.x&&r.y>=area.y&&r.x+r.w<=area.x+area.w&&r.y+r.h<=area.y+area.h&&!shapes.some(s=>s.t==='hide'&&s.key===t.s+m.index))out.push({r,key:t.s+m.index})}));
- sctx.restore();return out}
-function flatColor(r){const m=document.createElement('canvas');m.width=1;m.height=1;const c=m.getContext('2d');c.drawImage(sceneCv,r.x*2,r.y*2,r.w*2,r.h*2,0,0,1,1);
- try{const d=c.getImageData(0,0,1,1).data;return `rgb(${d[0]},${d[1]},${d[2]})`}catch(_){return '#9aa1ad'}}
-
-function hit(p){let best=null;for(const e of EL)if(p.x>=e.x&&p.y>=e.y&&p.x<=e.x+e.w&&p.y<=e.y+e.h&&(!best||e.w*e.h<best.w*best.h))best=e;return best}
-function inside(r,p,m=0){return r&&p.x>=r.x-m&&p.y>=r.y-m&&p.x<=r.x+r.w+m&&p.y<=r.y+r.h+m}
-function norm(a,b){const x=Math.max(0,Math.min(a.x,b.x)),y=Math.max(0,Math.min(a.y,b.y));return{x,y,w:Math.min(W,Math.max(a.x,b.x))-x,h:Math.min(H,Math.max(a.y,b.y))-y}}
-const clone=s=>({...s,a:s.a&&{...s.a},b:s.b&&{...s.b},r:s.r&&{...s.r},pts:s.pts&&s.pts.map(p=>({...p}))});
-function remember(){past.push(shapes.map(clone));future=[]}
-
-function arrowHead(c,a,b,w){const ang=Math.atan2(b.y-a.y,b.x-a.x),len=w*3+9,sp=.45;
- const p1={x:b.x-len*Math.cos(ang-sp),y:b.y-len*Math.sin(ang-sp)},p2={x:b.x-len*Math.cos(ang+sp),y:b.y-len*Math.sin(ang+sp)};
- c.beginPath();c.moveTo(b.x,b.y);c.lineTo(p1.x,p1.y);c.lineTo(p2.x,p2.y);c.closePath();c.fill();
- return{x:b.x-len*.7*Math.cos(ang),y:b.y-len*.7*Math.sin(ang)}}
-const textPx=s=>14+s*5;
-function drawShape(c,sh,n){
- const col=PAL[sh.c]||PAL[0],w=WID[sh.s];c.strokeStyle=col;c.fillStyle=col;c.lineWidth=w;c.lineCap='round';c.lineJoin='round';
- const a=sh.a,b=sh.b;
- if(sh.t==='pen'||sh.t==='marker'){c.save();if(sh.t==='marker'){c.globalAlpha=.42;c.lineWidth=w*3+8;c.lineCap='butt'}
-  c.beginPath();sh.pts.forEach((p,i)=>i?c.lineTo(p.x,p.y):c.moveTo(p.x,p.y));if(sh.pts.length===1)c.lineTo(sh.pts[0].x+.1,sh.pts[0].y);c.stroke();c.restore()}
- else if(sh.t==='line'){c.beginPath();c.moveTo(a.x,a.y);c.lineTo(b.x,b.y);c.stroke()}
- else if(sh.t==='arrow'){if(Math.hypot(b.x-a.x,b.y-a.y)<2)return;const e=arrowHead(c,a,b,w);c.beginPath();c.moveTo(a.x,a.y);c.lineTo(e.x,e.y);c.stroke()}
- else if(sh.t==='rect'){const r=norm(a,b);rr(c,r.x,r.y,r.w,r.h,2);c.stroke()}
- else if(sh.t==='ellipse'){const r=norm(a,b);c.beginPath();c.ellipse(r.x+r.w/2,r.y+r.h/2,r.w/2,r.h/2,0,0,7);c.stroke()}
- else if(sh.t==='badge'){const rad=10+sh.s*3;c.beginPath();c.arc(a.x,a.y,rad,0,7);c.fill();c.font=font(rad*1.1,800);c.fillStyle=sh.c===5||sh.c===1?'#111':'#fff';c.textAlign='center';c.textBaseline='middle';c.fillText(String(n),a.x,a.y+1);c.textAlign='start';c.textBaseline='alphabetic'}
- else if(sh.t==='text'){const px=textPx(sh.s);c.font=font(px,700);if(sh.plate){const tw=c.measureText(sh.str).width;rr(c,a.x-6,a.y-px*.95,tw+12,px*1.3,5);c.fill();c.fillStyle=sh.c===5||sh.c===1?'#111':'#fff'}c.fillText(sh.str,a.x,a.y)}
- else if((sh.t==='pixelate'||sh.t==='blur')&&sh.img){c.save();c.imageSmoothingEnabled=sh.t==='blur';c.drawImage(sh.img,sh.r.x,sh.r.y,sh.r.w,sh.r.h);c.restore()}
- else if(sh.t==='hide'){rr(c,sh.r.x,sh.r.y,sh.r.w,sh.r.h,3);c.fillStyle=sh.col;c.fill()}
-}
-function drawAll(c,clip){let n=0;const list=live?shapes.concat([live]):shapes;
- for(const sh of list)if(sh.t!=='spotlight')drawShape(c,sh,sh.t==='badge'?++n:0);
- const sp=list.filter(s=>s.t==='spotlight'&&s.r.w>1&&s.r.h>1);
- if(sp.length){c.save();c.beginPath();c.rect(clip.x,clip.y,clip.w,clip.h);sp.forEach(s=>{const r=s.r;c.moveTo(r.x,r.y);c.lineTo(r.x,r.y+r.h);c.lineTo(r.x+r.w,r.y+r.h);c.lineTo(r.x+r.w,r.y);c.closePath()});c.fillStyle='rgba(0,0,0,.5)';c.fill('nonzero');c.restore()}}
-
-function mosaic(r,s){const blk=[5,8,13][s];const bw=Math.max(1,Math.ceil(r.w/blk)),bh=Math.max(1,Math.ceil(r.h/blk));const m=document.createElement('canvas');m.width=bw;m.height=bh;
- const mc=m.getContext('2d');mc.imageSmoothingEnabled=true;mc.imageSmoothingQuality='high';mc.drawImage(sceneCv,r.x*2,r.y*2,r.w*2,r.h*2,0,0,bw,bh);return m}
-function blurred(r,s){const rad=[4,8,16][s];const m=document.createElement('canvas');m.width=Math.max(1,Math.round(r.w*2));m.height=Math.max(1,Math.round(r.h*2));
- const mc=m.getContext('2d');mc.drawImage(sceneCv,r.x*2,r.y*2,r.w*2,r.h*2,0,0,m.width,m.height);
- if('filter' in mc){const o=document.createElement('canvas');o.width=m.width;o.height=m.height;const oc=o.getContext('2d');oc.filter=`blur(${rad}px)`;
-  oc.drawImage(m,-rad*2,-rad*2,m.width+rad*4,m.height+rad*4);return o}
- return mosaic(r,s)}
-
-function bbox(sh){
- if(sh.r)return sh.r;
- if(sh.pts){const xs=sh.pts.map(p=>p.x),ys=sh.pts.map(p=>p.y),m=sh.t==='marker'?WID[sh.s]*1.5+4:WID[sh.s];return{x:Math.min(...xs)-m,y:Math.min(...ys)-m,w:Math.max(...xs)-Math.min(...xs)+2*m,h:Math.max(...ys)-Math.min(...ys)+2*m}}
- if(sh.t==='badge'){const rad=10+sh.s*3;return{x:sh.a.x-rad,y:sh.a.y-rad,w:rad*2,h:rad*2}}
- if(sh.t==='text'){sctx.save();sctx.setTransform(1,0,0,1,0,0);sctx.font=font(textPx(sh.s),700);const w=sctx.measureText(sh.str).width;sctx.restore();const px=textPx(sh.s);return{x:sh.a.x-6,y:sh.a.y-px,w:w+12,h:px*1.35}}
- const r=norm(sh.a,sh.b),m=WID[sh.s]+4;return{x:r.x-m,y:r.y-m,w:r.w+2*m,h:r.h+2*m}}
-function shapeAt(p){for(let i=shapes.length-1;i>=0;i--)if(inside(bbox(shapes[i]),p))return i;return -1}
-function shiftShape(sh,dx,dy){const mv=q=>{q.x+=dx;q.y+=dy};if(sh.a)mv(sh.a);if(sh.b)mv(sh.b);if(sh.pts)sh.pts.forEach(mv);
- if(sh.r){mv(sh.r);if(sh.t==='pixelate')sh.img=mosaic(sh.r,sh.s);if(sh.t==='blur')sh.img=blurred(sh.r,sh.s)}}
-
-function grips(){if(!area||locked)return[];const {x,y,w,h}=area;return[[x,y,'nwse'],[x+w/2,y,'ns'],[x+w,y,'nesw'],[x,y+h/2,'ew'],[x+w,y+h/2,'ew'],[x,y+h,'nesw'],[x+w/2,y+h,'ns'],[x+w,y+h,'nwse']]}
-function gripAt(p){const reach=9/scale;return grips().findIndex(([gx,gy])=>Math.abs(p.x-gx)<=reach&&Math.abs(p.y-gy)<=reach)}
-
-function render(){
- const dpr=window.devicePixelRatio||1;ctx.setTransform(scale*dpr,0,0,scale*dpr,0,0);
- ctx.drawImage(sceneCv,0,0,W,H);
- if(state==='idle')return;
- ctx.save();ctx.beginPath();ctx.rect(0,0,W,H);if(area)ctx.rect(area.x,area.y,area.w,area.h);ctx.fillStyle='rgba(0,0,0,.42)';ctx.fill('evenodd');ctx.restore();
- if(state==='pick'&&hover){ctx.save();ctx.fillStyle='rgba(59,130,246,.04)';ctx.fillRect(hover.x,hover.y,hover.w,hover.h);ctx.setLineDash([4,3]);ctx.lineWidth=1.4;ctx.strokeStyle='#3b82f6';ctx.strokeRect(hover.x+.7,hover.y+.7,hover.w-1.4,hover.h-1.4);ctx.restore()}
- if(!area)return;
- if(state==='edit'){ctx.save();ctx.beginPath();ctx.rect(area.x,area.y,area.w,area.h);ctx.clip();drawAll(ctx,area);
-  if(tool==='pixelate'&&!picked.length)spots().forEach(({r})=>{ctx.save();ctx.setLineDash([3,3]);ctx.lineWidth=1.1;ctx.strokeStyle='#9C4DE0';ctx.fillStyle='rgba(156,77,224,.08)';rr(ctx,r.x,r.y,r.w,r.h,4);ctx.fill();ctx.stroke();ctx.restore()});
-  const pk=picked.filter(i=>shapes[i]);
-  if(pk.length){const bs=pk.map(i=>bbox(shapes[i])),u=bs.reduce((a,b)=>{const x=Math.min(a.x,b.x),y=Math.min(a.y,b.y);return{x,y,w:Math.max(a.x+a.w,b.x+b.w)-x,h:Math.max(a.y+a.h,b.y+b.h)-y}});
-   if(pk.length>1){ctx.lineWidth=1/scale;ctx.strokeStyle='rgba(249,115,22,.6)';bs.forEach(b=>{rr(ctx,b.x,b.y,b.w,b.h,3/scale);ctx.stroke()})}
-   ctx.lineWidth=1.5/scale;ctx.strokeStyle='#F97316';rr(ctx,u.x,u.y,u.w,u.h,3/scale);ctx.stroke()}
-  if(drag&&drag.k==='box'){const b=norm(drag.from,drag.to);ctx.save();ctx.fillStyle='rgba(249,115,22,.05)';ctx.fillRect(b.x,b.y,b.w,b.h);ctx.setLineDash([1.5/scale,3/scale]);ctx.lineCap='round';ctx.lineWidth=1.5/scale;ctx.strokeStyle='#F97316';ctx.strokeRect(b.x,b.y,b.w,b.h);ctx.restore()}
-  ctx.restore()}
- ctx.lineWidth=1/scale*1.2;ctx.strokeStyle=confirmed?'#3b82f6':'#3b82f6';ctx.strokeRect(area.x,area.y,area.w,area.h);
- if(state==='edit')grips().forEach(([gx,gy,k])=>{const s=1/scale,long=k==='ns'?[12,6]:k==='ew'?[6,12]:[8,8];
-  rr(ctx,gx-long[0]*s/2,gy-long[1]*s/2,long[0]*s,long[1]*s,4*s);ctx.fillStyle='#fff';ctx.fill();ctx.lineWidth=1.5*s;ctx.strokeStyle='#3b82f6';ctx.stroke()});
- placeChrome();
-}
-
-function size(){const w=stage.clientWidth,h=stage.clientHeight,dpr=window.devicePixelRatio||1;scale=w/W;chromeK=Math.max(.62,Math.min(1,w/1100));
- stage.style.setProperty('--k',chromeK);cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr);render();placeTyping()}
-function toLogical(e){const b=stage.getBoundingClientRect();return{x:Math.max(0,Math.min(W,(e.clientX-b.left)/scale)),y:Math.max(0,Math.min(H,(e.clientY-b.top)/scale))}}
-
-/* toolbar */
-const btn=(a,icon,tip,cls='',extra='')=>`<button type="button" data-a="${a}" data-tip="${tip}" aria-label="${tip.replace(/\|/g,' ')}" class="${cls}"${extra}>${icon}</button>`;
-const tipOf=o=>{const [n,k]=nameKey(o);return k?`${n}|${k}`:n};
-function subject(){if(tool==='select'&&picked.length)return{t:'select',picked:true};if(tool)return{t:tool,picked:false};return null}
-function common(){const ps=picked.map(i=>shapes[i]).filter(Boolean),same=k=>ps.every(p=>p[k]===ps[0][k])?ps[0][k]:-1;return{c:same('c'),s:same('s'),plate:ps.some(p=>p.plate)}}
-function buildBar(){
- const trace=t=>isFx(t)||t==='select'?'':`<i class="tr" style="background:${PAL[styles[t].c]}"></i>`;
- const tb=t=>btn('tool:'+t,svg(t==='select'?'pointer':t)+trace(t),tipOf(NM[t]),tool===t?'on':'');
- const faces=['pen',face.lines,face.boxes,'marker','text','badge',face.fx];
- const g1=tb('select'),g2=faces.map(tb).join(''),
-  g3=btn('undo',svg('undo'),tipOf(NM.undo),past.length?'':'off')+btn('redo',svg('redo'),tipOf(NM.redo),future.length?'':'off');
- const drawn=shapes.length>0;
- const e1=btn('record',svg('record'),tipOf(drawn?NM.recordNo:NM.record),drawn?'off':'')+btn('scroll',svg('scroll'),tipOf(drawn?NM.scrollNo:NM.scroll),drawn?'off':'');
- const e2=['copytext','pin','save','copy','close'].map(k=>btn(k,svg(k),tipOf(NM[k]),k==='copy'?'primary':'')).join('');
- let opts='';const sub=subject();
- if(sub){const t=sub.t,st=sub.picked?common():styles[t],fx=isFx(t);
-  const colors=PAL.map((p,i)=>btn('color:'+i,`<span class="sw" style="background:${p}"></span>`,COLN[L][i],'opt ring'+(st.c===i?' on':''))).join('');
-  const dotCol=fx||sub.picked?'#fff':PAL[st.c];
-  const sizes=t==='spotlight'||t==='hide'?'':WID.map((_,i)=>btn('size:'+i,`<span class="dot" style="width:${[4,7,10][i]}px;height:${[4,7,10][i]}px;background:${dotCol}"></span>`,SIZN[L][i],'opt ring'+(st.s===i?' on':''))).join('');
-  const fam=famOf(t);
-  const variants=fam&&!sub.picked?FAMS[fam].map((v,i)=>fx?btn('var:'+v,`<span class="word">${T(S.words)[i]}</span>`,T(S.words)[i],'opt word'+(t===v?' on':'')):btn('var:'+v,svg(v),tipOf(NM[v]),'opt'+(t===v?' on':''))).join(''):'';
-  const backing=t==='text'?btn('backing',svg('plate'),T(NM.backing),'opt'+(st.plate?' on':'')):'';
-  const del=sub.picked?btn('delete',svg('trash'),tipOf(NM.del),'opt del'):'';
-  const slots=t==='select'?(sub.picked?[colors,sizes,del]:[]):fx?[variants,sizes,del]:[colors,sizes,variants+backing+del];
-  const filled=slots.filter(Boolean);
-  const [nm,ky]=nameKey(NM[t]||NM.pixelate);
-  const end=t==='pixelate'&&!sub.picked?btn('hideall',`<span class="word">${T(NM.hideAll)}</span>`,T(NM.hideAll),'hide'):`<span class="title">${nm}${ky&&!sub.picked?`<kbd>${ky}</kbd>`:''}</span>`;
-  opts=`<div class="row opts">${filled.map((s,i)=>(i?'<span class="sep wide"></span>':'')+`<span class="slot">${s}</span>`).join('')}<span class="fill"></span>${end}</div>`}
- bar.innerHTML=`<div class="row main"><span class="grp">${g1}</span><span class="sep"></span><span class="grp">${g2}</span><span class="sep"></span><span class="grp">${g3}</span><span class="fill"></span><span class="sep"></span><span class="grp">${e1}</span><span class="sep"></span><span class="grp">${e2}</span></div>${opts}`;
- tipEl.classList.remove('show');placeChrome();
-}
-function buildBadge(){
- if(!area){return}
- const txt=`${Math.round(area.w*2)} × ${Math.round(area.h*2)}`;
- badgeEl.innerHTML=`${confirmed?svg('check',' class="ok"'):''}<span class="t">${txt}</span>${ratio?`<i class="d"></i><span class="chip">${RATIOS[ratio].join(':')}</span>`:''}<i class="d"></i><button type="button" data-b="lock" class="${locked?'on':''}" data-tip="${T(locked?NM.unlock:NM.lock)}" aria-label="${T(locked?NM.unlock:NM.lock)}">${svg(locked?'lock':'unlock')}</button><i class="d"></i><button type="button" data-b="exact" class="${sizeOpen?'on':''}" data-tip="${T(NM.exact)}" aria-label="${T(NM.exact)}" aria-expanded="${sizeOpen}">${svg('chevron')}</button>`;
- badgeEl.classList.toggle('confirmed',!!confirmed);
-}
-function buildSizeP(){
- if(!sizeOpen||!area){sizeP.classList.remove('show');return}
- sizeP.innerHTML=`<div class="f"><label><span>${T(S.width)}</span><input id="sw" inputmode="numeric" value="${Math.round(area.w*2)}"></label><span class="x">×</span><label><span>${T(S.height)}</span><input id="sh" inputmode="numeric" value="${Math.round(area.h*2)}"></label><button type="button" data-p="apply" class="ap">${T(S.apply)}</button></div>
- <p class="cap">${T(S.ratio)}</p><div class="seg">${RATIOS.map((r,i)=>`<button type="button" data-p="ratio:${i}" class="${ratio===i?'on':''}">${r?r.join(':'):T(S.free)}</button>`).join('')}</div>
- <p class="cap">${T(S.presets)}</p>${PRESETS.map(([w,h])=>`<button type="button" class="pr" data-p="preset:${w}x${h}">${w} × ${h}</button>`).join('')}`;
- sizeP.classList.add('show');
-}
-function placeChrome(){
- const on=state==='edit'&&area;bar.style.display=on?'block':'none';badgeEl.style.display=area&&state!=='idle'?'flex':'none';
- if(!area||state==='idle'){sizeP.classList.remove('show');return}
- const sw=stage.clientWidth,sh=stage.clientHeight,k=chromeK,gap=10;
- if(badgeEl.style.display!=='none'){if(!badgeEl.firstChild)buildBadge();const bw=badgeEl.offsetWidth*k,bh=badgeEl.offsetHeight*k;
-  let by=area.y*scale-gap-bh;if(by<0)by=area.y*scale+gap;const bx=Math.max(0,Math.min(sw-bw,area.x*scale));badgeEl.style.left=bx+'px';badgeEl.style.top=by+'px';
-  if(sizeOpen){const pw=sizeP.offsetWidth*k,ph=sizeP.offsetHeight*k;let py=by+bh+6;if(py+ph>sh)py=Math.max(0,by-6-ph);sizeP.style.left=Math.max(0,Math.min(sw-pw,bx))+'px';sizeP.style.top=py+'px'}}
- if(on){const bw=bar.offsetWidth*k,bh=bar.offsetHeight*k;
-  const x=Math.max(4,Math.min(sw-bw-4,(area.x+area.w)*scale-bw));let y=(area.y+area.h)*scale+gap,up=false;
-  if(y+bh>sh-4){y=area.y*scale-gap-bh;up=true;if(y<4){y=(area.y+area.h)*scale-gap-bh;}}
-  bar.style.left=x+'px';bar.style.top=Math.max(4,y)+'px';bar.dataset.up=up?'1':''}
-}
-function showTip(b){const raw=b.dataset.tip;if(!raw){tipEl.classList.remove('show');return}const [n,k]=raw.split('|');
- tipEl.innerHTML=`<span>${n}</span>${k?`<kbd>${k}</kbd>`:''}`;tipEl.classList.add('show');
- const ow=b.closest('.bar,#badge');if(!ow)return;const sr=stage.getBoundingClientRect(),br=b.getBoundingClientRect(),owner=ow.getBoundingClientRect(),k2=chromeK,tw=tipEl.offsetWidth*k2,th=tipEl.offsetHeight*k2;
- let y=owner.bottom-sr.top+6;if(y+th>sr.height-2)y=owner.top-sr.top-6-th;
- const x=Math.max(2,Math.min(sr.width-tw-2,br.left-sr.left+br.width/2-tw/2));tipEl.style.left=x+'px';tipEl.style.top=y+'px'}
-[bar,badgeEl].forEach(o=>{o.addEventListener('pointerover',e=>{const b=e.target.closest('button');if(b)showTip(b)});o.addEventListener('pointerleave',()=>tipEl.classList.remove('show'))});
-
-function setHint(k){hint.textContent=k?T(S[k]):''}
-function syncHint(){setHint(state==='pick'?'start':state==='edit'&&!tool?'edit':'')}
-function setState(s){state=s;stage.className=s+(s==='edit'&&tool?' drawing':'');if(s!=='edit'){sizeOpen=false;tipEl.classList.remove('show')}
- syncHint();if(s==='edit'){buildBar();buildBadge();buildSizeP()}render()}
-
-function start(){if(state!=='idle')return;hideCard();area=null;hover=null;shapes=[];past=[];future=[];live=null;picked=[];locked=false;ratio=0;tool=null;
- setState('pick');stage.classList.add('flash');setTimeout(()=>stage.classList.remove('flash'),300);stage.focus({preventScroll:true})}
-function cancel(){commitTyping(false);area=null;live=null;picked=[];setState('idle');placeChrome()}
-
-let toastT;
-function toast(k,ok){toastEl.innerHTML=(ok?svg('check'):'')+`<span>${T(S[k])}</span>`;toastEl.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>toastEl.classList.remove('show'),2200)}
-
-function snapshot(){const r=area,o=document.createElement('canvas');o.width=Math.max(1,Math.round(r.w*2));o.height=Math.max(1,Math.round(r.h*2));
- const c=o.getContext('2d');c.setTransform(2,0,0,2,-r.x*2,-r.y*2);c.drawImage(sceneCv,0,0,W,H);drawAll(c,r);return o}
-async function toClipboard(o){try{if(!navigator.clipboard||!window.ClipboardItem)return;const blob=await new Promise(r=>o.toBlob(r,'image/png'));await navigator.clipboard.write([new ClipboardItem({'image/png':blob})])}catch(_){}}
-
-function finish(){commitTyping(true);picked=[];live=null}
-function copy(){if(state!=='edit')return;finish();const o=snapshot();toClipboard(o);last={area:{...area},shapes:shapes.map(clone),url:o.toDataURL('image/png'),w:o.width,h:o.height};
- area=null;setState('idle');placeChrome();showCard()}
-function showCard(){
- const a=T(S.actions);
- card.innerHTML=`<div class="well"><img alt="" src="${last.url}"></div><div class="foot"><div class="t">${T(S.copied)}<small>${last.w} × ${last.h}</small></div>
- <button type="button" data-c="draw" data-tip="${a[0]}" aria-label="${a[0]}">${svg('pen')}</button><button type="button" data-c="pin" data-tip="${a[1]}" aria-label="${a[1]}">${svg('pin')}</button><button type="button" data-c="save" data-tip="${a[2]}" aria-label="${a[2]}">${svg('save')}</button><button type="button" data-c="close" data-tip="${a[3]}" aria-label="${a[3]}"><svg class="ring" viewBox="0 0 28 28" aria-hidden="true"><circle class="tr" cx="14" cy="14" r="12"/><circle class="ar" cx="14" cy="14" r="12"/></svg>${svg('close')}</button></div>`;
- card.classList.remove('show');void card.offsetWidth;card.classList.add('show');
- card.querySelector('.ar').addEventListener('animationend',hideCard);
-}
-function hideCard(){card.classList.remove('show')}
-
-function pinFrom(url,r){
- const p=document.createElement('div');p.className='pin';p.style.left=(r.x/W*100)+'%';p.style.top=(r.y/H*100)+'%';p.style.width=(r.w/W*100)+'%';p.style.height=(r.h/H*100)+'%';
- p.innerHTML=`<img alt="" src="${url}"><div class="pill"><button type="button" aria-label="${T(S.closePin)}">${svg('close')}</button></div>`;
- p.querySelector('button').addEventListener('click',e=>{e.stopPropagation();p.remove()});
- p.addEventListener('pointerdown',e=>{if(e.target.closest('button'))return;e.stopPropagation();e.preventDefault();p.setPointerCapture(e.pointerId);
-  const b=stage.getBoundingClientRect(),ox=e.clientX-p.offsetLeft,oy=e.clientY-p.offsetTop;
-  const mv=ev=>{p.style.left=((ev.clientX-ox)/b.width*100)+'%';p.style.top=((ev.clientY-oy)/b.height*100)+'%'};
-  const up=()=>{p.removeEventListener('pointermove',mv);p.removeEventListener('pointerup',up)};
-  p.addEventListener('pointermove',mv);p.addEventListener('pointerup',up)});
- stage.appendChild(p);
-}
-function pin(){if(state!=='edit')return;finish();const o=snapshot();const r={...area};area=null;setState('idle');placeChrome();pinFrom(o.toDataURL('image/png'),r)}
-function download(url){try{const a=document.createElement('a');a.href=url;a.download='capta.png';document.body.appendChild(a);a.click();a.remove()}catch(_){}toast('saved',true)}
-function save(){if(state!=='edit')return;finish();render();download(snapshot().toDataURL('image/png'))}
-async function copyText(){if(state!=='edit')return;
- const items=TX.filter(t=>inside(area,{x:t.x+t.w/2,y:t.y+t.h/2})).sort((a,b)=>a.y-b.y||a.x-b.x);
- if(!items.length){toast('noText');return}
- const lines=[];items.forEach(t=>{const l=lines.find(l=>Math.abs(l.y-t.y)<6);l?l.s.push(t):lines.push({y:t.y,s:[t]})});
- const text=lines.map(l=>l.s.sort((a,b)=>a.x-b.x).map(t=>t.s).join('  ')).join('\n');
- try{await navigator.clipboard.writeText(text)}catch(_){}
- toast('textCopied',true)}
-
-function refresh(){buildBar();render()}
-function undo(){commitTyping(true);if(!past.length)return;future.push(shapes.map(clone));shapes=past.pop();picked=[];refresh()}
-function redo(){if(!future.length)return;past.push(shapes.map(clone));shapes=future.pop();picked=[];refresh()}
-function pickTool(k){commitTyping(true);picked=[];const f=famOf(k);if(f)face[f]=k;tool=tool===k?null:k;stage.classList.toggle('drawing',!!tool&&tool!=='select');syncHint();refresh()}
-function hideSpot(sp){shapes.push({t:'hide',r:sp.r,col:flatColor(sp.r),key:sp.key})}
-function hideAll(){const s=spots();if(!s.length)return;remember();s.forEach(hideSpot);refresh()}
-function del(){if(!picked.length)return;remember();shapes=shapes.filter((_,i)=>!picked.includes(i));picked=[];refresh()}
-function restyle(k,v){const sub=subject();if(!sub)return;
- if(sub.picked){remember();picked.forEach(i=>{const sh=shapes[i];if(!sh||(k==='c'&&(isFx(sh.t)||sh.t==='hide'))||(k==='plate'&&sh.t!=='text'))return;sh[k]=v;if(sh.t==='pixelate')sh.img=mosaic(sh.r,sh.s);if(sh.t==='blur')sh.img=blurred(sh.r,sh.s)})}
- else styles[sub.t][k]=v;
- placeTyping();refresh()}
-function applySize(w,h){if(!area||locked)return;w=Math.max(12,Math.min(W*2,w))/2;h=Math.max(12,Math.min(H*2,h))/2;
- area={x:Math.min(area.x,W-w),y:Math.min(area.y,H-h),w,h};confirmed=Date.now();setTimeout(()=>{if(Date.now()-confirmed>=1050){confirmed=0;buildBadge();render()}},1100);buildBadge();buildSizeP();render()}
-function keepRatio(){if(!ratio||!area)return;const [a,b]=RATIOS[ratio];area.h=Math.min(H-area.y,area.w*b/a)}
-
-function placeTyping(){if(!typingAt)return;const st=styles.text,px=textPx(st.s)*scale;
- typing.style.left=typingAt.x*scale+'px';typing.style.top=(typingAt.y*scale-px*1.05)+'px';typing.style.fontSize=px+'px';typing.style.height=px*1.35+'px';typing.style.color=PAL[st.c];
- typing.style.width=Math.max(80,(area.x+area.w-typingAt.x)*scale-4)+'px'}
-function openTyping(p){commitTyping(true);typingAt=p;typing.value='';typing.style.display='block';placeTyping();setTimeout(()=>typing.focus({preventScroll:true}),0)}
-function commitTyping(keep){if(!typingAt)return;const s=typing.value.trim(),at=typingAt;typingAt=null;typing.style.display='none';
- if(keep&&s){remember();shapes.push({t:'text',c:styles.text.c,s:styles.text.s,plate:styles.text.plate,a:at,str:s})}buildBar();render();stage.focus({preventScroll:true})}
-typing.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter'){e.preventDefault();commitTyping(true)}else if(e.key==='Escape'){e.preventDefault();commitTyping(false)}});
-typing.addEventListener('blur',()=>setTimeout(()=>{if(document.activeElement!==typing)commitTyping(true)},0));
-typing.addEventListener('pointerdown',e=>e.stopPropagation());
-
-stage.addEventListener('contextmenu',e=>e.preventDefault());
-stage.addEventListener('pointerdown',e=>{
- if(e.target.closest('.bar,#badge,#sizep,#card,.pin,#typing,#tip'))return;
- const p=toLogical(e);
- if(state==='idle'){start();return}
- if(sizeOpen){sizeOpen=false;buildBadge();buildSizeP();placeChrome()}
- if(e.button===2){if(state==='edit'){if(picked.length){picked=[];refresh()}else if(tool){pickTool(tool)}else if(!locked){area=null;shapes=[];setState('pick');placeChrome()}}else cancel();return}
- if(state==='pick'){drag={k:'new',from:p,moved:false};cv.setPointerCapture(e.pointerId);return}
- if(state!=='edit')return;
- const g=gripAt(p);
- if(g>=0&&(!tool||!inside(area,p,-10/scale))){drag={k:'grip',g,a0:{...area},from:p};cv.setPointerCapture(e.pointerId);return}
- if(tool==='select'){const i=shapeAt(p);
-  if(e.shiftKey&&i>=0){picked=picked.includes(i)?picked.filter(j=>j!==i):picked.concat(i);refresh();return}
-  if(i>=0){if(!picked.includes(i))picked=[i];drag={k:'shape',from:p,moved:false}}else{picked=[];drag={k:'box',from:p,to:p}}
-  cv.setPointerCapture(e.pointerId);refresh();return}
- const near=inside(area,p,locked?6:0);
- if(tool&&near){
-  if(tool==='pixelate'){const sp=spots().find(s=>inside(s.r,p));if(sp){remember();hideSpot(sp);refresh();return}}
-  if(tool==='text'){openTyping(p);return}
-  if(tool==='badge'){remember();shapes.push({t:'badge',c:styles.badge.c,s:styles.badge.s,a:p});refresh();return}
-  const st=styles[tool];live={t:tool,c:st.c,s:st.s,a:p,b:p,pts:[p]};cv.setPointerCapture(e.pointerId);return}
- if(!tool&&inside(area,p)&&!locked){drag={k:'move',from:p,a0:{...area}};cv.setPointerCapture(e.pointerId);return}
- if(!shapes.length&&!locked){area=null;state='pick';stage.className='pick';syncHint();drag={k:'new',from:p,moved:false};placeChrome();cv.setPointerCapture(e.pointerId)}
-});
-cv.addEventListener('pointermove',e=>{
- const p=toLogical(e);
- if(state==='pick'){
-  if(drag&&drag.k==='new'){if(Math.hypot(p.x-drag.from.x,p.y-drag.from.y)*scale>4)drag.moved=true;if(drag.moved){area=norm(drag.from,p);hover=null;buildBadge()}}
-  else hover=hit(p);
-  render();return}
- if(state!=='edit')return;
- if(live){let b=p;const a=live.a;
-  if(e.shiftKey&&(live.t==='rect'||live.t==='ellipse')){const d=Math.max(Math.abs(p.x-a.x),Math.abs(p.y-a.y));b={x:a.x+Math.sign(p.x-a.x)*d,y:a.y+Math.sign(p.y-a.y)*d}}
-  if(e.shiftKey&&(live.t==='line'||live.t==='arrow')){const ang=Math.round(Math.atan2(p.y-a.y,p.x-a.x)/(Math.PI/4))*(Math.PI/4),d=Math.hypot(p.x-a.x,p.y-a.y);b={x:a.x+d*Math.cos(ang),y:a.y+d*Math.sin(ang)}}
-  live.b=b;if(live.t==='pen'||live.t==='marker')live.pts.push(p);if(isFx(live.t))live.r=norm(live.a,live.b);render();return}
- if(drag){
-  if(drag.k==='move'){const a=drag.a0;area={...a,x:Math.max(0,Math.min(W-a.w,a.x+p.x-drag.from.x)),y:Math.max(0,Math.min(H-a.h,a.y+p.y-drag.from.y))};render();return}
-  if(drag.k==='grip'){const a=drag.a0;let l=a.x,t=a.y,r=a.x+a.w,bt=a.y+a.h;const g=drag.g;
-   if([0,3,5].includes(g))l=Math.min(p.x,r-6);if([2,4,7].includes(g))r=Math.max(p.x,l+6);if([0,1,2].includes(g))t=Math.min(p.y,bt-6);if([5,6,7].includes(g))bt=Math.max(p.y,t+6);
-   area={x:l,y:t,w:r-l,h:bt-t};if(ratio&&[2,4,7,0,3,5].includes(g))keepRatio();buildBadge();render();return}
-  if(drag.k==='shape'){if(!drag.moved){remember();drag.moved=true}picked.forEach(i=>shapes[i]&&shiftShape(shapes[i],p.x-drag.from.x,p.y-drag.from.y));drag.from=p;render();return}
-  if(drag.k==='box'){drag.to=p;render();return}}
- const g=gripAt(p);cv.style.cursor=g>=0?grips()[g][2]+'-resize':(!tool&&inside(area,p)&&!locked)?'move':''
-});
-cv.addEventListener('pointerup',e=>{
- const p=toLogical(e);
- if(state==='pick'&&drag&&drag.k==='new'){
-  if(!drag.moved||!area||area.w<6||area.h<6){const h=hit(p);area=h?{...h}:{x:0,y:0,w:W,h:H}}
-  drag=null;hover=null;setState('edit');return}
- if(live){const t=live.t;
-  if(isFx(t)){const r=norm(live.a,live.b);if(r.w>3&&r.h>3){remember();live.r=r;if(t==='pixelate')live.img=mosaic(r,live.s);if(t==='blur')live.img=blurred(r,live.s);delete live.a;delete live.b;delete live.pts;shapes.push(live)}}
-  else if(t==='pen'||t==='marker'||Math.hypot(live.b.x-live.a.x,live.b.y-live.a.y)>2){remember();if(t!=='pen'&&t!=='marker')delete live.pts;shapes.push(live)}
-  live=null;refresh();return}
- if(drag){const k=drag.k;if(k==='box'){const b=norm(drag.from,drag.to);picked=shapes.map((sh,i)=>{const q=bbox(sh);return q.x<b.x+b.w&&q.x+q.w>b.x&&q.y<b.y+b.h&&q.y+q.h>b.y?i:-1}).filter(i=>i>=0)}drag=null;buildBar();render()}
-});
-cv.addEventListener('pointerleave',()=>{if(state==='pick'&&!drag){hover=null;render()}});
-$('#start').addEventListener('click',e=>{e.stopPropagation();start()});
-
-bar.addEventListener('pointerdown',e=>e.stopPropagation());
-bar.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const [k,v]=b.dataset.a.split(':');
- if(b.classList.contains('off'))return;
- if(k==='tool')pickTool(v);
- else if(k==='var'){if(picked.length)return;pickTool(v);if(tool!==v)pickTool(v)}
- else if(k==='color')restyle('c',+v);else if(k==='size')restyle('s',+v);else if(k==='backing'){const sub=subject();restyle('plate',!(sub.picked?common().plate:styles.text.plate))}
- else if(k==='delete')del();else if(k==='hideall')hideAll();
- else if(k==='undo')undo();else if(k==='redo')redo();else if(k==='copy')copy();else if(k==='pin')pin();else if(k==='save')save();else if(k==='close')cancel();else if(k==='copytext')copyText();
- else toast('appOnly')});
-badgeEl.addEventListener('pointerdown',e=>e.stopPropagation());
-badgeEl.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
- if(b.dataset.b==='lock'){locked=!locked;if(locked)sizeOpen=false}else{if(locked)return;sizeOpen=!sizeOpen}
- buildBadge();buildSizeP();render();const nb=badgeEl.querySelector(`[data-b="${b.dataset.b}"]`);if(nb)showTip(nb)});
-sizeP.addEventListener('pointerdown',e=>e.stopPropagation());
-sizeP.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter'){e.preventDefault();applySize(+$('#sw').value||0,+$('#sh').value||0)}else if(e.key==='Escape'){sizeOpen=false;buildBadge();buildSizeP();render()}});
-sizeP.addEventListener('input',e=>{if(!ratio||!e.target.matches('input'))return;const [a,b]=RATIOS[ratio];if(e.target.id==='sw')$('#sh').value=Math.round((+e.target.value||0)*b/a);else $('#sw').value=Math.round((+e.target.value||0)*a/b)});
-sizeP.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const [k,v]=b.dataset.p.split(':');
- if(k==='apply')applySize(+$('#sw').value||0,+$('#sh').value||0);
- else if(k==='ratio'){ratio=+v;if(ratio){keepRatio();confirmed=0}buildBadge();buildSizeP();render()}
- else if(k==='preset'){const [w,h]=v.split('x').map(Number);ratio=0;applySize(w,h)}});
-card.addEventListener('pointerdown',e=>e.stopPropagation());
-card.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!last)return;const k=b.dataset.c;
- if(k==='close')hideCard();
- else if(k==='pin'){hideCard();pinFrom(last.url,last.area)}
- else if(k==='save'){download(last.url)}
- else if(k==='draw'){hideCard();area={...last.area};shapes=last.shapes.map(clone);past=[];future=[];locked=false;setState('edit')}});
-
-document.addEventListener('keydown',e=>{
- if(e.target.closest&&e.target.closest('#press,#find,#sizep,input,textarea'))return;
- const k=e.key.toLowerCase();
- if(e.ctrlKey&&e.shiftKey&&k==='s'){e.preventDefault();if(state==='idle')start();return}
- if(state==='idle')return;
- let done=true;
- if(e.key==='Escape'){if(state==='edit'&&picked.length){picked=[];refresh()}else if(state==='edit'&&tool)pickTool(tool);else cancel()}
- else if(state!=='edit')done=false;
- else if(e.ctrlKey&&e.shiftKey&&k==='c')copyText();
- else if(e.key==='Enter'||(e.ctrlKey&&k==='c'))copy();
- else if(e.ctrlKey&&k==='s')save();
- else if(e.ctrlKey&&k==='z')undo();
- else if(e.ctrlKey&&k==='y')redo();
- else if((e.key==='Delete'||e.key==='Backspace')&&picked.length)del();
- else if(e.ctrlKey&&k==='a'&&tool==='select'){picked=shapes.map((_,i)=>i);refresh()}
- else if(e.ctrlKey&&k==='d'&&tool==='select'&&picked.length){remember();const n=shapes.length;picked.forEach(i=>{const c=clone(shapes[i]);shiftShape(c,8,8);shapes.push(c)});picked=picked.map((_,j)=>n+j);refresh()}
- else if(!e.ctrlKey&&!e.altKey&&k==='f')pin();
- else if(!e.ctrlKey&&!e.altKey&&k==='g')toast('appOnly');
- else if(!e.ctrlKey&&!e.altKey&&Object.values(KEY).includes(k))pickTool(Object.keys(KEY).find(t=>KEY[t]===k));
- else if(e.key.startsWith('Arrow')){const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
-  if(picked.length){const st=e.shiftKey?5:.5;remember();picked.forEach(i=>shapes[i]&&shiftShape(shapes[i],d[0]*st,d[1]*st))}
-  else if(locked){}
-  else if(e.shiftKey){area.w=Math.max(6,Math.min(W-area.x,area.w+d[0]*.5));area.h=Math.max(6,Math.min(H-area.y,area.h+d[1]*.5))}
-  else{area.x=Math.max(0,Math.min(W-area.w,area.x+d[0]*.5));area.y=Math.max(0,Math.min(H-area.h,area.y+d[1]*.5))}
-  buildBadge();render()}
- else done=false;
- if(done)e.preventDefault()});
-
-const ro=new ResizeObserver(size);ro.observe(stage);
-
-
-/* ---------- headline ---------- */
-function snapLabels(){document.querySelectorAll('.snap').forEach(n=>{const d=window.devicePixelRatio||1,fs=parseFloat(getComputedStyle(n).fontSize)||0;
- n.querySelector('.lbl').textContent=n.offsetWidth?`${Math.round((n.offsetWidth+.4*fs)*d)} × ${Math.round((n.offsetHeight+.2*fs)*d)}`:''})}
-$('#h1').addEventListener('mouseenter',()=>{document.querySelectorAll('.snap').forEach(n=>{n.querySelectorAll('*').forEach(c=>{c.style.animation='none';void c.offsetWidth;c.style.animation=''})})});
-new ResizeObserver(snapLabels).observe($('#h1'));
-/* ---------- features ---------- */
-const N={pt:'próxima versão',en:'next version'};
-const ART=()=>({
- capture:`<svg viewBox="0 0 320 180"><rect x="24" y="22" width="272" height="150" rx="8" fill="#f4f5f7"/><rect x="24" y="22" width="272" height="20" rx="8" fill="#e6e8ec"/><rect x="40" y="56" width="70" height="96" rx="6" fill="#fff" stroke="#e1e4e9"/><rect x="124" y="56" width="70" height="44" rx="6" fill="#fff" stroke="#e1e4e9"/><rect x="124" y="108" width="70" height="44" rx="6" fill="#fff" stroke="#e1e4e9"/><rect x="208" y="56" width="72" height="96" rx="6" fill="#fff" stroke="#e1e4e9"/><rect x="134" y="68" width="40" height="6" rx="3" fill="#c7ccd4"/><rect x="134" y="80" width="28" height="5" rx="2.5" fill="#dde0e5"/><rect x="123" y="55" width="72" height="46" rx="6" fill="rgba(59,130,246,.08)" stroke="#3b82f6" stroke-width="2" stroke-dasharray="5 4"/><path d="M111 78h12M195 78h12M159 101v6" stroke="#f97316" stroke-width="1.6"/><rect x="104" y="62" width="26" height="14" rx="4" fill="#1f1f1f"/><text x="117" y="72.5" font-size="9" fill="#fff" text-anchor="middle" font-family="Figtree,sans-serif">14</text><rect x="192" y="62" width="26" height="14" rx="4" fill="#1f1f1f"/><text x="205" y="72.5" font-size="9" fill="#fff" text-anchor="middle" font-family="Figtree,sans-serif">14</text><path d="M176 92v13l3.6-3.6 2.4 5.4 2.3-1-2.4-5.3h5Z" fill="#fff" stroke="#111" stroke-width="1.2" stroke-linejoin="round"/></svg>`,
- draw:`<svg viewBox="0 0 320 180"><rect x="30" y="20" width="260" height="92" rx="6" fill="#f4f5f7"/><rect x="48" y="38" width="150" height="8" rx="4" fill="#c7ccd4"/><rect x="48" y="56" width="190" height="8" rx="4" fill="#d6dae0"/><rect x="48" y="74" width="120" height="8" rx="4" fill="#d6dae0"/><rect x="44" y="52" width="150" height="16" fill="#fdd835" opacity=".45"/><path d="M262 92 214 62" stroke="#e53935" stroke-width="4" stroke-linecap="round"/><path d="M206 57l17 1.5-7.5 11.2Z" fill="#e53935"/><circle cx="252" cy="38" r="11" fill="#e53935"/><text x="252" y="42.5" font-size="12" font-weight="800" fill="#fff" text-anchor="middle" font-family="Figtree,sans-serif">1</text><rect x="54" y="120" width="212" height="50" rx="12" fill="#1f1f1f"/><g fill="none" stroke="#c3c3c3" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M66 138v-3l8-8 3 3-8 8Z"/><path d="M88 138l10-10M92 128h6v6"/><rect x="110" y="128" width="11" height="10" rx="2"/><path d="M136 127.5l5.5 2.5-3 6.5-5.5-2.5Z"/></g><circle cx="161" cy="133" r="9" fill="rgba(59,130,246,.25)"/><path d="M156 138l10-10M160 128h6v6" stroke="#93c5fd" stroke-width="1.6" fill="none" stroke-linecap="round"/><path d="M62 148h196" stroke="#333"/><g>${PAL.map((p,i)=>`<circle cx="${70+i*18}" cy="159" r="5.5" fill="${p}" stroke="rgba(255,255,255,.3)"/>`).join('')}</g><circle cx="70" cy="159" r="8" fill="none" stroke="#93c5fd" stroke-width="1.5"/><circle cx="210" cy="159" r="2" fill="#c3c3c3"/><circle cx="226" cy="159" r="3.5" fill="#c3c3c3"/><circle cx="245" cy="159" r="5" fill="#c3c3c3"/></svg>`,
- hide:`<svg viewBox="0 0 320 180"><rect x="30" y="22" width="260" height="136" rx="8" fill="#f4f5f7"/><text x="48" y="52" font-size="12" fill="#3a3f47" font-family="Figtree,sans-serif">Ana Souza</text><rect x="44" y="62" width="128" height="20" rx="6" fill="rgba(156,77,224,.06)" stroke="#9c4de0" stroke-width="1.6" stroke-dasharray="4 4"/><text x="50" y="76" font-size="12" fill="#3a3f47" font-family="Figtree,sans-serif">${L==='pt'?'ana@exemplo.com':'ana@example.com'}</text><g>${[...Array(18)].map((_,i)=>`<rect x="${46+(i%9)*14}" y="${94+Math.floor(i/9)*14}" width="14" height="14" fill="${['#c9ccd3','#b3b8c2','#d8dbe0','#a7adb8','#cfd2d8'][(i*7)%5]}"/>`).join('')}</g><text x="186" y="112" font-size="11" fill="#6b7280" font-family="Figtree,sans-serif">CPF</text><rect x="44" y="132" width="96" height="8" rx="4" fill="#d6dae0"/><rect x="186" y="62" width="86" height="26" rx="13" fill="#1f1f1f"/><text x="229" y="79" font-size="10.5" fill="#fff" text-anchor="middle" font-family="Figtree,sans-serif">${L==='pt'?'esconder 2':'hide 2'}</text></svg>`,
- pin:`<svg viewBox="0 0 320 180"><rect x="18" y="18" width="284" height="150" rx="8" fill="#2a2f39"/><rect x="18" y="18" width="284" height="20" rx="8" fill="#323844"/><rect x="34" y="54" width="120" height="8" rx="4" fill="#4a5161"/><rect x="34" y="70" width="160" height="8" rx="4" fill="#3d4350"/><rect x="34" y="86" width="90" height="8" rx="4" fill="#3d4350"/><rect x="34" y="118" width="140" height="8" rx="4" fill="#3d4350"/><g filter="url(#sh)"><rect x="150" y="62" width="140" height="92" rx="2" fill="#fff"/></g><defs><filter id="sh" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="8" stdDeviation="8" flood-opacity=".5"/></filter></defs><rect x="150" y="62" width="140" height="92" fill="none" stroke="#3b82f6" stroke-opacity=".6"/><rect x="162" y="96" width="70" height="7" rx="3.5" fill="#c7ccd4"/><rect x="162" y="110" width="100" height="7" rx="3.5" fill="#dde0e5"/><path d="M168 140 214 124" stroke="#e53935" stroke-width="3" stroke-linecap="round"/><rect x="208" y="68" width="76" height="20" rx="10" fill="rgba(31,31,31,.85)"/><g fill="none" stroke="#ddd" stroke-width="1.4" stroke-linecap="round"><path d="M216 82v-2l5-5 2 2-5 5Z"/><rect x="232" y="74" width="7" height="7" rx="1.5"/><path d="M247 78h.1M250 78h.1M253 78h.1"/><path d="M262 78h5M273 75l5 5M278 75l-5 5"/></g></svg>`,
- scroll:`<svg viewBox="0 0 320 180"><rect x="20" y="16" width="200" height="150" rx="8" fill="#f4f5f7"/><g fill="#d6dae0">${[0,1,2,3,4,5,6].map(i=>`<rect x="36" y="${30+i*18}" width="${[150,120,160,100,140,130,90][i]}" height="7" rx="3.5"/>`).join('')}</g><rect x="28" y="56" width="184" height="78" fill="none" stroke="#3b82f6" stroke-width="1.6"/><rect x="232" y="16" width="70" height="150" rx="8" fill="#1f1f1f"/><rect x="240" y="24" width="54" height="134" rx="4" fill="#2a2a2a"/><g fill="#555">${[...Array(10)].map((_,i)=>`<rect x="246" y="${30+i*11}" width="${[36,28,40,24,34,30,38,22,32,26][i]}" height="4" rx="2"/>`).join('')}</g><rect x="243" y="118" width="48" height="32" rx="3" fill="none" stroke="#3b82f6" stroke-width="1.5"/><rect x="62" y="142" width="116" height="20" rx="10" fill="#1f1f1f"/><circle cx="76" cy="152" r="4" fill="#ef4444"/><text x="122" y="156" font-size="10.5" fill="#fff" text-anchor="middle" font-family="Figtree,sans-serif">${L==='pt'?'Parar · 3 840 px':'Stop · 3,840 px'}</text></svg>`,
- record:`<svg viewBox="0 0 320 180"><rect x="50" y="18" width="220" height="150" rx="14" fill="#1f1f1f" stroke="rgba(255,255,255,.08)"/><rect x="58" y="26" width="204" height="78" rx="10" fill="rgba(255,255,255,.05)"/><rect x="92" y="34" width="136" height="62" rx="3" fill="#3a4150"/><circle cx="160" cy="65" r="13" fill="rgba(0,0,0,.45)"/><path d="M156 58v14l11-7Z" fill="#fff"/><text x="66" y="122" font-size="11" fill="#fff" font-family="Figtree,sans-serif">${L==='pt'?'0:42 · 24,3 MB':'0:42 · 24.3 MB'}</text><text x="66" y="136" font-size="10" fill="#a3a3a3" font-family="Figtree,sans-serif">${L==='pt'?'Vídeos\\Gravações de tela':'Videos\\Screen Recordings'}</text><rect x="58" y="144" width="204" height="18" rx="9" fill="#3b82f6"/><text x="160" y="156.5" font-size="10.5" font-weight="600" fill="#fff" text-anchor="middle" font-family="Figtree,sans-serif">${L==='pt'?'Comprimir para enviar':'Shrink to send'}</text></svg>`
-});
-const FEATS=[
- ['capture',{pt:'Pegue o que está sob o ponteiro',en:'Take what is under the pointer'},{pt:'A tela congela enquanto você escolhe. Arraste uma área ou clique na janela, botão ou texto que acende. Alt mostra o tamanho e as distâncias.',en:'The screen freezes while you pick. Drag an area, or click the window, button or text that lights up. Alt shows its size and distances.'}],
- ['draw',{pt:'Uma barra, sem menus',en:'One bar, no menus'},{pt:'Cada ferramenta tem 7 cores e 3 espessuras e lembra a sua escolha na próxima captura. Os passos numerados se renumeram sozinhos.',en:'Each tool has 7 colors and 3 sizes, and keeps your choice for the next capture. Numbered steps renumber themselves.'}],
- ['hide',{pt:'Esconda dados antes de enviar',en:'Hide data before you send'},{pt:'Com o Pixelar, e-mail, telefone, cartão e CPF ganham contorno. Um clique esconde cada um, ou todos de uma vez. Confira antes de enviar.',en:'With Pixelate, e-mails, phones, cards and CPF numbers get an outline. One click hides each, or all at once. Check before you send.'}],
- ['pin',{pt:'Fixe na tela e copie o texto',en:'Pin it and copy its text'},{pt:'F deixa a captura por cima das janelas, com zoom até 400%. Ctrl+Shift+C copia o texto da área. O histórico guarda as últimas 50.',en:'F keeps the capture above every window, with zoom up to 400%. Ctrl+Shift+C copies the text in the area. The history keeps the last 50.'}],
- ['scroll',{pt:'Páginas longas numa imagem só',en:'Long pages in one picture'},{pt:'Automático rola até você clicar em Parar. Manual deixa a roda com você, nos dois sentidos. Uma coluna ao lado mostra o que já foi pego.',en:'Automatic scrolls until you click Stop. Manual leaves the wheel to you, either way. A column beside it shows what is taken so far.'}],
- ['record',{pt:'Grave a área em vídeo',en:'Record the area as a video'},{pt:'G grava em MP4, com pausa. Parar salva e copia o arquivo. Comprimir para enviar faz uma cópia menor e mantém o original.',en:'G records it as MP4, with pause. Stop saves and copies the file. Shrink to send makes a smaller copy and keeps the original.'}]
-];
-const ALSO=[
- [{pt:'Lupa',en:'Magnifier'},{pt:'mostra o pixel sob o ponteiro, e C copia a cor em HEX, RGB ou HSL',en:'shows the pixel under the pointer, and C copies its color as HEX, RGB or HSL'}],
- [{pt:'Timer',en:'Timer'},{pt:'de 3 ou 5 segundos, pelo menu da bandeja',en:'of 3 or 5 seconds, from the tray menu'}],
- [{pt:'U',en:'U'},{pt:'traz de volta qualquer uma das últimas 10 áreas',en:'brings back any of the last 10 areas'}],
- [{pt:'Selecionar (V)',en:'Select (V)'},{pt:'move, recolore e apaga vários desenhos juntos',en:'moves, recolors and deletes several drawings at once'}],
- [{pt:'Desfocar e destacar',en:'Blur and spotlight'},{pt:'ao lado do pixelar, com raios de 4, 8 e 16 px',en:'beside pixelate, with radii of 4, 8 and 16 px'}],
- [{pt:'Tamanho exato',en:'Exact size'},{pt:'largura e altura digitadas, ou 1:1, 4:3, 16:9, 21:9',en:'typed width and height, or 1:1, 4:3, 16:9, 21:9'}],
- [{pt:'Cadeado',en:'Lock'},{pt:'segura a área no lugar para desenhar na borda',en:'holds the area in place to draw on its edge'}],
- [{pt:'Ímã',en:'Magnet'},{pt:'com Ctrl, os lados grudam em bordas a até 6 px',en:'with Ctrl, the sides stick to edges within 6 px'}],
- [{pt:'Fixar o que foi copiado',en:'Pin what you copied'},{pt:'imagem de outro app ou PNG, JPEG, BMP e GIF do disco',en:'an image from another app or a PNG, JPEG, BMP or GIF from disk'}],
- [{pt:'Copiar com moldura',en:'Copy with a frame'},{pt:'48 px de margem, cantos de 12 px e sombra suave',en:'48 px of margin, 12 px corners and a soft shadow'}],
- [{pt:'Claro e escuro',en:'Light and dark'},{pt:'seguindo o Windows, em português e inglês',en:'following Windows, in Portuguese and English'}],
- [{pt:'Atualiza sozinho',en:'Updates itself'},{pt:'e confere a assinatura de cada download antes',en:'and checks each download\'s signature first'}]
-];
-const two=o=>`<span class="pt">${o.pt}</span><span class="en">${o.en}</span>`;
-function drawFeats(){const art=ART();$('#feats').innerHTML=FEATS.map(([k,h,p,n])=>`<article class="feat"><div class="art">${art[k]}</div><div class="txt"><h3>${two(h)}${n?`<span class="next">${two(N)}</span>`:''}</h3><p>${two(p)}</p></div></article>`).join('')}
-$('#more').innerHTML=ALSO.map(([h,p,n])=>`<li><b>${two(h)}</b> ${two(p)}${n?` <span class="next">${two(N)}</span>`:''}</li>`).join('');
-
-/* ---------- shortcuts ---------- */
-const SC=[
- ['Ctrl+Shift+S',{pt:'Capturar uma área',en:'Capture an area'}],
- ['Ctrl+Shift+A',{pt:'Capturar o monitor inteiro sob o ponteiro',en:'Capture the whole monitor under the pointer'}],
- ['Ctrl+Shift+W',{pt:'Capturar a janela ativa',en:'Capture the active window'}],
- [{pt:'Clique',en:'Click'},{pt:'Pegar a janela ou o elemento aceso',en:'Take the lit window or element'}],
- ['Alt',{pt:'Medir o elemento aceso e as distâncias em volta',en:'Measure the lit element and the gaps around it'}],
- [{pt:'Ctrl ao arrastar',en:'Ctrl while dragging'},{pt:'Grudar os lados da área nas bordas próximas',en:'Stick the area\'s sides to nearby edges'},0,'Control'],
- ['Enter',{pt:'Copiar',en:'Copy'}],
- ['Ctrl+C',{pt:'Copiar',en:'Copy'}],
- ['Ctrl+S',{pt:'Salvar',en:'Save'}],
- ['Ctrl+Shift+C',{pt:'Copiar o texto da área',en:'Copy the text in the area'}],
- ['F',{pt:'Fixar na tela',en:'Pin to the screen'}],
- ['G',{pt:'Gravar a área em vídeo',en:'Record the area as a video'}],
- ['U',{pt:'Área anterior, entre as últimas 10',en:'Older of the last 10 areas'}],
- ['Shift+U',{pt:'Área seguinte, entre as últimas 10',en:'Newer of the last 10 areas'}],
- ['C',{pt:'Copiar a cor sob o ponteiro (HEX, RGB ou HSL)',en:'Copy the color under the pointer (HEX, RGB or HSL)'}],
- ['Ctrl+Z',{pt:'Desfazer',en:'Undo'}],
- ['Ctrl+Y',{pt:'Refazer',en:'Redo'}],
- [{pt:'Setas',en:'Arrows'},{pt:'Mover 1 pixel',en:'Move by 1 pixel'},0,'ArrowLeft ArrowRight ArrowUp ArrowDown'],
- [{pt:'Shift+setas',en:'Shift+arrows'},{pt:'Redimensionar 1 pixel',en:'Resize by 1 pixel'},0,'Shift+ArrowLeft Shift+ArrowRight Shift+ArrowUp Shift+ArrowDown'],
- ['P',{pt:'Caneta',en:'Pen'}],['L',{pt:'Linha',en:'Line'}],['A',{pt:'Seta',en:'Arrow'}],['R',{pt:'Retângulo',en:'Rectangle'}],['E',{pt:'Elipse',en:'Ellipse'}],
- ['M',{pt:'Marca-texto',en:'Highlighter'}],['T',{pt:'Texto',en:'Text'}],['N',{pt:'Passos numerados',en:'Numbered steps'}],
- ['X',{pt:'Pixelar',en:'Pixelate'}],['S',{pt:'Destacar',en:'Spotlight'}],['B',{pt:'Desfocar',en:'Blur'}],
- ['V',{pt:'Selecionar desenhos: caixa ou Shift+clique',en:'Select drawings: a box or Shift+click'}],
- [{pt:'Ctrl+A com V',en:'Ctrl+A with V'},{pt:'Selecionar todos os desenhos',en:'Select every drawing'},0,'Ctrl+A'],
- [{pt:'Ctrl+D com V',en:'Ctrl+D with V'},{pt:'Duplicar os desenhos escolhidos',en:'Duplicate the selected drawings'},0,'Ctrl+D'],
- [{pt:'Roda do mouse',en:'Mouse wheel'},{pt:'Espessura do desenho, ou o que está em volta de um elemento aceso',en:'Thickness of the drawing, or the parent of a lit element'}],
- [{pt:'Ctrl+roda',en:'Ctrl+wheel'},{pt:'Zoom num pin ou captura com rolagem, até 400%',en:'Zoom a pin or a scrolling capture, up to 400%'}],
- [{pt:'Ctrl+V num pin',en:'Ctrl+V on a pin'},{pt:'Fixar também a imagem copiada',en:'Pin the copied image too'},0,'Ctrl+V'],
- [{pt:'Duplo clique num texto',en:'Double click a text'},{pt:'Editar o texto',en:'Edit it'}],
- ['Esc',{pt:'Largar a forma ou a ferramenta, depois cancelar',en:'Drop the shape or tool, then cancel'},0,'Escape'],
- [{pt:'Clique direito',en:'Right click'},{pt:'Como Esc, mas limpa a área antes de cancelar',en:'Same as Esc, but clears the area before it cancels'}]
-];
-const keyText=k=>typeof k==='string'?k:T(k);
-const keysHtml=k=>keyText(k).split('+').map(p=>`<kbd>${p}</kbd>`).join(' ');
-function drawSc(){const q=$('#find').value.trim().toLowerCase();
- const rows=SC.filter(r=>!q||(keyText(r[0])+' '+T(r[1])).toLowerCase().includes(q));
- $('#sc').innerHTML=rows.length?rows.map(r=>`<div class="r" data-i="${SC.indexOf(r)}"><div class="ks">${keysHtml(r[0])}</div><div>${T(r[1])}${r[2]?` <span class="next">${T(N)}</span>`:''}</div></div>`).join(''):`<p class="empty">${L==='pt'?'Nenhum atalho com isso.':'No shortcut matches.'}</p>`}
-$('#find').addEventListener('input',drawSc);
-$('#press').addEventListener('keydown',e=>{
- if(e.key==='Tab')return;e.preventDefault();
- if(['Control','Shift','Alt','Meta'].includes(e.key)&&!(e.key==='Alt'||e.key==='Control'))return;
- const parts=[];if(e.ctrlKey&&e.key!=='Control')parts.push('Ctrl');if(e.shiftKey&&e.key!=='Shift')parts.push('Shift');
- const name=e.key.length===1?e.key.toUpperCase():e.key;parts.push(name);const combo=parts.join('+');
- const i=SC.findIndex(r=>(r[3]||(typeof r[0]==='string'?r[0]:'')).split(' ').includes(combo));
- const ans=$('#ans');
- if(i<0){ans.innerHTML=`${combo.split('+').map(p=>`<kbd>${p}</kbd>`).join(' ')} <span style="color:var(--soft);font-weight:500">${L==='pt'?'não faz nada no capta':'does nothing in capta'}</span>`;return}
- ans.innerHTML=`${keysHtml(SC[i][0])} ${T(SC[i][1])}${SC[i][2]?` <span class="next">${T(N)}</span>`:''}`;
- $('#find').value='';drawSc();
- document.querySelectorAll('#sc .r').forEach(r=>r.classList.toggle('hit',+r.dataset.i===i));
- const row=document.querySelector(`#sc .r[data-i="${i}"]`),box=$('#sc');if(row)box.scrollTop=row.offsetTop-box.offsetTop-box.clientHeight/2});
-
-/* ---------- news ---------- */
-const CAT={capture:{pt:'Captura',en:'Capture'},draw:{pt:'Desenho',en:'Drawing'},keep:{pt:'Fixar e copiar',en:'Pin and copy'},rec:{pt:'Gravação',en:'Recording'},app:{pt:'App e atualizações',en:'App and updates'}};
-const RELS=[
- [{pt:'0.12.0',en:'0.12.0'},{pt:'20 de dezembro de 2026',en:'December 20, 2026'},[
-  ['rec',{pt:'<b>Gravar a área em MP4</b> com G: painel com pausa, cadeado e cronômetro, que se apaga a 35% longe do ponteiro.',en:'<b>Record the area as MP4</b> with G: a panel with pause, lock and a clock, which fades to 35% away from the pointer.'}],
-  ['rec',{pt:'<b>Comprimir para enviar</b>: uma cópia menor ao lado do original, de 10% a 90% do tamanho, com progresso e Cancelar.',en:'<b>Shrink to send</b>: a smaller copy beside the original, 10% to 90% of its size, with progress and Cancel.'}],
-  ['capture',{pt:'<b>Rolagem Automática e Manual</b>, para cima ou para baixo, com miniatura de 104 px ao lado da área.',en:'<b>Automatic and Manual scrolling</b>, up or down, with a 104 px thumbnail beside the area.'}],
-  ['capture',{pt:'<b>Tamanho exato e proporção</b> pelo ▾ ao lado do tamanho, e um <b>cadeado</b> que segura a área.',en:'<b>Exact size and ratio</b> from the ▾ beside the size, and a <b>lock</b> that holds the area.'}],
-  ['capture',{pt:'<b>Ímã com Ctrl</b>: os lados da área grudam em bordas de caixas e janelas a até 6 px.',en:'<b>Magnet with Ctrl</b>: the area\'s sides stick to box and window edges within 6 px.'}],
-  ['keep',{pt:'<b>Fixar uma imagem copiada</b> ou um arquivo do disco, pela bandeja. Ctrl+V num pin fixa outra.',en:'<b>Pin a copied image</b> or a file from disk, from the tray. Ctrl+V on a pin pins another.'}],
-  ['keep',{pt:'<b>Copiar com moldura</b>: 48 px de margem transparente, cantos de 12 px e sombra suave.',en:'<b>Copy with a frame</b>: 48 clear pixels around it, 12 px corners and a soft shadow.'}],
-  ['draw',{pt:'<b>Arrastar um grupo de desenhos ficou liso</b>: o contorno de cada um some enquanto o grupo anda.',en:'<b>Dragging a group of drawings stays smooth</b>: each drawing\'s outline hides while the group moves.'}]]],
- [{pt:'0.11.0',en:'0.11.0'},{pt:'19 de dezembro de 2026',en:'December 19, 2026'},[
-  ['draw',{pt:'<b>Desfocar (B)</b> ao lado do pixelar e do destacar, com raios de 4, 8 e 16 px.',en:'<b>Blur (B)</b> beside pixelate and spotlight, with radii of 4, 8 and 16 px.'}],
-  ['draw',{pt:'<b>Selecionar (V) vários desenhos</b> com uma caixa, além de Ctrl+A, Ctrl+D e Tab.',en:'<b>Select (V) several drawings</b> with a box, plus Ctrl+A, Ctrl+D and Tab.'}],
-  ['capture',{pt:'<b>A detecção acha cards quase da cor do fundo</b>, como #1e1e1e sobre #181818, com 17% menos processador.',en:'<b>Detection finds cards barely apart from the background</b>, such as #1e1e1e on #181818, with 17% less processor time.'}],
-  ['app',{pt:'<b>Atualizações podem se instalar sozinhas</b> quando nenhuma janela do capta está aberta (desligado por padrão).',en:'<b>Updates can install on their own</b> once no capta window is open (off by default).'}],
-  ['draw',{pt:'<b>Arrastar um desenho rápido ficou liso</b>: uma pintura chegava a levar 31 ms.',en:'<b>Dragging a drawing fast stays smooth</b>: a paint used to take up to 31 ms.'}]]],
- [{pt:'0.10.2',en:'0.10.2'},{pt:'18 de dezembro de 2026',en:'December 18, 2026'},[
-  ['app',{pt:'<b>Abrir um capta mais novo substitui o antigo</b>, a não ser que ele tenha desenhos não salvos.',en:'<b>Opening a newer capta replaces the older one</b>, unless it holds unsaved drawings.'}],
-  ['keep',{pt:'<b>Copiar o texto não trava mais a janela</b> enquanto lê.',en:'<b>Copying the text no longer freezes the window</b> while it reads.'}],
-  ['app',{pt:'<b>Desligar o Windows espera os desenhos não salvos</b>, com o mesmo aviso do X.',en:'<b>Shutting down Windows waits for unsaved drawings</b>, with the same warning as the X.'}]]]
-];
-let cat='all';
-function drawNews(){
- $('#chips').innerHTML=[['all',{pt:'Tudo',en:'All'}],...Object.entries(CAT)].map(([k,v])=>`<button type="button" data-k="${k}" aria-pressed="${cat===k}">${T(v)}</button>`).join('');
- $('#rels').innerHTML=RELS.map(([v,d,items])=>{const its=items.filter(i=>cat==='all'||i[0]===cat);
-  return `<div class="rel${its.length?'':' gone'}"><div><h3>${T(v)}</h3><p class="d">${T(d)}</p></div><ul>${its.map(i=>`<li><span class="c">${T(CAT[i[0]])}</span><span>${T(i[1])}</span></li>`).join('')}</ul></div>`}).join('')}
-$('#chips').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;cat=b.dataset.k;drawNews()});
-
-/* ---------- language ---------- */
-function setLang(l){L=l;root.dataset.l=l;root.lang=l==='pt'?'pt-BR':'en';
- $('#lpt').setAttribute('aria-pressed',l==='pt');$('#len').setAttribute('aria-pressed',l==='en');
- $('#find').placeholder=l==='pt'?'Ex.: salvar, seta, Ctrl+S':'E.g. save, arrow, Ctrl+S';
- try{localStorage.setItem('capta-lang',l)}catch(_){}
- scene();render();drawFeats();snapLabels();if(state==='edit')buildBar();if(state!=='idle')setHint(state==='pick'?'start':'edit');drawSc();drawNews()}
-$('#lpt').addEventListener('click',()=>setLang('pt'));$('#len').addEventListener('click',()=>setLang('en'));
-let saved=null;try{saved=localStorage.getItem('capta-lang')}catch(_){}
-setLang(saved||((navigator.language||'').toLowerCase().startsWith('pt')?'pt':'en'));
-document.fonts&&document.fonts.ready.then(()=>{scene();render()});
-}
-</script>
-</body>
+    <footer>
+      <div class="container">
+        <div>
+          <a class="brand" href="#top"><img src="capta.png" alt="" />capta</a>
+          <p>
+            <span class="pt">Software livre sob a GNU GPL, versão 3 ou posterior.</span>
+            <span class="en">Free software under the GNU GPL, version 3 or later.</span>
+            <br />
+            <span class="unbroken">Copyright © 2026 Matheus Boeira Dias.</span>
+          </p>
+        </div>
+        <ul>
+          <li><a href="https://github.com/matheusboeira/capta">GitHub</a></li>
+          <li>
+            <a href="https://github.com/matheusboeira/capta/releases">
+              <span class="pt">Versões</span>
+              <span class="en">Releases</span>
+            </a>
+          </li>
+          <li><a href="https://github.com/matheusboeira/capta/blob/main/CHANGELOG.md">Changelog</a></li>
+          <li>
+            <a href="https://github.com/matheusboeira/capta/issues">
+              <span class="pt">Problemas e ideias</span>
+              <span class="en">Issues</span>
+            </a>
+          </li>
+          <li>
+            <a href="https://github.com/matheusboeira/capta/blob/main/LICENSE">
+              <span class="pt">Licença</span>
+              <span class="en">License</span>
+            </a>
+          </li>
+        </ul>
+      </div>
+    </footer>
+  </body>
 </html>
