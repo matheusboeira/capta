@@ -21,17 +21,19 @@ use windows::{
 };
 
 use super::{
+    app_window,
     chrome_painter::ChromePainter,
     copied_card::{self, preview_of},
     dialog::{scale_of, vanish},
     floating_window::{Surface, create_layered_window, present, register, shadow_room},
     messages::{WM_MOUSELEAVE, ask_for_leave_notice, client_origin, cursor_position, point_from, show_cursor},
     record_window::RecordKit,
+    video_editor_window,
     window_state::{self, Message},
 };
 use crate::{
     application::{
-        ports::{ShrinkJob, Shrinking, TextMeasure},
+        ports::{FilmFacts, ShrinkJob, Shrinking, TextMeasure},
         press::Press,
         recording::clock,
         video_card::{BADGE_TEXT, RecordedVideo, VideoAction, VideoCard},
@@ -62,6 +64,7 @@ pub struct Recorded {
 struct VideoWindow {
     kit: Rc<RecordKit>,
     area: Rect,
+    texts: &'static Texts,
     scale: Scale,
     preview: Image,
     painter: ChromePainter,
@@ -120,6 +123,7 @@ fn open(kit: Rc<RecordKit>, recorded: Recorded, texts: &'static Texts) -> Result
         preview: preview_of(&first_frame, card.picture().size())?,
         kit,
         area,
+        texts,
         scale,
         painter,
         card: RefCell::new(card),
@@ -272,6 +276,10 @@ impl VideoWindow {
             VideoAction::Folder => {
                 let _ = explorer::select_in_folder(self.card.borrow().copied_file());
             }
+            VideoAction::Edit => {
+                self.open_the_editor(window);
+                return HANDLED;
+            }
             VideoAction::Close => {
                 let _ = unsafe { KillTimer(Some(window), COUNT_TIMER) };
                 window_state::close(window);
@@ -282,6 +290,26 @@ impl VideoWindow {
         self.show(window);
 
         HANDLED
+    }
+
+    fn open_the_editor(&self, window: HWND) {
+        let facts = self.facts();
+        let video = self.card.borrow().original().to_path_buf();
+
+        match video_editor_window::open(&self.kit.video, &video, facts, self.area) {
+            Ok(()) => window_state::close(window),
+            Err(_) => app_window::announce_failure(self.kit.app_window, self.texts.video_editor.not_opened, self.texts),
+        }
+    }
+
+    fn facts(&self) -> FilmFacts {
+        let card = self.card.borrow();
+
+        FilmFacts {
+            size: card.video_size(),
+            length: card.length().as_millis() as i64,
+            has_sound: true,
+        }
     }
 
     fn start_shrinking(&self) {

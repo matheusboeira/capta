@@ -1,0 +1,796 @@
+use std::{
+    cell::{Cell, RefCell},
+    path::Path,
+    rc::Rc,
+    sync::Arc,
+};
+
+use windows::{
+    Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+        Graphics::Gdi::{BeginPaint, EndPaint, HDC, InvalidateRect, PAINTSTRUCT, UpdateWindow},
+        UI::{
+            Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus},
+            WindowsAndMessaging::{
+                HTCAPTION, KillTimer, MSG, PostMessageW, SHOW_WINDOW_CMD, SIZE_MINIMIZED, SW_MAXIMIZE, SW_MINIMIZE,
+                SW_RESTORE, SetTimer, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CLOSE,
+                WM_COMMAND, WM_CTLCOLOREDIT, WM_ENDSESSION, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDBLCLK,
+                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT,
+                WM_QUERYENDSESSION, WM_SETCURSOR, WM_SIZE, WM_TIMER,
+            },
+        },
+    },
+    core::Result,
+};
+
+use super::{
+    editor_window,
+    messages::{
+        WM_MOUSELEAVE, ask_for_leave_notice, client_origin, cursor_position, held_modifiers, is_modifier_key, key_from,
+        low_word, point_from, show_cursor, wheel_delta, whole_notches,
+    },
+    overlay::{TIP_DELAY_MS, TIP_TIMER},
+    picture_scene::show,
+    text_field::{self, FOCUS_LOST, TEXT_CHANGED, TextField},
+    video_painter::{Reel, VideoPainter, colors_for},
+    window_state::{self, Message},
+};
+use crate::{
+    application::{
+        caption::WindowState,
+        ports::{FilmFacts, FilmNews, SettingsStore, VideoStudio},
+        video_editor::{EditorFonts, Footage, Outcome, Purpose, Reaction, VideoEditor},
+        video_layout::{first_window, smallest_window},
+        video_transport::inside_the_field,
+    },
+    domain::{
+        geometry::{Point, Rect, Size},
+        image::Image,
+        montage::Clip,
+        texts::texts,
+    },
+    infrastructure::{
+        clipboard,
+        fonts::Fonts,
+        frame::Frame,
+        gdi::{from_win_rect, win_rect},
+        process::release_free_heap_memory,
+        resampling::{Zooming, resample},
+        screen_areas::work_area_around,
+        theme::system_theme,
+        video_export::drawn_over,
+    },
+};
+
+const HANDLED: Option<LRESULT> = Some(LRESULT(0));
+const CURSOR_WAS_SET: Option<LRESULT> = Some(LRESULT(1));
+const FILM_HAS_NEWS: u32 = WM_APP + 3;
+const JOB_TIMER: usize = 2;
+const JOB_MS: u32 = 33;
+const NOTICE_TIMER: usize = 3;
+const NOTICE_MS: u32 = 3_000;
+const LONGEST_TEXT: usize = 200;
+const HEAD_REACH: i32 = 8;
+const WHOLE: i32 = 1_000;
+
+pub struct VideoKit {
+    pub app_window: HWND,
+    pub settings: Rc<dyn SettingsStore>,
+    pub studio: Rc<dyn VideoStudio>,
+    pub plain: Rc<Fonts>,
+    pub strong: Rc<Fonts>,
+    pub drawn: Rc<Fonts>,
+}
+
+struct EditingWindow {
+    kit: Rc<VideoKit>,
+    editor: RefCell<VideoEditor>,
+    painter: VideoPainter,
+    field: TextField,
+    shown: RefCell<Option<Image>>,
+    picture: RefCell<Option<Frame>>,
+    pictures: RefCell<Vec<Option<Image>>>,
+    strip: RefCell<Image>,
+    loudness: RefCell<Vec<f32>>,
+    head: Cell<Rect>,
+    wheel_rest: Cell<i32>,
+}
+
+pub fn open(kit: &Rc<VideoKit>, video: &Path, facts: FilmFacts, near: Rect) -> Result<()> {
+    let work = work_area_around(near).unwrap_or(near);
+    let (window, area) = create(kit, video, facts, work)?;
+    editor_window::lead_the_other_windows(window);
+    editor_window::show_at(window, area);
+
+    Ok(())
+}
+
+fn create(kit: &Rc<VideoKit>, video: &Path, facts: FilmFacts, work: Rect) -> Result<(HWND, Rect)> {
+    let texts = texts(kit.settings.load().language);
+    let window = editor_window::create(work, texts.video_editor.edit)?;
+    let scale = editor_window::scale_of(window);
+    let area = first_window(work, scale);
+    let film = kit.studio.open(video, wake_of(window));
+    let footage = Footage { path: video.to_path_buf(), facts };
+    let fonts = EditorFonts {
+        plain: kit.plain.clone(),
+        strong: kit.strong.clone(),
+        drawn: kit.drawn.clone(),
+    };
+    let editor = VideoEditor::new(Rc::clone(&kit.studio), film, footage, (area.size(), scale), (fonts, texts));
+    let painter = VideoPainter {
+        plain: kit.plain.clone(),
+        strong: kit.strong.clone(),
+        scale,
+        colors: colors_for(system_theme()),
+    };
+
+    let state = EditingWindow {
+        kit: Rc::clone(kit),
+        editor: RefCell::new(editor),
+        painter,
+        field: TextField::create(window, LONGEST_TEXT)?,
+        shown: RefCell::default(),
+        picture: RefCell::default(),
+        pictures: RefCell::default(),
+        strip: RefCell::new(Image { width: 0, height: 0, bgra_pixels: Vec::new() }),
+        loudness: RefCell::default(),
+        head: Cell::default(),
+        wheel_rest: Cell::new(0),
+    };
+
+    state.compose_strip();
+    editor_window::cut_out_the_children(window);
+    window_state::become_window_of(window, state, editing_proc);
+
+    Ok((window, area))
+}
+
+fn wake_of(window: HWND) -> Arc<dyn Fn() + Send + Sync> {
+    let window = window.0 as isize;
+
+    Arc::new(move || {
+        let _ = unsafe { PostMessageW(Some(HWND(window as _)), FILM_HAS_NEWS, WPARAM(0), LPARAM(0)) };
+    })
+}
+
+pub fn forward_key(message: &MSG) -> bool {
+    text_field::forward_key(message, editor_window::CLASS)
+}
+
+unsafe extern "system" fn editing_proc(window: HWND, id: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let message = Message { window, id, wparam, lparam };
+
+    let answer = editor_window::handle_frame(message)
+        .unwrap_or_else(|| window_state::dispatch::<EditingWindow>(message, |editing| editing.handle(message)));
+
+    if id == WM_NCDESTROY {
+        release_free_heap_memory();
+    }
+
+    answer
+}
+
+impl EditingWindow {
+    fn handle(&self, message: Message) -> Option<LRESULT> {
+        let Message { window, id, wparam, lparam } = message;
+
+        match id {
+            WM_PAINT => self.paint(window),
+            FILM_HAS_NEWS => self.hear_the_film(window),
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => self.press(window, point_from(lparam)),
+            WM_MOUSEMOVE => self.move_pointer(window, point_from(lparam)),
+            WM_LBUTTONUP => self.release(window),
+            WM_CAPTURECHANGED => self.let_go(window),
+            WM_MOUSELEAVE => self.hover(window, None),
+            WM_MOUSEWHEEL => self.turn_wheel(window, wheel_delta(wparam)),
+            WM_SETCURSOR => self.set_cursor(window),
+            WM_KEYDOWN if is_modifier_key(wparam) => None,
+            WM_KEYDOWN => self.key(window, wparam),
+            WM_COMMAND => self.hear_the_field(window, wparam.0 >> 16),
+            WM_CTLCOLOREDIT => Some(self.color_the_field(wparam)),
+            WM_ACTIVATE => self.light(window, low_word(wparam.0) != WA_INACTIVE),
+            WM_SIZE => self.resize(window, wparam),
+            WM_NCHITTEST => self.hit_test(window, lparam),
+            WM_GETMINMAXINFO => Some(editor_window::limit_size(lparam, smallest_window(self.painter.scale))),
+            WM_CLOSE => self.warn_before_closing(window),
+            editor_window::WARN_BEFORE_QUITTING => self.warn_before_quitting(window),
+            WM_QUERYENDSESSION => self.hold_ending(window),
+            WM_ENDSESSION => Some(editor_window::ending_settled(window, wparam)),
+            WM_TIMER => self.take_time(window, wparam.0),
+            _ => None,
+        }
+    }
+
+    fn take_time(&self, window: HWND, timer: usize) -> Option<LRESULT> {
+        match timer {
+            TIP_TIMER => self.show_tip(window),
+            JOB_TIMER => self.follow_the_job(window),
+            NOTICE_TIMER => self.end_notice(window),
+            _ => None,
+        }
+    }
+
+    fn hear_the_film(&self, window: HWND) -> Option<LRESULT> {
+        let news = self.editor.borrow().film().news();
+        news.into_iter().for_each(|news| self.take(window, news));
+
+        HANDLED
+    }
+
+    fn take(&self, window: HWND, news: FilmNews) {
+        self.editor.borrow_mut().hear(&news);
+
+        match news {
+            FilmNews::Shown { picture, .. } => {
+                self.shown.replace(Some(picture));
+                self.follow_the_playing(window);
+            }
+            FilmNews::StripPicture { index, picture } => self.keep_in_the_strip(window, index, picture),
+            FilmNews::Loudness(loudness) => {
+                self.loudness.replace(loudness);
+                repaint(window);
+            }
+            FilmNews::Opened(_) | FilmNews::Ended | FilmNews::Failed => {
+                self.refresh(window);
+            }
+        }
+    }
+
+    fn follow_the_playing(&self, window: HWND) {
+        self.compose_picture();
+        let (layout, clock) = {
+            let editor = self.editor.borrow();
+            let [now, total] = editor.transport().clock;
+
+            (*editor.layout(), now.1.union(total.1).inflated(HEAD_REACH))
+        };
+        let head = self.head_area();
+        repaint_now(window, layout.picture());
+        repaint_now(window, clock);
+        repaint_now(window, self.head.replace(head));
+        repaint_now(window, head);
+    }
+
+    fn head_area(&self) -> Rect {
+        let editor = self.editor.borrow();
+        let (layout, at) = (editor.layout(), editor.at());
+
+        layout.head(at).union(layout.head_knob(at)).inflated(self.painter.scale.px(HEAD_REACH / 2))
+    }
+
+    fn compose_picture(&self) {
+        let editor = self.editor.borrow();
+        let size = editor.layout().picture().size();
+        let shown = self.shown.borrow();
+        let clips = editor.shown();
+        let fitted = shown.as_ref().and_then(|picture| fitted(picture, clips, (&self.kit.drawn, size)));
+        self.picture.replace(fitted);
+    }
+
+    fn keep_in_the_strip(&self, window: HWND, index: usize, picture: Image) {
+        let slots = self.editor.borrow().layout().strip_slots().len();
+        let mut pictures = self.pictures.borrow_mut();
+        pictures.resize_with(slots, || None);
+
+        if let Some(kept) = pictures.get_mut(index) {
+            *kept = Some(picture);
+        }
+
+        drop(pictures);
+        self.compose_strip();
+        repaint_area(window, self.editor.borrow().layout().strip());
+    }
+
+    fn compose_strip(&self) {
+        let layout = *self.editor.borrow().layout();
+        let strip = layout.strip();
+
+        let Ok(mut whole) = Frame::blank(strip.size()) else {
+            return;
+        };
+
+        whole.fill(whole.bounds(), Point::default(), self.painter.colors.empty_strip);
+
+        for (slot, picture) in layout.strip_slots().into_iter().zip(self.pictures.borrow().iter()) {
+            let frame = picture.as_ref().and_then(|picture| Frame::from_image(picture).ok());
+            let place = slot.translated(strip.origin().opposite());
+            frame.iter().for_each(|frame| whole.stretch(frame, frame.bounds(), place));
+        }
+
+        self.strip.replace(whole.image());
+    }
+
+    fn refresh(&self, window: HWND) -> Option<LRESULT> {
+        self.compose_picture();
+        self.follow_the_field();
+        self.head.set(self.head_area());
+        repaint(window);
+
+        HANDLED
+    }
+
+    fn follow_the_field(&self) {
+        let (slot, words, scale) = {
+            let editor = self.editor.borrow();
+            let field = editor.transport().picked.and_then(|picked| picked.field);
+
+            (field.map(|field| inside_the_field(editor.layout(), field)), editor.written_words(), editor.layout().scale)
+        };
+
+        let Some((slot, words)) = slot.zip(words) else {
+            self.field.show(false);
+            return;
+        };
+
+        if !self.field.has_focus() && self.field.text() != words {
+            self.field.write(&words);
+        }
+
+        self.field.place(slot, &self.kit.plain, scale);
+        self.field.show(true);
+    }
+
+    fn hear_the_field(&self, window: HWND, code: usize) -> Option<LRESULT> {
+        let typed = self.field.text();
+        let is_new = self.editor.borrow().written_words().is_some_and(|words| words != typed);
+
+        match code {
+            TEXT_CHANGED if is_new && self.field.has_focus() => {
+                self.editor.borrow_mut().retype(&typed);
+                self.refresh(window)
+            }
+            FOCUS_LOST => {
+                self.follow_the_field();
+                HANDLED
+            }
+            _ => None,
+        }
+    }
+
+    fn color_the_field(&self, wparam: WPARAM) -> LRESULT {
+        text_field::paint_over(HDC(wparam.0 as _), self.painter.colors.text, self.painter.colors.well)
+    }
+
+    fn press(&self, window: HWND, at: Point) -> Option<LRESULT> {
+        self.take_the_keys_back(window);
+        unsafe { SetCapture(window) };
+        let was_picked = self.editor.borrow().picked();
+        let reaction = self.editor.borrow_mut().press(at, held_modifiers());
+        let is_another = self.editor.borrow().picked() != was_picked;
+
+        if is_another {
+            self.field.write(&self.editor.borrow().written_words().unwrap_or_default());
+        }
+
+        self.react(window, reaction)
+    }
+
+    fn take_the_keys_back(&self, window: HWND) {
+        if self.field.has_focus() {
+            let _ = unsafe { SetFocus(Some(window)) };
+        }
+    }
+
+    fn react(&self, window: HWND, reaction: Reaction) -> Option<LRESULT> {
+        match reaction {
+            Reaction::Nothing => HANDLED,
+            Reaction::Minimize => show_as(window, SW_MINIMIZE),
+            Reaction::Maximize => self.switch_size(window),
+            Reaction::Close => {
+                window_state::close(window);
+                HANDLED
+            }
+            Reaction::Repaint => {
+                self.follow_the_rendering(window);
+                self.refresh(window)
+            }
+            Reaction::Write => {
+                self.refresh(window);
+                self.field.take_focus();
+                self.field.choose_everything();
+                HANDLED
+            }
+        }
+    }
+
+    fn switch_size(&self, window: HWND) -> Option<LRESULT> {
+        match editor_window::state_of(window) {
+            WindowState::Maximized => show_as(window, SW_RESTORE),
+            WindowState::Restored => show_as(window, SW_MAXIMIZE),
+        }
+    }
+
+    fn follow_the_rendering(&self, window: HWND) {
+        if self.editor.borrow().is_rendering() {
+            unsafe { SetTimer(Some(window), JOB_TIMER, JOB_MS, None) };
+        }
+    }
+
+    fn follow_the_job(&self, window: HWND) -> Option<LRESULT> {
+        let outcome = self.editor.borrow_mut().check_the_rendering();
+
+        if let Outcome::Finished { file, purpose } = &outcome {
+            self.deliver(file, *purpose);
+        }
+
+        if outcome == Outcome::Pending {
+            let saving = self.editor.borrow().transport().save;
+            repaint_area(window, saving);
+            return HANDLED;
+        }
+
+        let _ = unsafe { KillTimer(Some(window), JOB_TIMER) };
+        self.end_notice_later(window);
+
+        self.refresh(window)
+    }
+
+    fn deliver(&self, file: &Path, purpose: Purpose) {
+        let is_delivered = purpose == Purpose::Save || clipboard::copy_file(self.kit.app_window, file).is_ok();
+        let mut editor = self.editor.borrow_mut();
+
+        match is_delivered {
+            true => editor.tell_finished(file, purpose),
+            false => editor.tell_not_copied(),
+        }
+    }
+
+    fn end_notice_later(&self, window: HWND) {
+        unsafe { SetTimer(Some(window), NOTICE_TIMER, NOTICE_MS, None) };
+    }
+
+    fn end_notice(&self, window: HWND) -> Option<LRESULT> {
+        let _ = unsafe { KillTimer(Some(window), NOTICE_TIMER) };
+        self.editor.borrow_mut().end_notice();
+
+        repaint(window)
+    }
+
+    fn move_pointer(&self, window: HWND, at: Point) -> Option<LRESULT> {
+        if !self.editor.borrow().is_dragging() {
+            return self.hover(window, Some(at));
+        }
+
+        if self.editor.borrow_mut().move_to(at, held_modifiers()) {
+            self.refresh(window);
+        }
+
+        HANDLED
+    }
+
+    fn hover(&self, window: HWND, at: Option<Point>) -> Option<LRESULT> {
+        if at.is_some() {
+            let _ = ask_for_leave_notice(window);
+        }
+
+        if self.editor.borrow_mut().hover(at) {
+            unsafe { SetTimer(Some(window), TIP_TIMER, TIP_DELAY_MS, None) };
+            repaint(window);
+        }
+
+        HANDLED
+    }
+
+    fn show_tip(&self, window: HWND) -> Option<LRESULT> {
+        let _ = unsafe { KillTimer(Some(window), TIP_TIMER) };
+
+        if self.editor.borrow_mut().show_tip() {
+            repaint(window);
+        }
+
+        HANDLED
+    }
+
+    fn release(&self, window: HWND) -> Option<LRESULT> {
+        let _ = unsafe { ReleaseCapture() };
+
+        self.let_go(window)
+    }
+
+    fn let_go(&self, window: HWND) -> Option<LRESULT> {
+        let has_let_go = self.editor.try_borrow_mut().is_ok_and(|mut editor| editor.release());
+
+        if has_let_go {
+            self.refresh(window);
+        }
+
+        HANDLED
+    }
+
+    fn turn_wheel(&self, window: HWND, delta: i32) -> Option<LRESULT> {
+        let (notches, rest) = whole_notches(self.wheel_rest.get() + delta);
+        self.wheel_rest.set(rest);
+
+        if self.editor.borrow_mut().turn_wheel(cursor_position(window), notches) {
+            repaint(window);
+        }
+
+        HANDLED
+    }
+
+    fn set_cursor(&self, window: HWND) -> Option<LRESULT> {
+        if self.is_over_the_field(cursor_position(window)) {
+            return None;
+        }
+
+        show_cursor(self.editor.borrow().cursor_at(cursor_position(window)));
+
+        CURSOR_WAS_SET
+    }
+
+    fn is_over_the_field(&self, at: Point) -> bool {
+        let field = self.editor.borrow().transport().picked.and_then(|picked| picked.field);
+
+        field.is_some_and(|field| field.contains(at))
+    }
+
+    fn key(&self, window: HWND, wparam: WPARAM) -> Option<LRESULT> {
+        if self.field.has_focus() {
+            self.take_the_keys_back(window);
+            return self.refresh(window);
+        }
+
+        let reaction = self.editor.borrow_mut().key(key_from(wparam), held_modifiers());
+
+        self.react(window, reaction)
+    }
+
+    fn light(&self, window: HWND, is_active: bool) -> Option<LRESULT> {
+        self.editor.borrow_mut().light(is_active);
+        repaint(window);
+
+        None
+    }
+
+    fn resize(&self, window: HWND, wparam: WPARAM) -> Option<LRESULT> {
+        if wparam.0 as u32 == SIZE_MINIMIZED {
+            return self.hover(window, None);
+        }
+
+        self.editor.borrow_mut().resize(editor_window::size_of_client(window));
+        self.compose_strip();
+
+        self.refresh(window)
+    }
+
+    fn hit_test(&self, window: HWND, lparam: LPARAM) -> Option<LRESULT> {
+        let at = point_from(lparam).translated(client_origin(window).opposite());
+
+        self.editor.borrow().moves_the_window_at(at).then_some(LRESULT(HTCAPTION as isize))
+    }
+
+    fn warn_before_closing(&self, window: HWND) -> Option<LRESULT> {
+        if !self.editor.borrow_mut().warn_of_unsaved_changes() {
+            return None;
+        }
+
+        let _ = unsafe { KillTimer(Some(window), NOTICE_TIMER) };
+        editor_window::bring_forward(window);
+
+        repaint(window)
+    }
+
+    fn warn_before_quitting(&self, window: HWND) -> Option<LRESULT> {
+        if !self.editor.borrow().has_unsaved_changes() {
+            return Some(editor_window::HAS_NOTHING_TO_LOSE);
+        }
+
+        self.warn_before_closing(window);
+        editor_window::bring_forward(window);
+
+        Some(editor_window::HAS_UNSAVED_DRAWINGS)
+    }
+
+    fn hold_ending(&self, window: HWND) -> Option<LRESULT> {
+        let warned = self.warn_before_quitting(window)?;
+        let reason = self.editor.borrow().texts().video_editor.unsaved;
+
+        Some(editor_window::hold_ending_for(window, warned, reason))
+    }
+
+    fn paint(&self, window: HWND) -> Option<LRESULT> {
+        let mut paint = PAINTSTRUCT::default();
+        let dc = unsafe { BeginPaint(window, &mut paint) };
+        let dirty = from_win_rect(paint.rcPaint);
+
+        if let Ok(mut scene) = Frame::blank(dirty.size()) {
+            self.compose(&mut scene, dirty.origin());
+            show(dc, &scene, dirty);
+        }
+
+        let _ = unsafe { EndPaint(window, &paint) };
+
+        HANDLED
+    }
+
+    fn compose(&self, scene: &mut Frame, origin: Point) {
+        let (picture, strip, loudness) = (self.picture.borrow(), self.strip.borrow(), self.loudness.borrow());
+        let reel = Reel {
+            picture: picture.as_ref(),
+            strip: &strip,
+            loudness: &loudness,
+        };
+        self.painter.paint(scene, origin, &self.editor.borrow(), reel);
+    }
+}
+
+pub fn fitted<'a>(
+    picture: &Image,
+    clips: impl Iterator<Item = &'a Clip>,
+    (fonts, size): (&Fonts, Size),
+) -> Option<Frame> {
+    let drawn = drawn_over(picture, clips, fonts)?;
+
+    if drawn.size() == size {
+        return Some(drawn);
+    }
+
+    let mut fitted = Frame::blank(size).ok()?;
+    let zooming = Zooming {
+        zoom: size.width * WHOLE / picture.width,
+        corner: Point::default(),
+        from: Point::default(),
+        to: fitted.bounds(),
+        origin: Point::default(),
+    };
+
+    resample(&mut fitted, &drawn, zooming);
+
+    Some(fitted)
+}
+
+fn show_as(window: HWND, command: SHOW_WINDOW_CMD) -> Option<LRESULT> {
+    let _ = unsafe { ShowWindow(window, command) };
+
+    HANDLED
+}
+
+fn repaint(window: HWND) -> Option<LRESULT> {
+    let _ = unsafe { InvalidateRect(Some(window), None, false) };
+
+    HANDLED
+}
+
+fn repaint_area(window: HWND, area: Rect) {
+    let _ = unsafe { InvalidateRect(Some(window), Some(&win_rect(area)), false) };
+}
+
+fn repaint_now(window: HWND, area: Rect) {
+    repaint_area(window, area);
+    let _ = unsafe { UpdateWindow(window) };
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DestroyWindow, DispatchMessageW, IsWindow, PM_REMOVE, PeekMessageW, SendMessageW,
+    };
+
+    use super::*;
+    use crate::{
+        application::{
+            ports::SettingsNotSaved,
+            video_editor::{Control, Saving, TOOLS},
+        },
+        domain::{
+            settings::Settings,
+            shapes::{Stroke, Tool},
+        },
+        infrastructure::{
+            fonts::{CHROME_FACE, TEXT_FACE},
+            video_file::{
+                VideoFiles,
+                tests::{record_a_white_screen_with_a_tone_after_the_cue, with_media_foundation},
+            },
+        },
+    };
+
+    const WORK: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1040 };
+    const LONGEST_WAIT: Duration = Duration::from_secs(20);
+
+    struct Defaults;
+
+    impl SettingsStore for Defaults {
+        fn load(&self) -> Settings {
+            Settings::default()
+        }
+
+        fn save(&self, _settings: &Settings) -> std::result::Result<(), SettingsNotSaved> {
+            Ok(())
+        }
+    }
+
+    fn kit() -> Rc<VideoKit> {
+        let fonts = Rc::new(Fonts::new(CHROME_FACE).unwrap());
+
+        Rc::new(VideoKit {
+            app_window: HWND::default(),
+            settings: Rc::new(Defaults),
+            studio: Rc::new(VideoFiles::new(Rc::new(Defaults))),
+            plain: fonts.clone(),
+            strong: fonts,
+            drawn: Rc::new(Fonts::new(TEXT_FACE).unwrap()),
+        })
+    }
+
+    fn pump_until(is_enough: impl Fn() -> bool) {
+        let began = Instant::now();
+
+        while !is_enough() {
+            assert!(began.elapsed() < LONGEST_WAIT, "it took too long");
+            let mut message = MSG::default();
+
+            while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+                unsafe { DispatchMessageW(&message) };
+            }
+
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn tell(window: HWND, id: u32, at: Point) {
+        let place = LPARAM(((at.y << 16) | at.x) as isize);
+        unsafe { SendMessageW(window, id, Some(WPARAM(0)), Some(place)) };
+    }
+
+    fn click(window: HWND, at: Point) {
+        tell(window, WM_LBUTTONDOWN, at);
+        tell(window, WM_LBUTTONUP, at);
+    }
+
+    #[test]
+    #[ignore]
+    fn a_drawing_made_in_a_hidden_window_is_saved_beside_the_recording() {
+        let folder = std::env::temp_dir().join("capta-video-editor-window");
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let video = folder.join("take.mp4");
+        assert!(with_media_foundation(|_| record_a_white_screen_with_a_tone_after_the_cue(&video)));
+        let _ = editor_window::register_class();
+        let facts = FilmFacts {
+            size: Size { width: 320, height: 240 },
+            length: 3_000,
+            has_sound: true,
+        };
+
+        let (window, area) = create(&kit(), &video, facts, WORK).unwrap();
+        editor_window::place(window, area);
+        let editing = window_state::state_of::<EditingWindow>(window).unwrap();
+        pump_until(|| editing.picture.borrow().is_some() && !editing.loudness.borrow().is_empty());
+        assert_eq!(editor_window::size_of_client(window), area.size());
+
+        let place = |control: Control| {
+            let editor = editing.editor.borrow();
+            let mut places = editor.column().into_iter().chain([(Control::Save, editor.transport().save)]);
+
+            places.find(|(place, _)| *place == control).unwrap().1.center()
+        };
+        let text = TOOLS.iter().position(|tool| *tool == Some(Tool::Text)).unwrap();
+        let middle = editing.editor.borrow().layout().picture().center();
+        click(window, place(Control::Tool(text)));
+        click(window, middle);
+        editing.field.write("Clique aqui");
+        editing.editor.borrow_mut().retype(&editing.field.text());
+        assert_eq!(editing.editor.borrow().written_words().as_deref(), Some("Clique aqui"));
+
+        let arrow = TOOLS.iter().position(|tool| *tool == Some(Tool::Stroke(Stroke::Arrow))).unwrap();
+        click(window, place(Control::Tool(arrow)));
+        tell(window, WM_LBUTTONDOWN, middle);
+        tell(window, WM_MOUSEMOVE, Point { x: middle.x - 90, y: middle.y - 60 });
+        tell(window, WM_LBUTTONUP, middle);
+        assert_eq!(editing.editor.borrow().bars().len(), 2);
+        assert!(editing.editor.borrow().has_unsaved_changes());
+
+        click(window, place(Control::Save));
+        pump_until(|| editing.editor.borrow().saving() == Saving::Done);
+        assert!(folder.join("take (editado).mp4").exists());
+        assert!(!editing.editor.borrow().has_unsaved_changes());
+
+        unsafe { DestroyWindow(window) }.unwrap();
+        assert!(!unsafe { IsWindow(Some(window)) }.as_bool());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+}

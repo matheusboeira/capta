@@ -17,16 +17,19 @@ use windows::{
     Win32::{
         Foundation::{FreeLibrary, HMODULE},
         Media::MediaFoundation::{
-            IMFAttributes, IMFMediaBuffer, IMFMediaType, IMFSample, IMFSinkWriter, IMFSourceReader, MF_MT_AVG_BITRATE,
-            MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
-            MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS,
-            MF_SOURCE_READER_ALL_STREAMS, MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING,
-            MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR,
-            MF_TRANSCODE_CONTAINERTYPE, MF_VERSION, MFMediaType_Video, MFSTARTUP_LITE, MFTranscodeContainerType_MPEG4,
-            MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_RGB32, MFVideoInterlace_Progressive,
+            IMFAttributes, IMFMediaBuffer, IMFMediaType, IMFSample, IMFSinkWriter, IMFSourceReader,
+            MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_BLOCK_ALIGNMENT,
+            MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE,
+            MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_PIXEL_ASPECT_RATIO,
+            MF_MT_SUBTYPE, MF_PD_DURATION, MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SOURCE_READER_ALL_STREAMS,
+            MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, MF_SOURCE_READER_FIRST_AUDIO_STREAM,
+            MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READER_MEDIASOURCE, MF_SOURCE_READERF_ENDOFSTREAM,
+            MF_SOURCE_READERF_ERROR, MF_TRANSCODE_CONTAINERTYPE, MF_VERSION, MFAudioFormat_AAC, MFAudioFormat_PCM,
+            MFMediaType_Audio, MFMediaType_Video, MFSTARTUP_LITE, MFTranscodeContainerType_MPEG4, MFVideoFormat_H264,
+            MFVideoFormat_HEVC, MFVideoFormat_RGB32, MFVideoInterlace_Progressive,
         },
         System::{
-            Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize},
+            Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize, StructuredStorage::PROPVARIANT},
             LibraryLoader::{GetProcAddress, LoadLibraryW},
         },
         UI::Shell::FOLDERID_Videos,
@@ -34,13 +37,16 @@ use windows::{
     core::{Error, GUID, HRESULT, HSTRING, Interface, PCSTR, PCWSTR, Result, s, w},
 };
 
-use super::screenshots;
+use super::{film::Mp4Film, screenshots, sound_capture::SoundCapture, video_export::export};
 use crate::{
-    application::ports::{Readiness, SettingsStore, ShrinkJob, Shrinking, VideoRecorder, VideoTake},
+    application::ports::{
+        EditOrder, Film, Readiness, SettingsStore, ShrinkJob, Shrinking, VideoRecorder, VideoStudio, VideoTake, Wake,
+    },
     domain::{
         geometry::Size,
         image::Image,
-        settings::{Settings, VideoFormat, VideoPlan, file_name},
+        settings::{Original, Settings, VideoFormat, VideoPlan, file_name},
+        sound::{Heard, Mixer, SMALLER_SOUND_BITRATE, SOUND_BITRATE, SOUND_CHANNELS, SOUND_RATE, frames_in, units_in},
         texts::texts,
     },
 };
@@ -57,11 +63,18 @@ const ENCODERS_TO_TRY: [&[bool]; 2] = [&[true, false], &[false]];
 const FORMATS_TO_TRY: [&[VideoFormat]; 2] = [&[VideoFormat::H264], &[VideoFormat::H265, VideoFormat::H264]];
 const ATTRIBUTES: u32 = 2;
 const READER_ATTRIBUTES: u32 = 1;
-const FIRST_VIDEO_STREAM: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+pub const FIRST_VIDEO_STREAM: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+pub const FIRST_SOUND_STREAM: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
 const ALL_STREAMS: u32 = MF_SOURCE_READER_ALL_STREAMS.0 as u32;
 const END_OF_STREAM: u32 = MF_SOURCE_READERF_ENDOFSTREAM.0 as u32;
+const WHOLE_FILE: u32 = MF_SOURCE_READER_MEDIASOURCE.0 as u32;
 const READ_ERROR: u32 = MF_SOURCE_READERF_ERROR.0 as u32;
 const PROGRESS_STEPS: u32 = 1_000;
+const SOUND_LAG: i64 = HUNDRED_NANOSECONDS_PER_SECOND / 5;
+const LAST_SOUND_WAIT: Duration = Duration::from_millis(500);
+const BITS_PER_BYTE: u32 = 8;
+const BITS_PER_SOUND_SAMPLE: u32 = 16;
+const BYTES_PER_SOUND_FRAME: u32 = SOUND_CHANNELS as u32 * BITS_PER_SOUND_SAMPLE / BITS_PER_BYTE;
 const USUAL_FRAMES_PER_SECOND: u32 = 30;
 const LOW_HALF: u64 = u32::MAX as u64;
 const HIGH_HALF: u32 = 32;
@@ -86,26 +99,45 @@ impl VideoFiles {
 }
 
 impl VideoRecorder for VideoFiles {
-    fn start(&self, size: Size) -> Option<Box<dyn VideoTake>> {
+    fn start(&self, size: Size, sounds: [bool; 2]) -> Option<Box<dyn VideoTake>> {
         let settings = self.settings.load();
         let folder = recordings_folder(settings.video_folder.clone()).ok()?;
         let stem = file_name(&settings.file_name, screenshots::now());
         let path = screenshots::free_path_ending_in(&folder, &stem, EXTENSION, |_| false);
 
-        Some(Box::new(Mp4Take::start(settings.video_plan(size), path)))
+        Some(Box::new(Mp4Take::start(settings.video_plan(size), path, sounds)))
     }
 
     fn shrink(&self, video: &Path, size: Size, length: Duration) -> Box<dyn ShrinkJob> {
         let settings = self.settings.load();
-        let path = smaller_path(video, texts(settings.language).smaller_suffix);
+        let path = path_beside(video, texts(settings.language).smaller_suffix);
         let bytes = std::fs::metadata(video).map_or(0, |file| file.len());
         let order = ShrinkOrder { source: video.to_path_buf(), size, length, bytes, settings };
 
-        Box::new(Mp4Shrink::start(order, path))
+        Box::new(Mp4Job::start(
+            path,
+            Box::new(move |foundation, target, progress| foundation.shrink(&order, target, progress)),
+        ))
     }
 }
 
-fn smaller_path(video: &Path, suffix: &str) -> PathBuf {
+impl VideoStudio for VideoFiles {
+    fn open(&self, video: &Path, wake: Wake) -> Box<dyn Film> {
+        Box::new(Mp4Film::open(video, wake))
+    }
+
+    fn render(&self, order: EditOrder) -> Box<dyn ShrinkJob> {
+        let settings = self.settings.load();
+        let path = path_beside(&order.video, texts(settings.language).video_editor.suffix);
+
+        Box::new(Mp4Job::start(
+            path,
+            Box::new(move |foundation, target, progress| export(foundation, (&order, &settings), target, progress)),
+        ))
+    }
+}
+
+fn path_beside(video: &Path, suffix: &str) -> PathBuf {
     let folder = video.parent().unwrap_or(Path::new(""));
     let stem = video.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
 
@@ -123,9 +155,9 @@ fn recordings_folder(chosen: Option<PathBuf>) -> Result<PathBuf> {
     Ok(folder)
 }
 
-struct Shot {
-    pixels: Vec<u32>,
-    at: Duration,
+pub struct Shot {
+    pub pixels: Vec<u32>,
+    pub at: Duration,
 }
 
 pub fn default_recordings_folder() -> Result<PathBuf> {
@@ -133,6 +165,7 @@ pub fn default_recordings_folder() -> Result<PathBuf> {
 }
 
 struct Mp4Take {
+    sound: Option<SoundCapture>,
     frames_per_second: u64,
     opened: Receiver<bool>,
     is_open: bool,
@@ -143,14 +176,17 @@ struct Mp4Take {
 }
 
 impl Mp4Take {
-    fn start(plan: VideoPlan, path: PathBuf) -> Mp4Take {
+    fn start(plan: VideoPlan, path: PathBuf, sounds: [bool; 2]) -> Mp4Take {
         let unfinished = screenshots::unfinished_copy_of(&path);
         let (frames, arriving) = mpsc::sync_channel(QUEUED_FRAMES);
         let (is_ready, opened) = mpsc::channel();
         let target = unfinished.clone();
-        let writer = thread::spawn(move || write_video(plan, &target, &arriving, &is_ready));
+        let (sound, heard) = sounds.contains(&true).then(|| SoundCapture::start(sounds)).unzip();
+        let reel = Reel { arriving, is_ready, soundtrack: heard.map(Soundtrack::new) };
+        let writer = thread::spawn(move || write_video(plan, &target, reel));
 
         Mp4Take {
+            sound,
             frames_per_second: u64::from(plan.frames_per_second),
             opened,
             is_open: false,
@@ -162,6 +198,7 @@ impl Mp4Take {
     }
 
     fn end(&mut self) -> bool {
+        self.sound.take();
         self.frames.take();
 
         self.writer.take().is_some_and(|writer| writer.join().unwrap_or(false))
@@ -189,6 +226,8 @@ impl VideoTake for Mp4Take {
     }
 
     fn add(&mut self, frame: Image, at: Duration) -> bool {
+        self.sound.iter().for_each(SoundCapture::begin);
+
         let Some(frames) = &self.frames else {
             return false;
         };
@@ -197,6 +236,18 @@ impl VideoTake for Mp4Take {
             Ok(()) | Err(TrySendError::Full(_)) => true,
             Err(TrySendError::Disconnected(_)) => false,
         }
+    }
+
+    fn pause(&mut self) {
+        self.sound.iter().for_each(SoundCapture::pause);
+    }
+
+    fn resume(&mut self) {
+        self.sound.iter().for_each(SoundCapture::resume);
+    }
+
+    fn misses_microphone(&self) -> bool {
+        self.sound.as_ref().is_some_and(SoundCapture::misses_microphone)
     }
 
     fn finish(mut self: Box<Self>) -> Option<PathBuf> {
@@ -224,7 +275,7 @@ struct ShrinkOrder {
     settings: Settings,
 }
 
-struct Mp4Shrink {
+pub struct Mp4Job {
     done: Arc<AtomicU32>,
     stops: Arc<AtomicBool>,
     worker: Option<JoinHandle<bool>>,
@@ -233,14 +284,33 @@ struct Mp4Shrink {
     outcome: Option<Shrinking>,
 }
 
-impl Mp4Shrink {
-    fn start(order: ShrinkOrder, path: PathBuf) -> Mp4Shrink {
+pub type Work = Box<dyn FnOnce(&MediaFoundation, &Path, &Progress) -> bool + Send>;
+
+#[derive(Default)]
+pub struct Progress {
+    done: Arc<AtomicU32>,
+    stops: Arc<AtomicBool>,
+}
+
+impl Progress {
+    pub fn is_stopped(&self) -> bool {
+        self.stops.load(Ordering::Relaxed)
+    }
+
+    pub fn reach(&self, at: i64, length: i64) {
+        self.done.store(share_done(at, length), Ordering::Relaxed);
+    }
+}
+
+impl Mp4Job {
+    pub fn start(path: PathBuf, work: Work) -> Mp4Job {
         let unfinished = screenshots::unfinished_copy_of(&path);
         let (done, stops) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicBool::new(false)));
-        let (shared_done, shared_stops, target) = (Arc::clone(&done), Arc::clone(&stops), unfinished.clone());
-        let worker = thread::spawn(move || shrink_video(&order, &target, &shared_done, &shared_stops));
+        let progress = Progress { done: Arc::clone(&done), stops: Arc::clone(&stops) };
+        let target = unfinished.clone();
+        let worker = thread::spawn(move || in_media_foundation(|foundation| work(foundation, &target, &progress)));
 
-        Mp4Shrink {
+        Mp4Job {
             done,
             stops,
             worker: Some(worker),
@@ -255,7 +325,7 @@ impl Mp4Shrink {
     }
 }
 
-impl ShrinkJob for Mp4Shrink {
+impl ShrinkJob for Mp4Job {
     fn state(&mut self) -> Shrinking {
         if let Some(outcome) = &self.outcome {
             return outcome.clone();
@@ -277,7 +347,7 @@ impl ShrinkJob for Mp4Shrink {
     }
 }
 
-impl Drop for Mp4Shrink {
+impl Drop for Mp4Job {
     fn drop(&mut self) {
         self.stops.store(true, Ordering::Relaxed);
         self.end();
@@ -285,21 +355,20 @@ impl Drop for Mp4Shrink {
     }
 }
 
-fn shrink_video(order: &ShrinkOrder, target: &Path, done: &AtomicU32, stops: &AtomicBool) -> bool {
+pub fn in_media_foundation(work: impl FnOnce(&MediaFoundation) -> bool) -> bool {
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let foundation = MediaFoundation::load();
-    let shrunk = foundation.as_ref().is_some_and(|foundation| foundation.shrink(order, target, done, stops));
+    let is_done = foundation.as_ref().is_some_and(work);
     drop(foundation);
     unsafe { CoUninitialize() };
 
-    shrunk
+    is_done
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Picture {
-    size: Size,
-    stride: i32,
-    frames_per_second: u32,
+pub struct Picture {
+    pub size: Size,
+    pub frames_per_second: u32,
 }
 
 struct Decoded {
@@ -308,13 +377,66 @@ struct Decoded {
     duration: i64,
 }
 
-fn write_video(plan: VideoPlan, path: &Path, arriving: &Receiver<Shot>, is_ready: &Sender<bool>) -> bool {
-    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-    let foundation = MediaFoundation::load();
-    let written = foundation.as_ref().is_some_and(|foundation| foundation.write(plan, path, arriving, is_ready));
+struct Reel {
+    arriving: Receiver<Shot>,
+    is_ready: Sender<bool>,
+    soundtrack: Option<Soundtrack>,
+}
+
+struct Soundtrack {
+    heard: Receiver<Heard>,
+    mixer: Mixer,
+}
+
+impl Soundtrack {
+    fn new(heard: Receiver<Heard>) -> Soundtrack {
+        Soundtrack { heard, mixer: Mixer::default() }
+    }
+
+    fn follow(&mut self, video: i64) -> SoundPiece {
+        while let Ok(heard) = self.heard.try_recv() {
+            self.mixer.add(&heard);
+        }
+
+        self.piece_until(video - SOUND_LAG)
+    }
+
+    fn end(&mut self, video: i64) -> SoundPiece {
+        while let Ok(heard) = self.heard.recv_timeout(LAST_SOUND_WAIT) {
+            self.mixer.add(&heard);
+        }
+
+        self.piece_until(video)
+    }
+
+    fn piece_until(&mut self, end: i64) -> SoundPiece {
+        let start = self.mixer.taken();
+        let samples = self.mixer.take_until(frames_in(end.max(0) as u64));
+
+        SoundPiece {
+            at: units_in(start) as i64,
+            duration: (units_in(self.mixer.taken()) - units_in(start)) as i64,
+            samples,
+        }
+    }
+}
+
+pub struct SoundPiece {
+    pub samples: Vec<i16>,
+    pub at: i64,
+    pub duration: i64,
+}
+
+pub struct Tape {
+    writer: IMFSinkWriter,
+    video: u32,
+    sound: Option<u32>,
+}
+
+fn write_video(plan: VideoPlan, path: &Path, reel: Reel) -> bool {
+    let is_ready = reel.is_ready.clone();
+    let written = in_media_foundation(|foundation| foundation.write(plan, path, reel));
     let _ = is_ready.send(false);
-    drop(foundation);
-    unsafe { CoUninitialize() };
 
     written
 }
@@ -339,7 +461,7 @@ impl Drop for Library {
     }
 }
 
-struct MediaFoundation {
+pub struct MediaFoundation {
     shutdown: Shutdown,
     create_attributes: CreateAttributes,
     create_media_type: CreateObject,
@@ -352,7 +474,7 @@ struct MediaFoundation {
 }
 
 impl MediaFoundation {
-    fn load() -> Option<MediaFoundation> {
+    pub fn load() -> Option<MediaFoundation> {
         let platform = Library::load(w!("mfplat.dll"))?;
         let read_write = Library::load(w!("mfreadwrite.dll"))?;
         let startup: Startup = platform.export(s!("MFStartup"))?;
@@ -372,42 +494,62 @@ impl MediaFoundation {
         unsafe { startup(MF_VERSION, MFSTARTUP_LITE) }.is_ok().then_some(foundation)
     }
 
-    fn write(&self, plan: VideoPlan, path: &Path, arriving: &Receiver<Shot>, is_ready: &Sender<bool>) -> bool {
-        let opened = attempts(plan).find_map(|attempt| self.open(attempt, path).ok());
-
-        let Some((writer, stream)) = opened else {
+    fn write(&self, plan: VideoPlan, path: &Path, mut reel: Reel) -> bool {
+        let Ok(sound) = reel.soundtrack.as_ref().map(|_| self.sound_types(SOUND_BITRATE)).transpose() else {
             return false;
         };
 
-        let _ = is_ready.send(true);
-        let duration = frame_duration(plan.frames_per_second);
-        let written = arriving.iter().all(|shot| self.write_frame(&writer, stream, shot, duration).is_ok());
+        let Some(tape) = self.start_tape(plan, path, sound.as_ref()) else {
+            return false;
+        };
 
-        written && unsafe { writer.Finalize() }.is_ok()
+        let _ = reel.is_ready.send(true);
+        let duration = frame_duration(plan.frames_per_second);
+        let mut end = 0;
+
+        let written = reel.arriving.iter().all(|shot| {
+            let at = in_hundred_nanoseconds(shot.at);
+            let heard = reel.soundtrack.as_mut().map(|soundtrack| soundtrack.follow(at));
+            end = at + duration;
+
+            self.write_frame(&tape, shot, duration).and_then(|_| self.write_sound(&tape, heard)).is_ok()
+        });
+
+        let rest = reel.soundtrack.as_mut().map(|soundtrack| soundtrack.end(end));
+
+        written && self.write_sound(&tape, rest).is_ok() && unsafe { tape.writer.Finalize() }.is_ok()
     }
 
-    fn shrink(&self, order: &ShrinkOrder, target: &Path, done: &AtomicU32, stops: &AtomicBool) -> bool {
+    fn shrink(&self, order: &ShrinkOrder, target: &Path, progress: &Progress) -> bool {
         let Ok((reader, picture)) = self.open_reader(&order.source) else {
             return false;
         };
+
+        let sound = self.sound_of(&reader, SMALLER_SOUND_BITRATE).ok();
 
         let read = Size {
             width: picture.size.width.min(order.size.width),
             height: picture.size.height.min(order.size.height),
         };
-        let plan = order.settings.smaller_video_plan(read, picture.frames_per_second, order.bytes, order.length);
-        let opened = attempts(plan).find_map(|attempt| self.open(attempt, target).ok());
+        let original = Original {
+            bytes: order.bytes,
+            length: order.length,
+            has_sound: sound.is_some(),
+        };
+        let plan = order.settings.smaller_video_plan(read, picture.frames_per_second, original);
 
-        let Some((writer, stream)) = opened else {
+        let Some(tape) = self.start_tape(plan, target, sound.as_ref()) else {
             return false;
         };
 
+        let mut copied = 0;
+
         let (length, usual) = (in_hundred_nanoseconds(order.length).max(1), frame_duration(plan.frames_per_second));
 
-        while !stops.load(Ordering::Relaxed) {
-            let decoded = match self.read_frame(&reader, picture, read) {
+        while !progress.is_stopped() {
+            let decoded = match self.read_frame(&reader, read) {
                 Ok(Some(decoded)) => decoded,
-                Ok(None) => return unsafe { writer.Finalize() }.is_ok(),
+                Ok(None) => return self.finish_copy(&reader, &tape, copied),
                 Err(_) => return false,
             };
 
@@ -417,17 +559,34 @@ impl MediaFoundation {
             };
             let duration = [decoded.duration, usual][usize::from(decoded.duration <= 0)];
 
-            if self.write_frame(&writer, stream, shot, duration).is_err() {
+            if self.write_frame(&tape, shot, duration).is_err() {
                 return false;
             }
 
-            done.store(share_done(decoded.at, length), Ordering::Relaxed);
+            copied = match copy_sound(&reader, &tape, copied, decoded.at) {
+                Ok(copied) => copied,
+                Err(_) => return false,
+            };
+
+            progress.reach(decoded.at, length);
         }
 
         false
     }
 
-    fn open_reader(&self, source: &Path) -> Result<(IMFSourceReader, Picture)> {
+    pub fn start_tape(&self, plan: VideoPlan, path: &Path, sound: Option<&SoundTypes>) -> Option<Tape> {
+        attempts(plan).find_map(|attempt| self.open(attempt, path, sound).ok())
+    }
+
+    pub fn finish(&self, tape: &Tape) -> bool {
+        unsafe { tape.writer.Finalize() }.is_ok()
+    }
+
+    fn finish_copy(&self, reader: &IMFSourceReader, tape: &Tape, copied: i64) -> bool {
+        copy_sound(reader, tape, copied, i64::MAX).is_ok() && self.finish(tape)
+    }
+
+    pub fn open_reader(&self, source: &Path) -> Result<(IMFSourceReader, Picture)> {
         let attributes: IMFAttributes = made(|raw| unsafe { (self.create_attributes)(raw, READER_ATTRIBUTES) })?;
         unsafe { attributes.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)? };
 
@@ -445,14 +604,13 @@ impl MediaFoundation {
 
             let current = reader.GetCurrentMediaType(FIRST_VIDEO_STREAM)?;
             let size = current.GetUINT64(&MF_MT_FRAME_SIZE)?;
-            let width = (size >> HIGH_HALF) as i32;
-            let stride =
-                current.GetUINT32(&MF_MT_DEFAULT_STRIDE).map_or(width * BYTES_PER_PIXEL as i32, |stride| stride as i32);
             let rate = current.GetUINT64(&MF_MT_FRAME_RATE).ok();
 
             let picture = Picture {
-                size: Size { width, height: (size & LOW_HALF) as i32 },
-                stride,
+                size: Size {
+                    width: (size >> HIGH_HALF) as i32,
+                    height: (size & LOW_HALF) as i32,
+                },
                 frames_per_second: rate.map_or(USUAL_FRAMES_PER_SECOND, frames_per_second_of),
             };
 
@@ -460,41 +618,23 @@ impl MediaFoundation {
         }
     }
 
-    fn read_frame(&self, reader: &IMFSourceReader, picture: Picture, read: Size) -> Result<Option<Decoded>> {
-        loop {
-            let (mut flags, mut at, mut sample) = (0u32, 0i64, None::<IMFSample>);
+    fn read_frame(&self, reader: &IMFSourceReader, read: Size) -> Result<Option<Decoded>> {
+        let Some(TimedSample { sample, at, duration }) = next_sample(reader, FIRST_VIDEO_STREAM)? else {
+            return Ok(None);
+        };
 
-            unsafe {
-                reader.ReadSample(FIRST_VIDEO_STREAM, 0, None, Some(&mut flags), Some(&mut at), Some(&mut sample))?;
-            }
-
-            if flags & READ_ERROR != 0 {
-                return Err(Error::empty());
-            }
-
-            if flags & END_OF_STREAM != 0 {
-                return Ok(None);
-            }
-
-            let Some(sample) = sample else {
-                continue;
-            };
-
-            unsafe {
-                let duration = sample.GetSampleDuration().unwrap_or(0);
-                let buffer = sample.ConvertToContiguousBuffer()?;
-                let (mut data, mut length) = (ptr::null_mut(), 0u32);
-                buffer.Lock(&mut data, None, Some(&mut length))?;
-                let bytes = slice::from_raw_parts(data, length as usize);
-                let pixels = top_down_pixels(bytes, picture, read);
-                buffer.Unlock()?;
-
-                return Ok(Some(Decoded { pixels, at, duration }));
-            }
-        }
+        Ok(Some(Decoded { pixels: pixels_of(reader, &sample, read)?, at, duration }))
     }
 
-    fn open(&self, attempt: Attempt, path: &Path) -> Result<(IMFSinkWriter, u32)> {
+    pub fn open_sound(&self, source: &Path, bitrate: u32) -> Result<(IMFSourceReader, SoundTypes)> {
+        let (reader, _) = self.open_reader(source)?;
+        let types = self.sound_of(&reader, bitrate)?;
+        unsafe { reader.SetStreamSelection(FIRST_VIDEO_STREAM, false)? };
+
+        Ok((reader, types))
+    }
+
+    fn open(&self, attempt: Attempt, path: &Path, sound: Option<&SoundTypes>) -> Result<Tape> {
         let Attempt { plan, format, uses_hardware } = attempt;
         let size = plan.size;
         let attributes: IMFAttributes = made(|raw| unsafe { (self.create_attributes)(raw, ATTRIBUTES) })?;
@@ -515,11 +655,12 @@ impl MediaFoundation {
         unsafe {
             output.SetUINT32(&MF_MT_AVG_BITRATE, plan.bitrate)?;
             input.SetUINT32(&MF_MT_DEFAULT_STRIDE, (size.width as usize * BYTES_PER_PIXEL) as u32)?;
-            let stream = writer.AddStream(&output)?;
-            writer.SetInputMediaType(stream, &input, None)?;
+            let video = writer.AddStream(&output)?;
+            writer.SetInputMediaType(video, &input, None)?;
+            let sound = sound.map(|types| add_sound(&writer, types)).transpose()?;
             writer.BeginWriting()?;
 
-            Ok((writer, stream))
+            Ok(Tape { writer, video, sound })
         }
     }
 
@@ -539,22 +680,73 @@ impl MediaFoundation {
         Ok(kind)
     }
 
-    fn write_frame(&self, writer: &IMFSinkWriter, stream: u32, shot: Shot, duration: i64) -> Result<()> {
-        let length = shot.pixels.len() * BYTES_PER_PIXEL;
+    fn sound_types(&self, bitrate: u32) -> Result<SoundTypes> {
+        let written = self.sound_type(&MFAudioFormat_AAC, bitrate / BITS_PER_BYTE)?;
+        let heard = self.sound_type(&MFAudioFormat_PCM, SOUND_RATE * BYTES_PER_SOUND_FRAME)?;
+        unsafe { heard.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, BYTES_PER_SOUND_FRAME)? };
+
+        Ok(SoundTypes { written, heard })
+    }
+
+    pub fn sound_of(&self, reader: &IMFSourceReader, bitrate: u32) -> Result<SoundTypes> {
+        let types = self.sound_types(bitrate)?;
+
+        unsafe {
+            reader.SetStreamSelection(FIRST_SOUND_STREAM, true)?;
+            reader.SetCurrentMediaType(FIRST_SOUND_STREAM, None, &types.heard)?;
+        }
+
+        Ok(types)
+    }
+
+    fn sound_type(&self, subtype: &GUID, bytes_per_second: u32) -> Result<IMFMediaType> {
+        let kind: IMFMediaType = made(|raw| unsafe { (self.create_media_type)(raw) })?;
+
+        unsafe {
+            kind.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+            kind.SetGUID(&MF_MT_SUBTYPE, subtype)?;
+            kind.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, BITS_PER_SOUND_SAMPLE)?;
+            kind.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, SOUND_RATE)?;
+            kind.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, SOUND_CHANNELS as u32)?;
+            kind.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, bytes_per_second)?;
+        }
+
+        Ok(kind)
+    }
+
+    pub fn write_frame(&self, tape: &Tape, shot: Shot, duration: i64) -> Result<()> {
+        let sample = self.sample(&shot.pixels, in_hundred_nanoseconds(shot.at), duration)?;
+
+        unsafe { tape.writer.WriteSample(tape.video, &sample) }
+    }
+
+    pub fn write_sound(&self, tape: &Tape, piece: Option<SoundPiece>) -> Result<()> {
+        let (Some(piece), Some(stream)) = (piece.filter(|piece| !piece.samples.is_empty()), tape.sound) else {
+            return Ok(());
+        };
+
+        let sample = self.sample(&piece.samples, piece.at, piece.duration)?;
+
+        unsafe { tape.writer.WriteSample(stream, &sample) }
+    }
+
+    fn sample<T: Copy>(&self, content: &[T], at: i64, duration: i64) -> Result<IMFSample> {
+        let length = size_of_val(content);
         let buffer: IMFMediaBuffer = made(|raw| unsafe { (self.create_memory_buffer)(length as u32, raw) })?;
         let sample: IMFSample = made(|raw| unsafe { (self.create_sample)(raw) })?;
         let mut target = ptr::null_mut();
 
         unsafe {
             buffer.Lock(&mut target, None, None)?;
-            ptr::copy_nonoverlapping(shot.pixels.as_ptr().cast::<u8>(), target, length);
+            ptr::copy_nonoverlapping(content.as_ptr().cast::<u8>(), target, length);
             buffer.Unlock()?;
             buffer.SetCurrentLength(length as u32)?;
             sample.AddBuffer(&buffer)?;
-            sample.SetSampleTime(in_hundred_nanoseconds(shot.at))?;
+            sample.SetSampleTime(at)?;
             sample.SetSampleDuration(duration)?;
-            writer.WriteSample(stream, &sample)
         }
+
+        Ok(sample)
     }
 }
 
@@ -562,6 +754,83 @@ impl Drop for MediaFoundation {
     fn drop(&mut self) {
         let _ = unsafe { (self.shutdown)() };
     }
+}
+
+pub struct TimedSample {
+    pub sample: IMFSample,
+    pub at: i64,
+    pub duration: i64,
+}
+
+pub fn next_sample(reader: &IMFSourceReader, stream: u32) -> Result<Option<TimedSample>> {
+    loop {
+        let (mut flags, mut at, mut sample) = (0u32, 0i64, None::<IMFSample>);
+        unsafe { reader.ReadSample(stream, 0, None, Some(&mut flags), Some(&mut at), Some(&mut sample))? };
+
+        if flags & READ_ERROR != 0 {
+            return Err(Error::empty());
+        }
+
+        if let Some(sample) = sample {
+            let duration = unsafe { sample.GetSampleDuration() }.unwrap_or(0);
+
+            return Ok(Some(TimedSample { sample, at, duration }));
+        }
+
+        if flags & END_OF_STREAM != 0 {
+            return Ok(None);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct StoredRows {
+    count: usize,
+    stride: i32,
+}
+
+fn stored_rows(reader: &IMFSourceReader) -> Result<StoredRows> {
+    unsafe {
+        let current = reader.GetCurrentMediaType(FIRST_VIDEO_STREAM)?;
+        let size = current.GetUINT64(&MF_MT_FRAME_SIZE)?;
+        let packed = (size >> HIGH_HALF) as i32 * BYTES_PER_PIXEL as i32;
+        let stride = current.GetUINT32(&MF_MT_DEFAULT_STRIDE).map_or(packed, |stride| stride as i32);
+
+        Ok(StoredRows { count: (size & LOW_HALF) as usize, stride })
+    }
+}
+
+pub fn pixels_of(reader: &IMFSourceReader, sample: &IMFSample, read: Size) -> Result<Vec<u32>> {
+    let rows = stored_rows(reader)?;
+
+    with_bytes_of(sample, |bytes| top_down_pixels(bytes, rows, read))
+}
+
+pub fn sound_in(sample: &IMFSample) -> Result<Vec<i16>> {
+    with_bytes_of(sample, |bytes| bytes.as_chunks().0.iter().map(|pair| i16::from_le_bytes(*pair)).collect())
+}
+
+fn with_bytes_of<T>(sample: &IMFSample, read: impl FnOnce(&[u8]) -> T) -> Result<T> {
+    let buffer = unsafe { sample.ConvertToContiguousBuffer()? };
+    let (mut data, mut length) = (ptr::null_mut(), 0u32);
+
+    unsafe {
+        buffer.Lock(&mut data, None, Some(&mut length))?;
+        let content = read(slice::from_raw_parts(data, length as usize));
+        buffer.Unlock()?;
+
+        Ok(content)
+    }
+}
+
+pub fn seek(reader: &IMFSourceReader, at: i64) -> Result<()> {
+    unsafe { reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(at)) }
+}
+
+pub fn length_of(reader: &IMFSourceReader) -> Result<i64> {
+    let length = unsafe { reader.GetPresentationAttribute(WHOLE_FILE, &MF_PD_DURATION)? };
+
+    Ok(unsafe { length.Anonymous.Anonymous.Anonymous.hVal })
 }
 
 fn made<T: Interface>(make: impl FnOnce(*mut *mut c_void) -> HRESULT) -> Result<T> {
@@ -572,6 +841,51 @@ fn made<T: Interface>(make: impl FnOnce(*mut *mut c_void) -> HRESULT) -> Result<
         true => Err(Error::empty()),
         false => Ok(unsafe { T::from_raw(raw) }),
     }
+}
+
+pub struct SoundTypes {
+    written: IMFMediaType,
+    heard: IMFMediaType,
+}
+
+fn add_sound(writer: &IMFSinkWriter, types: &SoundTypes) -> Result<u32> {
+    unsafe {
+        let stream = writer.AddStream(&types.written)?;
+        writer.SetInputMediaType(stream, &types.heard, None)?;
+
+        Ok(stream)
+    }
+}
+
+fn copy_sound(reader: &IMFSourceReader, tape: &Tape, copied: i64, until: i64) -> Result<i64> {
+    let Some(stream) = tape.sound else {
+        return Ok(i64::MAX);
+    };
+
+    let mut copied = copied;
+
+    while copied < until {
+        let (mut flags, mut at, mut sample) = (0u32, 0i64, None::<IMFSample>);
+
+        unsafe {
+            reader.ReadSample(FIRST_SOUND_STREAM, 0, None, Some(&mut flags), Some(&mut at), Some(&mut sample))?;
+        }
+
+        if flags & READ_ERROR != 0 {
+            return Err(Error::empty());
+        }
+
+        if flags & END_OF_STREAM != 0 {
+            return Ok(i64::MAX);
+        }
+
+        if let Some(sample) = sample {
+            unsafe { tape.writer.WriteSample(stream, &sample)? };
+            copied = at;
+        }
+    }
+
+    Ok(copied)
 }
 
 fn pair(high: u64, low: u64) -> u64 {
@@ -594,14 +908,13 @@ fn attempts(plan: VideoPlan) -> impl Iterator<Item = Attempt> {
         .flat_map(move |&format| encoders.iter().map(move |&uses_hardware| Attempt { plan, format, uses_hardware }))
 }
 
-fn top_down_pixels(bytes: &[u8], picture: Picture, read: Size) -> Vec<u32> {
+fn top_down_pixels(bytes: &[u8], rows: StoredRows, read: Size) -> Vec<u32> {
     let (width, height) = (read.width.max(0) as usize, read.height.max(0) as usize);
-    let step = picture.stride.unsigned_abs() as usize;
-    let rows = picture.size.height.max(0) as usize;
+    let step = rows.stride.unsigned_abs() as usize;
     let mut pixels = vec![0u32; width * height];
 
     for (row, line) in pixels.chunks_exact_mut(width.max(1)).enumerate().take(height) {
-        let stored = [row, rows.saturating_sub(row + 1)][usize::from(picture.stride < 0)];
+        let stored = [row, rows.count.saturating_sub(row + 1)][usize::from(rows.stride < 0)];
         let start = stored * step;
         let source = bytes.get(start..start + width * BYTES_PER_PIXEL).unwrap_or_default();
 
@@ -622,23 +935,26 @@ fn frames_per_second_of(rate: u64) -> u32 {
     }
 }
 
-fn share_done(at: i64, length: i64) -> u32 {
+pub fn share_done(at: i64, length: i64) -> u32 {
     (at.max(0) as u128 * u128::from(PROGRESS_STEPS) / length.max(1) as u128).min(u128::from(PROGRESS_STEPS)) as u32
 }
 
-fn frame_duration(frames_per_second: u32) -> i64 {
+pub fn frame_duration(frames_per_second: u32) -> i64 {
     HUNDRED_NANOSECONDS_PER_SECOND / i64::from(frames_per_second.max(1))
 }
 
-fn in_hundred_nanoseconds(at: Duration) -> i64 {
+pub fn in_hundred_nanoseconds(at: Duration) -> i64 {
     (at.as_nanos() / NANOSECONDS_PER_UNIT) as i64
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
-    use crate::domain::settings::{Settings, VideoEncoder};
+    use crate::domain::{
+        settings::{Settings, VideoEncoder},
+        sound::Sound,
+    };
 
     fn tried(settings: Settings) -> Vec<(VideoFormat, bool)> {
         let plan = settings.video_plan(Size { width: 1920, height: 1080 });
@@ -670,8 +986,8 @@ mod tests {
         let rows: Vec<u8> =
             [[1u8, 0, 0, 0], [2, 0, 0, 0], [3, 0, 0, 0], [4, 0, 0, 0], [5, 0, 0, 0], [6, 0, 0, 0]].concat();
         let size = Size { width: 3, height: 2 };
-        let top_down = Picture { size, stride: 12, frames_per_second: 30 };
-        let bottom_up = Picture { stride: -12, ..top_down };
+        let top_down = StoredRows { count: 2, stride: 12 };
+        let bottom_up = StoredRows { stride: -12, ..top_down };
 
         assert_eq!(top_down_pixels(&rows, top_down, size), [1, 2, 3, 4, 5, 6]);
         assert_eq!(top_down_pixels(&rows, bottom_up, size), [4, 5, 6, 1, 2, 3]);
@@ -680,7 +996,7 @@ mod tests {
 
     #[test]
     fn the_smaller_copy_sits_beside_the_original_and_progress_follows_the_clock() {
-        let path = smaller_path(Path::new("C:\\nowhere-capta\\Gravação 12.mp4"), " (menor)");
+        let path = path_beside(Path::new("C:\\nowhere-capta\\Gravação 12.mp4"), " (menor)");
 
         assert_eq!(path, PathBuf::from("C:\\nowhere-capta\\Gravação 12 (menor).mp4"));
         assert_eq!([share_done(5, 10), share_done(20, 10), share_done(-1, 10)], [500, 1000, 0]);
@@ -695,5 +1011,130 @@ mod tests {
         assert_eq!([frame_duration(30), frame_duration(15), frame_duration(0)], [333_333, 666_666, 10_000_000]);
         assert_eq!(pair(1920, 1080), 1920 << 32 | 1080);
         assert_eq!(in_hundred_nanoseconds(Duration::from_millis(1_500)), 15_000_000);
+    }
+
+    const SMALL: Size = Size { width: 320, height: 240 };
+    const CUE: Duration = Duration::from_secs(1);
+    const CUE_ERROR: i64 = HUNDRED_NANOSECONDS_PER_SECOND / 20;
+    const LOUD: i16 = 8_000;
+    const PACKET: u64 = 480;
+
+    pub fn with_media_foundation<T>(act: impl FnOnce(&MediaFoundation) -> T) -> T {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+
+        act(&MediaFoundation::load().unwrap())
+    }
+
+    fn tone_after_the_cue(at: u64) -> Heard {
+        let is_silent = units_in(at) < in_hundred_nanoseconds(CUE) as u64;
+        let sample = |frame: u64| [LOUD, -LOUD][(frame / 24 % 2) as usize] * i16::from(!is_silent);
+
+        Heard {
+            sound: Sound::Computer,
+            at,
+            samples: (at..at + PACKET).flat_map(|frame| [sample(frame); SOUND_CHANNELS]).collect(),
+        }
+    }
+
+    pub fn record_a_white_screen_with_a_tone_after_the_cue(path: &Path) -> bool {
+        let (frames, arriving) = mpsc::sync_channel(QUEUED_FRAMES);
+        let (is_ready, _opened) = mpsc::channel();
+        let (sounds, heard) = mpsc::channel();
+        let reel = Reel { arriving, is_ready, soundtrack: Some(Soundtrack::new(heard)) };
+        let (plan, target) = (Settings::default().video_plan(SMALL), path.to_path_buf());
+        let writer = thread::spawn(move || write_video(plan, &target, reel));
+
+        (0..300).for_each(|packet| sounds.send(tone_after_the_cue(packet * PACKET)).unwrap());
+        drop(sounds);
+
+        for frame in 0..90 {
+            let at = Duration::from_millis(frame * 1_000 / 30);
+            let color = [0xFF00_0000, 0xFFFF_FFFF][usize::from(at >= CUE)];
+            frames
+                .send(Shot {
+                    pixels: vec![color; (SMALL.width * SMALL.height) as usize],
+                    at,
+                })
+                .unwrap();
+        }
+
+        drop(frames);
+
+        writer.join().unwrap()
+    }
+
+    pub fn cues_of(foundation: &MediaFoundation, video: &Path) -> (i64, i64, i64) {
+        let (reader, _) = foundation.open_reader(video).unwrap();
+        let frames = std::iter::from_fn(|| foundation.read_frame(&reader, SMALL).unwrap());
+        let white = frames.into_iter().find(|frame| frame.pixels[0] & 0xFF > 0x80).unwrap().at;
+
+        let (reader, _) = foundation.open_reader(video).unwrap();
+        let heard = foundation.sound_types(SOUND_BITRATE).unwrap().heard;
+
+        unsafe {
+            reader.SetStreamSelection(ALL_STREAMS, false).unwrap();
+            reader.SetStreamSelection(FIRST_SOUND_STREAM, true).unwrap();
+            reader.SetCurrentMediaType(FIRST_SOUND_STREAM, None, &heard).unwrap();
+        }
+
+        let (loud, end) = loud_and_end_of(&reader);
+
+        (white, loud, end)
+    }
+
+    fn loud_and_end_of(reader: &IMFSourceReader) -> (i64, i64) {
+        let (mut loud, mut end) = (None, 0);
+
+        loop {
+            let (mut flags, mut at, mut sample) = (0u32, 0i64, None::<IMFSample>);
+
+            unsafe {
+                reader
+                    .ReadSample(FIRST_SOUND_STREAM, 0, None, Some(&mut flags), Some(&mut at), Some(&mut sample))
+                    .unwrap();
+            }
+
+            let Some(sample) = sample else {
+                return (loud.unwrap(), end);
+            };
+
+            let (mut data, mut length) = (ptr::null_mut(), 0u32);
+            let buffer = unsafe { sample.ConvertToContiguousBuffer().unwrap() };
+            unsafe { buffer.Lock(&mut data, None, Some(&mut length)).unwrap() };
+            let samples = unsafe { slice::from_raw_parts(data.cast::<i16>(), length as usize / 2) };
+            let first = samples.iter().position(|sample| sample.unsigned_abs() > LOUD as u16 / 2);
+            loud = loud.or(first.map(|index| at + units_in((index / SOUND_CHANNELS) as u64) as i64));
+            end = at + units_in((samples.len() / SOUND_CHANNELS) as u64) as i64;
+            unsafe { buffer.Unlock().unwrap() };
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn the_sound_comes_back_in_time_with_the_picture_also_in_the_smaller_copy() {
+        let folder = std::env::temp_dir();
+        let (video, smaller) = (folder.join("capta-sound-test.mp4"), folder.join("capta-sound-test-smaller.mp4"));
+        let was_written = record_a_white_screen_with_a_tone_after_the_cue(&video);
+
+        let order = ShrinkOrder {
+            source: video.clone(),
+            size: SMALL,
+            length: 3 * CUE,
+            bytes: std::fs::metadata(&video).map_or(0, |file| file.len()),
+            settings: Settings::default(),
+        };
+
+        let progress = Progress::default();
+        let was_shrunk = in_media_foundation(|foundation| foundation.shrink(&order, &smaller, &progress));
+        let cues = with_media_foundation(|foundation| [&video, &smaller].map(|file| cues_of(foundation, file)));
+        let _ = [&video, &smaller].map(std::fs::remove_file);
+
+        println!("white, loud, end of the sound: {cues:?}");
+        assert!(was_written && was_shrunk);
+
+        for (white, loud, end) in cues {
+            assert!((white - loud).abs() <= CUE_ERROR);
+            assert!((end - in_hundred_nanoseconds(3 * CUE)).abs() <= CUE_ERROR);
+        }
     }
 }

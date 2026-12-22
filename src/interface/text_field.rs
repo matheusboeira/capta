@@ -6,9 +6,9 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::{GetFocus, SetFocus, VIRTUAL_KEY, VK_ESCAPE, VK_RETURN, VK_TAB},
             WindowsAndMessaging::{
-                CreateWindowExW, FindWindowW, GetParent, GetWindowTextLengthW, GetWindowTextW, MSG, MoveWindow,
-                SW_HIDE, SW_SHOW, SendMessageW, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_KEYDOWN,
-                WM_SETFONT, WS_CHILD, WS_TABSTOP,
+                CreateWindowExW, GetParent, GetWindowTextLengthW, GetWindowTextW, MSG, MoveWindow, SW_HIDE, SW_SHOW,
+                SendMessageW, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_KEYDOWN, WM_SETFONT,
+                WS_CHILD, WS_TABSTOP,
             },
         },
     },
@@ -18,8 +18,11 @@ use windows::{
 use super::settings_painter::palette_for;
 use crate::{
     application::ports::TextMeasure,
-    domain::geometry::{Rect, Scale},
-    infrastructure::{fonts::Fonts, gdi::colorref, theme::Theme},
+    domain::{
+        geometry::{Rect, Scale},
+        shapes::Color,
+    },
+    infrastructure::{fonts::Fonts, gdi::colorref, screen_areas::class_of, theme::Theme},
 };
 
 pub const TEXT_CHANGED: usize = 0x0300;
@@ -95,6 +98,10 @@ impl TextField {
         unsafe { SendMessageW(self.edit, SELECT_TEXT, Some(WPARAM(end)), Some(LPARAM(end as isize))) };
     }
 
+    pub fn choose_everything(self) {
+        unsafe { SendMessageW(self.edit, SELECT_TEXT, Some(WPARAM(0)), Some(LPARAM(-1))) };
+    }
+
     pub fn insert(self, text: &str) {
         let text = HSTRING::from(text);
         let typed = LPARAM(text.as_ptr() as isize);
@@ -129,15 +136,19 @@ impl TextField {
 pub fn color_for(dc: HDC, theme: Theme) -> LRESULT {
     let palette = palette_for(theme);
 
+    paint_over(dc, palette.text, palette.field)
+}
+
+pub fn paint_over(dc: HDC, text: Color, field: Color) -> LRESULT {
     unsafe {
-        SetTextColor(dc, colorref(palette.text));
-        SetBkColor(dc, colorref(palette.field));
-        SetDCBrushColor(dc, colorref(palette.field));
+        SetTextColor(dc, colorref(text));
+        SetBkColor(dc, colorref(field));
+        SetDCBrushColor(dc, colorref(field));
         LRESULT(GetStockObject(DC_BRUSH).0 as isize)
     }
 }
 
-pub fn forward_key(message: &MSG, class: PCWSTR) -> bool {
+pub fn forward_key(message: &MSG, class: &str) -> bool {
     let is_leaving_key = LEAVING_KEYS.contains(&VIRTUAL_KEY(message.wParam.0 as u16));
 
     if message.message != WM_KEYDOWN || !is_leaving_key {
@@ -148,7 +159,7 @@ pub fn forward_key(message: &MSG, class: PCWSTR) -> bool {
         return false;
     };
 
-    if unsafe { FindWindowW(class, PCWSTR::null()) } != Ok(parent) {
+    if class_of(parent) != class {
         return false;
     }
 

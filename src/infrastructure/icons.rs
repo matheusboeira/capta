@@ -66,6 +66,10 @@ pub const KEYBOARD: Icon = Icon(keyboard);
 pub const FOLDER: Icon = Icon(folder);
 pub const SHRINK: Icon = Icon(shrink);
 pub const MORE: Icon = Icon(more);
+pub const SPEAKER: Icon = Icon(speaker);
+pub const SPEAKER_OFF: Icon = Icon(speaker_off);
+pub const MICROPHONE: Icon = Icon(microphone);
+pub const MICROPHONE_OFF: Icon = Icon(microphone_off);
 pub const DIGITS: [Icon; 5] = [Icon(one), Icon(two), Icon(three), Icon(four), Icon(five)];
 
 const QUARTER_TURN: f32 = 90.0;
@@ -235,6 +239,39 @@ fn unlock(path: &mut PathBuilder) {
 
 fn padlock_body(path: &mut PathBuilder) {
     push_rounded(path, at(5.0, 11.0), at(19.0, 20.0), 2.0);
+}
+
+fn speaker(path: &mut PathBuilder) {
+    speaker_body(path);
+    arc(path, at(11.5, 12.0), 4.5, -40.0, 40.0);
+    arc(path, at(11.5, 12.0), 8.5, -42.0, 42.0);
+}
+
+fn speaker_off(path: &mut PathBuilder) {
+    speaker_body(path);
+    lines(path, &[at(15.5, 9.5), at(20.5, 14.5)]);
+    lines(path, &[at(20.5, 9.5), at(15.5, 14.5)]);
+}
+
+fn speaker_body(path: &mut PathBuilder) {
+    closed(path, &[at(3.5, 9.5), at(7.0, 9.5), at(11.5, 5.5), at(11.5, 18.5), at(7.0, 14.5), at(3.5, 14.5)]);
+}
+
+fn microphone(path: &mut PathBuilder) {
+    push_rounded(path, at(9.0, 3.0), at(15.0, 14.0), 3.0);
+    arc(path, at(12.0, 11.0), 6.5, 180.0, 0.0);
+    lines(path, &[at(12.0, 17.5), at(12.0, 21.0)]);
+}
+
+fn microphone_off(path: &mut PathBuilder) {
+    lines(path, &[at(4.0, 4.0), at(20.0, 20.0)]);
+    lines(path, &[at(9.0, 9.0), at(9.0, 11.0)]);
+    arc(path, at(12.0, 11.0), 3.0, 180.0, 90.0);
+    lines(path, &[at(15.0, 11.0), at(15.0, 6.0)]);
+    arc(path, at(12.0, 6.0), 3.0, 0.0, -155.0);
+    arc(path, at(12.0, 11.0), 6.5, 180.0, 65.0);
+    arc(path, at(12.0, 11.0), 6.5, 0.0, 25.0);
+    lines(path, &[at(12.0, 17.5), at(12.0, 21.0)]);
 }
 
 fn stop(path: &mut PathBuilder) {
@@ -531,7 +568,11 @@ fn handle(center: Vector, radius: f32, degrees: f32, reach: f32) -> Vector {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 50] = [
+    const ALL: [Icon; 54] = [
+        SPEAKER,
+        SPEAKER_OFF,
+        MICROPHONE,
+        MICROPHONE_OFF,
         SCROLL,
         PAUSE,
         RESUME,

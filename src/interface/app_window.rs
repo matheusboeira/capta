@@ -32,7 +32,7 @@ use windows::{
 use super::{
     AREA_HOTKEY, CaptureKit, PLACEHOLDER, captures_window, copied_card, editor_window,
     messages::{is_theme_change, low_word},
-    overlay, scroll_window, settings_window, welcome_window,
+    overlay, record_window, scroll_window, settings_window, video_editor_window, welcome_window,
     window_state::{self, Message},
 };
 use crate::{
@@ -47,7 +47,7 @@ use crate::{
         image::Image,
         recent::{CAPTURES_IN_THE_MENU, capture_label},
         release::{Arrival, Release, UpdateStatus, Version},
-        settings::{Hotkey, Moment, PRINT_SCREEN_HOTKEYS},
+        settings::{Hotkey, Hotkeys, Moment, PRINT_SCREEN_HOTKEYS},
         texts::Texts,
     },
     infrastructure::{
@@ -71,7 +71,7 @@ const MAKE_WAY: u32 = WM_APP + 21;
 const MADE_WAY: LRESULT = LRESULT(1);
 const KEEPS_ITS_PLACE: LRESULT = LRESULT(0);
 const ANSWER_WAIT_MS: u32 = 5_000;
-const CAPTURE_CLASSES: [PCWSTR; 2] = [overlay::CLASS_NAME, scroll_window::PANEL_CLASS];
+const CAPTURE_CLASSES: [PCWSTR; 3] = [overlay::CLASS_NAME, scroll_window::PANEL_CLASS, record_window::PANEL_CLASS];
 
 pub enum MakingWay {
     Left,
@@ -86,7 +86,8 @@ const TITLE: PCWSTR = w!("capta");
 const AREA_HOTKEY_ID: i32 = 1;
 const SCREEN_HOTKEY_ID: i32 = 2;
 const WINDOW_HOTKEY_ID: i32 = 3;
-const HOTKEY_IDS: [i32; 3] = [AREA_HOTKEY_ID, SCREEN_HOTKEY_ID, WINDOW_HOTKEY_ID];
+const RECORD_HOTKEY_ID: i32 = 4;
+const HOTKEY_IDS: [i32; 4] = [AREA_HOTKEY_ID, SCREEN_HOTKEY_ID, WINDOW_HOTKEY_ID, RECORD_HOTKEY_ID];
 const TRAY_RETRY_TIMER: usize = 1;
 const TRAY_RETRY_MS: u32 = 2000;
 const COUNTDOWN_TIMER: usize = 2;
@@ -232,7 +233,7 @@ pub fn ask_running_to_make_way() -> MakingWay {
         return MakingWay::NotAsked;
     }
 
-    if answer_of(running, MAKE_WAY) != Some(MADE_WAY.0 as usize) {
+    if is_capturing() || answer_of(running, MAKE_WAY) != Some(MADE_WAY.0 as usize) {
         return MakingWay::Stayed;
     }
 
@@ -240,7 +241,7 @@ pub fn ask_running_to_make_way() -> MakingWay {
 }
 
 fn close_when_idle(running: HWND) -> MakingWay {
-    let is_busy = [editor_window::CLASS_NAME].iter().chain(&CAPTURE_CLASSES).any(|class| has_window_of(*class));
+    let is_busy = has_window_of(editor_window::CLASS_NAME) || is_capturing();
 
     if is_busy || unsafe { PostMessageW(Some(running), WM_CLOSE, WPARAM(0), LPARAM(0)) }.is_err() {
         return MakingWay::NotAsked;
@@ -256,6 +257,10 @@ fn answer_of(window: HWND, message: u32) -> Option<usize> {
     };
 
     (sent.0 != 0).then_some(answer)
+}
+
+fn is_capturing() -> bool {
+    CAPTURE_CLASSES.iter().any(|class| has_window_of(*class))
 }
 
 fn has_window_of(class: PCWSTR) -> bool {
@@ -372,7 +377,12 @@ pub fn pump_messages() {
     let mut message = MSG::default();
 
     while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
-        if settings_window::forward_key(&message) || captures_window::forward_key(&message) {
+        let leaves_a_field =
+            [settings_window::forward_key, captures_window::forward_key, video_editor_window::forward_key]
+                .iter()
+                .any(|forward| forward(&message));
+
+        if leaves_a_field {
             continue;
         }
 
@@ -396,6 +406,7 @@ unsafe extern "system" fn app_proc(window: HWND, id: u32, wparam: WPARAM, lparam
 impl App {
     fn handle(&self, window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         match message {
+            WM_HOTKEY if wparam.0 as i32 == RECORD_HOTKEY_ID => self.record(window),
             WM_HOTKEY => self.capture(window, preset_for(wparam.0 as i32)),
             tray::TRAY_MESSAGE => self.on_tray(window, lparam.0 as u32),
             WM_DPICHANGED => self.fit_tray_icon(window, low_word(wparam.0)),
@@ -453,6 +464,15 @@ impl App {
             let texts = self.kit.texts();
             announce_failure(window, texts.capture_failed, texts);
         }
+    }
+
+    fn record(&self, window: HWND) {
+        if record_window::start_or_stop() || overlay::record_now_or_when_picked() {
+            return;
+        }
+
+        self.capture(window, None);
+        overlay::record_when_picked();
     }
 
     fn on_tray(&self, window: HWND, event: u32) {
@@ -791,7 +811,7 @@ fn preset_for(hotkey: i32) -> Option<Rect> {
     }
 }
 
-fn register_hotkeys(window: HWND, hotkeys: &[Hotkey; 3]) -> usize {
+fn register_hotkeys(window: HWND, hotkeys: &Hotkeys) -> usize {
     let pairs = HOTKEY_IDS.into_iter().zip(hotkeys).enumerate();
     let failed = pairs.filter(|(_, (id, hotkey))| register(window, *id, **hotkey).is_err());
 
@@ -809,9 +829,7 @@ fn unregister_hotkeys(window: HWND) {
 }
 
 fn make_way(window: HWND) -> LRESULT {
-    let is_capturing = CAPTURE_CLASSES.iter().any(|class| has_window_of(*class));
-
-    if is_capturing || editor_window::warn_before_quitting() {
+    if is_capturing() || editor_window::warn_before_quitting() {
         return KEEPS_ITS_PLACE;
     }
 
@@ -827,6 +845,24 @@ fn quit_unless_drawings_would_be_lost(window: HWND) {
 }
 
 fn quit(window: HWND) {
+    record_window::save_before_quitting();
     tray::remove(window);
     unsafe { PostQuitMessage(0) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{domain::geometry::Rect, interface::floating_window::create_layered_window};
+
+    #[test]
+    fn a_recording_panel_keeps_a_newer_capta_from_taking_over() {
+        let _ = record_window::register_classes();
+        let place = Rect { left: 0, top: 0, right: 10, bottom: 10 };
+        let panel = create_layered_window(record_window::PANEL_CLASS, place).unwrap();
+        let is_kept = is_capturing();
+        unsafe { DestroyWindow(panel) }.unwrap();
+
+        assert!(is_kept);
+    }
 }

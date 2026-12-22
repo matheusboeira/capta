@@ -1,3 +1,5 @@
+use std::thread;
+
 use super::frame::Frame;
 use crate::domain::geometry::{Point, Rect};
 
@@ -6,6 +8,8 @@ const ALL_SHARES: u32 = (WHOLE * WHOLE) as u32;
 const OPAQUE: u32 = 0xFF00_0000;
 const CHANNEL_SHIFTS: [u32; 3] = [16, 8, 0];
 const CHANNEL: u32 = 0xFF;
+const MOST_THREADS: usize = 8;
+const PIXELS_PER_THREAD: usize = 100_000;
 
 #[derive(Clone, Copy)]
 pub struct Zooming {
@@ -24,29 +28,61 @@ struct Share {
 
 pub fn resample(scene: &mut Frame, part: &Frame, zooming: Zooming) {
     let Zooming { zoom, corner, from, to, origin } = zooming;
-    let size = part.size();
-    let columns: Vec<Share> = shares((to.left - corner.x)..(to.right - corner.x), zoom, from.x, size.width);
-    let width = scene.size().width;
-    let mut sums = vec![[0_u32; 3]; size.width as usize];
-    let mut totals = vec![[0_u32; 3]; to.width() as usize];
 
-    for y in to.top..to.bottom {
-        sums.fill([0; 3]);
-        totals.fill([0; 3]);
+    if to.is_empty() {
+        return;
+    }
 
-        for row in shares((y - corner.y)..(y - corner.y + 1), zoom, from.y, size.height) {
-            let start = row.source * size.width as usize;
-            add_row(&mut sums, &part.pixels()[start..start + size.width as usize], row.weight);
+    let (width, size) = (scene.size().width as usize, part.size());
+    let columns = shares((to.left - corner.x)..(to.right - corner.x), zoom, from.x, size.width);
+    let source = Source { pixels: part.pixels(), width: size.width as usize, columns };
+    let across = (to.left - origin.x) as usize..(to.right - origin.x) as usize;
+    let rows = (to.top - origin.y) as usize * width..(to.bottom - origin.y) as usize * width;
+    let band = (to.height() as usize).div_ceil(threads_for(to));
+
+    thread::scope(|scope| {
+        for (index, rows) in scene.pixels_mut()[rows].chunks_mut(band * width).enumerate() {
+            let (source, across) = (&source, across.clone());
+            let top = to.top - corner.y + (index * band) as i32;
+            let sources = move |row: i32| shares((top + row)..(top + row + 1), zoom, from.y, size.height);
+
+            scope.spawn(move || {
+                for (row, pixels) in (0..).zip(rows.chunks_mut(width)) {
+                    source.blend_row(&sources(row), &mut pixels[across.clone()]);
+                }
+            });
+        }
+    });
+}
+
+fn threads_for(area: Rect) -> usize {
+    let busy = thread::available_parallelism().map_or(1, usize::from).min(MOST_THREADS);
+
+    (area.pixel_count() as usize).div_ceil(PIXELS_PER_THREAD).clamp(1, busy)
+}
+
+struct Source<'a> {
+    pixels: &'a [u32],
+    width: usize,
+    columns: Vec<Share>,
+}
+
+impl Source<'_> {
+    fn blend_row(&self, rows: &[Share], blended: &mut [u32]) {
+        let mut sums = vec![[0_u32; 3]; self.width];
+        let mut totals = vec![[0_u32; 3]; blended.len()];
+
+        for row in rows {
+            let start = row.source * self.width;
+            add_row(&mut sums, &self.pixels[start..start + self.width], row.weight);
         }
 
-        for Share { target, source, weight } in &columns {
+        for Share { target, source, weight } in &self.columns {
             let (total, sum) = (&mut totals[*target], sums[*source]);
             *total = std::array::from_fn(|channel| total[channel] + sum[channel] * weight);
         }
 
-        let start = ((y - origin.y) * width + to.left - origin.x) as usize;
-        let pixels = scene.pixels_mut()[start..start + totals.len()].iter_mut();
-        pixels.zip(&totals).for_each(|(pixel, total)| *pixel = averaged(*total));
+        blended.iter_mut().zip(&totals).for_each(|(pixel, total)| *pixel = averaged(*total));
     }
 }
 

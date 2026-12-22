@@ -44,7 +44,7 @@ const AFTER: &str = "{after}";
 const SHARE: &str = "{share}";
 const DETAILS_SEPARATOR: &str = " · ";
 const FOOTER_WHILE_SHRINKING: [VideoAction; 1] = [VideoAction::Folder];
-const FOOTER: [VideoAction; 2] = [VideoAction::Folder, VideoAction::Close];
+const FOOTER: [VideoAction; 3] = [VideoAction::Edit, VideoAction::Folder, VideoAction::Close];
 
 pub struct RecordedVideo {
     pub path: PathBuf,
@@ -62,6 +62,7 @@ pub enum VideoAction {
     CopySmaller,
     CopyOriginal,
     Retry,
+    Edit,
     Folder,
     Close,
 }
@@ -259,7 +260,7 @@ impl VideoCard {
             VideoAction::CopySmaller => self.texts.copy_smaller,
             VideoAction::CopyOriginal => self.texts.copy_original,
             VideoAction::Retry => self.texts.shrink_retry,
-            VideoAction::Cancel | VideoAction::Folder | VideoAction::Close => "",
+            VideoAction::Cancel | VideoAction::Edit | VideoAction::Folder | VideoAction::Close => "",
         }
     }
 
@@ -275,7 +276,8 @@ impl VideoCard {
     }
 
     pub fn check_mark(&self) -> Option<Rect> {
-        let hovers_an_icon = matches!(self.hovered(), Some(VideoAction::Folder | VideoAction::Close));
+        let hovers_an_icon =
+            matches!(self.hovered(), Some(VideoAction::Edit | VideoAction::Folder | VideoAction::Close));
         let shows = matches!(self.stage, Stage::Shrunk { copies_smaller: true, .. }) && !hovers_an_icon;
         let (line, side) = (self.label_line(0), self.scale.px(CHECK_MARK));
 
@@ -324,6 +326,7 @@ impl VideoCard {
         };
 
         let named = match hovered {
+            Some(VideoAction::Edit) => Some(texts.video_editor.edit),
             Some(VideoAction::Folder) => Some(texts.open_folder),
             Some(VideoAction::Close) => Some(texts.card_actions[3]),
             Some(VideoAction::Cancel) => Some(texts.record_cancel),

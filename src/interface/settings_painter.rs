@@ -623,8 +623,8 @@ pub mod tests {
     }
 
     fn page_of(tab: Tab, scale: Scale, fonts: &Fonts) -> Vec<Piece> {
-        let keycaps =
-            [vec!["PrtSc".to_string()], vec!["Shift".into(), "PrtSc".into()], vec!["Alt".into(), "PrtSc".into()]];
+        let keycaps = [&["PrtSc"][..], &["Shift", "PrtSc"], &["Alt", "PrtSc"], &["Ctrl", "Shift", "G"]]
+            .map(|names| names.iter().map(|name| name.to_string()).collect());
 
         let state = PageState {
             tab,

@@ -1,6 +1,10 @@
 use std::{ops::RangeInclusive, path::PathBuf, time::Duration};
 
-use super::{geometry::Size, shapes::Color};
+use super::{
+    geometry::Size,
+    shapes::Color,
+    sound::{SMALLER_SOUND_BITRATE, SOUND_BITRATE},
+};
 
 pub const DEFAULT_FILE_NAME: &str = "Captura {date} {time}";
 pub const TOKENS: [Token; 2] = [Token::Date, Token::Time];
@@ -25,6 +29,7 @@ const FUNCTION_KEYS: RangeInclusive<u16> = 0x70..=0x87;
 const KEY_SEPARATOR: &str = " + ";
 const COMPACT_KEY_SEPARATOR: &str = "+";
 const LETTER_A: u16 = 0x41;
+const LETTER_G: u16 = 0x47;
 const LETTER_S: u16 = 0x53;
 const LETTER_W: u16 = 0x57;
 const EXTENSIONS: [&str; 2] = ["png", "jpg"];
@@ -39,9 +44,12 @@ const LOWEST_SMALLER_BITRATE: u64 = 32_000;
 const BITS_PER_BYTE: u64 = 8;
 const MILLISECONDS_PER_SECOND: u64 = 1_000;
 
-pub const DEFAULT_HOTKEYS: [Hotkey; 3] = [control_shift(LETTER_S), control_shift(LETTER_A), control_shift(LETTER_W)];
+pub type Hotkeys = [Hotkey; 4];
 
-pub const PRINT_SCREEN_HOTKEYS: [Hotkey; 3] = [
+pub const DEFAULT_HOTKEYS: Hotkeys =
+    [control_shift(LETTER_S), control_shift(LETTER_A), control_shift(LETTER_W), control_shift(LETTER_G)];
+
+pub const PRINT_SCREEN_HOTKEYS: Hotkeys = [
     Hotkey {
         key: PRINT_SCREEN,
         is_control: false,
@@ -60,6 +68,7 @@ pub const PRINT_SCREEN_HOTKEYS: [Hotkey; 3] = [
         is_alt: true,
         is_shift: false,
     },
+    control_shift(LETTER_G),
 ];
 
 const fn control_shift(key: u16) -> Hotkey {
@@ -199,12 +208,21 @@ pub struct Settings {
     pub jpeg_quality: u8,
     pub shrinks_zoomed: bool,
     pub color_format: ColorFormat,
-    pub hotkeys: [Hotkey; 3],
+    pub hotkeys: Hotkeys,
     pub video_quality: VideoQuality,
     pub video_format: VideoFormat,
     pub video_encoder: VideoEncoder,
     pub video_folder: Option<PathBuf>,
     pub smaller_share: u8,
+    pub hears_computer: bool,
+    pub hears_microphone: bool,
+    pub marks_clicks: bool,
+}
+
+pub struct Original {
+    pub bytes: u64,
+    pub length: Duration,
+    pub has_sound: bool,
 }
 
 impl Default for Settings {
@@ -233,6 +251,9 @@ impl Default for Settings {
             video_encoder: VideoEncoder::default(),
             video_folder: None,
             smaller_share: DEFAULT_SMALLER_SHARE,
+            hears_computer: true,
+            hears_microphone: false,
+            marks_clicks: false,
         }
     }
 }
@@ -250,6 +271,9 @@ pub enum Switch {
     DetectsElements,
     KeepsCopies,
     ShrinksZoomed,
+    HearsComputer,
+    HearsMicrophone,
+    MarksClicks,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -329,6 +353,14 @@ impl Settings {
         reset
     }
 
+    pub fn sounds(&self) -> [bool; 2] {
+        [self.hears_computer, self.hears_microphone]
+    }
+
+    pub fn sound_bitrate(&self) -> u32 {
+        [0, SOUND_BITRATE][usize::from(self.sounds().contains(&true))]
+    }
+
     pub fn video_plan(&self, size: Size) -> VideoPlan {
         let quality = self.video_quality as usize;
         let frames_per_second = FRAMES_PER_SECOND[quality];
@@ -345,9 +377,10 @@ impl Settings {
         }
     }
 
-    pub fn smaller_video_plan(&self, size: Size, frames_per_second: u32, bytes: u64, length: Duration) -> VideoPlan {
-        let smaller_bits = smaller_bytes(bytes, self.smaller_share) * BITS_PER_BYTE * MILLISECONDS_PER_SECOND;
-        let bits = smaller_bits / (length.as_millis() as u64).max(1);
+    pub fn smaller_video_plan(&self, size: Size, frames_per_second: u32, original: Original) -> VideoPlan {
+        let smaller_bits = smaller_bytes(original.bytes, self.smaller_share) * BITS_PER_BYTE * MILLISECONDS_PER_SECOND;
+        let sound_bits = u64::from(original.has_sound) * u64::from(SMALLER_SOUND_BITRATE);
+        let bits = (smaller_bits / (original.length.as_millis() as u64).max(1)).saturating_sub(sound_bits);
 
         VideoPlan {
             size,
@@ -371,11 +404,14 @@ impl Settings {
             Switch::DetectsElements => &mut self.detects_elements,
             Switch::KeepsCopies => &mut self.keeps_copies,
             Switch::ShrinksZoomed => &mut self.shrinks_zoomed,
+            Switch::HearsComputer => &mut self.hears_computer,
+            Switch::HearsMicrophone => &mut self.hears_microphone,
+            Switch::MarksClicks => &mut self.marks_clicks,
         }
     }
 }
 
-fn with_default_hotkey(hotkeys: [Hotkey; 3], index: usize) -> [Hotkey; 3] {
+fn with_default_hotkey(hotkeys: Hotkeys, index: usize) -> Hotkeys {
     std::array::from_fn(|slot| [hotkeys[slot], DEFAULT_HOTKEYS[slot]][usize::from(slot == index)])
 }
 
@@ -462,7 +498,7 @@ mod tests {
             folder: Some(PathBuf::from("D:\\Capturas")),
             file_name: "tela {time}".into(),
             jpeg_quality: 70,
-            hotkeys: [DEFAULT_HOTKEYS[0], DEFAULT_HOTKEYS[2], DEFAULT_HOTKEYS[2]],
+            hotkeys: [DEFAULT_HOTKEYS[0], DEFAULT_HOTKEYS[2], DEFAULT_HOTKEYS[2], DEFAULT_HOTKEYS[3]],
             ..Settings::default()
         }
     }
@@ -615,12 +651,15 @@ mod tests {
             ..Settings::default()
         };
         let size = Size { width: 1920, height: 1080 };
-        let plan = settings.smaller_video_plan(size, 30, 24_000_000, Duration::from_secs(48));
-        let tiny = settings.smaller_video_plan(size, 15, 1_000, Duration::from_secs(60));
+        let original = |bytes, seconds, has_sound| Original { bytes, length: Duration::from_secs(seconds), has_sound };
+        let plan = settings.smaller_video_plan(size, 30, original(24_000_000, 48, false));
+        let tiny = settings.smaller_video_plan(size, 15, original(1_000, 60, true));
+        let with_sound = settings.smaller_video_plan(size, 30, original(24_000_000, 48, true));
 
         assert_eq!((plan.size, plan.frames_per_second, plan.format), (size, 30, VideoFormat::H265));
         assert_eq!(plan.bitrate, 2_000_000);
         assert_eq!(tiny.bitrate, 32_000);
+        assert_eq!(with_sound.bitrate, 2_000_000 - SMALLER_SOUND_BITRATE);
         assert_eq!(Settings::default().smaller_share, 50);
         assert_eq!(smaller_bytes(24_300_000, 60), 14_580_000);
     }

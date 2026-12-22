@@ -11,7 +11,8 @@ use super::{
 };
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
-    texts::Texts,
+    sound::Sound,
+    texts::{PLACEHOLDER, Texts},
 };
 
 const PADDING: i32 = 3;
@@ -40,6 +41,8 @@ const LOCK_ICONS: [PanelIcon; 2] = [PanelIcon::Unlock, PanelIcon::Lock];
 const BLINKING_DOTS: [PanelLook; 2] = [PanelLook::RollingDot, PanelLook::DimDot];
 const PAUSE_BUTTONS: [(PanelIcon, PanelControl); 2] =
     [(PanelIcon::Pause, PanelControl::Pause), (PanelIcon::Resume, PanelControl::Resume)];
+const SOUND_ICONS: [[PanelIcon; 2]; 2] =
+    [[PanelIcon::SpeakerOff, PanelIcon::Speaker], [PanelIcon::MicrophoneOff, PanelIcon::Microphone]];
 const DIRECTIONS: [(Direction, PanelIcon, PanelControl); 2] = [
     (Direction::Down, PanelIcon::ChevronDown, PanelControl::Down),
     (Direction::Up, PanelIcon::ChevronUp, PanelControl::Up),
@@ -58,6 +61,7 @@ pub enum PanelControl {
     Manual,
     Down,
     Up,
+    Sound(Sound),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +97,10 @@ pub enum PanelIcon {
     Resume,
     ChevronDown,
     ChevronUp,
+    Speaker,
+    SpeakerOff,
+    Microphone,
+    MicrophoneOff,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -131,6 +139,8 @@ pub struct Pointing {
 pub struct RecordingLook {
     pub phase: RecordPhase,
     pub elapsed: Duration,
+    pub count_left: u64,
+    pub sounds: [bool; 2],
     pub is_locked: bool,
     pub is_hidden: bool,
     pub is_paused: bool,
@@ -228,6 +238,9 @@ impl PanelLayout {
             PanelControl::Resume => Some(texts.record_resume),
             PanelControl::Lock => Some([texts.record_lock, texts.record_unlock][usize::from(look.is_locked)]),
             PanelControl::Hide => Some(texts.record_hide),
+            PanelControl::Sound(sound) => {
+                Some(texts.record_sounds[sound as usize][usize::from(look.sounds[sound as usize])])
+            }
             PanelControl::Cancel => {
                 Some([texts.record_cancel, texts.record_discard][usize::from(look.phase == RecordPhase::Recording)])
             }
@@ -385,6 +398,8 @@ impl PanelLayout {
                 self.grip(),
                 self.labeled(PanelLook::Danger, PanelIcon::Record, texts.record_start, Some(PanelControl::Start)),
                 self.text(PanelLook::Hint, texts.record_hint),
+                self.sound_button(Sound::Computer, look),
+                self.sound_button(Sound::Microphone, look),
                 lock,
                 cancel,
             ],
@@ -392,11 +407,18 @@ impl PanelLayout {
                 self.grip(),
                 self.labeled(PanelLook::DangerOff, PanelIcon::Record, texts.record_start, None),
                 self.dot(PanelLook::StartingDot),
-                self.text(PanelLook::Rolling, texts.record_starting),
+                self.text(PanelLook::Rolling, &self.starting_text(look.count_left)),
                 lock,
                 cancel,
             ],
             RecordPhase::Recording => self.rolling_contents(look, lock),
+        }
+    }
+
+    fn starting_text(&self, count_left: u64) -> String {
+        match count_left {
+            0 => self.texts.record_starting.into(),
+            _ => self.texts.record_counting.replace(PLACEHOLDER, &count_left.to_string()),
         }
     }
 
@@ -425,6 +447,12 @@ impl PanelLayout {
             control: Some(control),
             width: self.scale.px(BUTTON_HEIGHT),
         }
+    }
+
+    fn sound_button(&self, sound: Sound, look: RecordingLook) -> Content {
+        let icon = SOUND_ICONS[sound as usize][usize::from(look.sounds[sound as usize])];
+
+        self.icon_button(icon, PanelControl::Sound(sound))
     }
 
     fn labeled(&self, look: PanelLook, icon: PanelIcon, text: &str, control: Option<PanelControl>) -> Content {
@@ -746,6 +774,8 @@ mod tests {
         RecordingLook {
             phase,
             elapsed: Duration::from_secs(seconds),
+            count_left: 0,
+            sounds: [true, false],
             is_locked: false,
             is_hidden: false,
             is_paused: false,
@@ -772,9 +802,20 @@ mod tests {
         assert_eq!((record.icon, record.text.as_str()), (Some(PanelIcon::Record), "Gravar"));
         assert_eq!(
             controls(&ready),
-            [None, Some(PanelControl::Start), None, Some(PanelControl::Lock), Some(PanelControl::Cancel)]
+            [
+                None,
+                Some(PanelControl::Start),
+                None,
+                Some(PanelControl::Sound(Sound::Computer)),
+                Some(PanelControl::Sound(Sound::Microphone)),
+                Some(PanelControl::Lock),
+                Some(PanelControl::Cancel)
+            ]
         );
-        assert_eq!(icons(&ready)[3..], [Some(PanelIcon::Unlock), Some(PanelIcon::Cancel)]);
+        assert_eq!(
+            icons(&ready)[3..],
+            [PanelIcon::Speaker, PanelIcon::MicrophoneOff, PanelIcon::Unlock, PanelIcon::Cancel].map(Some)
+        );
         assert!(record.area.left < icon.left && icon.right < text.left && text.right < record.area.right);
         assert_eq!(icon.center().y, record.area.center().y);
     }
@@ -788,6 +829,15 @@ mod tests {
         assert_eq!(starting.pieces[1].control, None);
         assert_eq!(starting.pieces[3].text, "Iniciando…");
         assert_eq!(icons(&starting)[4..], [Some(PanelIcon::Lock), Some(PanelIcon::Cancel)]);
+    }
+
+    #[test]
+    fn the_count_before_recording_takes_the_place_of_the_starting_word() {
+        let counting =
+            layout().recording_panel(RecordingLook { count_left: 3, ..recording_look(RecordPhase::Starting, 0) });
+
+        assert_eq!(counting.pieces[3].text, "Começa em 3");
+        assert_eq!(controls(&counting).last(), Some(&Some(PanelControl::Cancel)));
     }
 
     #[test]
@@ -889,6 +939,8 @@ mod tests {
         assert_eq!(tip(PanelControl::Cancel, rolling), Some("Descartar"));
         assert_eq!(tip(PanelControl::Cancel, ready), Some("Cancelar"));
         assert_eq!(tip(PanelControl::Stop, rolling), None);
+        assert_eq!(tip(PanelControl::Sound(Sound::Computer), ready), Some("Som do computador ligado"));
+        assert_eq!(tip(PanelControl::Sound(Sound::Microphone), ready), Some("Microfone desligado"));
     }
 
     #[test]

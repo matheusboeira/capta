@@ -153,6 +153,7 @@ pub struct CaptureSession {
     bar_hover: BarHover,
     size_form: SizeForm,
     is_area_locked: bool,
+    records_when_picked: bool,
     notices: Notices,
     is_on_a_pin: bool,
     is_whole_size_told: bool,
@@ -199,6 +200,7 @@ impl CaptureSession {
             bar_hover: BarHover::default(),
             size_form: SizeForm::default(),
             is_area_locked: false,
+            records_when_picked: false,
             notices: Notices::default(),
             is_on_a_pin: false,
             is_whole_size_told: false,
@@ -433,13 +435,32 @@ impl CaptureSession {
         self.refresh_pull();
     }
 
-    pub fn release(&mut self) {
-        if let Some(drag) = self.drag.take() {
-            self.settle_selection(drag);
-            self.keep_area();
-            return;
-        }
+    pub fn record_when_picked(&mut self) {
+        self.records_when_picked = true;
+    }
 
+    pub fn record_now_or_when_picked(&mut self) -> Reaction {
+        self.records_when_picked = self.toolbar().is_enabled(Button::Record);
+
+        self.push(Button::Record)
+    }
+
+    pub fn release(&mut self) -> Reaction {
+        let Some(drag) = self.drag.take() else {
+            self.drop_what_is_held();
+            return Reaction::Continue;
+        };
+
+        self.settle_selection(drag);
+        self.keep_area();
+
+        match self.records_when_picked {
+            true => self.push(Button::Record),
+            false => Reaction::Continue,
+        }
+    }
+
+    fn drop_what_is_held(&mut self) {
         if let Some(area) = self.gathering.close_marquee() {
             self.extend_outlines(vec![area]);
             let is_a_click = area.width() <= CLICK_SLOP && area.height() <= CLICK_SLOP;
@@ -4004,6 +4025,36 @@ mod tests {
         assert!(!drawn.toolbar().is_enabled(Button::Record));
         assert_eq!(drawn.key(Key::G, NO_MODIFIERS), Reaction::Continue);
         assert_eq!(tip(&drawn).map(|tip| tip.text), Some(PORTUGUESE.record_blocked.into()));
+    }
+
+    #[test]
+    fn asked_to_record_before_an_area_it_hands_over_the_first_one_picked() {
+        let mut session = fresh();
+        session.record_when_picked();
+        session.press(point(100, 100), NO_MODIFIERS);
+        session.move_to(point(400, 300), NO_MODIFIERS);
+
+        assert_eq!(session.release(), Reaction::Finish(Ending::Record));
+        assert_eq!(session.exported_area(Ending::Record), session.selection());
+    }
+
+    #[test]
+    fn a_click_on_nothing_picks_no_area_to_record() {
+        let mut session = fresh();
+        session.record_when_picked();
+        session.press(point(100, 100), NO_MODIFIERS);
+
+        assert_eq!(session.release(), Reaction::Continue);
+    }
+
+    #[test]
+    fn asked_to_record_with_an_area_picked_it_hands_it_over_unless_there_are_drawings() {
+        assert_eq!(selected().record_now_or_when_picked(), Reaction::Finish(Ending::Record));
+
+        let mut drawn = with_line();
+
+        assert_eq!(drawn.record_now_or_when_picked(), Reaction::Continue);
+        assert!(!drawn.records_when_picked);
     }
 
     #[test]

@@ -49,7 +49,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const RECENT_ICONS: [Icon; 2] = [icons::SAVE, icons::COPY];
 
 pub struct TrayMenu<'a> {
-    pub shortcuts: &'a [String; 3],
+    pub shortcuts: &'a [String],
     pub recent: &'a [RecentEntry],
     pub update: UpdateStatus,
     pub has_image_to_paste: bool,
@@ -111,6 +111,11 @@ pub fn announce(window: HWND, delivery: &std::result::Result<Receipt, DeliveryFa
             title: texts.recorded,
             text: path.display().to_string(),
             flags: NIIF_INFO,
+        },
+        Err(DeliveryFailure::NoMicrophone) => Balloon {
+            title: texts.record_without_microphone,
+            text: texts.record_without_microphone_hint.into(),
+            flags: NIIF_ERROR,
         },
         Err(DeliveryFailure::NotRecorded) => Balloon {
             title: texts.record_failed,
@@ -263,7 +268,7 @@ fn checking_again(label: &str) -> Entry {
     }
 }
 
-fn captures(texts: &Texts, shortcuts: &[String; 3]) -> Vec<Entry> {
+fn captures(texts: &Texts, shortcuts: &[String]) -> Vec<Entry> {
     let named = CAPTURES.into_iter().zip(texts.hotkeys.into_iter().zip(shortcuts));
     let now = named.map(|((id, icon), (name, shortcut))| Entry::command(id, &format!("{name}\t{shortcut}"), icon));
 

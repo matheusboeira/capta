@@ -29,6 +29,7 @@ pub enum Key {
     Z,
     D,
     Tab,
+    Space,
     OpenBracket,
     CloseBracket,
     Other,

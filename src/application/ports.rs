@@ -1,6 +1,6 @@
 use std::{
     path::{Path, PathBuf},
-    sync::mpsc::Receiver,
+    sync::{Arc, mpsc::Receiver},
     time::Duration,
 };
 
@@ -8,6 +8,7 @@ use crate::domain::{
     elements::Element,
     geometry::{Point, Rect, Size},
     image::Image,
+    montage::{Millis, Montage},
     private_data::Word,
     release::Release,
     settings::Settings,
@@ -58,6 +59,7 @@ pub enum DeliveryFailure {
     NotPinned,
     NotStarted,
     NotRecorded,
+    NoMicrophone,
     NotRead,
     TooWideToRead(i32),
     NoText,
@@ -113,7 +115,7 @@ pub trait WordReader {
 }
 
 pub trait VideoRecorder {
-    fn start(&self, size: Size) -> Option<Box<dyn VideoTake>>;
+    fn start(&self, size: Size, sounds: [bool; 2]) -> Option<Box<dyn VideoTake>>;
     fn shrink(&self, video: &Path, size: Size, length: Duration) -> Box<dyn ShrinkJob>;
 }
 
@@ -128,6 +130,44 @@ pub trait ShrinkJob {
     fn state(&mut self) -> Shrinking;
 }
 
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+pub struct EditOrder {
+    pub video: PathBuf,
+    pub montage: Montage,
+    pub is_silent: bool,
+}
+
+pub trait VideoStudio {
+    fn open(&self, video: &Path, wake: Wake) -> Box<dyn Film>;
+    fn render(&self, order: EditOrder) -> Box<dyn ShrinkJob>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FilmFacts {
+    pub size: Size,
+    pub length: Millis,
+    pub has_sound: bool,
+}
+
+pub enum FilmNews {
+    Opened(FilmFacts),
+    Shown { picture: Image, at: Millis },
+    Ended,
+    StripPicture { index: usize, picture: Image },
+    Loudness(Vec<f32>),
+    Failed,
+}
+
+pub trait Film {
+    fn news(&self) -> Vec<FilmNews>;
+    fn show(&self, at: Millis);
+    fn play(&self, from: Millis, until: Millis);
+    fn pause(&self);
+    fn silence(&self, is_silent: bool);
+    fn look_over(&self, pictures: usize, height: i32);
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Readiness {
     Opening,
@@ -139,6 +179,9 @@ pub trait VideoTake {
     fn readiness(&mut self) -> Readiness;
     fn frames_per_second(&self) -> u64;
     fn add(&mut self, frame: Image, at: Duration) -> bool;
+    fn pause(&mut self);
+    fn resume(&mut self);
+    fn misses_microphone(&self) -> bool;
     fn finish(self: Box<Self>) -> Option<PathBuf>;
     fn discard(self: Box<Self>);
 }

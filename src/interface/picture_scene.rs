@@ -5,7 +5,7 @@ use windows::{
 
 use crate::{
     application::viewport::{ACTUAL_SIZE, Viewport},
-    domain::geometry::{Point, Rect, Size},
+    domain::geometry::{Point, Rect, Scale, Size},
     infrastructure::{
         frame::Frame,
         resampling::{Zooming, resample},
@@ -13,11 +13,7 @@ use crate::{
 };
 
 const ZOOMED_BAND: i32 = 64;
-const SHADOW_OPACITY: f32 = 0.34;
-const SHADOW_DROP: i32 = 14;
-const SHADOW_BLUR: i32 = 34;
-const SHADOW_REACH: i32 = 3 * SHADOW_BLUR / 2;
-const SHADOW_LIP: i32 = 2;
+const PICTURE_SHADOW: Shadow = Shadow { drop: 14, blur: 34, lip: 2, opacity: 0.34 };
 const BLUR_TO_SPREAD: f32 = 0.5;
 const PIXEL_MIDDLE: f32 = 0.5;
 const HALF: f32 = 0.5;
@@ -83,33 +79,37 @@ impl PictureScene {
 
         for band in dirty.around_hole(hole) {
             scene.fill(band, dirty.origin(), self.backdrop);
-            self.cast_shadow(scene, band, dirty.origin());
+            let picture = self.viewport.area_on_window(self.viewport.paper());
+            cast_shadow(scene, (band, dirty.origin()), picture, (&PICTURE_SHADOW, self.viewport.scale()));
         }
     }
+}
 
-    fn cast_shadow(&self, scene: &mut Frame, band: Rect, origin: Point) {
-        let scale = self.viewport.scale();
-        let picture = self.viewport.area_on_window(self.viewport.paper());
-        let blurred = picture.translated(Point { x: 0, y: scale.px(SHADOW_DROP) });
-        let lip = picture.translated(Point { x: 0, y: scale.px(SHADOW_LIP) });
+pub struct Shadow {
+    pub drop: i32,
+    pub blur: i32,
+    pub lip: i32,
+    pub opacity: f32,
+}
 
-        let Some(band) = band.intersection(blurred.inflated(scale.px(SHADOW_REACH)).union(lip)) else {
-            return;
-        };
+pub fn cast_shadow(scene: &mut Frame, (band, origin): (Rect, Point), over: Rect, (shadow, scale): (&Shadow, Scale)) {
+    let blurred = over.translated(Point { x: 0, y: scale.px(shadow.drop) });
+    let lip = over.translated(Point { x: 0, y: scale.px(shadow.lip) });
 
-        let spread = scale.px(SHADOW_BLUR) as f32 * BLUR_TO_SPREAD;
-        let across: Vec<f32> =
-            (band.left..band.right).map(|x| coverage(x, blurred.left, blurred.right, spread)).collect();
-        let down: Vec<f32> =
-            (band.top..band.bottom).map(|y| coverage(y, blurred.top, blurred.bottom, spread)).collect();
+    let Some(band) = band.intersection(blurred.inflated(scale.px(3 * shadow.blur / 2)).union(lip)) else {
+        return;
+    };
 
-        scene.darken(band, origin, |at| {
-            let soft = SHADOW_OPACITY * across[(at.x - band.left) as usize] * down[(at.y - band.top) as usize];
-            let hard = [0.0, SHADOW_OPACITY][usize::from(lip.contains(at))];
+    let spread = scale.px(shadow.blur) as f32 * BLUR_TO_SPREAD;
+    let across: Vec<f32> = (band.left..band.right).map(|x| coverage(x, blurred.left, blurred.right, spread)).collect();
+    let down: Vec<f32> = (band.top..band.bottom).map(|y| coverage(y, blurred.top, blurred.bottom, spread)).collect();
 
-            1.0 - (1.0 - soft) * (1.0 - hard)
-        });
-    }
+    scene.darken(band, origin, |at| {
+        let soft = shadow.opacity * across[(at.x - band.left) as usize] * down[(at.y - band.top) as usize];
+        let hard = [0.0, shadow.opacity][usize::from(lip.contains(at) && !over.contains(at))];
+
+        1.0 - (1.0 - soft) * (1.0 - hard)
+    });
 }
 
 fn coverage(pixel: i32, start: i32, end: i32, spread: f32) -> f32 {

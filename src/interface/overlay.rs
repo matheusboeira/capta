@@ -84,6 +84,8 @@ pub const REPORT_SHOWN_MS: u32 = 2500;
 const CURSOR_WAS_SET: LRESULT = LRESULT(1);
 const OTHER_WINDOW_ACTIVATED: u32 = WM_APP + 1;
 const PIN_RESTORED: u32 = WM_APP + 3;
+const RECORD_WHEN_PICKED: u32 = WM_APP + 4;
+const RECORD_NOW_OR_WHEN_PICKED: u32 = WM_APP + 5;
 const BLACK: u32 = 0xFF00_0000;
 const OUTSIDE: Point = Point { x: -1, y: -1 };
 const ELEMENT_TIMER: usize = 2;
@@ -199,6 +201,20 @@ impl Editing {
 
 fn is_open() -> bool {
     unsafe { FindWindowW(CLASS_NAME, PCWSTR::null()) }.is_ok()
+}
+
+pub fn record_when_picked() -> bool {
+    tell_the_open_one(RECORD_WHEN_PICKED)
+}
+
+pub fn record_now_or_when_picked() -> bool {
+    tell_the_open_one(RECORD_NOW_OR_WHEN_PICKED)
+}
+
+fn tell_the_open_one(message: u32) -> bool {
+    let open = unsafe { FindWindowW(CLASS_NAME, PCWSTR::null()) };
+
+    open.is_ok_and(|window| unsafe { PostMessageW(Some(window), message, WPARAM(0), LPARAM(0)) }.is_ok())
 }
 
 fn take_over(window: HWND, overlay: Overlay, procedure: Procedure) {
@@ -643,6 +659,8 @@ impl Overlay {
             WM_GETMINMAXINFO => self.limit_size(lparam),
             WM_MOUSELEAVE => self.lose_pointer(window),
             OTHER_WINDOW_ACTIVATED => Outcome::Finish(Ending::Cancel),
+            RECORD_WHEN_PICKED => self.change(window, CaptureSession::record_when_picked),
+            RECORD_NOW_OR_WHEN_PICKED => self.react(window, CaptureSession::record_now_or_when_picked),
             PIN_RESTORED => self.act(window, CaptionAction::Draw),
             WM_RBUTTONUP => self.react(window, CaptureSession::step_back),
             WM_CLOSE => self.ask_to_close(window),
@@ -874,7 +892,7 @@ impl Overlay {
 
     fn release(&self, window: HWND) -> Outcome {
         self.let_go();
-        let outcome = self.change(window, CaptureSession::release);
+        let outcome = self.react(window, CaptureSession::release);
         let _ = unsafe { ReleaseCapture() };
 
         outcome

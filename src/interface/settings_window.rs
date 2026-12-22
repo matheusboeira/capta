@@ -51,6 +51,7 @@ use crate::{
     },
 };
 
+const CLASS: &str = "capta.settings";
 const CLASS_NAME: PCWSTR = w!("capta.settings");
 const FILE_NAME_LIMIT: usize = 120;
 const EDIT_INSET: i32 = 10;
@@ -97,7 +98,7 @@ pub fn refresh() {
 }
 
 pub fn forward_key(message: &MSG) -> bool {
-    text_field::forward_key(message, CLASS_NAME)
+    text_field::forward_key(message, CLASS)
 }
 
 impl Content for SettingsWindow {

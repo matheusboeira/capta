@@ -9,7 +9,7 @@ use windows::{
                 GetKeyState, MAPVK_VK_TO_CHAR, MapVirtualKeyW, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT,
                 TRACKMOUSEEVENT_FLAGS, TrackMouseEvent, VIRTUAL_KEY, VK_A, VK_B, VK_C, VK_CONTROL, VK_D, VK_DELETE,
                 VK_DOWN, VK_E, VK_ESCAPE, VK_F, VK_G, VK_L, VK_LEFT, VK_M, VK_MENU, VK_N, VK_P, VK_R, VK_RETURN,
-                VK_RIGHT, VK_S, VK_SHIFT, VK_T, VK_TAB, VK_U, VK_UP, VK_V, VK_X, VK_Y, VK_Z,
+                VK_RIGHT, VK_S, VK_SHIFT, VK_SPACE, VK_T, VK_TAB, VK_U, VK_UP, VK_V, VK_X, VK_Y, VK_Z,
             },
             WindowsAndMessaging::{
                 GetCursorPos, GetMessageTime, IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW,
@@ -120,6 +120,7 @@ pub fn key_from(wparam: WPARAM) -> Key {
         VK_Z => Key::Z,
         VK_D => Key::D,
         VK_TAB => Key::Tab,
+        VK_SPACE => Key::Space,
         other => key_by_character(other),
     }
 }

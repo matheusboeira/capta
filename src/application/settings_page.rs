@@ -41,7 +41,7 @@ const UPDATE_ROWS: i32 = 2;
 const NEWS_ROW_HEIGHT: i32 = 27;
 const NEWS_PADDING: i32 = 8;
 const MARK_GAP: i32 = 10;
-const HOTKEY_ROWS: i32 = 3;
+const HOTKEY_ROWS: i32 = 4;
 const KEY_GROUPS: i32 = 2;
 const KEY_ROWS: i32 = 9;
 const PANEL_HEIGHT: i32 = HOTKEY_ROWS * HOTKEY_ROW_HEIGHT
@@ -77,7 +77,8 @@ const WIDEST_SLIDER_VALUE: &str = "100";
 const FORMAT_LABELS: [&str; 2] = ["PNG", "JPEG"];
 const COLOR_FORMAT_LABELS: [&str; 3] = ["HEX", "RGB", "HSL"];
 const VIDEO_FORMAT_LABELS: [&str; 2] = ["MP4 H.264", "MP4 H.265"];
-const VIDEO_ROWS: i32 = 4;
+const VIDEO_ROWS: i32 = 5;
+const SOUND_ROWS: i32 = 2;
 const FULL_HD: Size = Size { width: 1920, height: 1080 };
 const BITS_PER_BYTE: u64 = 8;
 const SECONDS_PER_MINUTE: u64 = 60;
@@ -105,7 +106,7 @@ pub struct PageState<'a> {
     pub folder: &'a str,
     pub video_folder: &'a str,
     pub preview: &'a str,
-    pub hotkeys: &'a [Vec<String>; 3],
+    pub hotkeys: &'a [Vec<String>; 4],
     pub recording: Option<usize>,
     pub refusal: Option<Refusal>,
     pub update: UpdateStatus,
@@ -208,7 +209,9 @@ fn older_copy_label(copy: &OlderCopy, texts: &Texts) -> String {
 }
 
 fn megabytes_a_minute(settings: &Settings) -> u64 {
-    u64::from(settings.video_plan(FULL_HD).bitrate) * SECONDS_PER_MINUTE / BITS_PER_BYTE / BYTES_PER_MEGABYTE
+    u64::from(settings.video_plan(FULL_HD).bitrate + settings.sound_bitrate()) * SECONDS_PER_MINUTE
+        / BITS_PER_BYTE
+        / BYTES_PER_MEGABYTE
 }
 
 fn content_width(scale: Scale) -> i32 {
@@ -667,7 +670,7 @@ impl Page<'_> {
     fn recording(&mut self, state: &PageState, texts: &Texts) {
         let settings = state.settings;
         let video = self.group(self.px(PANEL_TOP), texts.video_group, VIDEO_ROWS);
-        let [quality, format, encoder, smaller] = [0, 1, 2, 3].map(|index| self.row_at(video, index));
+        let [quality, format, encoder, smaller, clicks] = [0, 1, 2, 3, 4].map(|index| self.row_at(video, index));
 
         let hint = texts.video_quality_hint.replace(PLACEHOLDER, &megabytes_a_minute(settings).to_string());
         self.row_text(quality, texts.video_quality, &hint);
@@ -694,8 +697,19 @@ impl Page<'_> {
         };
         self.segments(encoder, &VIDEO_ENCODERS.map(option));
         self.smaller_share(smaller, settings.smaller_share, texts);
+        let (title, hint) = (texts.marks_clicks, texts.marks_clicks_hint);
+        self.toggle(clicks, &(title, hint, Switch::MarksClicks, settings.marks_clicks));
 
-        let place = self.group(self.next_group_top(video), texts.where_group, 1);
+        let sound = self.group(self.next_group_top(video), texts.sound_group, SOUND_ROWS);
+
+        let toggles = [
+            (texts.hears_computer, texts.hears_computer_hint, Switch::HearsComputer, settings.hears_computer),
+            (texts.hears_microphone, texts.hears_microphone_hint, Switch::HearsMicrophone, settings.hears_microphone),
+        ];
+
+        self.toggles(sound, 0, &toggles);
+
+        let place = self.group(self.next_group_top(sound), texts.where_group, 1);
         self.video_folder(self.row_at(place, 0), state, texts);
     }
 
@@ -864,7 +878,7 @@ mod tests {
 
     fn page_on_bench(tab: Tab, settings: &Settings, bench: Bench) -> Vec<Piece> {
         let keycaps = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
-        let hotkeys = [keycaps(&["PrtSc"]), keycaps(&["Shift", "PrtSc"]), keycaps(&["Alt", "PrtSc"])];
+        let hotkeys = [&["PrtSc"][..], &["Shift", "PrtSc"], &["Alt", "PrtSc"], &["Ctrl", "Shift", "G"]].map(keycaps);
 
         let state = PageState {
             tab,
@@ -968,7 +982,7 @@ mod tests {
 
     #[test]
     fn starting_with_windows_is_on_by_default_so_only_turning_it_off_shows_its_reset() {
-        let hotkeys = [Vec::new(), Vec::new(), Vec::new()];
+        let hotkeys = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
 
         let state = PageState {
             tab: Tab::General,
@@ -1013,7 +1027,7 @@ mod tests {
     #[test]
     fn a_changed_hotkey_shows_its_reset_unless_it_is_being_recorded() {
         let settings = Settings {
-            hotkeys: [DEFAULT_HOTKEYS[0], DEFAULT_HOTKEYS[0], DEFAULT_HOTKEYS[2]],
+            hotkeys: [DEFAULT_HOTKEYS[0], DEFAULT_HOTKEYS[0], DEFAULT_HOTKEYS[2], DEFAULT_HOTKEYS[3]],
             ..Settings::default()
         };
 
@@ -1135,19 +1149,20 @@ mod tests {
     }
 
     #[test]
-    fn the_recording_tab_offers_quality_format_encoder_smaller_copy_size_and_its_own_folder() {
+    fn the_recording_tab_offers_quality_format_encoder_smaller_copy_size_clicks_sounds_and_its_own_folder() {
         let page = page_of(Tab::Recording, &Settings::default());
         let qualities = VIDEO_QUALITIES.map(Control::VideoQuality);
         let formats = VIDEO_FORMATS.map(Control::VideoFormat);
         let encoders = VIDEO_ENCODERS.map(Control::VideoEncoder);
-        let rest = [Control::SmallerShare, Control::VideoFolder];
+        let switches = [Switch::MarksClicks, Switch::HearsComputer, Switch::HearsMicrophone].map(Control::Switch);
+        let rest = [Control::SmallerShare].into_iter().chain(switches).chain([Control::VideoFolder]);
         let expected: Vec<Control> = qualities.into_iter().chain(formats).chain(encoders).chain(rest).collect();
 
         assert_eq!(controls(&page)[TABS.len()..], expected);
         assert!(looks(&page).contains(&&Look::Segment("Normal".into(), true)));
         assert!(looks(&page).contains(&&Look::Segment("MP4 H.264".into(), true)));
         assert!(looks(&page).contains(&&Look::Segment("Automático".into(), true)));
-        assert!(looks(&page).contains(&&Look::Text("Cerca de 32 MB por minuto em Full HD".into(), TextStyle::Hint)));
+        assert!(looks(&page).contains(&&Look::Text("Cerca de 33 MB por minuto em Full HD".into(), TextStyle::Hint)));
         assert!(looks(&page).contains(&&Look::Text("C:\\Videos".into(), TextStyle::Path)));
         assert!(looks(&page).contains(&&Look::Slider(50, Slider::SmallerShare)));
         assert!(looks(&page).contains(&&Look::Segment("50%".into(), false)));
@@ -1164,7 +1179,7 @@ mod tests {
 
         assert!(controls(&page).contains(&Control::Reset(Field::VideoQuality)));
         assert!(!controls(&page).contains(&Control::Reset(Field::VideoFormat)));
-        assert!(looks(&page).contains(&&Look::Text("Cerca de 69 MB por minuto em Full HD".into(), TextStyle::Hint)));
+        assert!(looks(&page).contains(&&Look::Text("Cerca de 70 MB por minuto em Full HD".into(), TextStyle::Hint)));
     }
 
     #[test]
@@ -1192,10 +1207,10 @@ mod tests {
         let alt = areas_of(&page, &Look::Key("Alt".into()))[0];
         let print_screen = last_area_of(&page, Look::Key("PrtSc".into()));
 
-        assert_eq!(keycaps, 3 + KEYS_OF_THE_HINTS);
+        assert_eq!(keycaps, 6 + KEYS_OF_THE_HINTS);
         assert!(looks(&page).contains(&&Look::Prompt("Aperte as teclas (Esc cancela)".into())));
         assert!(alt.right < print_screen.left && alt.top == print_screen.top);
-        assert_eq!(controls(&page)[TABS.len()..], [0, 1, 2].map(Control::ChangeHotkey));
+        assert_eq!(controls(&page)[TABS.len()..], [0, 1, 2, 3].map(Control::ChangeHotkey));
     }
 
     #[test]

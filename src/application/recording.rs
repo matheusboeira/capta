@@ -18,6 +18,7 @@ const EVEN: i32 = !1;
 const PHASES: [[RecordPhase; 2]; 2] =
     [[RecordPhase::Ready, RecordPhase::Ready], [RecordPhase::Starting, RecordPhase::Recording]];
 const SMALLEST_SIDE: i32 = 16;
+const COUNTDOWN: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecordPhase {
@@ -92,8 +93,8 @@ impl ScreenRecording {
         self.tick(elapsed)
     }
 
-    pub fn start(&mut self) -> bool {
-        self.take = self.recorder.start(self.area.size());
+    pub fn start(&mut self, sounds: [bool; 2]) -> bool {
+        self.take = self.recorder.start(self.area.size(), sounds);
         self.is_locked = true;
 
         self.take.is_some()
@@ -137,6 +138,18 @@ impl ScreenRecording {
         [Tick::Finish, Tick::Continue][usize::from(take.add(frame, elapsed))]
     }
 
+    pub fn pause(&mut self) {
+        self.take.iter_mut().for_each(|take| take.pause());
+    }
+
+    pub fn resume(&mut self) {
+        self.take.iter_mut().for_each(|take| take.resume());
+    }
+
+    pub fn misses_microphone(&self) -> bool {
+        self.take.as_ref().is_some_and(|take| take.misses_microphone())
+    }
+
     pub fn first_frame(&mut self) -> Option<Image> {
         self.first_frame.take()
     }
@@ -175,6 +188,10 @@ pub fn clock(elapsed: Duration) -> String {
     }
 }
 
+pub fn count_left(waited: Duration) -> u64 {
+    (COUNTDOWN.saturating_sub(waited).as_millis() as u64).div_ceil(MILLISECONDS_PER_SECOND)
+}
+
 fn slot_at(elapsed: Duration, frames_per_second: u64) -> u64 {
     elapsed.as_millis() as u64 * frames_per_second / MILLISECONDS_PER_SECOND
 }
@@ -188,7 +205,7 @@ fn with_even_sides(area: Rect) -> Rect {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::{
         cell::{Cell, RefCell},
         path::Path,
@@ -200,10 +217,11 @@ mod tests {
         domain::geometry::Size,
     };
 
+    const SOUNDS: [bool; 2] = [true, false];
     const AREA: Rect = Rect { left: 100, top: 50, right: 421, bottom: 291 };
 
     #[derive(Default)]
-    struct CountingCamera {
+    pub struct CountingCamera {
         shots: Cell<usize>,
         rests: Cell<usize>,
         is_broken: bool,
@@ -229,10 +247,10 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct Reel {
+    pub struct Reel {
         sizes: RefCell<Vec<Size>>,
         times: RefCell<Vec<Duration>>,
-        ended: RefCell<Vec<&'static str>>,
+        pub ended: RefCell<Vec<&'static str>>,
         refuses: bool,
         stops_taking: bool,
         is_light: bool,
@@ -243,7 +261,7 @@ mod tests {
     struct Take(Rc<Reel>);
 
     impl VideoRecorder for Rc<Reel> {
-        fn start(&self, size: Size) -> Option<Box<dyn VideoTake>> {
+        fn start(&self, size: Size, _sounds: [bool; 2]) -> Option<Box<dyn VideoTake>> {
             self.sizes.borrow_mut().push(size);
 
             (!self.refuses).then(|| Box::new(Take(Rc::clone(self))) as Box<dyn VideoTake>)
@@ -285,6 +303,18 @@ mod tests {
             !self.0.stops_taking
         }
 
+        fn pause(&mut self) {
+            self.0.ended.borrow_mut().push("paused");
+        }
+
+        fn resume(&mut self) {
+            self.0.ended.borrow_mut().push("resumed");
+        }
+
+        fn misses_microphone(&self) -> bool {
+            true
+        }
+
         fn finish(self: Box<Self>) -> Option<PathBuf> {
             self.0.ended.borrow_mut().push("finished");
 
@@ -302,7 +332,7 @@ mod tests {
 
     fn rolling(camera: &Rc<CountingCamera>, reel: &Rc<Reel>) -> ScreenRecording {
         let mut recording = recording(camera, reel);
-        recording.start();
+        recording.start(SOUNDS);
         recording.settle();
 
         recording
@@ -319,7 +349,7 @@ mod tests {
 
         assert_eq!(recording.area(), Rect { left: 100, top: 50, right: 420, bottom: 290 });
         assert_eq!(recording.phase(), RecordPhase::Ready);
-        assert!(recording.start());
+        assert!(recording.start(SOUNDS));
         assert_eq!(*reel.sizes.borrow(), [Size { width: 320, height: 240 }]);
     }
 
@@ -328,7 +358,7 @@ mod tests {
         let camera = Rc::new(CountingCamera::default());
         let reel = Rc::new(Reel { polls_while_opening: Cell::new(2), ..Reel::default() });
         let mut recording = recording(&camera, &reel);
-        recording.start();
+        recording.start(SOUNDS);
 
         assert_eq!(recording.phase(), RecordPhase::Starting);
         assert!(recording.is_locked());
@@ -348,7 +378,7 @@ mod tests {
         let camera = Rc::new(CountingCamera::default());
         let reel = Rc::new(Reel { fails_to_open: true, ..Reel::default() });
         let mut recording = recording(&camera, &reel);
-        recording.start();
+        recording.start(SOUNDS);
 
         assert_eq!(recording.settle(), Readiness::Failed);
         assert_eq!(recording.phase(), RecordPhase::Starting);
@@ -394,7 +424,7 @@ mod tests {
         let (camera, reel) = (Rc::new(CountingCamera::default()), Rc::new(Reel { refuses: true, ..Reel::default() }));
         let mut recording = recording(&camera, &reel);
 
-        assert!(!recording.start());
+        assert!(!recording.start(SOUNDS));
         assert_eq!(recording.phase(), RecordPhase::Ready);
     }
 
@@ -403,12 +433,12 @@ mod tests {
         let broken = Rc::new(CountingCamera { is_broken: true, ..CountingCamera::default() });
         let reel = Rc::new(Reel::default());
         let mut shooting_nothing = recording(&broken, &reel);
-        shooting_nothing.start();
+        shooting_nothing.start(SOUNDS);
 
         let camera = Rc::new(CountingCamera::default());
         let stopping = Rc::new(Reel { stops_taking: true, ..Reel::default() });
         let mut refusing_frames = recording(&camera, &stopping);
-        refusing_frames.start();
+        refusing_frames.start(SOUNDS);
 
         assert_eq!(shooting_nothing.settle(), Readiness::Failed);
         assert_eq!(refusing_frames.settle(), Readiness::Failed);
@@ -426,6 +456,21 @@ mod tests {
         assert_eq!(*reel.ended.borrow(), ["finished", "discarded"]);
         assert_eq!(camera.rests.get(), 2);
         assert_eq!(kept.phase(), RecordPhase::Ready);
+    }
+
+    #[test]
+    fn a_pause_reaches_the_take_so_its_sound_stops_too() {
+        let (camera, reel) = (Rc::new(CountingCamera::default()), Rc::new(Reel::default()));
+        let mut recording = recording(&camera, &reel);
+        recording.pause();
+        assert!(!recording.misses_microphone());
+
+        recording.start(SOUNDS);
+        recording.pause();
+        recording.resume();
+
+        assert_eq!(*reel.ended.borrow(), ["paused", "resumed"]);
+        assert!(recording.misses_microphone());
     }
 
     #[test]
@@ -495,6 +540,13 @@ mod tests {
         recording.toggle_lock();
         assert!(recording.is_locked());
         assert_eq!(recording.grab(Point { x: 1, y: 1 }.translated(recording.area().origin()), 6), None);
+    }
+
+    #[test]
+    fn the_count_goes_from_three_to_one_a_second_each_and_then_stays_at_zero() {
+        let counts = [0, 999, 1_000, 2_000, 2_999, 3_000, 9_000].map(|waited| count_left(ms(waited)));
+
+        assert_eq!(counts, [3, 3, 2, 1, 1, 0, 0]);
     }
 
     #[test]

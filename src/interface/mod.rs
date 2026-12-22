@@ -18,6 +18,8 @@ pub mod settings_window;
 mod shimmering_reading;
 mod text_field;
 pub mod video_card;
+pub mod video_editor_window;
+pub mod video_painter;
 pub mod welcome_window;
 mod window_state;
 
@@ -38,6 +40,7 @@ use crate::{
 };
 
 pub const AREA_HOTKEY: usize = 0;
+pub const RECORD_HOTKEY: usize = 3;
 pub use crate::domain::texts::PLACEHOLDER;
 
 pub struct CaptureKit {
@@ -67,7 +70,7 @@ impl CaptureKit {
         keys::label(self.settings.load().hotkeys[AREA_HOTKEY])
     }
 
-    pub fn compact_shortcuts(&self) -> [String; 3] {
+    pub fn compact_shortcuts(&self) -> [String; 4] {
         self.settings.load().hotkeys.map(keys::compact_label)
     }
 

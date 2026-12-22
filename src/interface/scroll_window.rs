@@ -270,7 +270,11 @@ impl LiveScroll {
             PanelControl::Up => self.turn_to(window, Direction::Up),
             PanelControl::Stop => self.finish(window),
             PanelControl::Cancel => close(window),
-            PanelControl::Lock | PanelControl::Hide | PanelControl::Pause | PanelControl::Resume => HANDLED,
+            PanelControl::Lock
+            | PanelControl::Hide
+            | PanelControl::Pause
+            | PanelControl::Resume
+            | PanelControl::Sound(_) => HANDLED,
         }
     }
 

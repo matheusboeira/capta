@@ -142,22 +142,33 @@ impl<'a> ChromeCanvas<'a> {
     }
 
     pub fn icon_lined(&mut self, icon: Icon, area: Rect, tint: Tint, line_width: f32) {
-        let Some(path) = icon.path() else {
+        let (Some(path), transform) = (icon.path(), self.icon_transform(area)) else {
             return;
         };
 
-        let size = area.width() as f32 / icons::GRID;
-        let corner = self.local(area.origin());
-        let transform = Transform::from_row(size, 0.0, 0.0, size, corner.x, corner.y);
-
         let stroke = Stroke {
-            width: line_width / size,
+            width: line_width / transform.sx,
             line_cap: LineCap::Round,
             line_join: LineJoin::Round,
             ..Default::default()
         };
 
         self.stroke(&path, &stroke, tint, transform);
+    }
+
+    pub fn icon_solid(&mut self, icon: Icon, area: Rect, tint: Tint, line_width: f32) {
+        if let Some(path) = icon.path().and_then(|path| path.transform(self.icon_transform(area))) {
+            self.fill(&path, tint);
+        }
+
+        self.icon_lined(icon, area, tint, line_width);
+    }
+
+    fn icon_transform(&self, area: Rect) -> Transform {
+        let size = area.width() as f32 / icons::GRID;
+        let corner = self.local(area.origin());
+
+        Transform::from_row(size, 0.0, 0.0, size, corner.x, corner.y)
     }
 
     pub fn fill_rounded_on_top(&mut self, area: Rect, radius: f32, tint: Tint) {
@@ -177,6 +188,10 @@ impl<'a> ChromeCanvas<'a> {
 
     pub fn picture(&mut self, picture: &Image, at: Point, radius: f32) {
         let area = Rect::sized(at, Size { width: picture.width, height: picture.height });
+        self.paint_picture(picture, at, self.rounded(area, radius, 0.0));
+    }
+
+    pub fn picture_within(&mut self, picture: &Image, at: Point, (area, radius): (Rect, f32)) {
         self.paint_picture(picture, at, self.rounded(area, radius, 0.0));
     }
 

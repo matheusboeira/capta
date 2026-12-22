@@ -9,14 +9,14 @@ use windows::{
         UI::{
             HiDpi::GetDpiForWindow,
             WindowsAndMessaging::{
-                CS_DBLCLKS, CreateWindowExW, GetClientRect, GetWindowPlacement, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT,
-                HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST,
-                IDC_CROSS, IsIconic, IsZoomed, LoadCursorW, MINMAXINFO, SC_SIZE, SET_WINDOW_POS_FLAGS, SHOW_WINDOW_CMD,
-                SW_RESTORE, SW_SHOW, SW_SHOWMAXIMIZED, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-                SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowPlacement, SetWindowPos, ShowWindow,
-                WINDOW_STYLE, WINDOWPLACEMENT, WM_APP, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_SETCURSOR,
-                WM_SYSCOMMAND, WMSZ_LEFT, WNDCLASSEXW, WS_CAPTION, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
-                WS_SYSMENU, WVR_REDRAW,
+                CS_DBLCLKS, CreateWindowExW, GWL_STYLE, GetClientRect, GetWindowPlacement, GetWindowRect, HTBOTTOM,
+                HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST,
+                HWND_TOPMOST, IDC_CROSS, IsIconic, IsZoomed, LoadCursorW, MINMAXINFO, SC_SIZE, SET_WINDOW_POS_FLAGS,
+                SHOW_WINDOW_CMD, SW_RESTORE, SW_SHOW, SW_SHOWMAXIMIZED, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE,
+                SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPlacement,
+                SetWindowPos, ShowWindow, WINDOW_STYLE, WINDOWPLACEMENT, WM_APP, WM_NCCALCSIZE, WM_NCHITTEST,
+                WM_NCLBUTTONDOWN, WM_SETCURSOR, WM_SYSCOMMAND, WMSZ_LEFT, WNDCLASSEXW, WS_CAPTION, WS_CLIPCHILDREN,
+                WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WVR_REDRAW,
             },
         },
     },
@@ -49,7 +49,7 @@ pub const WARN_BEFORE_QUITTING: u32 = WM_APP + 10;
 pub const HAS_UNSAVED_DRAWINGS: LRESULT = LRESULT(1);
 pub const HAS_NOTHING_TO_LOSE: LRESULT = LRESULT(0);
 
-const CLASS: &str = "capta.editor";
+pub const CLASS: &str = "capta.editor";
 const ALLOWS_ENDING: LRESULT = LRESULT(1);
 const HOLDS_ENDING: LRESULT = LRESULT(0);
 const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0);
@@ -131,6 +131,10 @@ pub fn show(window: HWND) {
         let _ = UpdateWindow(window);
         let _ = SetForegroundWindow(window);
     }
+}
+
+pub fn cut_out_the_children(window: HWND) {
+    unsafe { SetWindowLongPtrW(window, GWL_STYLE, (STYLE.0 | WS_CLIPCHILDREN.0) as isize) };
 }
 
 pub fn lead_the_other_windows(window: HWND) {

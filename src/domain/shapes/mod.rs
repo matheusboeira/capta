@@ -177,7 +177,7 @@ pub trait Canvas {
 
 pub type Measure<'a> = &'a dyn Fn(&str, i32) -> Size;
 
-pub trait Shape {
+pub trait Shape: Send + Sync {
     fn extend(&mut self, to: Point) -> Rect;
     fn bounds(&self) -> Rect;
     fn is_visible(&self) -> bool;

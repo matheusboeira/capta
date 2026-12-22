@@ -12,8 +12,8 @@ use crate::{
         geometry::Rect,
         recent::{self, KEPT_AREAS, KEPT_CAPTURES},
         settings::{
-            COLOR_FORMATS, DEFAULT_HOTKEYS, Hotkey, IMAGE_FORMATS, Language, PRINT_SCREEN_HOTKEYS, Settings, Slider,
-            Switch, VIDEO_ENCODERS, VIDEO_FORMATS, VIDEO_QUALITIES, jpeg_quality,
+            COLOR_FORMATS, DEFAULT_HOTKEYS, Hotkey, Hotkeys, IMAGE_FORMATS, Language, PRINT_SCREEN_HOTKEYS, Settings,
+            Slider, Switch, VIDEO_ENCODERS, VIDEO_FORMATS, VIDEO_QUALITIES, jpeg_quality,
         },
         styles::{StyleNumbers, ToolStyles},
         toolbar::LastChoices,
@@ -32,8 +32,8 @@ const VIDEO_FORMAT: PCWSTR = w!("VideoFormat");
 const VIDEO_ENCODER: PCWSTR = w!("VideoEncoder");
 const VIDEO_FOLDER: PCWSTR = w!("VideoFolder");
 const SMALLER_SHARE: PCWSTR = w!("SmallerShare");
-const HOTKEYS: [PCWSTR; 3] = [w!("AreaHotkey"), w!("ScreenHotkey"), w!("WindowHotkey")];
-const SWITCHES: [(Switch, PCWSTR); 11] = [
+const HOTKEYS: [PCWSTR; 4] = [w!("AreaHotkey"), w!("ScreenHotkey"), w!("WindowHotkey"), w!("RecordHotkey")];
+const SWITCHES: [(Switch, PCWSTR); 14] = [
     (Switch::ShowsCopy, w!("ShowsCopy")),
     (Switch::Notifies, w!("Notifies")),
     (Switch::ChecksUpdates, w!("ChecksUpdates")),
@@ -45,6 +45,9 @@ const SWITCHES: [(Switch, PCWSTR); 11] = [
     (Switch::DetectsElements, w!("DetectsElementsBlueprint")),
     (Switch::KeepsCopies, w!("KeepsCopies")),
     (Switch::ShrinksZoomed, w!("ShrinksZoomed")),
+    (Switch::HearsComputer, w!("HearsComputer")),
+    (Switch::HearsMicrophone, w!("HearsMicrophone")),
+    (Switch::MarksClicks, w!("MarksClicks")),
 ];
 const ACCESSIBLE_DETECTS_ELEMENTS: PCWSTR = w!("DetectsElements");
 const LAST_AREA: [PCWSTR; 4] = [w!("LastAreaLeft"), w!("LastAreaTop"), w!("LastAreaRight"), w!("LastAreaBottom")];
@@ -128,15 +131,15 @@ impl RegistrySettings {
         }
     }
 
-    fn hotkeys(&self) -> [Hotkey; 3] {
+    fn hotkeys(&self) -> Hotkeys {
         let stored = HOTKEYS.map(|name| registry::read_number(self.key, name).map(unpacked));
 
-        if let [Some(area), Some(screen), Some(window)] = stored {
-            return [area, screen, window];
+        if let [Some(area), Some(screen), Some(window), Some(record)] = stored {
+            return [area, screen, window, record];
         }
 
         let first = self.first_hotkeys();
-        let hotkeys = [0, 1, 2].map(|index| stored[index].unwrap_or(first[index]));
+        let hotkeys = std::array::from_fn(|index| stored[index].unwrap_or(first[index]));
 
         for (name, hotkey) in HOTKEYS.into_iter().zip(hotkeys) {
             let _ = registry::write_number(self.key, name, packed(hotkey));
@@ -145,7 +148,7 @@ impl RegistrySettings {
         hotkeys
     }
 
-    fn first_hotkeys(&self) -> [Hotkey; 3] {
+    fn first_hotkeys(&self) -> Hotkeys {
         [DEFAULT_HOTKEYS, PRINT_SCREEN_HOTKEYS][usize::from(self.has_captured())]
     }
 
@@ -362,12 +365,16 @@ mod tests {
                 DEFAULT_HOTKEYS[1],
                 Hotkey { key: 0x53, is_control: true, is_alt: true, is_shift: false },
                 DEFAULT_HOTKEYS[0],
+                Hotkey { key: 0x47, is_control: true, is_alt: true, is_shift: false },
             ],
             video_quality: VideoQuality::Sharp,
             video_format: VideoFormat::H265,
             video_encoder: VideoEncoder::Processor,
             video_folder: Some(PathBuf::from("D:\\Videos")),
             smaller_share: 35,
+            hears_computer: false,
+            hears_microphone: true,
+            marks_clicks: true,
         };
 
         store.save(&changed).unwrap();
@@ -398,6 +405,23 @@ mod tests {
         assert_eq!(kept, PRINT_SCREEN_HOTKEYS);
         assert_eq!(first, DEFAULT_HOTKEYS);
         assert_eq!(after_a_capture, DEFAULT_HOTKEYS);
+    }
+
+    #[test]
+    fn a_copy_from_before_the_recording_hotkey_keeps_its_three_and_gains_the_fourth() {
+        let key = w!("Software\\capta-tests\\three-hotkeys");
+        let store = RegistrySettings { key, windows_language: Language::Portuguese };
+        let chosen = Hotkey { key: 0x4B, is_control: true, is_alt: false, is_shift: false };
+        store.remember_choices(LastChoices::default());
+
+        for name in &HOTKEYS[..3] {
+            registry::write_number(key, *name, packed(chosen)).unwrap();
+        }
+
+        let loaded = store.load().hotkeys;
+        clean_up(key);
+
+        assert_eq!(loaded, [chosen, chosen, chosen, DEFAULT_HOTKEYS[3]]);
     }
 
     #[test]

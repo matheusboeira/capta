@@ -21,7 +21,7 @@ use infrastructure::{
     clipboard::{Clipboard, ColorClipboard, SeeThroughClipboard},
     executable_swap::{self, RunningExecutable},
     file_drag::{self, FileDrag},
-    fonts::{CHROME_FACE, Fonts, TEXT_FACE},
+    fonts::{CHROME_FACE, Fonts, HEADING_FACE, TEXT_FACE},
     framing::Framed,
     kept_copies::{KeepingCopy, KeptCopies},
     last_update::LastUpdate,
@@ -47,7 +47,9 @@ use interface::{
     pin_window::{PinKit, ScreenPins},
     record_window::{self, RecordKit, ScreenRecordings},
     scroll_window::{self, ScrollKit, ScrollingCaptures},
-    settings_window, video_card, welcome_window,
+    settings_window, video_card,
+    video_editor_window::VideoKit,
+    welcome_window,
 };
 
 const TAKE_OVER_TRIES: u32 = 50;
@@ -182,11 +184,23 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         fonts: chrome_fonts.clone(),
     });
 
+    let videos = Rc::new(VideoFiles::new(settings.clone()));
+
+    let video_kit = Rc::new(VideoKit {
+        app_window: window,
+        settings: settings.clone(),
+        studio: videos.clone(),
+        plain: chrome_fonts.clone(),
+        strong: Rc::new(Fonts::new(HEADING_FACE)?),
+        drawn: Rc::new(Fonts::new(TEXT_FACE)?),
+    });
+
     let recordings = ScreenRecordings::new(RecordKit {
         app_window: window,
         settings: settings.clone(),
-        camera: Rc::new(ScreenCamera::with_the_pointer()),
-        recorder: Rc::new(VideoFiles::new(settings.clone())),
+        camera: Rc::new(ScreenCamera::with_the_pointer(settings.clone())),
+        recorder: videos,
+        video: video_kit,
         fonts: chrome_fonts.clone(),
     });
 

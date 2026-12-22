@@ -251,7 +251,7 @@ const LIGHT_WINDOW: WindowPalette = WindowPalette {
 const WINDOWS: [WindowPalette; 2] = [DARK_WINDOW, LIGHT_WINDOW];
 
 const PIN_KIND_ICONS: [Icon; 2] = [icons::PIN, icons::SCROLL];
-const PANEL_ICONS: [Icon; 11] = [
+const PANEL_ICONS: [Icon; 15] = [
     icons::RECORD,
     icons::LOCK,
     icons::UNLOCK,
@@ -263,6 +263,10 @@ const PANEL_ICONS: [Icon; 11] = [
     icons::RESUME,
     icons::CHEVRON_DOWN,
     icons::CHEVRON_UP,
+    icons::SPEAKER,
+    icons::SPEAKER_OFF,
+    icons::MICROPHONE,
+    icons::MICROPHONE_OFF,
 ];
 const PREVIEW_RADIUS: f32 = 10.0;
 const NEWEST_FRAME_LINE: f32 = 1.5;
@@ -879,6 +883,8 @@ impl ChromePainter {
 
         let (background, ink) = match (action, is_hovered) {
             (VideoAction::Close, true) => (Some(CLOSE_HOVER), WHITE),
+            (VideoAction::Edit, true) => (Some(self.window.column.chosen_hover), self.window.chosen_icon),
+            (VideoAction::Edit, false) => (Some(self.window.chosen), self.window.chosen_icon),
             (_, true) => (Some(self.window.hover), colors.title),
             (_, false) => (None, colors.button),
         };
@@ -886,6 +892,7 @@ impl ChromePainter {
         background.iter().for_each(|color| canvas.fill_rounded(area, CIRCLE, Tint::opaque(*color)));
         let (icon, side) = match action {
             VideoAction::Close => (icons::CLOSE, SMALL_ICON),
+            VideoAction::Edit => (icons::PEN, CAPTION_ICON_SIZE),
             _ => (icons::FOLDER, CAPTION_ICON_SIZE),
         };
         canvas.icon_lined(
@@ -1581,18 +1588,18 @@ struct RowPlacement {
     text: Rect,
 }
 
-fn centered_square(area: Rect, side: i32) -> Rect {
+pub fn centered_square(area: Rect, side: i32) -> Rect {
     centered(area, Size { width: side, height: side })
 }
 
-fn centered(area: Rect, size: Size) -> Rect {
+pub fn centered(area: Rect, size: Size) -> Rect {
     let left = area.left + (area.width() - size.width) / 2;
     let top = area.top + (area.height() - size.height) / 2;
 
     Rect::sized(Point { x: left, y: top }, size)
 }
 
-fn with_viewport(dc: HDC, origin: Point, paint: impl FnOnce()) {
+pub fn with_viewport(dc: HDC, origin: Point, paint: impl FnOnce()) {
     let saved = unsafe { SaveDC(dc) };
 
     unsafe {
@@ -1628,7 +1635,7 @@ fn outline(dc: HDC, area: Rect, color: COLORREF) {
     }
 }
 
-fn write_centered(dc: HDC, text: &str, area: Rect, font: HFONT, color: COLORREF) {
+pub fn write_centered(dc: HDC, text: &str, area: Rect, font: HFONT, color: COLORREF) {
     let mut visible = RECT::default();
     unsafe { GetClipBox(dc, &mut visible) };
 
@@ -1652,7 +1659,7 @@ fn write_lines(dc: HDC, text: &str, area: Rect, font: HFONT, color: COLORREF) {
     }
 }
 
-fn write_left(dc: HDC, text: &str, area: Rect, font: HFONT, color: COLORREF) {
+pub fn write_left(dc: HDC, text: &str, area: Rect, font: HFONT, color: COLORREF) {
     let mut bounds = win_rect(area);
     let format = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
     unsafe { SetTextColor(dc, color) };

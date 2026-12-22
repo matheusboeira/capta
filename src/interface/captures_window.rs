@@ -54,6 +54,7 @@ use crate::{
     },
 };
 
+const CLASS: &str = "capta.captures";
 const CLASS_NAME: PCWSTR = w!("capta.captures");
 const RESIZABLE: WINDOW_STYLE = WINDOW_STYLE(DIALOG_STYLE.0 | WS_THICKFRAME.0 | WS_MAXIMIZEBOX.0);
 const SEARCH_LIMIT: usize = 120;
@@ -113,7 +114,7 @@ pub fn open(app_window: HWND, kit: Rc<CaptureKit>) -> Result<()> {
 }
 
 pub fn forward_key(message: &MSG) -> bool {
-    text_field::forward_key(message, CLASS_NAME)
+    text_field::forward_key(message, CLASS)
 }
 
 impl Drop for Captures {
