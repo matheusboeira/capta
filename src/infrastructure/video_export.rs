@@ -3,6 +3,7 @@ use std::{path::Path, time::Duration};
 use super::{
     fonts::{Fonts, TEXT_FACE},
     frame::Frame,
+    nv12,
     renderer::FrameCanvas,
     video_file::{MediaFoundation, Progress, Shot, SoundPiece, Tape},
     video_reel::{Reel, SoundReel, UNITS_PER_MILLISECOND},
@@ -10,32 +11,29 @@ use super::{
 use crate::{
     application::ports::EditOrder,
     domain::{
-        geometry::Point,
+        geometry::{Point, Rect},
         image::Image,
-        montage::{Clip, Millis},
+        montage::{Clip, INK_REACH, Millis},
         settings::{Settings, VideoPlan},
         sound::{SOUND_BITRATE, SOUND_CHANNELS, part_between, units_in},
     },
 };
 
-const OPAQUE: u32 = 0xFF00_0000;
 const NANOSECONDS_PER_UNIT: u64 = 100;
 
-pub fn drawn_over<'a>(picture: &Image, clips: impl Iterator<Item = &'a Clip>, fonts: &Fonts) -> Option<Frame> {
-    let mut clean = Frame::from_image(picture).ok()?;
-    clean.pixels_mut().iter_mut().for_each(|pixel| *pixel |= OPAQUE);
-    let mut clips = clips.peekable();
+fn area_drawn(clips: &[&Clip], bounds: Rect) -> Option<Rect> {
+    let drawn = clips.iter().map(|clip| clip.shape.bounds()).reduce(Rect::union)?;
 
-    if clips.peek().is_none() {
-        return Some(clean);
-    }
+    nv12::even(drawn.inflated(INK_REACH)).intersection(bounds)
+}
 
-    let mut drawn = Frame::blank(clean.bounds().size()).ok()?;
-    drawn.pixels_mut().copy_from_slice(clean.pixels());
+fn drawn_over(picture: &Image, area: Rect, clips: &[&Clip], fonts: &Fonts) -> Option<Frame> {
+    let clean = Frame::from_image(picture).ok()?;
+    let mut drawn = clean.region(area).ok()?;
 
     {
-        let mut canvas = FrameCanvas::new(&mut drawn, Point::default(), &clean, fonts);
-        clips.for_each(|clip| clip.shape.draw(&mut canvas));
+        let mut canvas = FrameCanvas::new(&mut drawn, area.origin(), &clean, fonts);
+        clips.iter().for_each(|clip| clip.shape.draw(&mut canvas));
     }
 
     Some(drawn)
@@ -71,7 +69,7 @@ impl Export<'_> {
             frames_per_second: reel.picture().frames_per_second,
             ..settings.video_plan(reel.picture().size)
         };
-        let tape = foundation.start_tape(plan, target, sound.as_ref().map(|sound| &sound.types))?;
+        let tape = foundation.start_quick_tape(plan, target, sound.as_ref().map(|sound| &sound.types))?;
 
         Some(Export {
             foundation,
@@ -111,25 +109,28 @@ impl Export<'_> {
     }
 
     fn write_picture(&self, at: i64, duration: i64, shown_at: Millis) -> Option<()> {
-        let (picture, _) = self.reel.image()?;
         let shot = Shot {
-            pixels: self.drawn(picture, shown_at)?,
+            pixels: self.picture_at(shown_at)?,
             at: Duration::from_nanos(at as u64 * NANOSECONDS_PER_UNIT),
         };
 
         self.foundation.write_frame(&self.tape, shot, duration).ok()
     }
 
-    fn drawn(&self, picture: Image, at: Millis) -> Option<Vec<u32>> {
-        let montage = &self.order.montage;
+    fn picture_at(&self, at: Millis) -> Option<Vec<u8>> {
+        let size = self.reel.picture().size;
+        let clips: Vec<&Clip> = self.order.montage.shown_at(at).map(|(_, clip)| clip).collect();
+        let mut packed = self.reel.packed()?;
 
-        if montage.shown_at(at).next().is_none() {
-            return Some(picture.bgra_pixels);
-        }
+        let Some(area) = area_drawn(&clips, Rect::sized(Point::default(), size)) else {
+            return Some(packed);
+        };
 
-        let clips = montage.shown_at(at).map(|(_, clip)| clip);
+        let (picture, _) = self.reel.image()?;
+        let drawn = drawn_over(&picture, area, &clips, &self.fonts)?;
+        nv12::write_over(&mut packed, size, area, drawn.pixels());
 
-        drawn_over(&picture, clips, &self.fonts).map(|frame| frame.pixels().to_vec())
+        Some(packed)
     }
 
     fn write_sound_until(&self, sounded: i64, ends: i64, (from, until): (i64, i64)) -> i64 {
@@ -167,10 +168,11 @@ mod tests {
         domain::{
             geometry::Size,
             montage::{Montage, Stay},
-            shapes::{Badge, PALETTE},
+            shapes::{Badge, Ink, PALETTE, Stroke},
         },
-        infrastructure::video_file::tests::{
-            cues_of, record_a_white_screen_with_a_tone_after_the_cue, with_media_foundation,
+        infrastructure::video_file::{
+            FIRST_VIDEO_STREAM, next_sample, pixels_of,
+            tests::{cues_of, record_a_white_screen_with_a_tone_after_the_cue, with_media_foundation},
         },
     };
 
@@ -211,14 +213,16 @@ mod tests {
         let picture = Image {
             width: 300,
             height: 200,
-            bgra_pixels: vec![0x0018_1818; 60_000],
+            bgra_pixels: vec![0xFF18_1818; 60_000],
         };
         let shape = Arc::new(Badge::new(Point { x: 150, y: 100 }, 1, PALETTE[0], 100));
         let clip = Clip { shape, size: 1, stay: Stay { from: 0, to: 1_000 } };
-        let drawn = drawn_over(&picture, [&clip].into_iter(), &Fonts::new(TEXT_FACE).unwrap()).unwrap();
-        let at = |x: usize, y: usize| drawn.pixels()[y * 300 + x];
+        let area = area_drawn(&[&clip], Rect { left: 0, top: 0, right: 300, bottom: 200 }).unwrap();
+        let drawn = drawn_over(&picture, area, &[&clip], &Fonts::new(TEXT_FACE).unwrap()).unwrap();
+        let at = |x: i32, y: i32| drawn.pixel(Point { x: x - area.left, y: y - area.top }).unwrap();
 
-        assert_eq!([at(150 + 35, 100), at(5, 5)], [0xFFE5_3935, 0xFF18_1818]);
+        assert!(area.width() < 150 && area.height() < 150);
+        assert_eq!([at(150 + 35, 100), at(area.left, area.top)], [0xFFE5_3935, 0xFF18_1818]);
     }
 
     #[test]
@@ -270,5 +274,80 @@ mod tests {
         });
 
         let _ = std::fs::remove_file(&video);
+    }
+
+    fn record(foundation: &MediaFoundation, size: Size, pixel: u32, starts: &[u64]) -> PathBuf {
+        let video = std::env::temp_dir().join(format!("capta-export-test-{}x{}.mp4", size.width, size.height));
+        let tape = foundation.start_quick_tape(Settings::default().video_plan(size), &video, None).unwrap();
+        let whole = Rect::sized(Point::default(), size);
+        let mut picture = vec![0; (size.width * size.height * 3 / 2) as usize];
+        nv12::write_over(&mut picture, size, whole, &vec![pixel; (size.width * size.height) as usize]);
+
+        for spell in starts.windows(2) {
+            let shot = Shot { pixels: picture.clone(), at: Duration::from_millis(spell[0]) };
+            let duration = (spell[1] - spell[0]) as i64 * UNITS_PER_MILLISECOND;
+            foundation.write_frame(&tape, shot, duration).unwrap();
+        }
+
+        assert!(foundation.finish(&tape));
+
+        video
+    }
+
+    fn is_close(one: u32, other: u32) -> bool {
+        one.to_le_bytes().into_iter().zip(other.to_le_bytes()).take(3).all(|(one, other)| one.abs_diff(other) <= 6)
+    }
+
+    #[test]
+    #[ignore]
+    fn an_edited_video_of_any_size_has_the_colors_of_its_recording_and_of_its_drawings() {
+        const RED: u32 = 0xFFE5_3935;
+        const GREEN: u32 = 0xFF43_A047;
+
+        with_media_foundation(|foundation| {
+            for size in [ODD, Size { width: 1_280, height: 720 }] {
+                let video = record(foundation, size, RED, &[0, 500, 1_000, 1_500]);
+                let mut line =
+                    Stroke::Pen.start(Point { x: 101, y: 151 }, Ink { color: PALETTE[2], width: 40, opacity: 255 });
+                line.extend(Point { x: 301, y: 151 });
+                let clip = Clip {
+                    shape: Arc::from(line),
+                    size: 1,
+                    stay: Stay { from: 0, to: 1_500 },
+                };
+                let edited = cut_out(foundation, &video, Montage::whole(1_500).adding(clip));
+                let (reader, _) = foundation.open_reader(&edited).unwrap();
+                let sample = next_sample(&reader, FIRST_VIDEO_STREAM).unwrap().unwrap().sample;
+                let pixels = pixels_of(&reader, &sample, size).unwrap();
+                let seen = |x: i32, y: i32| pixels[(y * size.width + x) as usize];
+                let _ = [&video, &edited].map(std::fs::remove_file);
+
+                assert!(is_close(seen(200, 300), RED), "{size:?} {:08X}", seen(200, 300));
+                assert!(is_close(seen(200, 151), GREEN), "{size:?} {:08X}", seen(200, 151));
+            }
+        });
+    }
+
+    #[test]
+    #[ignore]
+    fn pictures_that_come_at_uneven_times_keep_them_in_the_edited_video() {
+        let starts = [0, 16, 66, 186, 219, 619, 640, 710, 743, 1_743, 1_759, 1_775, 1_820, 2_000];
+
+        with_media_foundation(|foundation| {
+            let video = record(foundation, ODD, 0xFF80_8080, &starts);
+            let edited = cut_out(foundation, &video, Montage::whole(2_000));
+            let mut reel = Reel::open(foundation, &edited).unwrap();
+            reel.go_to(0);
+            let mut seen = vec![0];
+
+            while reel.step() {
+                seen.push((reel.span().unwrap().0 / UNITS_PER_MILLISECOND) as u64);
+            }
+
+            let _ = [&video, &edited].map(std::fs::remove_file);
+
+            assert_eq!(seen.len(), starts.len() - 1);
+            assert!(seen.iter().zip(&starts).all(|(seen, start)| seen.abs_diff(*start) <= 1), "{seen:?}");
+        });
     }
 }

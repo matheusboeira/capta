@@ -8,6 +8,7 @@ pub type Drawing = Arc<dyn Shape>;
 pub const SHORTEST_CUT: Millis = 1_000;
 pub const SHORTEST_STAY: Millis = 400;
 pub const USUAL_STAY: Millis = 3_000;
+pub const INK_REACH: i32 = 2;
 
 const SHORTEST_NEW_STAY: Millis = 500;
 const SECOND: Millis = 1_000;

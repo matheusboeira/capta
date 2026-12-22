@@ -3,7 +3,7 @@ use std::{collections::VecDeque, path::Path};
 use windows::{Win32::Media::MediaFoundation::IMFSourceReader, core::Result};
 
 use super::{
-    nv12::bgra_from,
+    nv12::{bgra_from, packed},
     video_file::{
         FIRST_SOUND_STREAM, FIRST_VIDEO_STREAM, MediaFoundation, Picture, SoundTypes, frame_duration, length_of,
         next_sample, seek, sound_in, stored_bytes, stored_width,
@@ -117,6 +117,12 @@ impl Reel {
         let bgra_pixels = bgra_from(&frame.bytes, stored_width(&self.reader).ok()?, size);
 
         Some((Image { width: size.width, height: size.height, bgra_pixels }, frame.at))
+    }
+
+    pub fn packed(&self) -> Option<Vec<u8>> {
+        let frame = self.frames.get(self.current)?;
+
+        Some(packed(&frame.bytes, stored_width(&self.reader).ok()?, self.picture.size))
     }
 }
 

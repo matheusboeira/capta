@@ -4,7 +4,7 @@ use crate::{
     domain::{
         geometry::{Point, Rect, Size},
         image::Image,
-        montage::{Clip, Drawing},
+        montage::{Clip, Drawing, INK_REACH},
     },
     infrastructure::{
         fonts::Fonts,
@@ -15,7 +15,6 @@ use crate::{
 };
 
 const WHOLE: i32 = 1_000;
-const INK_REACH: i32 = 2;
 
 pub struct VideoPreview {
     clean: Frame,

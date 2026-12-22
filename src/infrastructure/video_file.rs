@@ -165,8 +165,8 @@ fn recordings_folder(chosen: Option<PathBuf>) -> Result<PathBuf> {
     Ok(folder)
 }
 
-pub struct Shot {
-    pub pixels: Vec<u32>,
+pub struct Shot<T = u32> {
+    pub pixels: Vec<T>,
     pub at: Duration,
 }
 
@@ -589,7 +589,28 @@ impl MediaFoundation {
     }
 
     pub fn start_tape(&self, plan: VideoPlan, path: &Path, sound: Option<&SoundTypes>) -> Option<Tape> {
-        attempts(plan).find_map(|attempt| self.open(attempt, path, sound).ok())
+        self.tape_fed_with(&self.fed_type(plan, &MFVideoFormat_RGB32, BYTES_PER_PIXEL).ok()?, plan, path, sound)
+    }
+
+    pub fn start_quick_tape(&self, plan: VideoPlan, path: &Path, sound: Option<&SoundTypes>) -> Option<Tape> {
+        self.tape_fed_with(&self.fed_type(plan, &MFVideoFormat_NV12, 1).ok()?, plan, path, sound)
+    }
+
+    fn tape_fed_with(
+        &self,
+        input: &IMFMediaType,
+        plan: VideoPlan,
+        path: &Path,
+        sound: Option<&SoundTypes>,
+    ) -> Option<Tape> {
+        attempts(plan).find_map(|attempt| self.open(attempt, input, path, sound).ok())
+    }
+
+    fn fed_type(&self, plan: VideoPlan, subtype: &GUID, bytes_per_pixel: usize) -> Result<IMFMediaType> {
+        let input = self.media_type(plan, subtype)?;
+        unsafe { input.SetUINT32(&MF_MT_DEFAULT_STRIDE, (plan.size.width as usize * bytes_per_pixel) as u32)? };
+
+        Ok(input)
     }
 
     pub fn finish(&self, tape: &Tape) -> bool {
@@ -656,9 +677,8 @@ impl MediaFoundation {
         Ok((reader, types))
     }
 
-    fn open(&self, attempt: Attempt, path: &Path, sound: Option<&SoundTypes>) -> Result<Tape> {
+    fn open(&self, attempt: Attempt, input: &IMFMediaType, path: &Path, sound: Option<&SoundTypes>) -> Result<Tape> {
         let Attempt { plan, format, uses_hardware } = attempt;
-        let size = plan.size;
         let attributes: IMFAttributes = made(|raw| unsafe { (self.create_attributes)(raw, ATTRIBUTES) })?;
 
         unsafe {
@@ -672,13 +692,11 @@ impl MediaFoundation {
         })?;
 
         let output = self.media_type(plan, &SUBTYPES[format as usize])?;
-        let input = self.media_type(plan, &MFVideoFormat_RGB32)?;
 
         unsafe {
             output.SetUINT32(&MF_MT_AVG_BITRATE, plan.bitrate)?;
-            input.SetUINT32(&MF_MT_DEFAULT_STRIDE, (size.width as usize * BYTES_PER_PIXEL) as u32)?;
             let video = writer.AddStream(&output)?;
-            writer.SetInputMediaType(video, &input, None)?;
+            writer.SetInputMediaType(video, input, None)?;
             let sound = sound.map(|types| add_sound(&writer, types)).transpose()?;
             writer.BeginWriting()?;
 
@@ -736,7 +754,7 @@ impl MediaFoundation {
         Ok(kind)
     }
 
-    pub fn write_frame(&self, tape: &Tape, shot: Shot, duration: i64) -> Result<()> {
+    pub fn write_frame<T: Copy>(&self, tape: &Tape, shot: Shot<T>, duration: i64) -> Result<()> {
         let sample = self.sample(&shot.pixels, in_hundred_nanoseconds(shot.at), duration)?;
 
         unsafe { tape.writer.WriteSample(tape.video, &sample) }
