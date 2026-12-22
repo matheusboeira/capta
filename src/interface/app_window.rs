@@ -20,7 +20,7 @@ use windows::{
                 ASFW_ANY, AllowSetForegroundWindow, CreateWindowExW, DestroyWindow, DispatchMessageW, FindWindowW,
                 GetMessageW, IsWindowVisible, KillTimer, MB_ICONERROR, MB_ICONWARNING, MSG, MessageBoxW, PostMessageW,
                 PostQuitMessage, RegisterWindowMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, SetTimer,
-                TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY,
+                TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_COMMAND, WM_COPYDATA, WM_DESTROY,
                 WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DRAWITEM, WM_ENTERIDLE, WM_HOTKEY, WM_LBUTTONUP, WM_MEASUREITEM,
                 WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW,
             },
@@ -55,6 +55,9 @@ use crate::{
         app_icon::AppIcon,
         clipboard, explorer, folder_picker, keys,
         popup_menu::{self, Menu},
+        recorder::{
+            EDITOR_NOT_OPENED, MICROPHONE_MISSING, RECORDING_ENDED, RECORDING_FAILED, RECORDING_STARTED, video_told_in,
+        },
         saved_captures::{self, SavedCapture},
         screen_areas, screenshots, theme, tray, video_file,
     },
@@ -62,8 +65,6 @@ use crate::{
 
 pub const PAUSE_HOTKEYS: u32 = WM_APP + 2;
 pub const RESUME_HOTKEYS: u32 = WM_APP + 3;
-pub const RECORDING_STARTED: u32 = WM_APP + 6;
-pub const RECORDING_ENDED: u32 = WM_APP + 7;
 
 const CAPTURE_REQUEST: u32 = WM_APP + 4;
 const UPDATE_EVENT: u32 = WM_APP + 5;
@@ -374,10 +375,18 @@ fn reopen(window: HWND, kit: &CaptureKit, capture: Result<Picture>, deliver: imp
     announce(window, &deliver(&picture), texts);
 }
 
+pub fn shows_a_window() -> bool {
+    screen_areas::thread_windows().iter().any(|window| unsafe { IsWindowVisible(*window) }.as_bool())
+}
+
 pub fn pump_messages() {
+    pump_messages_while(|| true);
+}
+
+pub fn pump_messages_while(goes_on: fn() -> bool) {
     let mut message = MSG::default();
 
-    while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
+    while goes_on() && unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
         let leaves_a_field =
             [settings_window::forward_key, captures_window::forward_key, video_editor_window::forward_key]
                 .iter()
@@ -429,6 +438,10 @@ impl App {
             UPDATE_EVENT => self.receive_update_events(window),
             RECORDING_STARTED => self.show_recording(window),
             RECORDING_ENDED => self.stop_showing_recording(window),
+            RECORDING_FAILED => self.report_a_failed_recording(window),
+            MICROPHONE_MISSING => self.report(window, &Err(DeliveryFailure::NoMicrophone)),
+            EDITOR_NOT_OPENED => announce_failure(window, self.kit.texts().video_editor.not_opened, self.kit.texts()),
+            WM_COPYDATA => self.report_the_video(window, video_told_in(lparam)),
             WM_DESTROY => quit(window),
             _ if message == self.taskbar_created => self.retry_tray_icon(window),
             _ => return None,
@@ -775,9 +788,7 @@ impl App {
     }
 
     fn is_idle(&self) -> bool {
-        let is_shown = |window: &HWND| unsafe { IsWindowVisible(*window) }.as_bool();
-
-        self.countdown.get() == 0 && !screen_areas::thread_windows().iter().any(is_shown)
+        self.countdown.get() == 0 && !shows_a_window() && !is_capturing()
     }
 
     fn fail_update(&self, window: HWND, failure: UpdateFailure) {
@@ -793,6 +804,19 @@ impl App {
 
         tray::change_icon(window, icon.handle());
         self.recording_icon.replace(Some(icon));
+    }
+
+    fn report(&self, window: HWND, delivery: &Delivery) {
+        announce(window, delivery, self.kit.texts());
+    }
+
+    fn report_a_failed_recording(&self, window: HWND) {
+        self.stop_showing_recording(window);
+        self.report(window, &Err(DeliveryFailure::NotRecorded));
+    }
+
+    fn report_the_video(&self, window: HWND, video: Option<PathBuf>) {
+        video.into_iter().for_each(|video| self.report(window, &Ok(Receipt::Recorded(video))));
     }
 
     fn stop_showing_recording(&self, window: HWND) {

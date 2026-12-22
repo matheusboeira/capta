@@ -71,6 +71,10 @@ impl Frame {
         Ok(Frame { dc, bitmap, previous, pixels: bits.cast(), size })
     }
 
+    pub fn kept_or_blank(kept: Option<Frame>, size: Size) -> Result<Frame> {
+        kept.filter(|frame| frame.size() == size).map_or_else(|| Frame::blank(size), Ok)
+    }
+
     pub fn from_image(image: &Image) -> Result<Frame> {
         let mut frame = Frame::blank(Size { width: image.width, height: image.height })?;
         let pixels = frame.pixels_mut();

@@ -1,7 +1,7 @@
 use std::{path::PathBuf, rc::Rc, time::Duration};
 
 use super::{
-    ports::{AreaCamera, Readiness, VideoRecorder, VideoTake},
+    ports::{FilmCamera, Readiness, VideoRecorder, VideoTake},
     scrolling::Tick,
 };
 use crate::domain::{
@@ -11,6 +11,7 @@ use crate::domain::{
 };
 
 const MILLISECONDS_PER_SECOND: u64 = 1_000;
+const NANOSECONDS_PER_SECOND: u64 = 1_000_000_000;
 const SECONDS_PER_MINUTE: u64 = 60;
 const MINUTES_PER_HOUR: u64 = 60;
 const SECONDS_PER_HOUR: u64 = SECONDS_PER_MINUTE * MINUTES_PER_HOUR;
@@ -29,7 +30,7 @@ pub enum RecordPhase {
 
 pub struct ScreenRecording {
     area: Rect,
-    camera: Rc<dyn AreaCamera>,
+    camera: Rc<dyn FilmCamera>,
     recorder: Rc<dyn VideoRecorder>,
     take: Option<Box<dyn VideoTake>>,
     next_slot: u64,
@@ -40,7 +41,7 @@ pub struct ScreenRecording {
 }
 
 impl ScreenRecording {
-    pub fn new(area: Rect, camera: Rc<dyn AreaCamera>, recorder: Rc<dyn VideoRecorder>) -> ScreenRecording {
+    pub fn new(area: Rect, camera: Rc<dyn FilmCamera>, recorder: Rc<dyn VideoRecorder>) -> ScreenRecording {
         ScreenRecording {
             area: with_even_sides(area),
             camera,
@@ -94,7 +95,8 @@ impl ScreenRecording {
     }
 
     pub fn start(&mut self, sounds: [bool; 2]) -> bool {
-        self.take = self.recorder.start(self.area.size(), sounds);
+        let fastest = self.camera.get_ready(self.area);
+        self.take = self.recorder.start(self.area.size(), sounds, fastest);
         self.is_locked = true;
 
         self.take.is_some()
@@ -138,6 +140,10 @@ impl ScreenRecording {
         [Tick::Finish, Tick::Continue][usize::from(take.add(frame, elapsed))]
     }
 
+    pub fn next_frame_in(&self, elapsed: Duration) -> Option<Duration> {
+        self.is_rolling.then(|| start_of(self.next_slot, self.frames_per_second).saturating_sub(elapsed))
+    }
+
     pub fn pause(&mut self) {
         self.take.iter_mut().for_each(|take| take.pause());
     }
@@ -148,6 +154,10 @@ impl ScreenRecording {
 
     pub fn misses_microphone(&self) -> bool {
         self.take.as_ref().is_some_and(|take| take.misses_microphone())
+    }
+
+    pub fn video_size(&self) -> Size {
+        self.take.as_ref().map_or(self.area.size(), |take| take.size())
     }
 
     pub fn first_frame(&mut self) -> Option<Image> {
@@ -193,7 +203,11 @@ pub fn count_left(waited: Duration) -> u64 {
 }
 
 fn slot_at(elapsed: Duration, frames_per_second: u64) -> u64 {
-    elapsed.as_millis() as u64 * frames_per_second / MILLISECONDS_PER_SECOND
+    elapsed.as_nanos() as u64 * frames_per_second / NANOSECONDS_PER_SECOND
+}
+
+fn start_of(slot: u64, frames_per_second: u64) -> Duration {
+    Duration::from_nanos((slot * NANOSECONDS_PER_SECOND).div_ceil(frames_per_second))
 }
 
 fn with_even_sides(area: Rect) -> Rect {
@@ -213,8 +227,8 @@ pub mod tests {
 
     use super::*;
     use crate::{
-        application::ports::{ShrinkJob, Shrinking},
-        domain::geometry::Size,
+        application::ports::{AreaCamera, ShrinkJob, Shrinking},
+        domain::{geometry::Size, settings::FrameRate},
     };
 
     const SOUNDS: [bool; 2] = [true, false];
@@ -246,9 +260,16 @@ pub mod tests {
         }
     }
 
+    impl FilmCamera for CountingCamera {
+        fn get_ready(&self, _area: Rect) -> FrameRate {
+            FrameRate::Thirty
+        }
+    }
+
     #[derive(Default)]
     pub struct Reel {
         sizes: RefCell<Vec<Size>>,
+        fastest: Cell<Option<FrameRate>>,
         times: RefCell<Vec<Duration>>,
         pub ended: RefCell<Vec<&'static str>>,
         refuses: bool,
@@ -261,8 +282,9 @@ pub mod tests {
     struct Take(Rc<Reel>);
 
     impl VideoRecorder for Rc<Reel> {
-        fn start(&self, size: Size, _sounds: [bool; 2]) -> Option<Box<dyn VideoTake>> {
+        fn start(&self, size: Size, _sounds: [bool; 2], fastest: FrameRate) -> Option<Box<dyn VideoTake>> {
             self.sizes.borrow_mut().push(size);
+            self.fastest.set(Some(fastest));
 
             (!self.refuses).then(|| Box::new(Take(Rc::clone(self))) as Box<dyn VideoTake>)
         }
@@ -290,6 +312,10 @@ pub mod tests {
                 (0, true) => Readiness::Failed,
                 (0, false) => Readiness::Ready,
             }
+        }
+
+        fn size(&self) -> Size {
+            Size { width: 640, height: 480 }
         }
 
         fn frames_per_second(&self) -> u64 {
@@ -354,6 +380,16 @@ pub mod tests {
     }
 
     #[test]
+    fn the_video_has_the_size_the_take_writes_which_can_be_larger_than_the_area() {
+        let (camera, reel) = (Rc::new(CountingCamera::default()), Rc::new(Reel::default()));
+        let mut recording = recording(&camera, &reel);
+
+        assert_eq!(recording.video_size(), Size { width: 320, height: 240 });
+        recording.start(SOUNDS);
+        assert_eq!(recording.video_size(), Size { width: 640, height: 480 });
+    }
+
+    #[test]
     fn starting_locks_the_area_and_the_clock_waits_until_the_file_is_open() {
         let camera = Rc::new(CountingCamera::default());
         let reel = Rc::new(Reel { polls_while_opening: Cell::new(2), ..Reel::default() });
@@ -407,6 +443,38 @@ pub mod tests {
         }
 
         assert_eq!(*reel.times.borrow(), [ms(0), ms(67), ms(134), ms(200)]);
+    }
+
+    #[test]
+    fn the_wait_for_the_next_frame_ends_exactly_when_it_is_due() {
+        let (camera, reel) = (Rc::new(CountingCamera::default()), Rc::new(Reel::default()));
+        let mut recording = recording(&camera, &reel);
+        assert_eq!(recording.next_frame_in(ms(0)), None);
+        recording.start(SOUNDS);
+        recording.settle();
+
+        for shot in 1..=300 {
+            let late = ms(shot % 5);
+            let taken_at = reel.times.borrow().last().copied().unwrap();
+            let due = taken_at + late + recording.next_frame_in(taken_at + late).unwrap();
+
+            recording.tick(due - Duration::from_nanos(1));
+            assert_eq!(camera.shots.get() as u64, shot);
+            recording.tick(due);
+            assert_eq!(camera.shots.get() as u64, shot + 1);
+        }
+
+        assert_eq!(recording.next_frame_in(Duration::from_secs(60)), Some(Duration::ZERO));
+        recording.finish();
+        assert_eq!(recording.next_frame_in(Duration::from_secs(60)), None);
+    }
+
+    #[test]
+    fn the_recorder_is_told_how_fast_the_camera_can_go() {
+        let (camera, reel) = (Rc::new(CountingCamera::default()), Rc::new(Reel::default()));
+        recording(&camera, &reel).start(SOUNDS);
+
+        assert_eq!(reel.fastest.get(), Some(FrameRate::Thirty));
     }
 
     #[test]

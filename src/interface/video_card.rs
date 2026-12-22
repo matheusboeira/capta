@@ -21,7 +21,6 @@ use windows::{
 };
 
 use super::{
-    app_window,
     chrome_painter::ChromePainter,
     copied_card::{self, preview_of},
     dialog::{scale_of, vanish},
@@ -44,7 +43,12 @@ use crate::{
         settings::smaller_bytes,
         texts::Texts,
     },
-    infrastructure::{clipboard, explorer, file_drag, screen_areas::work_area_around, theme},
+    infrastructure::{
+        clipboard, explorer, file_drag,
+        recorder::{self, EDITOR_NOT_OPENED},
+        screen_areas::work_area_around,
+        theme,
+    },
 };
 
 const CARD_CLASS: PCWSTR = w!("capta.video");
@@ -57,6 +61,7 @@ const NO_CLASS_STYLE: WNDCLASS_STYLES = WNDCLASS_STYLES(0);
 pub struct Recorded {
     pub path: PathBuf,
     pub area: Rect,
+    pub size: Size,
     pub length: Duration,
     pub first_frame: Option<Image>,
 }
@@ -64,7 +69,6 @@ pub struct Recorded {
 struct VideoWindow {
     kit: Rc<RecordKit>,
     area: Rect,
-    texts: &'static Texts,
     scale: Scale,
     preview: Image,
     painter: ChromePainter,
@@ -99,8 +103,7 @@ fn open(kit: Rc<RecordKit>, recorded: Recorded, texts: &'static Texts) -> Result
     let work = work_area_around(recorded.area).unwrap_or(recorded.area);
     let window = create_layered_window(CARD_CLASS, Rect::sized(work.center(), Size::default()))?;
     let scale = scale_of(window);
-    let size = recorded.area.size();
-    let first_frame = recorded.first_frame.unwrap_or_else(|| blank(size));
+    let first_frame = recorded.first_frame.unwrap_or_else(|| blank(recorded.area.size()));
     let picture = Size { width: first_frame.width, height: first_frame.height };
     let share = kit.settings.load().smaller_share;
     let bytes = std::fs::metadata(&recorded.path).map_or(0, |file| file.len());
@@ -110,7 +113,7 @@ fn open(kit: Rc<RecordKit>, recorded: Recorded, texts: &'static Texts) -> Result
         smaller_bytes: smaller_bytes(bytes, share),
         smaller_share: share,
         path: recorded.path,
-        size,
+        size: recorded.size,
         length: recorded.length,
     };
 
@@ -123,7 +126,6 @@ fn open(kit: Rc<RecordKit>, recorded: Recorded, texts: &'static Texts) -> Result
         preview: preview_of(&first_frame, card.picture().size())?,
         kit,
         area,
-        texts,
         scale,
         painter,
         card: RefCell::new(card),
@@ -138,6 +140,10 @@ fn open(kit: Rc<RecordKit>, recorded: Recorded, texts: &'static Texts) -> Result
     unsafe { SetTimer(Some(window), COUNT_TIMER, COUNT_MS, None) };
 
     Ok(())
+}
+
+fn copy(card: HWND, file: &Path) {
+    let _ = clipboard::copy_file(card, file);
 }
 
 fn blank(size: Size) -> Image {
@@ -207,7 +213,7 @@ impl VideoWindow {
     fn tick(&self, window: HWND) -> Option<LRESULT> {
         let now = unsafe { GetTickCount64() };
         let elapsed = now.saturating_sub(self.counted_at.replace(now));
-        self.follow_the_job();
+        self.follow_the_job(window);
 
         if self.card.borrow_mut().pass(elapsed as u32) {
             let _ = unsafe { KillTimer(Some(window), COUNT_TIMER) };
@@ -220,7 +226,7 @@ impl VideoWindow {
         HANDLED
     }
 
-    fn follow_the_job(&self) {
+    fn follow_the_job(&self, window: HWND) {
         let state = self.job.borrow_mut().as_mut().map(|job| job.state());
         let mut card = self.card.borrow_mut();
 
@@ -230,7 +236,7 @@ impl VideoWindow {
             Some(Shrinking::Done(smaller)) => {
                 self.job.replace(None);
                 let bytes = std::fs::metadata(&smaller).map_or(0, |file| file.len());
-                self.copy(&smaller);
+                copy(window, &smaller);
                 card.shrunk(smaller, bytes);
             }
             Some(Shrinking::Failed) => {
@@ -271,8 +277,8 @@ impl VideoWindow {
         match action {
             VideoAction::Shrink | VideoAction::Retry => self.start_shrinking(),
             VideoAction::Cancel => self.cancel(),
-            VideoAction::CopySmaller => self.copy_back(true),
-            VideoAction::CopyOriginal => self.copy_back(false),
+            VideoAction::CopySmaller => self.copy_back(window, true),
+            VideoAction::CopyOriginal => self.copy_back(window, false),
             VideoAction::Folder => {
                 let _ = explorer::select_in_folder(self.card.borrow().copied_file());
             }
@@ -298,7 +304,7 @@ impl VideoWindow {
 
         match video_editor_window::open(&self.kit.video, &video, facts, self.area) {
             Ok(()) => window_state::close(window),
-            Err(_) => app_window::announce_failure(self.kit.app_window, self.texts.video_editor.not_opened, self.texts),
+            Err(_) => recorder::tell(self.kit.app_window, EDITOR_NOT_OPENED),
         }
     }
 
@@ -324,18 +330,14 @@ impl VideoWindow {
         self.card.borrow_mut().cancel();
     }
 
-    fn copy_back(&self, smaller: bool) {
+    fn copy_back(&self, window: HWND, smaller: bool) {
         let mut card = self.card.borrow_mut();
         let file = [Some(card.original()), card.smaller()][usize::from(smaller)].map(Path::to_path_buf);
 
         if let Some(file) = file {
-            self.copy(&file);
+            copy(window, &file);
             card.copy(smaller);
         }
-    }
-
-    fn copy(&self, file: &Path) {
-        let _ = clipboard::copy_file(self.kit.app_window, file);
     }
 
     fn on_card(&self, at: Point) -> Point {

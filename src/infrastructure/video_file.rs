@@ -15,7 +15,6 @@ use std::{
 
 use windows::{
     Win32::{
-        Foundation::{FreeLibrary, HMODULE},
         Media::MediaFoundation::{
             IMFAttributes, IMFMediaBuffer, IMFMediaType, IMFSample, IMFSinkWriter, IMFSourceReader,
             MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_BLOCK_ALIGNMENT,
@@ -28,18 +27,16 @@ use windows::{
             MFMediaType_Audio, MFMediaType_Video, MFSTARTUP_LITE, MFTranscodeContainerType_MPEG4, MFVideoFormat_H264,
             MFVideoFormat_HEVC, MFVideoFormat_NV12, MFVideoFormat_RGB32, MFVideoInterlace_Progressive,
         },
-        System::{
-            Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize, StructuredStorage::PROPVARIANT},
-            LibraryLoader::{GetProcAddress, LoadLibraryW},
-        },
+        System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize, StructuredStorage::PROPVARIANT},
         UI::Shell::FOLDERID_Videos,
     },
-    core::{Error, GUID, HRESULT, HSTRING, Interface, PCSTR, PCWSTR, Result, s, w},
+    core::{Error, GUID, HRESULT, HSTRING, Interface, PCWSTR, Result, s, w},
 };
 
 use super::{
     film::{self, Mp4Film},
-    screenshots,
+    library::{Library, made},
+    nv12, screenshots,
     sound_capture::SoundCapture,
     video_export::export,
 };
@@ -51,7 +48,7 @@ use crate::{
     domain::{
         geometry::Size,
         image::Image,
-        settings::{Original, Settings, VideoFormat, VideoPlan, file_name},
+        settings::{FrameRate, Original, Settings, VideoFormat, VideoPlan, file_name},
         sound::{Heard, Mixer, SMALLER_SOUND_BITRATE, SOUND_BITRATE, SOUND_CHANNELS, SOUND_RATE, frames_in, units_in},
         texts::texts,
     },
@@ -85,7 +82,6 @@ const USUAL_FRAMES_PER_SECOND: u32 = 30;
 const LOW_HALF: u64 = u32::MAX as u64;
 const HIGH_HALF: u32 = 32;
 
-type Exported = unsafe extern "system" fn() -> isize;
 type Startup = unsafe extern "system" fn(u32, u32) -> HRESULT;
 type Shutdown = unsafe extern "system" fn() -> HRESULT;
 type CreateAttributes = unsafe extern "system" fn(*mut *mut c_void, u32) -> HRESULT;
@@ -105,13 +101,14 @@ impl VideoFiles {
 }
 
 impl VideoRecorder for VideoFiles {
-    fn start(&self, size: Size, sounds: [bool; 2]) -> Option<Box<dyn VideoTake>> {
-        let settings = self.settings.load();
+    fn start(&self, size: Size, sounds: [bool; 2], fastest: FrameRate) -> Option<Box<dyn VideoTake>> {
+        let chosen = self.settings.load();
+        let settings = Settings { video_rate: chosen.video_rate.min(fastest), ..chosen };
         let folder = recordings_folder(settings.video_folder.clone()).ok()?;
         let stem = file_name(&settings.file_name, screenshots::now());
         let path = screenshots::free_path_ending_in(&folder, &stem, EXTENSION, |_| false);
 
-        Some(Box::new(Mp4Take::start(settings.video_plan(size), path, sounds)))
+        Some(Box::new(Mp4Take::start(settings.recording_plan(size), path, sounds)))
     }
 
     fn shrink(&self, video: &Path, size: Size, length: Duration) -> Box<dyn ShrinkJob> {
@@ -180,6 +177,7 @@ pub fn default_recordings_folder() -> Result<PathBuf> {
 
 struct Mp4Take {
     sound: Option<SoundCapture>,
+    size: Size,
     frames_per_second: u64,
     opened: Receiver<bool>,
     is_open: bool,
@@ -201,6 +199,7 @@ impl Mp4Take {
 
         Mp4Take {
             sound,
+            size: plan.size,
             frames_per_second: u64::from(plan.frames_per_second),
             opened,
             is_open: false,
@@ -233,6 +232,10 @@ impl VideoTake for Mp4Take {
             Err(TryRecvError::Empty) => Readiness::Opening,
             Ok(false) | Err(TryRecvError::Disconnected) => Readiness::Failed,
         }
+    }
+
+    fn size(&self) -> Size {
+        self.size
     }
 
     fn frames_per_second(&self) -> u64 {
@@ -455,26 +458,6 @@ fn write_video(plan: VideoPlan, path: &Path, reel: Reel) -> bool {
     written
 }
 
-struct Library(HMODULE);
-
-impl Library {
-    fn load(name: PCWSTR) -> Option<Library> {
-        unsafe { LoadLibraryW(name) }.ok().map(Library)
-    }
-
-    fn export<T: Copy>(&self, name: PCSTR) -> Option<T> {
-        let found: Exported = unsafe { GetProcAddress(self.0, name) }?;
-
-        Some(unsafe { std::mem::transmute_copy::<Exported, T>(&found) })
-    }
-}
-
-impl Drop for Library {
-    fn drop(&mut self) {
-        let _ = unsafe { FreeLibrary(self.0) };
-    }
-}
-
 pub struct MediaFoundation {
     shutdown: Shutdown,
     create_attributes: CreateAttributes,
@@ -513,7 +496,7 @@ impl MediaFoundation {
             return false;
         };
 
-        let Some(tape) = self.start_tape(plan, path, sound.as_ref()) else {
+        let Some(tape) = self.start_recording_tape(plan, path, sound.as_ref()) else {
             return false;
         };
 
@@ -526,7 +509,7 @@ impl MediaFoundation {
             let heard = reel.soundtrack.as_mut().map(|soundtrack| soundtrack.follow(at));
             end = at + duration;
 
-            self.write_frame(&tape, shot, duration).and_then(|_| self.write_sound(&tape, heard)).is_ok()
+            self.write_shot(&tape, plan, shot).and_then(|_| self.write_sound(&tape, heard)).is_ok()
         });
 
         let rest = reel.soundtrack.as_mut().map(|soundtrack| soundtrack.end(end));
@@ -586,6 +569,25 @@ impl MediaFoundation {
         }
 
         false
+    }
+
+    fn start_recording_tape(&self, plan: VideoPlan, path: &Path, sound: Option<&SoundTypes>) -> Option<Tape> {
+        match plan.is_doubled {
+            true => self.start_quick_tape(plan, path, sound),
+            false => self.start_tape(plan, path, sound),
+        }
+    }
+
+    fn write_shot(&self, tape: &Tape, plan: VideoPlan, shot: Shot) -> Result<()> {
+        let duration = frame_duration(plan.frames_per_second);
+
+        match plan.is_doubled {
+            true => {
+                let pixels = nv12::doubled(&shot.pixels, plan.size);
+                self.write_frame(tape, Shot { pixels, at: shot.at }, duration)
+            }
+            false => self.write_frame(tape, shot, duration),
+        }
     }
 
     pub fn start_tape(&self, plan: VideoPlan, path: &Path, sound: Option<&SoundTypes>) -> Option<Tape> {
@@ -888,16 +890,6 @@ pub fn length_of(reader: &IMFSourceReader) -> Result<i64> {
     Ok(unsafe { length.Anonymous.Anonymous.Anonymous.hVal })
 }
 
-fn made<T: Interface>(make: impl FnOnce(*mut *mut c_void) -> HRESULT) -> Result<T> {
-    let mut raw = ptr::null_mut();
-    make(&mut raw).ok()?;
-
-    match raw.is_null() {
-        true => Err(Error::empty()),
-        false => Ok(unsafe { T::from_raw(raw) }),
-    }
-}
-
 pub struct SoundTypes {
     written: IMFMediaType,
     heard: IMFMediaType,
@@ -1007,12 +999,12 @@ pub mod tests {
     use super::*;
 
     use crate::domain::{
-        settings::{Settings, VideoEncoder},
+        settings::{Settings, VideoEncoder, VideoQuality},
         sound::Sound,
     };
 
     fn tried(settings: Settings) -> Vec<(VideoFormat, bool)> {
-        let plan = settings.video_plan(Size { width: 1920, height: 1080 });
+        let plan = settings.recording_plan(Size { width: 1920, height: 1080 });
 
         attempts(plan).map(|attempt| (attempt.format, attempt.uses_hardware)).collect()
     }
@@ -1096,7 +1088,7 @@ pub mod tests {
         let (is_ready, _opened) = mpsc::channel();
         let (sounds, heard) = mpsc::channel();
         let reel = Reel { arriving, is_ready, soundtrack: Some(Soundtrack::new(heard)) };
-        let (plan, target) = (Settings::default().video_plan(SMALL), path.to_path_buf());
+        let (plan, target) = (Settings::default().recording_plan(SMALL), path.to_path_buf());
         let writer = thread::spawn(move || write_video(plan, &target, reel));
 
         (0..300).for_each(|packet| sounds.send(tone_after_the_cue(packet * PACKET)).unwrap());
@@ -1161,6 +1153,78 @@ pub mod tests {
             loud = loud.or(first.map(|index| at + units_in((index / SOUND_CHANNELS) as u64) as i64));
             end = at + units_in((samples.len() / SOUND_CHANNELS) as u64) as i64;
             unsafe { buffer.Unlock().unwrap() };
+        }
+    }
+
+    fn stripes(size: Size) -> Vec<u32> {
+        let colors = [0xFFE5_3935, 0xFFFF_FFFF, 0xFF1E_88E5, 0xFF1E_1E1E];
+
+        (0..size.width * size.height).map(|index| colors[(index % size.width) as usize % colors.len()]).collect()
+    }
+
+    fn farthest_channel(one: u32, other: u32) -> i32 {
+        let channel = |pixel: u32, shift: u32| (pixel >> shift & 0xFF) as i32;
+
+        [0, 8, 16].map(|shift| (channel(one, shift) - channel(other, shift)).abs()).into_iter().max().unwrap()
+    }
+
+    #[test]
+    #[ignore]
+    fn a_sharp_recording_keeps_the_color_of_each_pixel_and_its_smaller_copy_shows_it_whole() {
+        let folder = std::env::temp_dir();
+        let (video, smaller) = (folder.join("capta-sharp-test.mp4"), folder.join("capta-sharp-test-smaller.mp4"));
+        let settings = Settings { video_quality: VideoQuality::Sharp, ..Settings::default() };
+        let plan = settings.recording_plan(SMALL);
+        let (frames, arriving) = mpsc::sync_channel(QUEUED_FRAMES);
+        let (is_ready, _opened) = mpsc::channel();
+        let target = video.clone();
+        let writer = thread::spawn(move || write_video(plan, &target, Reel { arriving, is_ready, soundtrack: None }));
+
+        for frame in 0..60 {
+            frames
+                .send(Shot {
+                    pixels: stripes(SMALL),
+                    at: Duration::from_millis(frame * 1_000 / 30),
+                })
+                .unwrap();
+        }
+
+        drop(frames);
+        let was_written = writer.join().unwrap();
+
+        let order = ShrinkOrder {
+            source: video.clone(),
+            size: plan.size,
+            length: 2 * CUE,
+            bytes: std::fs::metadata(&video).map_or(0, |file| file.len()),
+            settings,
+        };
+
+        let was_shrunk = in_media_foundation(|foundation| foundation.shrink(&order, &smaller, &Progress::default()));
+
+        let seen = with_media_foundation(|foundation| {
+            [&video, &smaller].map(|file| {
+                let (reader, picture) = foundation.open_reader(file).unwrap();
+                let last = std::iter::from_fn(|| foundation.read_frame(&reader, plan.size).unwrap()).last().unwrap();
+
+                (picture.size, last.pixels)
+            })
+        });
+        let _ = [&video, &smaller].map(std::fs::remove_file);
+        let source = stripes(SMALL);
+
+        assert!(was_written && was_shrunk);
+
+        for (size, pixels) in seen {
+            let across = plan.size.width as usize;
+            let farthest = pixels.iter().enumerate().map(|(index, pixel)| {
+                let (x, y) = (index % across / 2, index / across / 2);
+
+                farthest_channel(*pixel, source[y * SMALL.width as usize + x])
+            });
+
+            assert_eq!(size, Size { width: 640, height: 480 });
+            assert!(farthest.max().unwrap() <= 24);
         }
     }
 

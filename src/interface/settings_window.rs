@@ -185,6 +185,7 @@ impl Content for SettingsWindow {
             Control::JpegQuality | Control::SmallerShare => {}
             Control::ColorFormat(format) => self.change(window, |settings| settings.color_format = format),
             Control::VideoQuality(quality) => self.change(window, |settings| settings.video_quality = quality),
+            Control::VideoRate(rate) => self.change(window, |settings| settings.video_rate = rate),
             Control::VideoFormat(format) => self.change(window, |settings| settings.video_format = format),
             Control::VideoEncoder(encoder) => self.change(window, |settings| settings.video_encoder = encoder),
             Control::VideoFolder => self.pick_video_folder(window),

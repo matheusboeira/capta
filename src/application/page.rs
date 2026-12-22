@@ -2,8 +2,8 @@ use super::ports::TextMeasure;
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
     settings::{
-        ColorFormat, Field, ImageFormat, Language, Settings, Slider, Switch, Token, VideoEncoder, VideoFormat,
-        VideoQuality,
+        ColorFormat, Field, FrameRate, ImageFormat, Language, Settings, Slider, Switch, Token, VideoEncoder,
+        VideoFormat, VideoQuality,
     },
     shapes::Color,
 };
@@ -85,6 +85,7 @@ pub enum Control {
     SmallerShare,
     ColorFormat(ColorFormat),
     VideoQuality(VideoQuality),
+    VideoRate(FrameRate),
     VideoFormat(VideoFormat),
     VideoEncoder(VideoEncoder),
     VideoFolder,

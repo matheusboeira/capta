@@ -251,7 +251,7 @@ const LIGHT_WINDOW: WindowPalette = WindowPalette {
 const WINDOWS: [WindowPalette; 2] = [DARK_WINDOW, LIGHT_WINDOW];
 
 const PIN_KIND_ICONS: [Icon; 2] = [icons::PIN, icons::SCROLL];
-const PANEL_ICONS: [Icon; 15] = [
+const PANEL_ICONS: [Icon; 16] = [
     icons::RECORD,
     icons::LOCK,
     icons::UNLOCK,
@@ -267,6 +267,7 @@ const PANEL_ICONS: [Icon; 15] = [
     icons::SPEAKER_OFF,
     icons::MICROPHONE,
     icons::MICROPHONE_OFF,
+    icons::POINTER,
 ];
 const PREVIEW_RADIUS: f32 = 10.0;
 const NEWEST_FRAME_LINE: f32 = 1.5;
@@ -700,7 +701,7 @@ impl ChromePainter {
 
         match look {
             PanelLook::Primary => (Some(Tint::opaque([PRIMARY, DEEP_BLUE, DEEP_BLUE][state as usize])), WHITE),
-            PanelLook::Secondary => (Some(self.secondary_fill(state)), self.window.text),
+            PanelLook::Secondary | PanelLook::Select => (Some(self.secondary_fill(state)), self.window.text),
             PanelLook::Chosen => {
                 let fills = [self.window.chosen, self.window.column.chosen_hover, self.window.column.chosen_hover];
                 (Some(Tint::opaque(fills[state as usize])), self.window.chosen_icon)

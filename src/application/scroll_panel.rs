@@ -11,6 +11,7 @@ use super::{
 };
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
+    settings::{FRAME_RATES, FrameRate, RecordingOptions, Settings, VIDEO_QUALITIES},
     sound::Sound,
     texts::{PLACEHOLDER, Texts},
 };
@@ -26,6 +27,8 @@ const GRIP: i32 = 10;
 const ICON: i32 = 16;
 const ICON_LEAD: i32 = 11;
 const ICON_GAP: i32 = 6;
+const CHEVRON_GAP: i32 = 2;
+const CHEVRON_EDGE: i32 = 8;
 const TIP_GAP: i32 = 6;
 const DISTANCE: i32 = 8;
 const RING: i32 = 2;
@@ -47,7 +50,44 @@ const DIRECTIONS: [(Direction, PanelIcon, PanelControl); 2] = [
     (Direction::Down, PanelIcon::ChevronDown, PanelControl::Down),
     (Direction::Up, PanelIcon::ChevronUp, PanelControl::Up),
 ];
-const DIRECTION_LOOKS: [PanelLook; 2] = [PanelLook::Quiet, PanelLook::Chosen];
+const LIT_LOOKS: [PanelLook; 2] = [PanelLook::Quiet, PanelLook::Chosen];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Rate,
+    Quality,
+}
+
+impl Choice {
+    pub fn labels(self, texts: &Texts) -> [String; 3] {
+        match self {
+            Choice::Rate => FRAME_RATES.map(rate_label),
+            Choice::Quality => texts.video_qualities.map(String::from),
+        }
+    }
+
+    pub fn chosen_in(self, options: RecordingOptions) -> usize {
+        match self {
+            Choice::Rate => options.rate as usize,
+            Choice::Quality => options.quality as usize,
+        }
+    }
+
+    pub fn choose(self, settings: &mut Settings, index: usize) {
+        match self {
+            Choice::Rate => settings.video_rate = FRAME_RATES[index],
+            Choice::Quality => settings.video_quality = VIDEO_QUALITIES[index],
+        }
+    }
+
+    fn name(self, texts: &Texts) -> &'static str {
+        [texts.video_rate, texts.video_quality][self as usize]
+    }
+}
+
+fn rate_label(rate: FrameRate) -> String {
+    format!("{} fps", rate.per_second())
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelControl {
@@ -62,6 +102,8 @@ pub enum PanelControl {
     Down,
     Up,
     Sound(Sound),
+    Select(Choice),
+    Clicks,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +124,7 @@ pub enum PanelLook {
     DimDot,
     Clock,
     Chosen,
+    Select,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,6 +144,7 @@ pub enum PanelIcon {
     SpeakerOff,
     Microphone,
     MicrophoneOff,
+    Pointer,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -140,7 +184,7 @@ pub struct RecordingLook {
     pub phase: RecordPhase,
     pub elapsed: Duration,
     pub count_left: u64,
-    pub sounds: [bool; 2],
+    pub options: RecordingOptions,
     pub is_locked: bool,
     pub is_hidden: bool,
     pub is_paused: bool,
@@ -239,8 +283,10 @@ impl PanelLayout {
             PanelControl::Lock => Some([texts.record_lock, texts.record_unlock][usize::from(look.is_locked)]),
             PanelControl::Hide => Some(texts.record_hide),
             PanelControl::Sound(sound) => {
-                Some(texts.record_sounds[sound as usize][usize::from(look.sounds[sound as usize])])
+                Some(texts.record_sounds[sound as usize][usize::from(look.options.sounds[sound as usize])])
             }
+            PanelControl::Select(choice) => Some(choice.name(texts)),
+            PanelControl::Clicks => Some(texts.record_clicks[usize::from(look.options.marks_clicks)]),
             PanelControl::Cancel => {
                 Some([texts.record_cancel, texts.record_discard][usize::from(look.phase == RecordPhase::Recording)])
             }
@@ -319,6 +365,10 @@ impl PanelLayout {
             return (None, area);
         }
 
+        if content.look == PanelLook::Select {
+            return self.select_parts(area, &content.text);
+        }
+
         if content.text.is_empty() {
             let corner = Point { x: middle.x - side / 2, y: middle.y - side / 2 };
             return (Some(Rect::sized(corner, Size { width: side, height: side })), area);
@@ -336,6 +386,18 @@ impl PanelLayout {
         };
 
         (Some(icon), text)
+    }
+
+    fn select_parts(&self, area: Rect, text: &str) -> (Option<Rect>, Rect) {
+        let side = self.scale.px(ICON);
+        let corner = Point {
+            x: area.right - self.scale.px(CHEVRON_EDGE) - side,
+            y: area.center().y - side / 2,
+        };
+        let left = area.left + self.scale.px(BUTTON_PADDING_X);
+        let text = Rect { left, right: left + self.text_width(text), ..area };
+
+        (Some(Rect::sized(corner, Size { width: side, height: side })), text)
     }
 
     fn contents(&self, look: ScrollLook) -> Vec<Content> {
@@ -372,7 +434,7 @@ impl PanelLayout {
         let manual = self.button(PanelLook::Secondary, texts.scroll_manual, PanelControl::Manual);
 
         let directions = DIRECTIONS.map(|(direction, icon, control)| Content {
-            look: DIRECTION_LOOKS[usize::from(direction == chosen)],
+            look: LIT_LOOKS[usize::from(direction == chosen)],
             ..self.icon_button(icon, control)
         });
 
@@ -397,7 +459,9 @@ impl PanelLayout {
             RecordPhase::Ready => vec![
                 self.grip(),
                 self.labeled(PanelLook::Danger, PanelIcon::Record, texts.record_start, Some(PanelControl::Start)),
-                self.text(PanelLook::Hint, texts.record_hint),
+                self.select(Choice::Rate, look),
+                self.select(Choice::Quality, look),
+                self.clicks_button(look),
                 self.sound_button(Sound::Computer, look),
                 self.sound_button(Sound::Microphone, look),
                 lock,
@@ -450,9 +514,30 @@ impl PanelLayout {
     }
 
     fn sound_button(&self, sound: Sound, look: RecordingLook) -> Content {
-        let icon = SOUND_ICONS[sound as usize][usize::from(look.sounds[sound as usize])];
+        let icon = SOUND_ICONS[sound as usize][usize::from(look.options.sounds[sound as usize])];
 
         self.icon_button(icon, PanelControl::Sound(sound))
+    }
+
+    fn clicks_button(&self, look: RecordingLook) -> Content {
+        Content {
+            look: LIT_LOOKS[usize::from(look.options.marks_clicks)],
+            ..self.icon_button(PanelIcon::Pointer, PanelControl::Clicks)
+        }
+    }
+
+    fn select(&self, choice: Choice, look: RecordingLook) -> Content {
+        let labels = choice.labels(self.texts);
+        let widest = labels.iter().map(|label| self.text_width(label)).max().unwrap_or_default();
+        let around = [BUTTON_PADDING_X, CHEVRON_GAP, ICON, CHEVRON_EDGE].map(|length| self.scale.px(length));
+
+        Content {
+            look: PanelLook::Select,
+            text: labels[choice.chosen_in(look.options)].clone(),
+            icon: Some(PanelIcon::ChevronDown),
+            control: Some(PanelControl::Select(choice)),
+            width: widest + around.iter().sum::<i32>(),
+        }
     }
 
     fn labeled(&self, look: PanelLook, icon: PanelIcon, text: &str, control: Option<PanelControl>) -> Content {
@@ -537,7 +622,7 @@ impl PanelLayout {
         let button = self.scale.px(BUTTON_HEIGHT);
         let heights = [
             button, button, button, button, button, button, dot, dot, button, button, button, button, dot, dot, button,
-            button,
+            button, button,
         ];
 
         heights[look as usize]
@@ -612,7 +697,7 @@ fn size_text(size: Size) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::texts::PORTUGUESE;
+    use crate::domain::{settings::VideoQuality, texts::PORTUGUESE};
 
     const CHARACTER_WIDTH: i32 = 7;
     const SCREEN: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1040 };
@@ -775,7 +860,7 @@ mod tests {
             phase,
             elapsed: Duration::from_secs(seconds),
             count_left: 0,
-            sounds: [true, false],
+            options: Settings::default().recording_options(),
             is_locked: false,
             is_hidden: false,
             is_paused: false,
@@ -793,19 +878,23 @@ mod tests {
     }
 
     #[test]
-    fn before_recording_the_panel_offers_a_red_record_button_with_its_word() {
+    fn before_recording_the_panel_offers_a_red_record_button_with_its_word_and_the_options_used_most() {
+        use PanelLook::{Danger, Grip, Quiet, Select};
+
         let ready = layout().recording_panel(recording_look(RecordPhase::Ready, 0));
         let record = &ready.pieces[1];
         let (icon, text) = (record.icon_area.unwrap(), record.text_area);
 
-        assert_eq!(looks(&ready)[..3], [PanelLook::Grip, PanelLook::Danger, PanelLook::Hint]);
+        assert_eq!(looks(&ready)[..5], [Grip, Danger, Select, Select, Quiet]);
         assert_eq!((record.icon, record.text.as_str()), (Some(PanelIcon::Record), "Gravar"));
         assert_eq!(
             controls(&ready),
             [
                 None,
                 Some(PanelControl::Start),
-                None,
+                Some(PanelControl::Select(Choice::Rate)),
+                Some(PanelControl::Select(Choice::Quality)),
+                Some(PanelControl::Clicks),
                 Some(PanelControl::Sound(Sound::Computer)),
                 Some(PanelControl::Sound(Sound::Microphone)),
                 Some(PanelControl::Lock),
@@ -813,11 +902,59 @@ mod tests {
             ]
         );
         assert_eq!(
-            icons(&ready)[3..],
+            icons(&ready)[5..],
             [PanelIcon::Speaker, PanelIcon::MicrophoneOff, PanelIcon::Unlock, PanelIcon::Cancel].map(Some)
         );
         assert!(record.area.left < icon.left && icon.right < text.left && text.right < record.area.right);
         assert_eq!(icon.center().y, record.area.center().y);
+    }
+
+    #[test]
+    fn a_select_shows_its_choice_beside_a_chevron_and_keeps_its_width_when_the_choice_changes() {
+        let at = |video_rate, video_quality| {
+            let settings = Settings { video_rate, video_quality, ..Settings::default() };
+            let look = RecordingLook {
+                options: settings.recording_options(),
+                ..recording_look(RecordPhase::Ready, 0)
+            };
+
+            layout().recording_panel(look)
+        };
+        let (usual, sharp) = (at(FrameRate::Thirty, VideoQuality::Normal), at(FrameRate::Sixty, VideoQuality::Sharp));
+        let texts = |panel: &ScrollPanel| [2, 3].map(|index| panel.pieces[index].text.clone());
+        let (select, chevron) = (usual.pieces[2].area, usual.pieces[2].icon_area.unwrap());
+
+        assert_eq!(texts(&usual), ["30 fps", "Normal"]);
+        assert_eq!(texts(&sharp), ["60 fps", "Nítido"]);
+        assert_eq!(usual.pieces[2].icon, Some(PanelIcon::ChevronDown));
+        assert_eq!(usual.size, sharp.size);
+        assert_eq!(usual.pieces[3].text_area.left, sharp.pieces[3].text_area.left);
+        assert!(usual.pieces[2].text_area.right < chevron.left && chevron.right < select.right);
+        assert_eq!(chevron.center().y, select.center().y);
+    }
+
+    #[test]
+    fn choosing_from_a_select_changes_only_its_own_setting() {
+        let mut settings = Settings::default();
+        Choice::Rate.choose(&mut settings, 2);
+        Choice::Quality.choose(&mut settings, 0);
+
+        assert_eq!((settings.video_rate, settings.video_quality), (FrameRate::Sixty, VideoQuality::Light));
+        assert_eq!(Choice::Rate.chosen_in(settings.recording_options()), 2);
+        assert_eq!(Choice::Quality.chosen_in(settings.recording_options()), 0);
+        assert_eq!(Choice::Rate.labels(&PORTUGUESE), ["15 fps", "30 fps", "60 fps"]);
+    }
+
+    #[test]
+    fn the_click_highlight_lights_its_button_while_it_is_on() {
+        let options = Settings { marks_clicks: true, ..Settings::default() }.recording_options();
+        let look = RecordingLook { options, ..recording_look(RecordPhase::Ready, 0) };
+        let off = recording_look(RecordPhase::Ready, 0);
+
+        assert_eq!(layout().recording_panel(look).pieces[4].look, PanelLook::Chosen);
+        assert_eq!(layout().recording_panel(off).pieces[4].look, PanelLook::Quiet);
+        assert_eq!(layout().tip_text(PanelControl::Clicks, look), Some("Destaque dos cliques ligado"));
+        assert_eq!(layout().tip_text(PanelControl::Select(Choice::Rate), look), Some("Quadros por segundo"));
     }
 
     #[test]

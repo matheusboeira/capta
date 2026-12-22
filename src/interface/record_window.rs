@@ -1,5 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
+    iter,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -17,10 +18,11 @@ use windows::{
                 MOD_NOREPEAT, RegisterHotKey, ReleaseCapture, SetCapture, UnregisterHotKey, VK_ESCAPE,
             },
             WindowsAndMessaging::{
-                DestroyWindow, FindWindowW, GW_OWNER, GetCursorPos, GetWindow, KillTimer, PostMessageW, SW_HIDE,
-                SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetTimer, SetWindowPos,
-                ShowWindow, WM_APP, WM_CAPTURECHANGED, WM_DESTROY, WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONDOWN,
-                WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_TIMER, WNDCLASS_STYLES,
+                DestroyWindow, FindWindowExW, GW_OWNER, GetCursorPos, GetForegroundWindow, GetWindow, KillTimer, MSG,
+                PM_REMOVE, PeekMessageW, PostMessageW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE,
+                SWP_NOZORDER, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, WM_APP, WM_CAPTURECHANGED,
+                WM_DESTROY, WM_DRAWITEM, WM_ENDSESSION, WM_ENTERIDLE, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP,
+                WM_MEASUREITEM, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_TIMER, WNDCLASS_STYLES,
             },
         },
     },
@@ -28,7 +30,7 @@ use windows::{
 };
 
 use super::{
-    RECORD_HOTKEY, app_window,
+    RECORD_HOTKEY,
     chrome_painter::{ChromePainter, record_ring},
     floating_window::{Surface, create_layered_window, create_window, present, present_faded, register, shadow_room},
     messages::{WM_MOUSELEAVE, ask_for_leave_notice, point_from, show_cursor},
@@ -40,22 +42,31 @@ use super::{
 use crate::{
     application::{
         chrome::Label,
-        ports::{AreaCamera, DeliveryFailure, Destination, Readiness, Receipt, SettingsStore, VideoRecorder},
+        ports::{FilmCamera, Readiness, SettingsStore, VideoRecorder},
         press::Press,
         recording::{RecordPhase, ScreenRecording, count_left},
-        scroll_panel::{PanelControl, PanelLayout, Pointing, RecordingLook, ScrollPanel, panel_place, ring_width},
+        scroll_panel::{
+            Choice, PanelControl, PanelLayout, Pointing, RecordingLook, ScrollPanel, panel_place, ring_width,
+        },
         scrolling::Tick,
     },
     domain::{
         geometry::{Point, Rect, Scale, Size},
         input::Cursor,
-        picture::Picture,
         selection::{Drag, handle_at},
-        sound::Sound,
+        settings::{RecordingOptions, Settings, Switch},
         texts::texts,
     },
     infrastructure::{
-        chrome_canvas::CIRCLE, clipboard, fonts::Fonts, keys, process, screen_areas, theme::system_theme,
+        chrome_canvas::CIRCLE,
+        clipboard,
+        fonts::Fonts,
+        frame_clock::FrameClock,
+        keys,
+        popup_menu::{self, Menu},
+        recorder::{self, MICROPHONE_MISSING, RECORDING_ENDED, RECORDING_FAILED, RECORDING_STARTED},
+        screen_areas,
+        theme::system_theme,
         window_frame::wait_for_the_next_frame,
     },
 };
@@ -72,11 +83,14 @@ const TIP_DELAY_MS: u32 = 500;
 const BLINK: Duration = Duration::from_millis(500);
 const START_OR_STOP: u32 = WM_APP + 1;
 const SAVE_AND_CLOSE: u32 = WM_APP + 2;
+const FRAME_DUE: u32 = WM_APP + 3;
 const ESCAPE_HOTKEY: i32 = 1;
 const HANDLED: Option<LRESULT> = Some(LRESULT(0));
 const GRIP_WIDTH: i32 = 6;
 const CURSOR_SET: Option<LRESULT> = Some(LRESULT(1));
 const NEAR_THE_PANEL: i32 = 40;
+const SELECT_GAP: i32 = 4;
+const SOUND_SWITCHES: [Switch; 2] = [Switch::HearsComputer, Switch::HearsMicrophone];
 const FADE_AFTER: Duration = Duration::from_secs(3);
 const OPAQUE: u8 = 0xFF;
 const FADED: u8 = 0x5A;
@@ -84,26 +98,10 @@ const FADED: u8 = 0x5A;
 pub struct RecordKit {
     pub app_window: HWND,
     pub settings: Rc<dyn SettingsStore>,
-    pub camera: Rc<dyn AreaCamera>,
+    pub camera: Rc<dyn FilmCamera>,
     pub recorder: Rc<dyn VideoRecorder>,
     pub video: Rc<VideoKit>,
     pub fonts: Rc<Fonts>,
-}
-
-pub struct ScreenRecordings {
-    kit: Rc<RecordKit>,
-}
-
-impl ScreenRecordings {
-    pub fn new(kit: RecordKit) -> ScreenRecordings {
-        ScreenRecordings { kit: Rc::new(kit) }
-    }
-}
-
-impl Destination for ScreenRecordings {
-    fn deliver(&self, _picture: &Picture, place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
-        open(Rc::clone(&self.kit), place).map(|_| Receipt::Recording).map_err(|_| DeliveryFailure::NotRecorded)
-    }
 }
 
 pub fn register_classes() -> Result<()> {
@@ -115,26 +113,31 @@ pub fn register_classes() -> Result<()> {
 }
 
 pub fn start_or_stop() -> bool {
-    let open = unsafe { FindWindowW(PANEL_CLASS, PCWSTR::null()) };
-
-    open.is_ok_and(|panel| unsafe { PostMessageW(Some(panel), START_OR_STOP, WPARAM(0), LPARAM(0)) }.is_ok())
+    open_panels().next().is_some_and(|panel| ask(panel, START_OR_STOP))
 }
 
 pub fn save_before_quitting() {
-    let panels = screen_areas::thread_windows().into_iter().filter(|window| is_a_panel(*window));
+    let panels: Vec<HWND> = open_panels().collect();
 
     for panel in panels {
-        unsafe { SendMessageW(panel, SAVE_AND_CLOSE, None, None) };
+        ask(panel, SAVE_AND_CLOSE);
     }
 }
 
-fn is_a_panel(window: HWND) -> bool {
-    screen_areas::class_of(window) == unsafe { PANEL_CLASS.to_string() }.unwrap_or_default()
+fn open_panels() -> impl Iterator<Item = HWND> {
+    let below = |panel: Option<HWND>| unsafe { FindWindowExW(None, panel, PANEL_CLASS, PCWSTR::null()) }.ok();
+
+    iter::successors(below(None), move |panel| below(Some(*panel)))
+}
+
+fn ask(panel: HWND, request: u32) -> bool {
+    unsafe { PostMessageW(Some(panel), request, WPARAM(0), LPARAM(0)) }.is_ok()
 }
 
 struct LiveRecording {
     kit: Rc<RecordKit>,
     recording: RefCell<ScreenRecording>,
+    clock: RefCell<Option<FrameClock>>,
     press: Press<PanelControl>,
     layout: PanelLayout,
     painter: ChromePainter,
@@ -144,7 +147,8 @@ struct LiveRecording {
     tip: HWND,
     asked_at: Cell<Option<Instant>>,
     shown_count: Cell<u64>,
-    sounds: Cell<[bool; 2]>,
+    options: Cell<RecordingOptions>,
+    open_select: Cell<Option<PanelControl>>,
     started: Cell<Option<Instant>>,
     paused_at: Cell<Option<Instant>>,
     paused_for: Cell<Duration>,
@@ -163,7 +167,7 @@ struct LiveRecording {
     last_near: Cell<Instant>,
 }
 
-fn open(kit: Rc<RecordKit>, place: Rect) -> Result<()> {
+pub fn open(kit: Rc<RecordKit>, place: Rect) -> Result<()> {
     let recording = ScreenRecording::new(place, Rc::clone(&kit.camera), Rc::clone(&kit.recorder));
     let area = recording.area();
     let panel = create_layered_window(PANEL_CLASS, area)?;
@@ -203,6 +207,7 @@ fn live_recording(
 
     LiveRecording {
         recording: RefCell::new(recording),
+        clock: RefCell::default(),
         press: Press::default(),
         layout: PanelLayout { scale, measure: kit.fonts.clone(), texts },
         painter: ChromePainter::new(Rc::clone(&kit.fonts), scale, system_theme()),
@@ -212,7 +217,8 @@ fn live_recording(
         tip,
         asked_at: Cell::new(None),
         shown_count: Cell::new(0),
-        sounds: Cell::new(settings.sounds()),
+        options: Cell::new(settings.recording_options()),
+        open_select: Cell::new(None),
         started: Cell::new(None),
         paused_at: Cell::new(None),
         paused_for: Cell::new(Duration::ZERO),
@@ -287,6 +293,10 @@ impl LiveRecording {
             WM_TIMER if message.wparam.0 == TIP_TIMER => self.show_tip(window),
             WM_TIMER => self.tick(window),
             WM_HOTKEY => self.escape(window),
+            WM_MEASUREITEM => popup_menu::measure(message.lparam),
+            WM_DRAWITEM => popup_menu::draw(message.lparam),
+            WM_ENTERIDLE => popup_menu::frame_open_menus(),
+            FRAME_DUE => self.take_the_frame_due(window),
             START_OR_STOP => self.start_or_stop(window),
             SAVE_AND_CLOSE => self.save_and_close(window),
             WM_ENDSESSION if message.wparam.0 != 0 => self.save_and_close(window),
@@ -332,6 +342,7 @@ impl LiveRecording {
         let pausing = self.paused_at.take().map(|paused_at| paused_at.elapsed()).unwrap_or_default();
         self.paused_for.set(self.paused_for.get() + pausing);
         self.recording.borrow_mut().resume();
+        self.wait_for_the_next_frame();
         self.refresh(window);
 
         HANDLED
@@ -346,12 +357,15 @@ impl LiveRecording {
             phase,
             elapsed,
             count_left: self.shown_count.get(),
-            sounds: self.sounds.get(),
+            options: self.options.get(),
             is_locked: recording.is_locked(),
             is_hidden: self.is_hidden.get(),
             is_paused: self.is_paused(),
             is_dot_dim: is_blinking && beat_of(elapsed) % 2 == 1,
-            pointing: Pointing { hovered: self.hovered.get(), pressed: self.pressed.get() },
+            pointing: Pointing {
+                hovered: self.hovered.get(),
+                pressed: self.pressed.get().or(self.open_select.get()),
+            },
         }
     }
 
@@ -414,6 +428,7 @@ impl LiveRecording {
         }
 
         self.hovered.set(control);
+        self.options.set(self.kit.settings.load().recording_options());
         self.hide_tip(window);
 
         if control.is_some() {
@@ -518,6 +533,21 @@ impl LiveRecording {
         self.recording.borrow_mut().tick(self.elapsed())
     }
 
+    fn take_the_frame_due(&self, panel: HWND) -> Option<LRESULT> {
+        let tick = self.shoot();
+        self.wait_for_the_next_frame();
+
+        self.keep_rolling(panel, tick)
+    }
+
+    fn wait_for_the_next_frame(&self) {
+        let wait = self.recording.borrow().next_frame_in(self.elapsed()).filter(|_| !self.is_paused());
+
+        if let (Some(clock), Some(wait)) = (&*self.clock.borrow(), wait) {
+            clock.ring_in(wait);
+        }
+    }
+
     fn keep_rolling(&self, panel: HWND, tick: Tick) -> Option<LRESULT> {
         if tick == Tick::Finish {
             return self.finish(panel);
@@ -588,16 +618,60 @@ impl LiveRecording {
         HANDLED
     }
 
-    fn toggle_sound(&self, window: HWND, sound: Sound) -> Option<LRESULT> {
+    fn toggle(&self, window: HWND, switch: Switch) -> Option<LRESULT> {
+        self.change(window, |settings| {
+            let is_on = settings.switched(switch);
+            *is_on = !*is_on;
+        })
+    }
+
+    fn change(&self, window: HWND, change: impl FnOnce(&mut Settings)) -> Option<LRESULT> {
         let mut settings = self.kit.settings.load();
-        let mut sounds = self.sounds.get();
-        sounds[sound as usize] = !sounds[sound as usize];
-        [settings.hears_computer, settings.hears_microphone] = sounds;
+        change(&mut settings);
         let _ = self.kit.settings.save(&settings);
-        self.sounds.set(sounds);
+        self.options.set(settings.recording_options());
         self.refresh(window);
 
         HANDLED
+    }
+
+    fn open_select(&self, window: HWND, choice: Choice) -> Option<LRESULT> {
+        let control = PanelControl::Select(choice);
+        let select = self.panel().area_of(control)?;
+        let chosen = choice.chosen_in(self.options.get());
+        let menu = Menu::of_choices(window, &choice.labels(self.layout.texts), chosen).ok()?;
+        self.open_select.set(Some(control));
+        self.refresh(window);
+        let picked = pick_keeping_the_front_window(window, &menu, self.clear_of_the_panel(select));
+        let on_screen = select.translated(self.shown_panel.get().origin());
+
+        if picked.is_none() && on_screen.contains(cursor()) {
+            forget_the_press_that_closed_it(window);
+        }
+
+        window_state::state_of::<LiveRecording>(window)
+            .map_or(HANDLED, |live| live.close_select(window, choice, picked))
+    }
+
+    fn clear_of_the_panel(&self, select: Rect) -> Rect {
+        let (panel, gap) = (self.shown_panel.get(), self.layout.scale.px(SELECT_GAP));
+
+        Rect {
+            top: panel.top - gap,
+            bottom: panel.bottom + gap,
+            ..select.translated(panel.origin())
+        }
+    }
+
+    fn close_select(&self, window: HWND, choice: Choice, picked: Option<usize>) -> Option<LRESULT> {
+        self.open_select.set(None);
+
+        let Some(index) = picked else {
+            self.refresh(window);
+            return HANDLED;
+        };
+
+        self.change(window, |settings| choice.choose(settings, index))
     }
 
     fn show_or_hide(&self, window: HWND, is_hidden: bool) -> Option<LRESULT> {
@@ -618,13 +692,17 @@ impl LiveRecording {
             PanelControl::Hide => self.show_or_hide(window, true),
             PanelControl::Pause => self.pause(window),
             PanelControl::Resume => self.resume(window),
-            PanelControl::Sound(sound) => self.toggle_sound(window, sound),
+            PanelControl::Sound(sound) => self.toggle(window, SOUND_SWITCHES[sound as usize]),
+            PanelControl::Clicks => self.toggle(window, Switch::MarksClicks),
+            PanelControl::Select(choice) => self.open_select(window, choice),
             PanelControl::Manual | PanelControl::Down | PanelControl::Up => HANDLED,
         }
     }
 
     fn start(&self, window: HWND) -> Option<LRESULT> {
-        if !self.recording.borrow_mut().start(self.sounds.get()) {
+        self.options.set(self.kit.settings.load().recording_options());
+
+        if !self.recording.borrow_mut().start(self.options.get().sounds) {
             return self.fail(window);
         }
 
@@ -670,8 +748,10 @@ impl LiveRecording {
     fn roll(&self, window: HWND) -> Option<LRESULT> {
         self.started.set(Some(Instant::now()));
         self.last_near.set(Instant::now());
+        self.clock.replace(FrameClock::start(ring_on(window)).ok());
+        self.wait_for_the_next_frame();
         self.give_escape_back(window);
-        let _ = unsafe { PostMessageW(Some(self.kit.app_window), app_window::RECORDING_STARTED, WPARAM(0), LPARAM(0)) };
+        recorder::tell(self.kit.app_window, RECORDING_STARTED);
         self.warn_of_the_missing_microphone();
         self.refresh(window);
 
@@ -680,7 +760,7 @@ impl LiveRecording {
 
     fn warn_of_the_missing_microphone(&self) {
         if self.recording.borrow().misses_microphone() {
-            app_window::announce(self.kit.app_window, &Err(DeliveryFailure::NoMicrophone), self.layout.texts);
+            recorder::tell(self.kit.app_window, MICROPHONE_MISSING);
         }
     }
 
@@ -719,6 +799,11 @@ impl LiveRecording {
     }
 
     fn escape(&self, window: HWND) -> Option<LRESULT> {
+        if self.open_select.get().is_some() {
+            popup_menu::dismiss();
+            return HANDLED;
+        }
+
         let phase = self.recording.borrow().phase();
 
         match phase {
@@ -729,6 +814,7 @@ impl LiveRecording {
     }
 
     fn start_or_stop(&self, window: HWND) -> Option<LRESULT> {
+        popup_menu::dismiss();
         let phase = self.recording.borrow().phase();
 
         match phase {
@@ -744,28 +830,26 @@ impl LiveRecording {
 
     fn finish(&self, window: HWND) -> Option<LRESULT> {
         let length = self.elapsed();
-        let (video, first_frame, area) = {
+        let (video, first_frame, area, size) = {
             let mut recording = self.recording.borrow_mut();
+            let size = recording.video_size();
             let video = recording.finish();
 
-            (video, recording.first_frame(), recording.area())
+            (video, recording.first_frame(), recording.area(), size)
         };
         let (kit, texts) = (Rc::clone(&self.kit), self.layout.texts);
         close(window);
-        process::release_free_heap_memory();
 
         let Some(path) = video else {
-            app_window::announce(kit.app_window, &Err(DeliveryFailure::NotRecorded), texts);
+            recorder::tell(kit.app_window, RECORDING_FAILED);
             return HANDLED;
         };
 
-        let _ = clipboard::copy_file(kit.app_window, &path);
-        let receipt = Receipt::Recorded(path.clone());
-        let recorded = Recorded { path, area, length, first_frame };
+        let _ = clipboard::copy_file(window, &path);
+        let recorded = Recorded { path: path.clone(), area, size, length, first_frame };
 
-        match video_card::show(&kit, recorded, texts) {
-            true => app_window::remember(kit.app_window, &receipt),
-            false => app_window::announce(kit.app_window, &Ok(receipt), texts),
+        if !video_card::show(&kit, recorded, texts) {
+            recorder::tell_of_the_video(kit.app_window, &path);
         }
 
         HANDLED
@@ -783,15 +867,13 @@ impl LiveRecording {
 
     fn discard(&self, window: HWND) -> Option<LRESULT> {
         self.recording.borrow_mut().discard();
-        close(window);
-        process::release_free_heap_memory();
 
-        HANDLED
+        close(window)
     }
 
     fn fail(&self, window: HWND) -> Option<LRESULT> {
         self.recording.borrow_mut().discard();
-        app_window::announce(self.kit.app_window, &Err(DeliveryFailure::NotRecorded), self.layout.texts);
+        recorder::tell(self.kit.app_window, RECORDING_FAILED);
 
         close(window)
     }
@@ -799,10 +881,8 @@ impl LiveRecording {
     fn forget(&self, window: HWND) -> Option<LRESULT> {
         self.give_escape_back(window);
 
-        unsafe {
-            let _ = DestroyWindow(self.tip);
-            let _ = PostMessageW(Some(self.kit.app_window), app_window::RECORDING_ENDED, WPARAM(0), LPARAM(0));
-        }
+        let _ = unsafe { DestroyWindow(self.tip) };
+        recorder::tell(self.kit.app_window, RECORDING_ENDED);
 
         None
     }
@@ -838,6 +918,28 @@ impl LiveRecording {
     }
 }
 
+fn ring_on(panel: HWND) -> impl Fn() + Send {
+    let panel = panel.0 as isize;
+
+    move || _ = unsafe { PostMessageW(Some(HWND(panel as _)), FRAME_DUE, WPARAM(0), LPARAM(0)) }
+}
+
+fn forget_the_press_that_closed_it(panel: HWND) {
+    let mut press = MSG::default();
+    let _ = unsafe { PeekMessageW(&mut press, Some(panel), WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_REMOVE) };
+}
+
+fn pick_keeping_the_front_window(panel: HWND, menu: &Menu, select: Rect) -> Option<usize> {
+    let front = unsafe { GetForegroundWindow() };
+    let picked = popup_menu::index_of(menu.pick_from_select(select));
+
+    if unsafe { GetForegroundWindow() } == panel {
+        let _ = unsafe { SetForegroundWindow(front) };
+    }
+
+    picked
+}
+
 fn move_window(window: HWND, corner: Point) {
     let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
     let _ = unsafe { SetWindowPos(window, None, corner.x, corner.y, 0, 0, flags) };
@@ -862,14 +964,16 @@ fn close(window: HWND) -> Option<LRESULT> {
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, SendMessageW};
+
     use super::*;
     use crate::{
         application::{
-            ports::SettingsNotSaved,
+            ports::{AreaCamera, SettingsNotSaved},
             recording::tests::{CountingCamera, Reel},
         },
-        domain::settings::Settings,
-        infrastructure::fonts::CHROME_FACE,
+        domain::{image::Image, settings::FrameRate},
+        infrastructure::{fonts::CHROME_FACE, recording_camera::RecordingCamera, video_file::VideoFiles},
         interface::video_editor_window::tests::kit_keeping_edits_in,
     };
 
@@ -884,6 +988,110 @@ mod tests {
 
         fn save(&self, _settings: &Settings) -> std::result::Result<(), SettingsNotSaved> {
             Ok(())
+        }
+    }
+
+    struct SixtyFrames;
+
+    impl SettingsStore for SixtyFrames {
+        fn load(&self) -> Settings {
+            Settings {
+                video_rate: FrameRate::Sixty,
+                video_folder: Some(std::env::temp_dir()),
+                ..Settings::default()
+            }
+        }
+
+        fn save(&self, _settings: &Settings) -> std::result::Result<(), SettingsNotSaved> {
+            Ok(())
+        }
+    }
+
+    struct TimedCamera {
+        camera: RecordingCamera,
+        shots: RefCell<Vec<(Instant, Duration)>>,
+    }
+
+    impl AreaCamera for TimedCamera {
+        fn shoot(&self, area: Rect, film: Vec<u32>) -> Option<Image> {
+            let began = Instant::now();
+            let shot = self.camera.shoot(area, film);
+            self.shots.borrow_mut().push((began, began.elapsed()));
+
+            shot
+        }
+
+        fn rest(&self) {
+            self.camera.rest();
+        }
+    }
+
+    impl FilmCamera for TimedCamera {
+        fn get_ready(&self, area: Rect) -> FrameRate {
+            let began = Instant::now();
+            let fastest = self.camera.get_ready(area);
+            println!("the camera got ready for {fastest:?} in {:?}", began.elapsed());
+
+            fastest
+        }
+    }
+
+    const ROLLING: Duration = Duration::from_secs(6);
+
+    fn shots_of_a_recording_of(area: Rect) -> Vec<(Instant, Duration)> {
+        let _ = register_classes();
+        let camera = Rc::new(TimedCamera {
+            camera: RecordingCamera::opening_the_card(Rc::new(SixtyFrames), area),
+            shots: RefCell::default(),
+        });
+
+        let kit = Rc::new(RecordKit {
+            app_window: HWND::default(),
+            settings: Rc::new(SixtyFrames),
+            camera: camera.clone(),
+            recorder: Rc::new(VideoFiles::new(Rc::new(SixtyFrames))),
+            video: kit_keeping_edits_in(std::env::temp_dir().join("capta-test-no-edits")),
+            fonts: Rc::new(Fonts::new(CHROME_FACE).unwrap()),
+        });
+
+        let recording = ScreenRecording::new(area, Rc::clone(&kit.camera), Rc::clone(&kit.recorder));
+        let panel = create_layered_window(PANEL_CLASS, area).unwrap();
+        window_state::attach(panel, live_recording(kit, recording, Scale::from_dpi(96), [HWND::default(); 2]));
+        let live = window_state::state_of::<LiveRecording>(panel).unwrap();
+        live.start(panel);
+
+        while live.elapsed() < ROLLING {
+            let mut message = MSG::default();
+
+            unsafe {
+                let _ = GetMessageW(&mut message, None, 0, 0);
+                DispatchMessageW(&message);
+            }
+        }
+
+        let video = live.recording.borrow_mut().finish().unwrap();
+        unsafe { DestroyWindow(panel) }.unwrap();
+        std::fs::remove_file(video).unwrap();
+
+        camera.shots.take()
+    }
+
+    #[test]
+    #[ignore]
+    fn the_card_gives_sixty_steady_frames_a_second() {
+        for (right, bottom) in [(1280, 720), (1920, 1080)] {
+            let shots = shots_of_a_recording_of(Rect { left: 0, top: 0, right, bottom });
+            let mut gaps: Vec<Duration> = shots.windows(2).map(|pair| pair[1].0 - pair[0].0).collect();
+            let mut costs: Vec<Duration> = shots.iter().map(|(_, cost)| *cost).collect();
+            gaps.sort();
+            costs.sort();
+            let [middle, most] = [2, 100].map(|part| gaps.len() - gaps.len() / part - 1);
+
+            println!("{right}x{bottom}: {} shots in {ROLLING:?}", shots.len());
+            println!("  gaps: middle {:?}, 99% {:?}, worst {:?}", gaps[middle], gaps[most], gaps[gaps.len() - 1]);
+            println!("  copies: middle {:?}, 99% {:?}", costs[middle], costs[most]);
+
+            assert!(shots.len() >= 356);
         }
     }
 
@@ -917,13 +1125,45 @@ mod tests {
     }
 
     #[test]
+    fn escape_with_a_select_open_closes_the_select_and_not_the_recording() {
+        let escape = |is_open: bool| {
+            move |panel: HWND| {
+                let live = window_state::state_of::<LiveRecording>(panel).unwrap();
+                live.open_select.set(is_open.then_some(PanelControl::Select(Choice::Rate)));
+                unsafe { SendMessageW(panel, WM_HOTKEY, None, None) };
+            }
+        };
+
+        assert!(end_of(false, escape(true)).is_empty());
+        assert_eq!(end_of(false, escape(false)), ["discarded"]);
+    }
+
+    #[test]
+    fn what_is_picked_in_a_select_shows_on_it_and_closing_it_without_picking_changes_nothing() {
+        end_of(false, |panel| {
+            let live = window_state::state_of::<LiveRecording>(panel).unwrap();
+            live.open_select.set(Some(PanelControl::Select(Choice::Rate)));
+            live.close_select(panel, Choice::Rate, None);
+            let kept = live.look();
+            live.close_select(panel, Choice::Rate, Some(2));
+
+            assert_eq!((kept.options, kept.pointing.pressed), (Settings::default().recording_options(), None));
+            assert_eq!(live.look().options.rate, FrameRate::Sixty);
+        });
+    }
+
+    fn save_and_close(panel: HWND) {
+        unsafe { SendMessageW(panel, SAVE_AND_CLOSE, None, None) };
+    }
+
+    #[test]
     fn quitting_capta_saves_what_was_being_recorded() {
-        assert_eq!(end_of(true, |_| save_before_quitting()), ["finished"]);
+        assert_eq!(end_of(true, save_and_close), ["finished"]);
     }
 
     #[test]
     fn quitting_during_the_count_leaves_no_video() {
-        assert_eq!(end_of(false, |_| save_before_quitting()), ["discarded"]);
+        assert_eq!(end_of(false, save_and_close), ["discarded"]);
     }
 
     #[test]

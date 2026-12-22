@@ -16,6 +16,7 @@ pub const SMALLER_SHARES: RangeInclusive<u8> = 10..=90;
 pub const DEFAULT_SMALLER_SHARE: u8 = 50;
 pub const COLOR_FORMATS: [ColorFormat; 3] = [ColorFormat::Hex, ColorFormat::Rgb, ColorFormat::Hsl];
 pub const VIDEO_QUALITIES: [VideoQuality; 3] = [VideoQuality::Light, VideoQuality::Normal, VideoQuality::Sharp];
+pub const FRAME_RATES: [FrameRate; 3] = [FrameRate::Fifteen, FrameRate::Thirty, FrameRate::Sixty];
 pub const VIDEO_FORMATS: [VideoFormat; 2] = [VideoFormat::H264, VideoFormat::H265];
 pub const VIDEO_ENCODERS: [VideoEncoder; 2] = [VideoEncoder::Automatic, VideoEncoder::Processor];
 
@@ -34,8 +35,12 @@ const LETTER_S: u16 = 0x53;
 const LETTER_W: u16 = 0x57;
 const EXTENSIONS: [&str; 2] = ["png", "jpg"];
 const COLOR_WRITERS: [fn(Color) -> String; 3] = [Color::hex, Color::rgb, Color::hsl];
-const FRAMES_PER_SECOND: [u32; 3] = [15, 30, 30];
+const FRAMES_PER_SECOND: [u32; 3] = [15, 30, 60];
+const RATES_BEFORE_THE_CHOICE: [FrameRate; 3] = [FrameRate::Fifteen, FrameRate::Thirty, FrameRate::Thirty];
 const BITS_PER_THOUSAND_PIXELS: [u64; 3] = [50, 70, 150];
+const BITS_PER_THOUSAND_DOUBLED_PIXELS: u64 = 40;
+const MOST_PIXELS_TO_DOUBLE: u64 = 1_280 * 720;
+const LONGEST_SIDE_TO_DOUBLE: i32 = 2_048;
 const THOUSAND: u64 = 1_000;
 const FORMAT_SHARES: [u64; 2] = [100, 70];
 const HUNDRED: u64 = 100;
@@ -158,6 +163,24 @@ pub enum VideoQuality {
     Sharp,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum FrameRate {
+    Fifteen,
+    #[default]
+    Thirty,
+    Sixty,
+}
+
+impl FrameRate {
+    pub fn per_second(self) -> u32 {
+        FRAMES_PER_SECOND[self as usize]
+    }
+
+    pub fn from_before_the_choice(quality: VideoQuality) -> FrameRate {
+        RATES_BEFORE_THE_CHOICE[quality as usize]
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum VideoFormat {
     #[default]
@@ -179,6 +202,15 @@ pub struct VideoPlan {
     pub bitrate: u32,
     pub format: VideoFormat,
     pub encoder: VideoEncoder,
+    pub is_doubled: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RecordingOptions {
+    pub quality: VideoQuality,
+    pub rate: FrameRate,
+    pub marks_clicks: bool,
+    pub sounds: [bool; 2],
 }
 
 pub fn smaller_bytes(bytes: u64, share: u8) -> u64 {
@@ -211,6 +243,7 @@ pub struct Settings {
     pub color_format: ColorFormat,
     pub hotkeys: Hotkeys,
     pub video_quality: VideoQuality,
+    pub video_rate: FrameRate,
     pub video_format: VideoFormat,
     pub video_encoder: VideoEncoder,
     pub video_folder: Option<PathBuf>,
@@ -249,6 +282,7 @@ impl Default for Settings {
             color_format: ColorFormat::default(),
             hotkeys: DEFAULT_HOTKEYS,
             video_quality: VideoQuality::default(),
+            video_rate: FrameRate::default(),
             video_format: VideoFormat::default(),
             video_encoder: VideoEncoder::default(),
             video_folder: None,
@@ -290,6 +324,7 @@ pub enum Field {
     ColorFormat,
     Hotkey(usize),
     VideoQuality,
+    VideoRate,
     VideoFormat,
     VideoEncoder,
     VideoFolder,
@@ -347,6 +382,7 @@ impl Settings {
             Field::ColorFormat => reset.color_format = default.color_format,
             Field::Hotkey(index) => reset.hotkeys = with_default_hotkey(reset.hotkeys, index),
             Field::VideoQuality => reset.video_quality = default.video_quality,
+            Field::VideoRate => reset.video_rate = default.video_rate,
             Field::VideoFormat => reset.video_format = default.video_format,
             Field::VideoEncoder => reset.video_encoder = default.video_encoder,
             Field::VideoFolder => reset.video_folder = default.video_folder,
@@ -364,20 +400,52 @@ impl Settings {
         [0, SOUND_BITRATE][usize::from(self.sounds().contains(&true))]
     }
 
-    pub fn video_plan(&self, size: Size) -> VideoPlan {
-        let quality = self.video_quality as usize;
-        let frames_per_second = FRAMES_PER_SECOND[quality];
-        let pixels = size.width.max(0) as u64 * size.height.max(0) as u64;
-        let bits = pixels * u64::from(frames_per_second) * BITS_PER_THOUSAND_PIXELS[quality] / THOUSAND;
-        let shared = bits * FORMAT_SHARES[self.video_format as usize] / HUNDRED;
+    pub fn recording_options(&self) -> RecordingOptions {
+        RecordingOptions {
+            quality: self.video_quality,
+            rate: self.video_rate,
+            marks_clicks: self.marks_clicks,
+            sounds: self.sounds(),
+        }
+    }
 
+    pub fn recording_plan(&self, area: Size) -> VideoPlan {
+        let plan = self.video_plan(area, self.video_rate.per_second());
+
+        if self.video_quality != VideoQuality::Sharp || !can_be_doubled(area) {
+            return plan;
+        }
+
+        let size = Size { width: 2 * area.width, height: 2 * area.height };
+
+        VideoPlan {
+            is_doubled: true,
+            ..self.doubled_video_plan(size, plan.frames_per_second)
+        }
+    }
+
+    pub fn doubled_video_plan(&self, size: Size, frames_per_second: u32) -> VideoPlan {
+        let bitrate = self.bitrate(size, frames_per_second, BITS_PER_THOUSAND_DOUBLED_PIXELS);
+
+        VideoPlan { bitrate, ..self.video_plan(size, frames_per_second) }
+    }
+
+    pub fn video_plan(&self, size: Size, frames_per_second: u32) -> VideoPlan {
         VideoPlan {
             size,
             frames_per_second,
-            bitrate: shared.min(u64::from(u32::MAX)) as u32,
+            bitrate: self.bitrate(size, frames_per_second, BITS_PER_THOUSAND_PIXELS[self.video_quality as usize]),
             format: self.video_format,
             encoder: self.video_encoder,
+            is_doubled: false,
         }
+    }
+
+    fn bitrate(&self, size: Size, frames_per_second: u32, bits_per_thousand_pixels: u64) -> u32 {
+        let bits = pixels_in(size) * u64::from(frames_per_second) * bits_per_thousand_pixels / THOUSAND;
+        let shared = bits * FORMAT_SHARES[self.video_format as usize] / HUNDRED;
+
+        shared.min(u64::from(u32::MAX)) as u32
     }
 
     pub fn smaller_video_plan(&self, size: Size, frames_per_second: u32, original: Original) -> VideoPlan {
@@ -391,6 +459,7 @@ impl Settings {
             bitrate: bits.clamp(LOWEST_SMALLER_BITRATE, u64::from(u32::MAX)) as u32,
             format: self.video_format,
             encoder: self.video_encoder,
+            is_doubled: false,
         }
     }
 
@@ -413,6 +482,14 @@ impl Settings {
             Switch::MarksClicks => &mut self.marks_clicks,
         }
     }
+}
+
+fn pixels_in(size: Size) -> u64 {
+    size.width.max(0) as u64 * size.height.max(0) as u64
+}
+
+fn can_be_doubled(area: Size) -> bool {
+    pixels_in(area) <= MOST_PIXELS_TO_DOUBLE && area.width.max(area.height) <= LONGEST_SIDE_TO_DOUBLE
 }
 
 fn with_default_hotkey(hotkeys: Hotkeys, index: usize) -> Hotkeys {
@@ -624,23 +701,54 @@ mod tests {
     fn a_full_hd_minute_weighs_about_12_33_or_70_megabytes_by_quality() {
         const FULL_HD: Size = Size { width: 1920, height: 1080 };
         let megabytes_a_minute = |plan: VideoPlan| u64::from(plan.bitrate) * 60 / 8 / 1_000_000;
-        let plan_at = |video_quality| Settings { video_quality, ..Settings::default() }.video_plan(FULL_HD);
-        let plans = VIDEO_QUALITIES.map(plan_at);
+        let choices = [(VideoQuality::Light, FrameRate::Fifteen), (VideoQuality::Normal, FrameRate::Thirty)];
+        let sharp = (VideoQuality::Sharp, FrameRate::Thirty);
+        let plans = [choices[0], choices[1], sharp].map(|(video_quality, video_rate)| {
+            Settings { video_quality, video_rate, ..Settings::default() }.recording_plan(FULL_HD)
+        });
 
         assert_eq!(Settings::default().video_quality, VideoQuality::Normal);
         assert_eq!(plans.map(|plan| plan.frames_per_second), [15, 30, 30]);
         assert_eq!(plans.map(megabytes_a_minute), [11, 32, 69]);
+        assert!(plans.iter().all(|plan| !plan.is_doubled && plan.size == FULL_HD));
+    }
+
+    #[test]
+    fn the_frame_rate_is_chosen_apart_from_the_quality() {
+        const AREA: Size = Size { width: 700, height: 400 };
+        let plan_at = |video_rate| Settings { video_rate, ..Settings::default() }.recording_plan(AREA);
+        let plans = FRAME_RATES.map(plan_at);
+
+        assert_eq!(Settings::default().video_rate, FrameRate::Thirty);
+        assert_eq!(plans.map(|plan| plan.frames_per_second), [15, 30, 60]);
+        assert_eq!(plans[2].bitrate, 2 * plans[1].bitrate);
+        assert_eq!(VIDEO_QUALITIES.map(FrameRate::from_before_the_choice).map(FrameRate::per_second), [15, 30, 30]);
+    }
+
+    #[test]
+    fn a_sharp_recording_of_a_small_area_doubles_each_pixel_so_its_colors_stay_whole() {
+        let sharp = Settings { video_quality: VideoQuality::Sharp, ..Settings::default() };
+        let small = sharp.recording_plan(Size { width: 982, height: 444 });
+        let is_doubled = |width, height| sharp.recording_plan(Size { width, height }).is_doubled;
+
+        assert_eq!((small.size, small.is_doubled), (Size { width: 1964, height: 888 }, true));
+        assert_eq!(small.bitrate, 1964 * 888 * 30 * 40 / 1_000);
+        assert!(is_doubled(1280, 720) && is_doubled(2048, 200));
+        assert!(!is_doubled(1282, 720) && !is_doubled(2050, 200) && !is_doubled(1920, 1080));
+        assert!(!Settings::default().recording_plan(Size { width: 982, height: 444 }).is_doubled);
+        assert!(!sharp.doubled_video_plan(small.size, 30).is_doubled);
+        assert_eq!(sharp.doubled_video_plan(small.size, 30).bitrate, small.bitrate);
     }
 
     #[test]
     fn h265_spends_fewer_bits_and_mp4_h264_with_any_encoder_is_the_default() {
         const FULL_HD: Size = Size { width: 1920, height: 1080 };
-        let h265 = Settings { video_format: VideoFormat::H265, ..Settings::default() }.video_plan(FULL_HD);
-        let h264 = Settings::default().video_plan(FULL_HD);
+        let h265 = Settings { video_format: VideoFormat::H265, ..Settings::default() }.recording_plan(FULL_HD);
+        let h264 = Settings::default().recording_plan(FULL_HD);
 
         assert_eq!((h264.format, h264.encoder), (VideoFormat::H264, VideoEncoder::Automatic));
         assert_eq!(u64::from(h265.bitrate) * 100 / u64::from(h264.bitrate), 70);
-        assert_eq!(Settings::default().video_plan(Size { width: -4, height: 10 }).bitrate, 0);
+        assert_eq!(Settings::default().recording_plan(Size { width: -4, height: 10 }).bitrate, 0);
     }
 
     #[test]

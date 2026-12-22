@@ -12,8 +12,9 @@ use crate::domain::{
     recent::moment_label,
     release::{BUILD_NAME, OlderCopy, UpdateStatus, Version},
     settings::{
-        COLOR_FORMATS, ColorFormat, Field, IMAGE_FORMATS, ImageFormat, Moment, Settings, Slider, Switch, TOKENS,
-        VIDEO_ENCODERS, VIDEO_FORMATS, VIDEO_QUALITIES, VideoEncoder, VideoFormat, VideoQuality,
+        COLOR_FORMATS, ColorFormat, FRAME_RATES, Field, FrameRate, IMAGE_FORMATS, ImageFormat, Moment, Settings,
+        Slider, Switch, TOKENS, VIDEO_ENCODERS, VIDEO_FORMATS, VIDEO_QUALITIES, VideoEncoder, VideoFormat,
+        VideoQuality,
     },
     shapes::{Color, Stroke, Tool},
     texts::{PATH, PLACEHOLDER, Texts, VERSION},
@@ -44,9 +45,11 @@ const MARK_GAP: i32 = 10;
 const HOTKEY_ROWS: i32 = 4;
 const KEY_GROUPS: i32 = 2;
 const KEY_ROWS: i32 = 9;
-const PANEL_HEIGHT: i32 = HOTKEY_ROWS * HOTKEY_ROW_HEIGHT
+const HOTKEYS_HEIGHT: i32 = HOTKEY_ROWS * HOTKEY_ROW_HEIGHT
     + KEY_GROUPS * (GROUP_GAP + GROUP_LABEL_HEIGHT + GROUP_LABEL_GAP + 2 * KEY_CARD_PADDING)
     + KEY_ROWS * KEY_ROW_HEIGHT;
+const RECORDING_HEIGHT: i32 =
+    2 * (GROUP_LABEL_HEIGHT + GROUP_LABEL_GAP) + GROUP_GAP + (VIDEO_ROWS + SOUND_ROWS) * ROW_HEIGHT;
 const SWATCH_SIZE: i32 = 10;
 const SWATCH_GAP: i32 = 6;
 const RESET_SIZE: i32 = 24;
@@ -76,8 +79,9 @@ const SLIDER_TRACK_HEIGHT: i32 = 4;
 const WIDEST_SLIDER_VALUE: &str = "100";
 const FORMAT_LABELS: [&str; 2] = ["PNG", "JPEG"];
 const COLOR_FORMAT_LABELS: [&str; 3] = ["HEX", "RGB", "HSL"];
+const FRAME_RATE_LABELS: [&str; 3] = ["15", "30", "60"];
 const VIDEO_FORMAT_LABELS: [&str; 2] = ["MP4 H.264", "MP4 H.265"];
-const VIDEO_ROWS: i32 = 5;
+const VIDEO_ROWS: i32 = 7;
 const SOUND_ROWS: i32 = 2;
 const FULL_HD: Size = Size { width: 1920, height: 1080 };
 const BITS_PER_BYTE: u64 = 8;
@@ -129,7 +133,7 @@ pub struct Refusal {
 pub fn client_size(scale: Scale) -> Size {
     Size {
         width: scale.px(WIDTH),
-        height: scale.px(PANEL_TOP + PANEL_HEIGHT + PADDING),
+        height: scale.px(PANEL_TOP + HOTKEYS_HEIGHT.max(RECORDING_HEIGHT) + PADDING),
     }
 }
 
@@ -209,7 +213,7 @@ fn older_copy_label(copy: &OlderCopy, texts: &Texts) -> String {
 }
 
 fn megabytes_a_minute(settings: &Settings) -> u64 {
-    u64::from(settings.video_plan(FULL_HD).bitrate + settings.sound_bitrate()) * SECONDS_PER_MINUTE
+    u64::from(settings.recording_plan(FULL_HD).bitrate + settings.sound_bitrate()) * SECONDS_PER_MINUTE
         / BITS_PER_BYTE
         / BYTES_PER_MEGABYTE
 }
@@ -671,7 +675,8 @@ impl Page<'_> {
     fn recording(&mut self, state: &PageState, texts: &Texts) {
         let settings = state.settings;
         let video = self.group(self.px(PANEL_TOP), texts.video_group, VIDEO_ROWS);
-        let [quality, format, encoder, smaller, clicks] = [0, 1, 2, 3, 4].map(|index| self.row_at(video, index));
+        let [quality, rate, format, encoder, smaller, clicks, folder] =
+            [0, 1, 2, 3, 4, 5, 6].map(|index| self.row_at(video, index));
 
         let hint = texts.video_quality_hint.replace(PLACEHOLDER, &megabytes_a_minute(settings).to_string());
         self.row_text(quality, texts.video_quality, &hint);
@@ -681,6 +686,12 @@ impl Page<'_> {
             (Control::VideoQuality(quality), texts.video_qualities[quality as usize], quality == chosen)
         };
         self.segments(quality, &VIDEO_QUALITIES.map(option));
+
+        self.row_text(rate, texts.video_rate, texts.video_rate_hint);
+        self.reset_after_title(rate, texts.video_rate, Some(Field::VideoRate));
+        let chosen = settings.video_rate;
+        let option = |rate: FrameRate| (Control::VideoRate(rate), FRAME_RATE_LABELS[rate as usize], rate == chosen);
+        self.segments(rate, &FRAME_RATES.map(option));
 
         self.row_text(format, texts.video_format, texts.video_format_hint);
         self.reset_after_title(format, texts.video_format, Some(Field::VideoFormat));
@@ -700,6 +711,7 @@ impl Page<'_> {
         self.smaller_share(smaller, settings.smaller_share, texts);
         let (title, hint) = (texts.marks_clicks, texts.marks_clicks_hint);
         self.toggle(clicks, &(title, hint, Switch::MarksClicks, settings.marks_clicks));
+        self.video_folder(folder, state, texts);
 
         let sound = self.group(self.next_group_top(video), texts.sound_group, SOUND_ROWS);
 
@@ -709,9 +721,6 @@ impl Page<'_> {
         ];
 
         self.toggles(sound, 0, &toggles);
-
-        let place = self.group(self.next_group_top(sound), texts.where_group, 1);
-        self.video_folder(self.row_at(place, 0), state, texts);
     }
 
     fn video_folder(&mut self, row: Rect, state: &PageState, texts: &Texts) {
@@ -1152,17 +1161,20 @@ mod tests {
     }
 
     #[test]
-    fn the_recording_tab_offers_quality_format_encoder_smaller_copy_size_clicks_sounds_and_its_own_folder() {
+    fn the_recording_tab_offers_quality_rate_format_encoder_smaller_copy_size_clicks_its_own_folder_and_sounds() {
         let page = page_of(Tab::Recording, &Settings::default());
         let qualities = VIDEO_QUALITIES.map(Control::VideoQuality);
+        let rates = FRAME_RATES.map(Control::VideoRate);
         let formats = VIDEO_FORMATS.map(Control::VideoFormat);
         let encoders = VIDEO_ENCODERS.map(Control::VideoEncoder);
-        let switches = [Switch::MarksClicks, Switch::HearsComputer, Switch::HearsMicrophone].map(Control::Switch);
-        let rest = [Control::SmallerShare].into_iter().chain(switches).chain([Control::VideoFolder]);
-        let expected: Vec<Control> = qualities.into_iter().chain(formats).chain(encoders).chain(rest).collect();
+        let sounds = [Switch::HearsComputer, Switch::HearsMicrophone].map(Control::Switch);
+        let rest = [Control::SmallerShare, Control::Switch(Switch::MarksClicks), Control::VideoFolder];
+        let choices = qualities.into_iter().chain(rates).chain(formats).chain(encoders);
+        let expected: Vec<Control> = choices.chain(rest).chain(sounds).collect();
 
         assert_eq!(controls(&page)[TABS.len()..], expected);
         assert!(looks(&page).contains(&&Look::Segment("Normal".into(), true)));
+        assert!(looks(&page).contains(&&Look::Segment("30".into(), true)));
         assert!(looks(&page).contains(&&Look::Segment("MP4 H.264".into(), true)));
         assert!(looks(&page).contains(&&Look::Segment("Automático".into(), true)));
         assert!(looks(&page).contains(&&Look::Text("Cerca de 33 MB por minuto em Full HD".into(), TextStyle::Hint)));
@@ -1173,6 +1185,15 @@ mod tests {
 
         let changed = page_of(Tab::Recording, &Settings { smaller_share: 40, ..Settings::default() });
         assert!(controls(&changed).contains(&Control::Reset(Field::SmallerShare)));
+    }
+
+    #[test]
+    fn a_changed_frame_rate_gets_a_reset_and_changes_the_size_of_a_minute() {
+        let page = page_of(Tab::Recording, &Settings { video_rate: FrameRate::Sixty, ..Settings::default() });
+
+        assert!(controls(&page).contains(&Control::Reset(Field::VideoRate)));
+        assert!(looks(&page).contains(&&Look::Segment("60".into(), true)));
+        assert!(looks(&page).contains(&&Look::Text("Cerca de 66 MB por minuto em Full HD".into(), TextStyle::Hint)));
     }
 
     #[test]

@@ -274,7 +274,9 @@ impl LiveScroll {
             | PanelControl::Hide
             | PanelControl::Pause
             | PanelControl::Resume
-            | PanelControl::Sound(_) => HANDLED,
+            | PanelControl::Sound(_)
+            | PanelControl::Select(_)
+            | PanelControl::Clicks => HANDLED,
         }
     }
 

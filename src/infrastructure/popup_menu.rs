@@ -17,14 +17,15 @@ use windows::{
             HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::VK_RETURN,
             WindowsAndMessaging::{
-                CallNextHookEx, CreatePopupMenu, DestroyMenu, GetCursorPos, GetMenuItemCount, GetMenuItemInfoW,
-                GetMenuItemRect, HMENU, InsertMenuItemW, MENU_ITEM_STATE, MENU_ITEM_TYPE, MENUINFO, MENUITEMINFOW,
-                MFS_DISABLED, MFS_ENABLED, MFS_HILITE, MFT_OWNERDRAW, MFT_SEPARATOR, MIIM_DATA, MIIM_FTYPE, MIIM_ID,
-                MIIM_STATE, MIIM_SUBMENU, MIM_BACKGROUND, MN_GETHMENU, MSG, MSGF_MENU, MenuItemFromPoint, PostMessageW,
-                SendMessageW, SetForegroundWindow, SetMenuInfo, SetMenuItemInfoW, SetWindowsHookExW, TPM_RETURNCMD,
-                TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TPM_VERTICAL, TPMPARAMS, TrackPopupMenu, TrackPopupMenuEx,
-                UnhookWindowsHookEx, WH_MSGFILTER, WM_COMMAND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-                WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_RBUTTONDOWN, WM_RBUTTONUP,
+                CallNextHookEx, CreatePopupMenu, DestroyMenu, EndMenu, GetCursorPos, GetMenuItemCount,
+                GetMenuItemInfoW, GetMenuItemRect, HMENU, InsertMenuItemW, MENU_ITEM_STATE, MENU_ITEM_TYPE, MENUINFO,
+                MENUITEMINFOW, MFS_DISABLED, MFS_ENABLED, MFS_HILITE, MFT_OWNERDRAW, MFT_SEPARATOR, MIIM_DATA,
+                MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_SUBMENU, MIM_BACKGROUND, MN_GETHMENU, MSG, MSGF_MENU,
+                MenuItemFromPoint, PostMessageW, SendMessageW, SetForegroundWindow, SetMenuInfo, SetMenuItemInfoW,
+                SetWindowsHookExW, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TPM_VERTICAL,
+                TPMPARAMS, TRACK_POPUP_MENU_FLAGS, TrackPopupMenu, TrackPopupMenuEx, UnhookWindowsHookEx, WH_MSGFILTER,
+                WM_COMMAND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL,
+                WM_RBUTTONDOWN, WM_RBUTTONUP,
             },
         },
     },
@@ -70,7 +71,8 @@ const RIGHT_PADDING: i32 = 10;
 const HOVER_INSET: i32 = 4;
 const HOVER_RADIUS: f32 = 6.0;
 const STEP_INSET: i32 = 2;
-const MINIMUM_WIDTH: i32 = 200;
+const NARROWEST_MENU: i32 = 200;
+const NARROWEST_SELECT: i32 = 112;
 const STEPS: usize = 3;
 const MIDDLE_STEP: usize = 1;
 const MENU_CLASS: &str = "#32768";
@@ -176,6 +178,7 @@ struct Style {
     palette: &'static MenuPalette,
     scale: Scale,
     fonts: Fonts,
+    narrowest: i32,
 }
 
 impl Style {
@@ -186,6 +189,7 @@ impl Style {
             palette,
             scale: Scale::from_dpi(dpi as i32),
             fonts: Fonts::new(CHROME_FACE)?,
+            narrowest: NARROWEST_MENU,
         })
     }
 
@@ -443,7 +447,7 @@ impl Row {
         let scale = self.style.scale;
 
         Size {
-            width: self.piece.width(&self.style).max(scale.px(MINIMUM_WIDTH)),
+            width: self.piece.width(&self.style).max(scale.px(self.style.narrowest)),
             height: scale.px(self.piece.height()),
         }
     }
@@ -524,6 +528,10 @@ pub fn frame_open_menus() -> Option<LRESULT> {
     None
 }
 
+pub fn dismiss() {
+    let _ = unsafe { EndMenu() };
+}
+
 pub fn command_at(index: usize) -> i32 {
     FIRST_COMMAND + index as i32
 }
@@ -572,12 +580,27 @@ impl Menu {
         Ok(menu)
     }
 
+    pub fn of_choices(owner: HWND, labels: &[String], chosen: usize) -> Result<Menu> {
+        let style = Style {
+            narrowest: NARROWEST_SELECT,
+            ..Style::for_dpi(unsafe { GetDpiForWindow(owner) })?
+        };
+        let menu = Menu::new(owner, style)?;
+        menu.fill(&[&choices(labels, chosen)])?;
+
+        Ok(menu)
+    }
+
     pub fn pick(&self) -> i32 {
         self.pick_with(track)
     }
 
     pub fn pick_under(&self, button: Rect) -> i32 {
-        self.pick_with(|window, menu| track_under(window, menu, button))
+        self.pick_with(|window, menu| track_beside(window, menu, button, (TPM_RIGHTALIGN, button.right)))
+    }
+
+    pub fn pick_from_select(&self, select: Rect) -> i32 {
+        self.pick_with(|window, menu| track_beside(window, menu, select, (TPM_LEFTALIGN, select.left)))
     }
 
     fn pick_with(&self, tracking: impl FnOnce(HWND, HMENU) -> i32) -> i32 {
@@ -701,6 +724,16 @@ impl Drop for Menu {
         let _ = unsafe { DestroyMenu(self.handle) };
         let _ = unsafe { DeleteObject(self.background.into()) };
     }
+}
+
+fn choices(labels: &[String], chosen: usize) -> Vec<Entry> {
+    let choice = |(index, label): (usize, &String)| Entry::Command {
+        id: command_at(index),
+        label: label.clone(),
+        icon: (index == chosen).then_some(icons::CHECK),
+    };
+
+    labels.iter().enumerate().map(choice).collect()
 }
 
 fn made_of(entry: &Entry, left: i32) -> (Item<'_>, Box<dyn Piece>) {
@@ -861,8 +894,8 @@ fn track(window: HWND, menu: HMENU) -> i32 {
     }
 }
 
-fn track_under(window: HWND, menu: HMENU, button: Rect) -> i32 {
-    let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_RIGHTALIGN | TPM_VERTICAL;
+fn track_beside(window: HWND, menu: HMENU, button: Rect, (side, x): (TRACK_POPUP_MENU_FLAGS, i32)) -> i32 {
+    let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_VERTICAL | side;
     let kept_clear = TPMPARAMS {
         cbSize: size_of::<TPMPARAMS>() as u32,
         rcExclude: win_rect(button),
@@ -870,7 +903,7 @@ fn track_under(window: HWND, menu: HMENU, button: Rect) -> i32 {
 
     unsafe {
         let _ = SetForegroundWindow(window);
-        let picked = TrackPopupMenuEx(menu, flags.0, button.right, button.bottom, window, Some(&raw const kept_clear));
+        let picked = TrackPopupMenuEx(menu, flags.0, x, button.bottom, window, Some(&raw const kept_clear));
         let _ = PostMessageW(Some(window), WM_NULL, WPARAM(0), LPARAM(0));
 
         picked.0
@@ -915,6 +948,7 @@ mod tests {
             palette: &DARK,
             scale: Scale::from_dpi(dpi),
             fonts: Fonts::new(CHROME_FACE).unwrap(),
+            narrowest: NARROWEST_MENU,
         }
     }
 

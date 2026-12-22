@@ -13,6 +13,7 @@ const RED_GREEN_BLUE: [u32; 3] = [16, 8, 0];
 const PIXELS_PER_COLOR: i32 = 4;
 const MOST_THREADS: usize = 8;
 const TALLEST_IN_BT_601: i32 = 576;
+const SHARPER_BETWEEN_BLOCKS: u64 = 4;
 const BT_601: Formula = Formula {
     red_of_v: 104_597,
     green_of_u: -25_675,
@@ -75,8 +76,7 @@ pub fn bgra_from(bytes: &[u8], stride: usize, size: Size) -> Vec<u32> {
     }
 
     let formula = Formula::of_a_video(size);
-    let threads = thread::available_parallelism().map_or(1, usize::from).min(MOST_THREADS);
-    let band = height.div_ceil(threads);
+    let band = height.div_ceil(threads_to_use());
 
     thread::scope(|scope| {
         for (index, painted) in pixels.chunks_mut(band * width).enumerate() {
@@ -150,6 +150,65 @@ pub fn write_over(packed: &mut [u8], size: Size, area: Rect, pixels: &[u32]) {
     }
 }
 
+pub fn doubled(pixels: &[u32], size: Size) -> Vec<u8> {
+    let (width, height) = (size.width as usize, size.height as usize);
+    let across = width / 2;
+    let formula = Formula::of_a_video(size);
+    let mut packed = vec![0; width * height * 3 / 2];
+
+    if across == 0 || height < 2 {
+        return packed;
+    }
+
+    let (lights, colors) = packed.split_at_mut(width * height);
+    let rows = (height / 2).div_ceil(threads_to_use());
+    let bands =
+        pixels.chunks(rows * across).zip(lights.chunks_mut(2 * rows * width)).zip(colors.chunks_mut(rows * width));
+
+    thread::scope(|scope| {
+        for ((pixels, lights), colors) in bands {
+            scope.spawn(move || {
+                let targets = lights.chunks_mut(2 * width).zip(colors.chunks_mut(width));
+
+                for (row, (lights, colors)) in pixels.chunks(across).zip(targets) {
+                    double_row(row, lights, colors, formula);
+                }
+            });
+        }
+    });
+
+    packed
+}
+
+fn double_row(row: &[u32], lights: &mut [u8], colors: &mut [u8], formula: &Formula) {
+    let (above, below) = lights.split_at_mut(lights.len() / 2);
+    let targets = above.as_chunks_mut::<2>().0.iter_mut().zip(colors.as_chunks_mut::<2>().0);
+
+    for (pixel, (light, color)) in row.iter().zip(targets) {
+        *light = [formula.light_of(*pixel); 2];
+        *color = formula.color_of([*pixel; 4]);
+    }
+
+    below.copy_from_slice(above);
+}
+
+pub fn is_doubled(packed: &[u8], size: Size) -> bool {
+    let width = size.width as usize;
+    let rows = || packed[..width * size.height as usize].chunks(width);
+    let inside: u64 = rows().map(contrast_of_pairs).sum();
+    let between: u64 = rows().map(|row| contrast_of_pairs(&row[1..])).sum();
+
+    inside * SHARPER_BETWEEN_BLOCKS < between
+}
+
+fn contrast_of_pairs(row: &[u8]) -> u64 {
+    row.as_chunks::<2>().0.iter().map(|[one, other]| u64::from(one.abs_diff(*other))).sum()
+}
+
+fn threads_to_use() -> usize {
+    thread::available_parallelism().map_or(1, usize::from).min(MOST_THREADS)
+}
+
 fn channels(pixel: u32) -> [i32; 3] {
     RED_GREEN_BLUE.map(|shift| (pixel >> shift) as i32 & BRIGHTEST)
 }
@@ -211,6 +270,38 @@ mod tests {
                 assert!(farthest_channel(*pixel, wanted) <= 2, "{at:?} {pixel:08X}");
             }
         }
+    }
+
+    #[test]
+    fn a_doubled_picture_shows_each_pixel_as_a_block_in_its_own_color() {
+        let colors = [RED, WHITE, 0xFF1E_88E5, 0xFF43_A047, BLACK, 0xFFFB_C02D];
+        let (across, down) = (6, 300);
+        let source: Vec<u32> = (0..across * down).map(|index| colors[(index + index / across) % 6]).collect();
+        let size = Size { width: 2 * across as i32, height: 2 * down as i32 };
+        let seen = bgra_from(&doubled(&source, size), 2 * across, size);
+
+        for (index, pixel) in seen.iter().enumerate() {
+            let (x, y) = (index % (2 * across), index / (2 * across));
+
+            assert!(farthest_channel(*pixel, source[y / 2 * across + x / 2]) <= 3, "{x} {y} {pixel:08X}");
+        }
+
+        assert!(doubled(&[], Size { width: 0, height: 0 }).is_empty());
+    }
+
+    #[test]
+    fn a_doubled_picture_is_told_from_a_plain_one_also_after_the_compression_moved_its_lights() {
+        let size = Size { width: 64, height: 32 };
+        let letters =
+            |across: usize| (0..across * 16).map(|index| [BLACK, WHITE][index * 7 / 3 % 2]).collect::<Vec<_>>();
+        let mut twice = doubled(&letters(32), size);
+        twice.iter_mut().enumerate().for_each(|(index, light)| *light += (index * 5 % 3) as u8);
+        let mut plain = vec![128; 64 * 32 * 3 / 2];
+        write_over(&mut plain, size, Rect::sized(Point::default(), size), &letters(128));
+
+        assert!(is_doubled(&twice, size));
+        assert!(!is_doubled(&plain, size));
+        assert!(!is_doubled(&[128; 64 * 32 * 3 / 2], size));
     }
 
     #[test]

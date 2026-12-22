@@ -74,7 +74,6 @@ const HEAD_REACH: i32 = 8;
 const OUTLINE_REACH: i32 = 6;
 
 pub struct VideoKit {
-    pub app_window: HWND,
     pub settings: Rc<dyn SettingsStore>,
     pub studio: Rc<dyn VideoStudio>,
     pub edits: Rc<dyn EditMemory>,
@@ -462,7 +461,7 @@ impl EditingWindow {
 
         if let Outcome::Finished { file, purpose } = &outcome {
             self.remember_the_edit(file);
-            self.deliver(file, *purpose);
+            self.deliver(window, file, *purpose);
         }
 
         if outcome == Outcome::Pending {
@@ -483,8 +482,8 @@ impl EditingWindow {
         }
     }
 
-    fn deliver(&self, file: &Path, purpose: Purpose) {
-        let is_delivered = purpose == Purpose::Save || clipboard::copy_file(self.kit.app_window, file).is_ok();
+    fn deliver(&self, window: HWND, file: &Path, purpose: Purpose) {
+        let is_delivered = purpose == Purpose::Save || clipboard::copy_file(window, file).is_ok();
         let mut editor = self.editor.borrow_mut();
 
         match is_delivered {
@@ -754,7 +753,6 @@ pub mod tests {
         let fonts = Rc::new(Fonts::new(CHROME_FACE).unwrap());
 
         Rc::new(VideoKit {
-            app_window: HWND::default(),
             settings: Rc::new(Defaults),
             studio: Rc::new(VideoFiles::new(Rc::new(Defaults))),
             edits: Rc::new(KeptEdits::in_folder(folder, Rc::new(Defaults))),

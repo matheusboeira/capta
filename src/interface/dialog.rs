@@ -193,7 +193,10 @@ pub fn vanish(window: HWND) {
 
     unsafe {
         let _ = DwmSetWindowAttribute(window, DWMWA_TRANSITIONS_FORCEDISABLED, value, size);
-        let _ = DestroyWindow(window);
+        if DestroyWindow(window).is_err() {
+            window_state::close(window);
+        }
+
         let _ = DwmFlush();
     }
 }
@@ -216,7 +219,7 @@ fn fit(window: HWND, client: Size) {
 
     let corner = Point {
         x: work.left + (work.width() - width) / 2,
-        y: work.top + (work.height() - height) / 2,
+        y: work.top + ((work.height() - height) / 2).max(0),
     };
 
     let flags = SWP_NOZORDER | SWP_NOACTIVATE;

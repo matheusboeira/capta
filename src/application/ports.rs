@@ -12,7 +12,7 @@ use crate::domain::{
     picture::Picture,
     private_data::Word,
     release::Release,
-    settings::Settings,
+    settings::{FrameRate, Settings},
     toolbar::LastChoices,
 };
 
@@ -95,6 +95,10 @@ pub trait AreaCamera {
     fn rest(&self);
 }
 
+pub trait FilmCamera: AreaCamera {
+    fn get_ready(&self, area: Rect) -> FrameRate;
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FoundElement {
     pub at: Point,
@@ -116,7 +120,7 @@ pub trait WordReader {
 }
 
 pub trait VideoRecorder {
-    fn start(&self, size: Size, sounds: [bool; 2]) -> Option<Box<dyn VideoTake>>;
+    fn start(&self, size: Size, sounds: [bool; 2], fastest: FrameRate) -> Option<Box<dyn VideoTake>>;
     fn shrink(&self, video: &Path, size: Size, length: Duration) -> Box<dyn ShrinkJob>;
 }
 
@@ -191,6 +195,7 @@ pub enum Readiness {
 
 pub trait VideoTake {
     fn readiness(&mut self) -> Readiness;
+    fn size(&self) -> Size;
     fn frames_per_second(&self) -> u64;
     fn add(&mut self, frame: Image, at: Duration) -> bool;
     fn pause(&mut self);

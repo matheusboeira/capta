@@ -5,13 +5,13 @@ mod domain;
 mod infrastructure;
 mod interface;
 
-use std::rc::Rc;
+use std::{process::ExitCode, rc::Rc};
 
 use windows::{Win32::Foundation::HWND, core::Result};
 
 use application::{
     delivery::Destinations,
-    ports::{Destination, EditMemory, ReleaseFeed},
+    ports::{Destination, ReleaseFeed},
     same_file::SameFile,
     update::Updates,
 };
@@ -30,6 +30,8 @@ use infrastructure::{
     logical_size::LogicalSize,
     other_copies,
     process::{self, SingleInstance},
+    recorder::{RecorderProcess, RecordingOrder},
+    recording_camera::RecordingCamera,
     release_feed::PublishedReleases,
     screen_camera::ScreenCamera,
     screen_words::ScreenWords,
@@ -47,7 +49,7 @@ use interface::{
     captures_window, copied_card, editor_window, overlay,
     page_editor::PageEditor,
     pin_window::{PinKit, ScreenPins},
-    record_window::{self, RecordKit, ScreenRecordings},
+    record_window::{self, RecordKit},
     scroll_window::{self, ScrollKit, ScrollingCaptures},
     settings_window, video_card,
     video_editor_window::VideoKit,
@@ -56,10 +58,28 @@ use interface::{
 
 const TAKE_OVER_TRIES: u32 = 50;
 
-fn main() {
+fn main() -> ExitCode {
+    if let Some(order) = RecordingOrder::of_this_process() {
+        return record(order).map_or(ExitCode::FAILURE, |()| ExitCode::SUCCESS);
+    }
+
     if let Err(error) = run() {
         app_window::show_error(&error);
     }
+
+    ExitCode::SUCCESS
+}
+
+fn record(order: RecordingOrder) -> Result<()> {
+    process::use_physical_pixels_and_com()?;
+    theme::use_for_menus(theme::system_theme());
+    editor_window::register_class()?;
+    record_window::register_classes()?;
+    video_card::register_class()?;
+    record_window::open(Rc::new(record_kit(order)?), order.area)?;
+    app_window::pump_messages_while(app_window::shows_a_window);
+
+    Ok(())
 }
 
 fn run() -> Result<()> {
@@ -80,9 +100,7 @@ fn run() -> Result<()> {
     overlay::register_class()?;
     editor_window::register_class()?;
     scroll_window::register_classes()?;
-    record_window::register_classes()?;
     copied_card::register_class()?;
-    video_card::register_class()?;
     settings_window::register_class()?;
     welcome_window::register_class()?;
     captures_window::register_class()?;
@@ -132,6 +150,31 @@ fn same_files(folder: Rc<KeepingDrawings<ScreenshotsFolder>>) -> Files {
 
 fn logical_files(files: Files, settings: Rc<RegistrySettings>) -> Files {
     Rc::new(move || -> Rc<dyn Destination> { Rc::new(LogicalSize::new(files(), settings.clone())) })
+}
+
+fn video_kit(settings: Rc<RegistrySettings>, fonts: Rc<Fonts>) -> Result<VideoKit> {
+    Ok(VideoKit {
+        settings: settings.clone(),
+        studio: Rc::new(VideoFiles::new(settings.clone())),
+        edits: Rc::new(KeptEdits::new(settings)),
+        plain: fonts,
+        strong: Rc::new(Fonts::new(HEADING_FACE)?),
+        drawn: Rc::new(Fonts::new(TEXT_FACE)?),
+    })
+}
+
+fn record_kit(order: RecordingOrder) -> Result<RecordKit> {
+    let settings = Rc::new(RegistrySettings::new());
+    let fonts = Rc::new(Fonts::new(CHROME_FACE)?);
+
+    Ok(RecordKit {
+        app_window: order.app_window,
+        settings: settings.clone(),
+        camera: Rc::new(RecordingCamera::opening_the_card(settings.clone(), order.area)),
+        recorder: Rc::new(VideoFiles::new(settings.clone())),
+        video: Rc::new(video_kit(settings, fonts.clone())?),
+        fonts,
+    })
 }
 
 fn capture_kit(window: HWND) -> Result<CaptureKit> {
@@ -192,28 +235,8 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         fonts: chrome_fonts.clone(),
     });
 
-    let videos = Rc::new(VideoFiles::new(settings.clone()));
-    let edits = Rc::new(KeptEdits::new(settings.clone()));
-    edits.tidy();
-
-    let video_kit = Rc::new(VideoKit {
-        app_window: window,
-        settings: settings.clone(),
-        studio: videos.clone(),
-        edits,
-        plain: chrome_fonts.clone(),
-        strong: Rc::new(Fonts::new(HEADING_FACE)?),
-        drawn: Rc::new(Fonts::new(TEXT_FACE)?),
-    });
-
-    let recordings = ScreenRecordings::new(RecordKit {
-        app_window: window,
-        settings: settings.clone(),
-        camera: Rc::new(ScreenCamera::with_the_pointer(settings.clone())),
-        recorder: videos,
-        video: video_kit.clone(),
-        fonts: chrome_fonts.clone(),
-    });
+    let video_kit = Rc::new(video_kit(settings.clone(), chrome_fonts.clone())?);
+    video_kit.edits.tidy();
 
     let destinations = Destinations {
         clipboard,
@@ -222,7 +245,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         color: Rc::new(ColorClipboard::new(window, settings.clone())),
         pins,
         scrolling: Rc::new(scrolling),
-        recording: Rc::new(recordings),
+        recording: Rc::new(RecorderProcess::new(window)),
     };
 
     Ok(CaptureKit {

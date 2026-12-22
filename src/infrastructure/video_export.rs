@@ -14,7 +14,7 @@ use crate::{
         geometry::{Point, Rect},
         image::Image,
         montage::{Clip, INK_REACH, Millis},
-        settings::{Settings, VideoPlan},
+        settings::Settings,
         sound::{SOUND_BITRATE, SOUND_CHANNELS, part_between, units_in},
     },
 };
@@ -63,12 +63,17 @@ impl Export<'_> {
         (order, settings): (&'a EditOrder, &Settings),
         target: &Path,
     ) -> Option<Export<'a>> {
-        let reel = Reel::open(foundation, &order.video).ok()?;
+        let mut reel = Reel::open(foundation, &order.video).ok()?;
+        reel.go_to(order.montage.cut.from * UNITS_PER_MILLISECOND);
         let sound = SoundReel::open(foundation, &order.video, SOUND_BITRATE).ok().filter(|_| !order.is_silent);
-        let plan = VideoPlan {
-            frames_per_second: reel.picture().frames_per_second,
-            ..settings.video_plan(reel.picture().size)
+        let picture = reel.picture();
+        let is_doubled = reel.packed().is_some_and(|packed| nv12::is_doubled(&packed, picture.size));
+
+        let plan = match is_doubled {
+            true => settings.doubled_video_plan(picture.size, picture.frames_per_second),
+            false => settings.video_plan(picture.size, picture.frames_per_second),
         };
+
         let tape = foundation.start_quick_tape(plan, target, sound.as_ref().map(|sound| &sound.types))?;
 
         Some(Export {
@@ -84,7 +89,6 @@ impl Export<'_> {
     fn write(&mut self, progress: &Progress) -> bool {
         let cut = self.order.montage.cut;
         let (from, until) = (cut.from * UNITS_PER_MILLISECOND, cut.to * UNITS_PER_MILLISECOND);
-        self.reel.go_to(from);
         self.sound.iter().for_each(|sound| _ = sound.go_to(from));
         let mut sounded = from;
 
@@ -186,7 +190,7 @@ mod tests {
     }
 
     fn record_a_split_screen(foundation: &MediaFoundation, path: &Path) {
-        let plan = Settings::default().video_plan(ODD);
+        let plan = Settings::default().video_plan(ODD, 30);
         let tape = foundation.start_tape(plan, path, None).unwrap();
 
         for frame in 0..90 {
@@ -277,8 +281,9 @@ mod tests {
     }
 
     fn record(foundation: &MediaFoundation, size: Size, pixel: u32, starts: &[u64]) -> PathBuf {
-        let video = std::env::temp_dir().join(format!("capta-export-test-{}x{}.mp4", size.width, size.height));
-        let tape = foundation.start_quick_tape(Settings::default().video_plan(size), &video, None).unwrap();
+        let name = format!("capta-export-test-{}x{}-{}.mp4", size.width, size.height, starts.len());
+        let video = std::env::temp_dir().join(name);
+        let tape = foundation.start_quick_tape(Settings::default().video_plan(size, 30), &video, None).unwrap();
         let whole = Rect::sized(Point::default(), size);
         let mut picture = vec![0; (size.width * size.height * 3 / 2) as usize];
         nv12::write_over(&mut picture, size, whole, &vec![pixel; (size.width * size.height) as usize]);

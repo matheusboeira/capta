@@ -12,8 +12,9 @@ use crate::{
         geometry::Rect,
         recent::{self, KEPT_AREAS, KEPT_CAPTURES},
         settings::{
-            COLOR_FORMATS, DEFAULT_HOTKEYS, Hotkey, Hotkeys, IMAGE_FORMATS, Language, PRINT_SCREEN_HOTKEYS, Settings,
-            Slider, Switch, VIDEO_ENCODERS, VIDEO_FORMATS, VIDEO_QUALITIES, jpeg_quality,
+            COLOR_FORMATS, DEFAULT_HOTKEYS, FRAME_RATES, FrameRate, Hotkey, Hotkeys, IMAGE_FORMATS, Language,
+            PRINT_SCREEN_HOTKEYS, Settings, Slider, Switch, VIDEO_ENCODERS, VIDEO_FORMATS, VIDEO_QUALITIES,
+            jpeg_quality,
         },
         styles::{StyleNumbers, ToolStyles},
         toolbar::LastChoices,
@@ -28,6 +29,7 @@ const IMAGE_FORMAT: PCWSTR = w!("ImageFormat");
 const JPEG_QUALITY: PCWSTR = w!("JpegQuality");
 const COLOR_FORMAT: PCWSTR = w!("ColorFormat");
 const VIDEO_QUALITY: PCWSTR = w!("VideoQuality");
+const VIDEO_RATE: PCWSTR = w!("VideoRate");
 const VIDEO_FORMAT: PCWSTR = w!("VideoFormat");
 const VIDEO_ENCODER: PCWSTR = w!("VideoEncoder");
 const VIDEO_FOLDER: PCWSTR = w!("VideoFolder");
@@ -91,6 +93,7 @@ impl RegistrySettings {
         registry::write_number(self.key, JPEG_QUALITY, u32::from(settings.jpeg_quality))?;
         registry::write_number(self.key, COLOR_FORMAT, settings.color_format as u32)?;
         registry::write_number(self.key, VIDEO_QUALITY, settings.video_quality as u32)?;
+        registry::write_number(self.key, VIDEO_RATE, settings.video_rate as u32)?;
         registry::write_number(self.key, VIDEO_FORMAT, settings.video_format as u32)?;
         registry::write_number(self.key, VIDEO_ENCODER, settings.video_encoder as u32)?;
         self.write_folder(VIDEO_FOLDER, settings.video_folder.as_deref())?;
@@ -193,6 +196,9 @@ impl SettingsStore for RegistrySettings {
         let color_format =
             registry::read_number(self.key, COLOR_FORMAT).and_then(|index| COLOR_FORMATS.get(index as usize));
 
+        let video_quality = self.chosen(VIDEO_QUALITY, &VIDEO_QUALITIES).unwrap_or(defaults.video_quality);
+        let rate_so_far = FrameRate::from_before_the_choice(video_quality);
+
         let mut settings = Settings {
             language: language.copied().unwrap_or(self.windows_language),
             folder: registry::read_text(self.key, FOLDER).map(PathBuf::from),
@@ -202,7 +208,8 @@ impl SettingsStore for RegistrySettings {
                 .map_or(defaults.jpeg_quality, |number| jpeg_quality(i32::try_from(number).unwrap_or(i32::MAX))),
             color_format: color_format.copied().unwrap_or(defaults.color_format),
             hotkeys: self.hotkeys(),
-            video_quality: self.chosen(VIDEO_QUALITY, &VIDEO_QUALITIES).unwrap_or(defaults.video_quality),
+            video_quality,
+            video_rate: self.chosen(VIDEO_RATE, &FRAME_RATES).unwrap_or(rate_so_far),
             video_format: self.chosen(VIDEO_FORMAT, &VIDEO_FORMATS).unwrap_or(defaults.video_format),
             video_encoder: self.chosen(VIDEO_ENCODER, &VIDEO_ENCODERS).unwrap_or(defaults.video_encoder),
             video_folder: registry::read_text(self.key, VIDEO_FOLDER).map(PathBuf::from),
@@ -331,7 +338,7 @@ mod tests {
     use super::*;
     use crate::{
         domain::{
-            settings::{ColorFormat, ImageFormat, VideoEncoder, VideoFormat, VideoQuality},
+            settings::{ColorFormat, FrameRate, ImageFormat, VideoEncoder, VideoFormat, VideoQuality},
             shapes::{Backing, Extra, Extras, PALETTE, Tool},
             styles::StyleChange,
         },
@@ -370,6 +377,7 @@ mod tests {
                 Hotkey { key: 0x47, is_control: true, is_alt: true, is_shift: false },
             ],
             video_quality: VideoQuality::Sharp,
+            video_rate: FrameRate::Sixty,
             video_format: VideoFormat::H265,
             video_encoder: VideoEncoder::Processor,
             video_folder: Some(PathBuf::from("D:\\Videos")),
@@ -388,6 +396,20 @@ mod tests {
         assert_eq!(first, Settings::default());
         assert_eq!(loaded, changed);
         assert_eq!(without_folder, None);
+    }
+
+    #[test]
+    fn a_copy_that_recorded_in_light_before_the_frame_rate_could_be_chosen_keeps_its_15_a_second() {
+        let key = w!("Software\\capta-tests\\light-before-the-rate");
+        let store = RegistrySettings { key, windows_language: Language::Portuguese };
+        registry::write_number(key, VIDEO_QUALITY, VideoQuality::Light as u32).unwrap();
+        let kept = store.load();
+        store.save(&Settings { video_rate: FrameRate::Thirty, ..kept.clone() }).unwrap();
+        let chosen = store.load();
+        clean_up(key);
+
+        assert_eq!((kept.video_quality, kept.video_rate), (VideoQuality::Light, FrameRate::Fifteen));
+        assert_eq!((chosen.video_quality, chosen.video_rate), (VideoQuality::Light, FrameRate::Thirty));
     }
 
     #[test]
