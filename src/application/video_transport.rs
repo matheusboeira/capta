@@ -18,7 +18,7 @@ const FIELD_PADDING: i32 = 9;
 const WHOLE_HEIGHT: i32 = 28;
 const WHOLE_PADDING: i32 = 12;
 const BUTTON_HEIGHT: i32 = 32;
-const COPY_PADDING: i32 = 14;
+const BUTTON_PADDING: i32 = 14;
 const SAVE_WIDTH: i32 = 142;
 const BUTTON_ICON_GAP: i32 = 7;
 
@@ -37,6 +37,7 @@ pub struct TransportWords {
     pub hint: &'static str,
     pub picked: Option<PickedWords>,
     pub copy: &'static str,
+    pub gif: &'static str,
 }
 
 #[derive(Default)]
@@ -56,6 +57,7 @@ pub struct Transport {
     pub hint: Option<Piece>,
     pub picked: Option<PickedPieces>,
     pub copy: Piece,
+    pub gif: Rect,
     pub save: Rect,
 }
 
@@ -130,8 +132,8 @@ impl Transport {
         let clock = [row.words(now, CLOCK_TEXT, 0), row.words(total, CLOCK_TEXT, GAP)];
         let kept = row.pill(words.kept, [KEPT_PADDING, KEPT_HEIGHT, GAP]);
         let divider = row.take(row.px(DIVIDER.width).max(1), row.px(DIVIDER.height), GAP);
-        let (copy, save) = endings(&row, words.copy);
-        let end = copy.1.left - row.px(GAP);
+        let [copy, gif, save] = endings(&row, [words.copy, words.gif]);
+        let end = copy.left - row.px(GAP);
         let fits = row.next + row.wide(words.hint, TEXT) <= end;
         let has_hint = fits && words.picked.is_none();
 
@@ -142,13 +144,14 @@ impl Transport {
             divider,
             hint: has_hint.then(|| row.words(words.hint.into(), TEXT, 0)),
             picked: words.picked.map(|picked| row.picked(picked, end)),
-            copy,
+            copy: (words.copy.into(), copy),
+            gif,
             save,
         }
     }
 }
 
-fn endings(row: &Row, copy: &'static str) -> (Piece, Rect) {
+fn endings(row: &Row, [copy, gif]: [&str; 2]) -> [Rect; 3] {
     let transport = row.layout.transport();
     let height = row.px(BUTTON_HEIGHT);
     let top = transport.center().y - height / 2;
@@ -158,10 +161,18 @@ fn endings(row: &Row, copy: &'static str) -> (Piece, Rect) {
         right: transport.right,
         bottom: top + height,
     };
-    let width = row.wide(copy, BUTTON_TEXT) + row.px(2 * COPY_PADDING + BUTTON_ICON + BUTTON_ICON_GAP);
-    let right = save.left - row.px(GAP);
+    let before = |next: Rect, words: &str, extra: i32| {
+        let right = next.left - row.px(GAP);
 
-    ((copy.into(), Rect { left: right - width, right, ..save }), save)
+        Rect {
+            left: right - row.wide(words, BUTTON_TEXT) - row.px(extra),
+            right,
+            ..next
+        }
+    };
+    let gif = before(save, gif, 2 * BUTTON_PADDING);
+
+    [before(gif, copy, 2 * BUTTON_PADDING + BUTTON_ICON + BUTTON_ICON_GAP), gif, save]
 }
 
 pub fn icon_and_words(layout: &EditorLayout, button: Rect, words_width: i32) -> [Rect; 2] {
@@ -222,6 +233,7 @@ mod tests {
                 whole: "Mostrar no vídeo todo",
             }),
             copy: "Copiar",
+            gif: "GIF",
         };
 
         Transport::new(&layout, Lettering { plain: &SevenWide, strong: &SevenWide }, words)
@@ -232,7 +244,8 @@ mod tests {
         let row = transport(1280, None);
 
         assert_eq!([row.play.left, row.clock[0].1.left], [62, 110]);
-        assert_eq!([row.save.left, row.save.right, row.copy.1.right], [1114, 1256, 1102]);
+        assert_eq!([row.save.left, row.save.right], [1114, 1256]);
+        assert_eq!([row.gif.left, row.gif.right, row.copy.1.right], [1056, 1102, 1044]);
         assert!(row.hint.is_some() && row.picked.is_none());
     }
 

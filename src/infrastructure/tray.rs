@@ -101,7 +101,14 @@ pub fn remove(window: HWND) {
 
 pub fn announce(window: HWND, delivery: &std::result::Result<Receipt, DeliveryFailure>, texts: &'static Texts) -> bool {
     let balloon = match delivery {
-        Ok(Receipt::Copied | Receipt::Pinned | Receipt::Scrolling | Receipt::Recording | Receipt::Dropped)
+        Ok(
+            Receipt::Copied
+            | Receipt::Pinned
+            | Receipt::Scrolling
+            | Receipt::Recording
+            | Receipt::Dropped
+            | Receipt::Opened,
+        )
         | Err(DeliveryFailure::Cancelled) => return false,
         Ok(Receipt::Saved(path)) => Balloon {
             title: texts.saved,
@@ -156,6 +163,11 @@ pub fn announce(window: HWND, delivery: &std::result::Result<Receipt, DeliveryFa
         Err(DeliveryFailure::TooWideToRead(widest)) => Balloon {
             title: texts.read_failed,
             text: texts.narrower_area.replace(PLACEHOLDER, &widest.to_string()),
+            flags: NIIF_ERROR,
+        },
+        Err(DeliveryFailure::LinkNotOpened) => Balloon {
+            title: texts.codes.not_opened,
+            text: texts.try_again.into(),
             flags: NIIF_ERROR,
         },
         Err(DeliveryFailure::NoText) => Balloon {

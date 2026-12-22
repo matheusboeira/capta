@@ -3,6 +3,8 @@ pub mod bar_hover;
 pub mod caption;
 pub mod captures_page;
 pub mod chrome;
+pub mod code_chip;
+pub mod code_spots;
 pub mod copied_card;
 pub mod corner_bar;
 pub mod delivery;

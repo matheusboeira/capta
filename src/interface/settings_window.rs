@@ -566,13 +566,14 @@ pub mod tests {
             delivery::Destinations,
             page::controls,
             ports::{
-                AreaMemory, CaptureMemory, ChoiceMemory, DeliveryFailure, Destination, ElementFinder, FoundElement,
-                Lines, Receipt, SettingsNotSaved, SettingsStore, WordReader,
+                AreaMemory, CaptureMemory, ChoiceMemory, CodeOutlet, CodeReader, DeliveryFailure, Destination,
+                ElementFinder, FoundElement, Lines, Receipt, SettingsNotSaved, SettingsStore, WordReader,
             },
         },
         domain::{
             image::Image,
             picture::Picture,
+            qr::QrCode,
             settings::{ImageFormat, PRINT_SCREEN_HOTKEYS},
             toolbar::LastChoices,
         },
@@ -641,6 +642,14 @@ pub mod tests {
         }
     }
 
+    struct NoCodes;
+
+    impl CodeReader for NoCodes {
+        fn read(&self, _picture: Image) -> Receiver<Vec<QrCode>> {
+            mpsc::channel().1
+        }
+    }
+
     struct NoWords;
 
     impl WordReader for NoWords {
@@ -654,6 +663,12 @@ pub mod tests {
     impl Destination for Nowhere {
         fn deliver(&self, _picture: &Picture, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
             Err(DeliveryFailure::NotSaved)
+        }
+    }
+
+    impl CodeOutlet for Nowhere {
+        fn take(&self, _text: &str) -> std::result::Result<Receipt, DeliveryFailure> {
+            Err(DeliveryFailure::LinkNotOpened)
         }
     }
 
@@ -674,6 +689,7 @@ pub mod tests {
             last_choices: Rc::new(NoArea),
             elements: Rc::new(NoElements),
             words: Rc::new(NoWords),
+            codes: Rc::new(NoCodes),
             destinations: Destinations {
                 clipboard: Rc::new(Nowhere),
                 text: Rc::new(Nowhere),
@@ -682,6 +698,8 @@ pub mod tests {
                 pins: Rc::new(Nowhere),
                 scrolling: Rc::new(Nowhere),
                 recording: Rc::new(Nowhere),
+                code_copy: Rc::new(Nowhere),
+                browser: Rc::new(Nowhere),
             },
             clipboard_as_is: Rc::new(Nowhere),
             previews: Rc::new(Nowhere),

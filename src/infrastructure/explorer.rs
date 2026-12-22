@@ -14,10 +14,23 @@ use windows::{
     core::{Error, HSTRING, PCWSTR, Result, w},
 };
 
+use crate::application::ports::{CodeOutlet, DeliveryFailure, Receipt};
+
+const LAST_ERROR_CODE: isize = 32;
 const PRINT_SCREEN_SETTING: PCWSTR = w!("ms-settings:easeofaccess-keyboard");
 
 pub fn open_print_screen_setting() {
     unsafe { ShellExecuteW(None, w!("open"), PRINT_SCREEN_SETTING, None, None, SW_SHOWNORMAL) };
+}
+
+pub struct Browser;
+
+impl CodeOutlet for Browser {
+    fn take(&self, link: &str) -> std::result::Result<Receipt, DeliveryFailure> {
+        let opened = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(link), None, None, SW_SHOWNORMAL) };
+
+        if opened.0 as isize > LAST_ERROR_CODE { Ok(Receipt::Opened) } else { Err(DeliveryFailure::LinkNotOpened) }
+    }
 }
 
 pub fn recycle(files: &[PathBuf]) -> bool {

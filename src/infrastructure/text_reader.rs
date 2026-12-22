@@ -20,10 +20,11 @@ use super::{clipboard::copy_text, enlarging::twice_as_large, process::release_fr
 use crate::{
     application::ports::{DeliveryFailure, Destination, Receipt, SettingsStore},
     domain::{
-        geometry::{Point, Rect},
+        geometry::{Point, Rect, Size},
         image::Image,
         picture::Picture,
         private_data::Word,
+        qr::{QrCode, read_codes},
         screen_text::{
             ScreenText,
             letter_grid::{PlacedText, has_one_letter_width},
@@ -38,6 +39,8 @@ const ENLARGED: f32 = 2.0;
 const READERS: i32 = 4;
 const SHORTEST_BAND: i32 = 120;
 const TALLEST_BAND: i32 = 300;
+const MOST_STRAY_LETTERS: usize = 12;
+const BESIDE_A_CODE: i32 = 2;
 
 struct Line {
     text: String,
@@ -108,13 +111,44 @@ fn readable_text(image: &Image, language: Language) -> std::result::Result<Strin
         return Err(DeliveryFailure::TooWideToRead(largest));
     }
 
-    let text = read_as_on_screen(image, language).map_err(|_| DeliveryFailure::NotRead)?;
+    let read = read_as_on_screen(image, language);
+    let may_be_only_a_code = read.as_ref().map_or(true, |text| text.chars().count() <= MOST_STRAY_LETTERS);
+
+    if let Some(told) = may_be_only_a_code.then(|| told_by_codes(image, language)).flatten() {
+        return Ok(told);
+    }
+
+    let text = read.map_err(|_| DeliveryFailure::NotRead)?;
 
     if text.is_empty() {
         return Err(DeliveryFailure::NoText);
     }
 
     Ok(text)
+}
+
+fn told_by_codes(image: &Image, language: Language) -> Option<String> {
+    let codes = Some(read_codes(image)).filter(|codes| !codes.is_empty())?;
+    let beside = read_as_on_screen(&without(image, &codes), language).unwrap_or_default();
+    let texts: Vec<&str> = codes.iter().map(|code| code.text.as_str()).collect();
+
+    beside.is_empty().then(|| texts.join(LINE_BREAK))
+}
+
+fn without(image: &Image, codes: &[QrCode]) -> Image {
+    let mut left = rows_of(image, 0, image.height);
+    let whole = Rect::sized(Point::default(), Size { width: image.width, height: image.height });
+    let place = |x: i32, y: i32| (y * image.width + x) as usize;
+
+    for area in codes.iter().filter_map(|code| code.area.inflated(BESIDE_A_CODE).intersection(whole)) {
+        let paper = image.bgra_pixels[place(area.left, area.top)];
+
+        for row in area.top..area.bottom {
+            left.bgra_pixels[place(area.left, row)..place(area.right, row)].fill(paper);
+        }
+    }
+
+    left
 }
 
 fn read_as_on_screen(image: &Image, language: Language) -> Result<String> {
@@ -371,7 +405,7 @@ mod tests {
     use crate::{
         application::ports::SettingsNotSaved,
         domain::{
-            geometry::{Point, Size},
+            qr::tests::{LINK, PAPER, screen},
             settings::Settings,
             shapes::{Canvas, Font, PALETTE},
         },
@@ -399,6 +433,21 @@ mod tests {
         }
 
         frame.image()
+    }
+
+    #[test]
+    fn an_area_with_only_a_code_gives_what_the_code_says_and_one_with_text_gives_the_text() {
+        let alone = screen(&[(&LINK, Point { x: 40, y: 60 })], [PAPER, 0xFF00_0000]);
+        let line = written(&["Mesa 12"], 24);
+        let size_of = |image: &Image| Size { width: image.width, height: image.height };
+        let below = Point { x: 0, y: line.height };
+        let mut labeled = Frame::blank(Size { width: line.width, height: line.height + alone.height }).unwrap();
+        labeled.fill(labeled.bounds(), Point::default(), PAPER);
+        labeled.paste(Rect::sized(Point::default(), size_of(&line)), Point::default(), &line.bgra_pixels);
+        labeled.paste(Rect::sized(below, size_of(&alone)), Point::default(), &alone.bgra_pixels);
+
+        assert_eq!(readable_text(&alone, Language::Portuguese), Ok("https://exemplo.com".into()));
+        assert_eq!(readable_text(&labeled.image(), Language::Portuguese), Ok("Mesa 12".into()));
     }
 
     fn cut_close(line: &str, height: i32) -> Image {

@@ -45,8 +45,9 @@ To remove it, uninstall it from Installed apps in Windows' Settings. For the sin
 - Hold Ctrl and the area's sides stick to edges within 6 px. Hold Alt to measure the gaps around an element
 - Type an exact size, or keep a ratio such as 16:9 while you drag
 - U brings back any of the last 10 areas, and a timer waits 3 or 5 seconds
+- A QR code in the area shows what it holds: open or copy a link, copy a Pix code with its payee and value in sight, or copy any other text. A link that shows one site and opens another gets a warning, but capta looks nothing up, so check the address before you open it
 - Scrolling capture turns a long page and stitches it into one picture, up to 20 000 px
-- Record the area as an MP4 video after a 3-second count, with the computer sound and, if you turn them on, the microphone and a circle on each click. Choose 15, 30 or 60 frames a second and the quality on the recording panel. Then make a smaller copy to send, about half the size by default
+- Record the area as an MP4 video after a 3-second count, with the computer sound and, if you turn them on, the microphone and a circle on each click. Choose 15, 30 or 60 frames a second and the quality on the recording panel. Then make a smaller copy to send, about half the size by default, or a GIF of up to 1 minute, with no sound
 - Edit the recording before sending it: cut the start and the end, draw on it (pen, arrow, rectangle, highlighter, text, numbered steps, pixelate) and choose when each drawing shows. It is saved as a new file, the original stays. Open that file again from the tray (Edit a video…) to go on changing the edit, as long as the original recording is still in its folder
 
 **Draw**

@@ -16,6 +16,7 @@ use crate::{
     application::{
         caption::{CaptionAction, CaptionButton, TitleBar, ZOOM},
         chrome::{Chrome, Guide, Label, Loupe, OptionsTitle, ToolbarChrome, ToolbarItem},
+        code_chip::{ChipKind, CodeChip},
         copied_card::{CARD_ACTIONS, CardAction, CopiedCard},
         corner_bar::CornerButtons,
         notice::report_parts,
@@ -108,6 +109,14 @@ const BADGE_RADIUS: f32 = 6.0;
 const ROW_ICON: i32 = 16;
 const ROW_ICON_GAP: i32 = 6;
 const CANCEL_ICON: i32 = 10;
+const CHIP_RADIUS: f32 = 18.0;
+const CHIP_FILLS: [Color; 2] = [Color { red: 0x25, green: 0x63, blue: 0xEB }, ACCENT];
+const CHIP_QUIET_FILLS: [Tint; 2] = [Tint { color: WHITE, opacity: 0x1F }, Tint { color: WHITE, opacity: 0x33 }];
+const CHIP_REST: Color = Color { red: 0xA3, green: 0xA3, blue: 0xA3 };
+const CHIP_ICON: Color = Color { red: 0x93, green: 0xC5, blue: 0xFD };
+const CHIP_EDGE: Tint = Tint { color: WHITE, opacity: 0x1F };
+const DOUBT: Color = Color { red: 0xFB, green: 0xBF, blue: 0x24 };
+const DOUBT_EDGE: Tint = Tint { color: DOUBT, opacity: 0x8C };
 const QUIET_HOVER_STRENGTH: [u16; 2] = [8, 5];
 const CAPTION_ICON_SIZE: i32 = 16;
 const CAPTION_LINE: f32 = 1.07;
@@ -373,6 +382,7 @@ const TOOLBARS: [ToolbarPalette; 2] = [DARK_TOOLBAR, LIGHT_TOOLBAR];
 
 pub struct ChromePainter {
     fonts: Rc<Fonts>,
+    name_fonts: Rc<Fonts>,
     scale: Scale,
     toolbar: &'static ToolbarPalette,
     window: &'static WindowPalette,
@@ -437,6 +447,7 @@ struct DrawnToolbar {
 impl ChromePainter {
     pub fn new(fonts: Rc<Fonts>, scale: Scale, theme: Theme) -> ChromePainter {
         ChromePainter {
+            name_fonts: Rc::clone(&fonts),
             fonts,
             scale,
             toolbar: &TOOLBARS[theme as usize],
@@ -448,6 +459,10 @@ impl ChromePainter {
 
     pub fn writing_colors_as(self, color_format: ColorFormat) -> ChromePainter {
         ChromePainter { color_format, ..self }
+    }
+
+    pub fn writing_names_with(self, name_fonts: Rc<Fonts>) -> ChromePainter {
+        ChromePainter { name_fonts, ..self }
     }
 
     pub fn paint(&self, scene: &mut Frame, origin: Point, chrome: &Chrome) {
@@ -981,6 +996,7 @@ impl ChromePainter {
         let fill = match card.row_look(row.action) {
             RowLook::Primary => Tint::opaque(COPY_FILLS[usize::from(is_hovered)]),
             RowLook::Quiet => [quiet, stronger][usize::from(is_hovered)],
+            RowLook::Dimmed => quiet,
         };
 
         canvas.fill_rounded(row.area, CIRCLE, fill);
@@ -995,6 +1011,7 @@ impl ChromePainter {
         match card.row_look(action) {
             RowLook::Primary => WHITE,
             RowLook::Quiet => self.window.text,
+            RowLook::Dimmed => self.window.titles[1].info,
         }
     }
 
@@ -1044,6 +1061,10 @@ impl ChromePainter {
 
         if let Some(form) = &chrome.size_form {
             self.paint_size_form(dc, canvas, form);
+        }
+
+        if let Some(chip) = &chrome.code_chip {
+            self.paint_code_chip(dc, canvas, chip);
         }
 
         if let Some(tip) = &chrome.tip {
@@ -1098,13 +1119,45 @@ impl ChromePainter {
             self.paint_pull_handle(canvas, handle);
         }
 
-        for area in &chrome.private_outlines {
+        for area in &chrome.found_outlines {
             let dashes = Dashes {
                 width: self.scale.exact_px(PRIVATE_OUTLINE_WIDTH),
                 length: self.scale.exact_px(PRIVATE_DASH),
             };
 
             canvas.outline_dashed(*area, self.scale.exact_px(PRIVATE_RADIUS), Tint::opaque(PRIVATE), dashes);
+        }
+    }
+
+    fn paint_code_chip(&self, dc: HDC, canvas: &mut ChromeCanvas, chip: &CodeChip) {
+        let radius = self.scale.exact_px(CHIP_RADIUS);
+
+        let (icon, ink, edge) = match chip.kind {
+            ChipKind::Link => (icons::LINK, CHIP_ICON, CHIP_EDGE),
+            ChipKind::Payment => (icons::PAYMENT, CHIP_ICON, CHIP_EDGE),
+            ChipKind::Text => (icons::TEXT, CHIP_ICON, CHIP_EDGE),
+            ChipKind::Doubtful => (icons::WARNING, DOUBT, DOUBT_EDGE),
+        };
+
+        self.cast_shadow(canvas, chip.panel);
+        canvas.fill_rounded(chip.panel, radius, Tint::opaque(PANEL));
+        canvas.outline_rounded(chip.panel, radius, edge, self.scale.exact_px(HAIRLINE));
+        canvas.icon_lined(icon, chip.icon, Tint::opaque(ink), self.scale.exact_px(CAPTION_LINE));
+
+        for button in &chip.buttons {
+            let state = usize::from(button.is_hovered);
+            let fill = [CHIP_QUIET_FILLS[state], Tint::opaque(CHIP_FILLS[state])][usize::from(button.is_primary)];
+            canvas.fill_rounded(button.label.area, CIRCLE, fill);
+        }
+
+        let plain = [(Some(&chip.rest), CHIP_REST), (chip.doubt.as_ref(), DOUBT)];
+        let words = plain.into_iter().filter_map(|(label, color)| label.map(|label| (label, color)));
+        let written = chip.buttons.iter().map(|button| (&button.label, WHITE)).chain(words);
+        let name = &chip.name;
+        write_centered(dc, &name.text, name.area, self.name_fonts.font(name.text_height), colorref(WHITE));
+
+        for (label, color) in written {
+            write_centered(dc, &label.text, label.area, self.fonts.font(label.text_height), colorref(color));
         }
     }
 
@@ -1702,14 +1755,15 @@ mod tests {
     use crate::{
         application::{
             chrome::{ChromeText, ItemText},
+            code_chip::ChipLook,
             loupe::loupe_at,
             pin::PinKind,
             ports::TextMeasure,
             session::CaptureSession,
         },
-        domain::{geometry::Size, input::Modifiers, settings::Language, texts::texts},
+        domain::{code_content::CodeContent, geometry::Size, input::Modifiers, settings::Language, texts::texts},
         infrastructure::{
-            fonts::{CHROME_FACE, TEXT_FACE},
+            fonts::{CHROME_FACE, HEADING_FACE, TEXT_FACE},
             frame::{dim, tests::pixel_at},
             gdi::region_areas,
         },
@@ -1802,7 +1856,8 @@ mod tests {
             editing_box: None,
             window_outline: None,
             measured_outline: None,
-            private_outlines: Vec::new(),
+            found_outlines: Vec::new(),
+            code_chip: None,
             gathered_frame: None,
             gathered_outlines: Vec::new(),
             marquee: None,
@@ -2090,6 +2145,43 @@ mod tests {
             assert!((icon.left + icon.right - 30).abs() <= 2, "{button:?} {icon:?}");
             assert!((icon.top + icon.bottom - 30).abs() <= 2, "{button:?} {icon:?}");
         }
+    }
+
+    #[test]
+    fn the_icon_and_the_words_of_a_code_sit_in_the_middle_of_its_chip() {
+        for dpi in [96, 120, 144, 192] {
+            let scale = Scale::from_dpi(dpi);
+            let [plain, strong] = [CHROME_FACE, HEADING_FACE].map(|face| Rc::new(Fonts::new(face).unwrap()));
+            let look = ChipLook {
+                scale,
+                plain: plain.as_ref(),
+                strong: strong.as_ref(),
+                texts: texts(Language::Portuguese),
+            };
+
+            let mut chip = look.chip(&CodeContent::of("HHHH"));
+            chip.buttons[0].label.text = "HHH".into();
+            let (panel, button) = (chip.panel, chip.buttons[0].label.area);
+            let mut scene = Frame::blank(panel.size()).unwrap();
+            let chrome = Chrome { code_chip: Some(chip.clone()), ..chrome_with(Vec::new()) };
+            let painter = ChromePainter::new(plain.clone(), scale, Theme::Dark).writing_names_with(strong.clone());
+            painter.paint(&mut scene, Point::default(), &chrome);
+            let [icon, name, word] = [chip.icon, chip.name.area, button].map(|area| reddest_bounds(&scene, area));
+            let off_middle = |ink: Rect, whole: Rect| (ink.center().y - whole.center().y).abs();
+            let pixel = dpi / 96;
+
+            assert_eq!((button.top, button.right), (panel.bottom - button.bottom, panel.right - button.top), "{dpi}");
+            assert_eq!((name.top, name.bottom), (word.top, word.bottom), "{dpi}");
+            assert!([icon, name, word].iter().all(|ink| off_middle(*ink, panel) <= pixel), "{dpi} {icon:?} {name:?}");
+            assert!((word.center().x - button.center().x).abs() <= 1, "{dpi} {word:?} {button:?}");
+        }
+    }
+
+    fn reddest_bounds(scene: &Frame, area: Rect) -> Rect {
+        let points = (area.top..area.bottom).flat_map(|y| (area.left..area.right).map(move |x| Point { x, y }));
+        let inked = points.filter(|at| i32::from(Color::from_bgra(pixel_at(scene, *at)).red) > INKED);
+
+        inked.map(|at| Rect::sized(at, Size { width: 1, height: 1 })).reduce(Rect::union).unwrap()
     }
 
     #[test]

@@ -32,14 +32,15 @@ use super::{
 };
 use crate::{
     application::{
-        ports::{FilmFacts, ShrinkJob, Shrinking, TextMeasure},
+        ports::{EditOrder, FilmFacts, ShrinkJob, Shrinking, TextMeasure},
         press::Press,
         recording::clock,
-        video_card::{BADGE_TEXT, RecordedVideo, VideoAction, VideoCard},
+        video_card::{BADGE_TEXT, RecordedVideo, VideoAction, VideoCard, VideoCopy},
     },
     domain::{
         geometry::{Point, Rect, Scale, Size},
         image::Image,
+        montage::Montage,
         settings::smaller_bytes,
         texts::Texts,
     },
@@ -176,7 +177,7 @@ fn drag_out(window: HWND, at: Point) {
     let state = window_state::state_of::<VideoWindow>(window);
     let is_dragged = |card: &&VideoWindow| {
         let shown = card.card.borrow();
-        !shown.is_shrinking() && shown.is_dragged_from(card.on_card(at))
+        !shown.is_making() && shown.is_dragged_from(card.on_card(at))
     };
 
     let Some(card) = state.filter(is_dragged) else {
@@ -233,11 +234,11 @@ impl VideoWindow {
         match state {
             None => {}
             Some(Shrinking::Working(done)) => card.advance(done),
-            Some(Shrinking::Done(smaller)) => {
+            Some(Shrinking::Done(file)) => {
                 self.job.replace(None);
-                let bytes = std::fs::metadata(&smaller).map_or(0, |file| file.len());
-                copy(window, &smaller);
-                card.shrunk(smaller, bytes);
+                let bytes = std::fs::metadata(&file).map_or(0, |file| file.len());
+                copy(window, &file);
+                card.made(file, bytes);
             }
             Some(Shrinking::Failed) => {
                 self.job.replace(None);
@@ -275,9 +276,9 @@ impl VideoWindow {
         let action = self.press.finish(self.card.borrow().action_at(at))?;
 
         match action {
-            VideoAction::Shrink | VideoAction::Retry => self.start_shrinking(),
+            VideoAction::Shrink | VideoAction::MakeGif | VideoAction::Retry => self.start_making(action),
             VideoAction::Cancel => self.cancel(),
-            VideoAction::CopySmaller => self.copy_back(window, true),
+            VideoAction::CopyMade => self.copy_back(window, true),
             VideoAction::CopyOriginal => self.copy_back(window, false),
             VideoAction::Folder => {
                 let _ = explorer::select_in_folder(self.card.borrow().copied_file());
@@ -318,11 +319,24 @@ impl VideoWindow {
         }
     }
 
-    fn start_shrinking(&self) {
+    fn start_making(&self, action: VideoAction) {
         let mut card = self.card.borrow_mut();
-        let job = self.kit.recorder.shrink(card.original(), card.video_size(), card.length());
+
+        let Some(copy) = card.copy_asked_by(action) else {
+            return;
+        };
+
+        let job = match copy {
+            VideoCopy::Smaller => self.kit.recorder.shrink(card.original(), card.video_size(), card.length()),
+            VideoCopy::Gif => self.kit.video.studio.render_gif(EditOrder {
+                video: card.original().to_path_buf(),
+                montage: Montage::whole(card.length().as_millis() as i64),
+                is_silent: true,
+            }),
+        };
+
         self.job.replace(Some(job));
-        card.start_shrinking();
+        card.start_making(copy);
     }
 
     fn cancel(&self) {
@@ -330,13 +344,13 @@ impl VideoWindow {
         self.card.borrow_mut().cancel();
     }
 
-    fn copy_back(&self, window: HWND, smaller: bool) {
+    fn copy_back(&self, window: HWND, made: bool) {
         let mut card = self.card.borrow_mut();
-        let file = [Some(card.original()), card.smaller()][usize::from(smaller)].map(Path::to_path_buf);
+        let file = [Some(card.original()), card.made_file()][usize::from(made)].map(Path::to_path_buf);
 
         if let Some(file) = file {
             copy(window, &file);
-            card.copy(smaller);
+            card.copy(made);
         }
     }
 

@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use super::{
+    code_chip::CodeChip,
     ports::TextMeasure,
     size_form::{FormChrome, SizeBadge},
 };
@@ -36,7 +37,8 @@ pub struct Chrome {
     pub editing_box: Option<Rect>,
     pub window_outline: Option<Rect>,
     pub measured_outline: Option<Rect>,
-    pub private_outlines: Vec<Rect>,
+    pub found_outlines: Vec<Rect>,
+    pub code_chip: Option<CodeChip>,
     pub gathered_frame: Option<Rect>,
     pub gathered_outlines: Vec<Rect>,
     pub marquee: Option<Rect>,

@@ -20,6 +20,7 @@ use infrastructure::{
     blueprint::Blueprint,
     clipboard::{Clipboard, ColorClipboard, SeeThroughClipboard},
     executable_swap::{self, RunningExecutable},
+    explorer::Browser,
     file_drag::{self, FileDrag},
     fonts::{CHROME_FACE, Fonts, HEADING_FACE, TEXT_FACE},
     framing::Framed,
@@ -34,6 +35,7 @@ use infrastructure::{
     recording_camera::RecordingCamera,
     release_feed::PublishedReleases,
     screen_camera::ScreenCamera,
+    screen_codes::ScreenCodes,
     screen_words::ScreenWords,
     screenshots::ScreenshotsFolder,
     settings_store::RegistrySettings,
@@ -246,6 +248,8 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         pins,
         scrolling: Rc::new(scrolling),
         recording: Rc::new(RecorderProcess::new(window)),
+        code_copy: clipboard_as_is.clone(),
+        browser: Rc::new(Browser),
     };
 
     Ok(CaptureKit {
@@ -257,6 +261,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         last_choices: settings.clone(),
         elements: Rc::new(Blueprint::default()),
         words: Rc::new(ScreenWords::new(settings.clone())),
+        codes: Rc::new(ScreenCodes),
         settings,
         destinations,
         clipboard_as_is,

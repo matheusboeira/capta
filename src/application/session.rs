@@ -4,6 +4,8 @@ use super::{
     bar::Bar,
     bar_hover::{BarHover, Hovered},
     chrome::{self, Chrome, ChromeText, Guide, LABEL_TEXT_HEIGHT, Label, Loupe},
+    code_chip::{ChipLook, CodeChip},
+    code_spots::{CodeSpots, FoundCode},
     element_search::ElementSearch,
     gathering::{Gathering, toggled, touched_by},
     loupe::loupe_at,
@@ -21,6 +23,7 @@ use super::{
     window_targets::WindowTargets,
 };
 use crate::domain::{
+    code_content::CodeContent,
     drawing_sizes::{self, badge_diameter, preset_thickness, wheeled_thickness},
     exact_size::placed,
     gaps::gaps,
@@ -31,6 +34,7 @@ use crate::domain::{
     paper::paper_around,
     picture::Drawings,
     private_data::Word,
+    qr::QrCode,
     selection::{
         Adjustable, Croppable, Drag, Handle, Selecting, handle_at, handle_points, handle_squares, label_origin,
         square_around,
@@ -60,6 +64,7 @@ const FIXED_LINE: i32 = 1;
 const HIT_SLOP: i32 = 4;
 const OUTLINE_GAP: i32 = 4;
 const PRIVATE_GAP: i32 = 4;
+const CODE_GAP: i32 = 8;
 const DRAGGED_AREAS: [DraggedArea; 2] = [Drag::selection, Drag::proportional];
 const PULLED_AREAS: [PulledArea; 2] = [|_, _, area| area, CaptureSession::pulled];
 const STROKE_MOVES: [StrokeMove; 2] = [|stroke, at| stroke.extend(at), |stroke, at| stroke.extend_straight(at)];
@@ -101,6 +106,8 @@ pub enum Ending {
     Scroll,
     Record,
     CopyColor,
+    CopyCode,
+    OpenLink,
 }
 
 impl Ending {
@@ -125,6 +132,12 @@ struct ShownPrivacy {
     to_hide: usize,
 }
 
+#[derive(Default, PartialEq)]
+struct ShownCodes {
+    outlines: Vec<Rect>,
+    chip: Option<CodeChip>,
+}
+
 pub struct CaptureSession {
     bounds: Rect,
     viewport: Viewport,
@@ -142,6 +155,8 @@ pub struct CaptureSession {
     shown_loupe: Option<Loupe>,
     privacy: PrivateSpots,
     shown_privacy: ShownPrivacy,
+    codes: CodeSpots,
+    shown_codes: ShownCodes,
     is_measuring: bool,
     measures: Option<Measures>,
     is_veiled: bool,
@@ -189,6 +204,8 @@ impl CaptureSession {
             shown_loupe: None,
             privacy: PrivateSpots::default(),
             shown_privacy: ShownPrivacy::default(),
+            codes: CodeSpots::default(),
+            shown_codes: ShownCodes::default(),
             is_measuring: false,
             measures: None,
             is_veiled: false,
@@ -254,6 +271,39 @@ impl CaptureSession {
 
     pub fn receive_words(&mut self, lines: &[Vec<Word>]) {
         self.privacy.receive(lines);
+    }
+
+    pub fn show_codes_with(&mut self, strong: Rc<dyn TextMeasure>) {
+        self.codes.show_with(strong);
+    }
+
+    pub fn area_with_codes(&mut self) -> Option<Rect> {
+        self.coded_area().and_then(|area| self.codes.ask_about(area))
+    }
+
+    pub fn receive_codes(&mut self, codes: Vec<QrCode>) {
+        let Some(strong) = self.codes.strong() else {
+            return;
+        };
+
+        let look = ChipLook {
+            scale: self.scale,
+            plain: self.chrome_measure.as_ref(),
+            strong: strong.as_ref(),
+            texts: self.texts,
+        };
+
+        self.codes.receive(codes, |content| look.chip(content));
+    }
+
+    pub fn taken_code(&self, ending: Ending) -> Option<String> {
+        let code = self.told_code()?;
+
+        match (ending, &code.content) {
+            (Ending::CopyCode, _) => Some(code.text.clone()),
+            (Ending::OpenLink, CodeContent::Link(link)) => Some(link.address.clone()),
+            _ => None,
+        }
     }
 
     pub fn start_measuring(&mut self) {
@@ -375,6 +425,11 @@ impl CaptureSession {
         if let Some(reaction) = self.press_on_form(at) {
             return reaction;
         }
+
+        if let Some(action) = self.code_chip().and_then(|chip| chip.action_at(at)) {
+            return Reaction::Finish(action.ending());
+        }
+
         let button = self.button_at(at);
 
         if !button.is_some_and(Button::restyles) {
@@ -720,6 +775,7 @@ impl CaptureSession {
 
     pub fn take_dirty(&mut self) -> Vec<Rect> {
         self.refresh_privacy();
+        self.refresh_codes();
         self.refresh_measures();
         self.refresh_loupe();
         self.refresh_veil();
@@ -741,7 +797,7 @@ impl CaptureSession {
     pub fn exported_area(&self, ending: Ending) -> Option<Rect> {
         match ending {
             Ending::CopyColor => self.loupe().map(|loupe| Rect::sized(loupe.pixel, ONE_PIXEL)),
-            Ending::Cancel => None,
+            Ending::Cancel | Ending::CopyCode | Ending::OpenLink => None,
             Ending::Copy | Ending::CopyText | Ending::Save | Ending::Pin | Ending::Scroll | Ending::Record => {
                 self.taken_area()
             }
@@ -765,7 +821,9 @@ impl CaptureSession {
             return Cursor::Crosshair;
         }
 
-        if self.button_at(at).is_some() || self.form_panel().is_some_and(|panel| panel.contains(at)) {
+        let is_on_the_form = self.form_panel().is_some_and(|panel| panel.contains(at));
+
+        if self.button_at(at).is_some() || is_on_the_form || self.is_on_the_chip(at) {
             return Cursor::Arrow;
         }
 
@@ -844,7 +902,8 @@ impl CaptureSession {
             editing_box: self.typing.text().map(|text| self.shown(text.editing_box())),
             window_outline: self.hovered_window.map(|window| self.shown(window)),
             measured_outline: self.measured_element(),
-            private_outlines: self.private_outlines(),
+            found_outlines: self.private_outlines().into_iter().chain(self.code_outlines()).collect(),
+            code_chip: self.code_chip(),
             gathered_outlines: self
                 .gathering
                 .each_at_rest()
@@ -914,7 +973,8 @@ impl CaptureSession {
             editing_box: None,
             window_outline: self.measures.is_none().then_some(self.shown(window)),
             measured_outline: self.measured_element(),
-            private_outlines: Vec::new(),
+            found_outlines: Vec::new(),
+            code_chip: None,
             gathered_frame: None,
             gathered_outlines: Vec::new(),
             marquee: None,
@@ -1904,6 +1964,7 @@ impl CaptureSession {
         let changed = self.picking.hover(layer);
         self.extend_outlines(changed);
         self.hover_window(at, modifiers);
+        self.hover_code(at);
 
         if hovered == self.bar_hover.hovered() {
             return;
@@ -2039,7 +2100,7 @@ impl CaptureSession {
     }
 
     fn is_off_the_picture(&self, at: Point) -> bool {
-        self.is_on_toolbar(at) || !self.viewport.stage().contains(at)
+        self.is_on_toolbar(at) || self.is_on_the_chip(at) || !self.viewport.stage().contains(at)
     }
 
     fn is_on_toolbar(&self, at: Point) -> bool {
@@ -2092,6 +2153,69 @@ impl CaptureSession {
         let around = |spot: Rect| self.shown(spot).inflated(self.scale.px(PRIVATE_GAP));
 
         area.into_iter().flat_map(|area| self.privacy.inside(area)).map(around).collect()
+    }
+
+    fn coded_area(&self) -> Option<Rect> {
+        let is_drawing = self.tool.is_some() || self.typing.is_typing() || !self.layers.shapes().is_empty();
+
+        self.chosen_area().filter(|_| self.drag.is_none() && !is_drawing && !self.size_form.is_open())
+    }
+
+    fn told_code(&self) -> Option<&FoundCode> {
+        self.coded_area().and_then(|area| self.codes.told_in(area))
+    }
+
+    fn code_outline(&self, code: Rect) -> Rect {
+        self.shown(code).inflated(self.scale.px(CODE_GAP))
+    }
+
+    fn code_outlines(&self) -> Vec<Rect> {
+        let codes = self.coded_area().into_iter().flat_map(|area| self.codes.inside(area));
+
+        codes.map(|code| self.code_outline(code.area)).collect()
+    }
+
+    fn code_chip(&self) -> Option<CodeChip> {
+        let (code, area) = (self.told_code()?, self.chosen_area()?);
+        let taken = [self.toolbar_layout(area).panel, self.area_label(area).area];
+        let chip = code.chip.clone().hovering(self.codes.hovered());
+
+        Some(chip.placed(self.code_outline(code.area), self.stage(), &taken, self.scale.px(CODE_GAP)))
+    }
+
+    fn is_on_the_chip(&self, at: Point) -> bool {
+        self.code_chip().is_some_and(|chip| chip.panel.contains(at))
+    }
+
+    fn hover_code(&mut self, at: Point) {
+        let chip = self.code_chip().filter(|chip| chip.panel.contains(at));
+        self.codes.hover(chip.as_ref().and_then(|chip| chip.action_at(at)));
+
+        let under = self.coded_area().filter(|_| chip.is_none()).and_then(|area| {
+            self.codes.inside(area).map(|code| code.area).find(|code| self.code_outline(*code).contains(at))
+        });
+
+        if let Some(code) = under {
+            self.codes.point_at(code);
+        }
+    }
+
+    fn refresh_codes(&mut self) {
+        let codes = ShownCodes { outlines: self.code_outlines(), chip: self.code_chip() };
+
+        if codes == self.shown_codes {
+            return;
+        }
+
+        let line = self.scale.px(FIXED_LINE);
+        let shadow = self.scale.px(FORM_SHADOW);
+
+        for shown in [&self.shown_codes, &codes] {
+            self.dirty_on_window.extend(shown.outlines.iter().map(|outline| outline.inflated(line)));
+            self.dirty_on_window.extend(shown.chip.iter().map(|chip| chip.panel.inflated(shadow)));
+        }
+
+        self.shown_codes = codes;
     }
 
     fn to_hide(&self) -> Vec<Rect> {
@@ -2427,6 +2551,7 @@ mod tests {
     use crate::{
         application::{
             chrome::{TIP_GAP, ToolbarChrome},
+            code_chip::CodeAction,
             ports::FoundElement,
             size_form::FormChrome,
             viewport::{ACTUAL_SIZE, Viewport},
@@ -4906,7 +5031,7 @@ mod tests {
         let mut session = with_private_data();
         let width = bar_of(&session).panel.width();
 
-        assert_eq!(session.chrome().unwrap().private_outlines.len(), 2);
+        assert_eq!(session.chrome().unwrap().found_outlines.len(), 2);
         assert_eq!(words_on(&session, Button::HideData).as_deref(), Some("Esconder os 2 dados"));
         assert!(bar_of(&session).title.is_none() && width == bar_of(&selected()).panel.width());
 
@@ -4940,14 +5065,128 @@ mod tests {
     fn the_outlines_leave_with_the_tool_and_come_back_without_reading_again() {
         let mut session = with_private_data();
         session.key(Key::P, NO_MODIFIERS);
-        let without_the_tool = session.chrome().unwrap().private_outlines.len();
+        let without_the_tool = session.chrome().unwrap().found_outlines.len();
         let changed = session.take_dirty();
         session.key(Key::X, NO_MODIFIERS);
 
         assert_eq!(without_the_tool, 0);
         assert!(changed.iter().any(|area| area.contains(ADDRESS.translated(AREA.origin()).center())));
         assert_eq!(session.area_to_read(), None);
-        assert_eq!(session.chrome().unwrap().private_outlines.len(), 2);
+        assert_eq!(session.chrome().unwrap().found_outlines.len(), 2);
+    }
+
+    fn with_codes(texts: &[&str]) -> CaptureSession {
+        let mut session = selected();
+        session.show_codes_with(Rc::new(HalfHeightPerCharacter));
+        let area = session.area_with_codes().unwrap();
+        let place = |index: i32| Rect { left: 20, top: 10, right: 60, bottom: 50 }.translated(point(index * 200, 0));
+        let codes = texts.iter().zip(0..).map(|(text, index)| QrCode { text: (*text).into(), area: place(index) });
+        session.receive_codes(codes.collect());
+        session.take_dirty();
+
+        assert_eq!(area, AREA);
+
+        session
+    }
+
+    fn chip_of(session: &CaptureSession) -> Option<CodeChip> {
+        session.chrome().unwrap().code_chip
+    }
+
+    fn press_on_the_chip(session: &mut CaptureSession, action: CodeAction) -> Reaction {
+        let buttons = chip_of(session).unwrap().buttons;
+        let button = buttons.iter().find(|button| button.action == action).unwrap();
+
+        session.press(button.label.area.center(), NO_MODIFIERS)
+    }
+
+    #[test]
+    fn a_code_in_the_area_is_outlined_and_its_link_is_opened_or_copied_only_when_asked() {
+        let mut session = with_codes(&[" https://exemplo.com/cardapio "]);
+
+        assert_eq!(session.chrome().unwrap().found_outlines.len(), 1);
+        assert_eq!(chip_of(&session).unwrap().name.text, "exemplo.com");
+        assert_eq!(press_on_the_chip(&mut session, CodeAction::Open), Reaction::Finish(Ending::OpenLink));
+        assert_eq!(session.taken_code(Ending::OpenLink).as_deref(), Some("https://exemplo.com/cardapio"));
+        assert_eq!(press_on_the_chip(&mut session, CodeAction::Copy), Reaction::Finish(Ending::CopyCode));
+        assert_eq!(session.taken_code(Ending::CopyCode).as_deref(), Some(" https://exemplo.com/cardapio "));
+        assert_eq!(session.selection(), Some(AREA));
+    }
+
+    #[test]
+    fn a_code_that_is_not_a_link_never_opens() {
+        let session = with_codes(&["file:///C:/Windows/notepad.exe"]);
+
+        assert_eq!(chip_of(&session).unwrap().buttons.len(), 1);
+        assert_eq!(session.taken_code(Ending::OpenLink), None);
+    }
+
+    #[test]
+    fn the_chip_leaves_while_drawing_and_while_the_area_changes_and_comes_back_without_reading_again() {
+        let mut session = with_codes(&["Mesa 12"]);
+        let chip = chip_of(&session).unwrap();
+        session.key(Key::P, NO_MODIFIERS);
+
+        assert_eq!((chip_of(&session), session.chrome().unwrap().found_outlines.len()), (None, 0));
+        assert!(session.take_dirty().iter().any(|area| area.union(chip.panel) == *area));
+
+        session.key(Key::P, NO_MODIFIERS);
+
+        assert_eq!(chip_of(&session), Some(chip));
+        assert_eq!(session.area_with_codes(), None);
+
+        session.key(Key::P, NO_MODIFIERS);
+        drag(&mut session, point(500, 300), point(600, 350));
+        session.key(Key::P, NO_MODIFIERS);
+
+        assert_eq!(chip_of(&session), None);
+
+        session.key(Key::Z, CONTROL);
+        session.press(AREA.corners()[2], NO_MODIFIERS);
+
+        assert_eq!(chip_of(&session), None);
+
+        session.release();
+
+        assert!(chip_of(&session).is_some());
+    }
+
+    #[test]
+    fn the_chip_follows_the_pointer_from_code_to_code_and_stays_while_it_is_over_the_chip() {
+        let mut session = with_codes(&["Mesa 1", "Mesa 2"]);
+        let name = |session: &CaptureSession| chip_of(session).unwrap().name.text;
+        let second = session.chrome().unwrap().found_outlines[1];
+
+        assert_eq!(name(&session), "Mesa 1");
+
+        session.move_to(second.center(), NO_MODIFIERS);
+
+        assert_eq!(name(&session), "Mesa 2");
+
+        let button = chip_of(&session).unwrap().buttons[0].label.area.center();
+        session.move_to(button, NO_MODIFIERS);
+
+        assert_eq!(name(&session), "Mesa 2");
+        assert!(chip_of(&session).unwrap().buttons[0].is_hovered);
+        assert_eq!(session.cursor_at(button, NO_MODIFIERS), Cursor::Arrow);
+    }
+
+    #[test]
+    fn a_press_on_the_chip_beside_its_buttons_does_nothing() {
+        let mut session = with_codes(&["Mesa 12"]);
+        let icon = chip_of(&session).unwrap().icon.center();
+
+        assert_eq!(session.press(icon, NO_MODIFIERS), Reaction::Continue);
+
+        session.move_to(icon.translated(point(50, 50)), NO_MODIFIERS);
+        session.release();
+
+        assert_eq!(session.selection(), Some(AREA));
+    }
+
+    #[test]
+    fn codes_are_not_looked_for_where_nobody_asked() {
+        assert_eq!(selected().area_with_codes(), None);
     }
 
     #[test]

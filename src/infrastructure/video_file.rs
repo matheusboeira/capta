@@ -39,6 +39,7 @@ use super::{
     nv12, screenshots,
     sound_capture::SoundCapture,
     video_export::export,
+    video_gif::export_gif,
 };
 use crate::{
     application::ports::{
@@ -56,6 +57,7 @@ use crate::{
 
 const RECORDINGS_FOLDER: &str = "Screen Recordings";
 const EXTENSION: &str = "mp4";
+const GIF_EXTENSION: &str = "gif";
 const QUEUED_FRAMES: usize = 8;
 const BYTES_PER_PIXEL: usize = 4;
 const HUNDRED_NANOSECONDS_PER_SECOND: i64 = 10_000_000;
@@ -113,11 +115,11 @@ impl VideoRecorder for VideoFiles {
 
     fn shrink(&self, video: &Path, size: Size, length: Duration) -> Box<dyn ShrinkJob> {
         let settings = self.settings.load();
-        let path = path_beside(video, texts(settings.language).smaller_suffix);
+        let path = path_beside(video, texts(settings.language).smaller_suffix, EXTENSION);
         let bytes = std::fs::metadata(video).map_or(0, |file| file.len());
         let order = ShrinkOrder { source: video.to_path_buf(), size, length, bytes, settings };
 
-        Box::new(Mp4Job::start(
+        Box::new(RenderJob::start(
             path,
             Box::new(move |foundation, target, progress| foundation.shrink(&order, target, progress)),
         ))
@@ -135,20 +137,29 @@ impl VideoStudio for VideoFiles {
 
     fn render(&self, order: EditOrder) -> Box<dyn ShrinkJob> {
         let settings = self.settings.load();
-        let path = path_beside(&order.video, texts(settings.language).video_editor.suffix);
+        let path = path_beside(&order.video, texts(settings.language).video_editor.suffix, EXTENSION);
 
-        Box::new(Mp4Job::start(
+        Box::new(RenderJob::start(
             path,
             Box::new(move |foundation, target, progress| export(foundation, (&order, &settings), target, progress)),
         ))
     }
+
+    fn render_gif(&self, order: EditOrder) -> Box<dyn ShrinkJob> {
+        let path = path_beside(&order.video, "", GIF_EXTENSION);
+
+        Box::new(RenderJob::start(
+            path,
+            Box::new(move |foundation, target, progress| export_gif(foundation, &order, target, progress)),
+        ))
+    }
 }
 
-fn path_beside(video: &Path, suffix: &str) -> PathBuf {
+fn path_beside(video: &Path, suffix: &str, extension: &str) -> PathBuf {
     let folder = video.parent().unwrap_or(Path::new(""));
     let stem = video.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
 
-    screenshots::free_path_ending_in(folder, &format!("{stem}{suffix}"), EXTENSION, |_| false)
+    screenshots::free_path_ending_in(folder, &format!("{stem}{suffix}"), extension, |_| false)
 }
 
 fn recordings_folder(chosen: Option<PathBuf>) -> Result<PathBuf> {
@@ -292,7 +303,7 @@ struct ShrinkOrder {
     settings: Settings,
 }
 
-pub struct Mp4Job {
+pub struct RenderJob {
     done: Arc<AtomicU32>,
     stops: Arc<AtomicBool>,
     worker: Option<JoinHandle<bool>>,
@@ -319,15 +330,15 @@ impl Progress {
     }
 }
 
-impl Mp4Job {
-    pub fn start(path: PathBuf, work: Work) -> Mp4Job {
+impl RenderJob {
+    pub fn start(path: PathBuf, work: Work) -> RenderJob {
         let unfinished = screenshots::unfinished_copy_of(&path);
         let (done, stops) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicBool::new(false)));
         let progress = Progress { done: Arc::clone(&done), stops: Arc::clone(&stops) };
         let target = unfinished.clone();
         let worker = thread::spawn(move || in_media_foundation(|foundation| work(foundation, &target, &progress)));
 
-        Mp4Job {
+        RenderJob {
             done,
             stops,
             worker: Some(worker),
@@ -342,7 +353,7 @@ impl Mp4Job {
     }
 }
 
-impl ShrinkJob for Mp4Job {
+impl ShrinkJob for RenderJob {
     fn state(&mut self) -> Shrinking {
         if let Some(outcome) = &self.outcome {
             return outcome.clone();
@@ -364,7 +375,7 @@ impl ShrinkJob for Mp4Job {
     }
 }
 
-impl Drop for Mp4Job {
+impl Drop for RenderJob {
     fn drop(&mut self) {
         self.stops.store(true, Ordering::Relaxed);
         self.end();
@@ -1043,7 +1054,7 @@ pub mod tests {
 
     #[test]
     fn the_smaller_copy_sits_beside_the_original_and_progress_follows_the_clock() {
-        let path = path_beside(Path::new("C:\\nowhere-capta\\Gravação 12.mp4"), " (menor)");
+        let path = path_beside(Path::new("C:\\nowhere-capta\\Gravação 12.mp4"), " (menor)", EXTENSION);
 
         assert_eq!(path, PathBuf::from("C:\\nowhere-capta\\Gravação 12 (menor).mp4"));
         assert_eq!([share_done(5, 10), share_done(20, 10), share_done(-1, 10)], [500, 1000, 0]);

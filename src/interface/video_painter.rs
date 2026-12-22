@@ -583,19 +583,34 @@ impl VideoPainter {
         let [icon, place] = icon_and_words(editor.layout(), *area, self.wide(words, BUTTON_TEXT));
         brush.icon(icons::COPY, icon, Tint::opaque(self.colors.text), self.exact(ACTION_LINE) * 0.625);
         brush.left(self.plain(BUTTON_TEXT, self.colors.text), words, place);
+        self.paint_gif(brush, editor, row.gif);
         self.paint_save(brush, editor, row.save);
     }
 
-    fn paint_save(&self, brush: &mut Brush, editor: &VideoEditor, area: Rect) {
-        let done = match editor.saving() {
-            Saving::Working(done) => done,
-            Saving::Idle | Saving::Done => 1.0,
-        };
-        let reached = area.left + (area.width() as f32 * done).round() as i32;
-        brush.fill(area, CIRCLE, Tint::opaque([SAVING_FILL, SAVE_FILL][usize::from(done >= 1.0)]));
+    fn paint_gif(&self, brush: &mut Brush, editor: &VideoEditor, area: Rect) {
+        let is_dim = editor.is_dim(Control::Gif);
+        let fill = [self.quiet(editor, Control::Gif), self.colors.quiet][usize::from(is_dim)];
+        let ink = [self.colors.text, self.colors.muted][usize::from(is_dim)];
+        brush.fill(area, CIRCLE, Tint::opaque(fill));
 
-        if done < 1.0 {
-            brush.inside(Rect { right: reached, ..area }, |part| part.fill(area, CIRCLE, Tint::opaque(SAVE_FILL)));
+        if let Some(done) = editor.gif_progress() {
+            self.paint_progress(brush, area, done);
+        }
+
+        let ink = [ink, WHITE][usize::from(editor.gif_progress().is_some())];
+        brush.middle(self.plain(BUTTON_TEXT, ink), &editor.gif_words(), area);
+    }
+
+    fn paint_progress(&self, brush: &mut Brush, area: Rect, done: f32) {
+        let right = area.left + (area.width() as f32 * done).round() as i32;
+        brush.fill(area, CIRCLE, Tint::opaque(SAVING_FILL));
+        brush.inside(Rect { right, ..area }, |part| part.fill(area, CIRCLE, Tint::opaque(SAVE_FILL)));
+    }
+
+    fn paint_save(&self, brush: &mut Brush, editor: &VideoEditor, area: Rect) {
+        match editor.saving() {
+            Saving::Working(done) => self.paint_progress(brush, area, done),
+            Saving::Idle | Saving::Done => brush.fill(area, CIRCLE, Tint::opaque(SAVE_FILL)),
         }
 
         let words = editor.save_words();

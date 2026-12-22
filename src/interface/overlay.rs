@@ -50,7 +50,7 @@ use crate::{
         chrome::{Chrome, ChromeText, Label, Loupe},
         delivery::done_text,
         page_window::Room,
-        ports::{DeliveryFailure, Destination, Lines, Receipt},
+        ports::{CodeOutlet, DeliveryFailure, Destination, Lines, Receipt},
         scroll_bars::{BOTH_AXES, ONLY_ACROSS, ScrollBars},
         session::{CaptureSession, Ending, Reaction},
         viewport::{SCROLL_AXES, Viewport},
@@ -62,6 +62,7 @@ use crate::{
         input::{Cursor, Modifiers},
         paper::paper_color,
         picture::{Drawings, Editable, Picture},
+        qr::QrCode,
         texts::Texts,
     },
     infrastructure::{
@@ -93,6 +94,8 @@ const ELEMENT_TIMER: usize = 2;
 const ELEMENT_POLL_MS: u32 = 10;
 const WORDS_TIMER: usize = 4;
 const WORDS_POLL_MS: u32 = 30;
+const CODES_TIMER: usize = 8;
+const CODES_POLL_MS: u32 = 30;
 const CONFIRM_TIMER: usize = 6;
 const CONFIRM_SHOWN_MS: u32 = 1100;
 
@@ -274,6 +277,7 @@ struct Overlay {
     is_polling_element: Cell<bool>,
     last_press: LastPress,
     coming_words: RefCell<Option<Receiver<Lines>>>,
+    coming_codes: RefCell<Option<Receiver<Vec<QrCode>>>>,
 }
 
 struct Stage {
@@ -337,6 +341,13 @@ struct Handover {
     place: Rect,
 }
 
+struct CodeHandover {
+    app_window: HWND,
+    texts: &'static Texts,
+    outlet: Rc<dyn CodeOutlet>,
+    text: String,
+}
+
 pub unsafe extern "system" fn overlay_proc(window: HWND, id: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let message = Message { window, id, wparam, lparam };
     window_state::release_on_destroy::<Overlay>(message);
@@ -372,6 +383,12 @@ fn end_capture(window: HWND, ending: Ending) {
 
     if ending == Ending::Pin && overlay.is_some_and(|overlay| overlay.pinning.is_some()) {
         pin_in_place(window);
+        return;
+    }
+
+    if let Some(handover) = overlay.and_then(|overlay| overlay.hand_over_code(window, ending)) {
+        close(window);
+        handover.deliver();
         return;
     }
 
@@ -465,9 +482,13 @@ impl Exit for EditorExit {
             Ending::Copy => Some(Rc::clone(&self.kit.clipboard)),
             Ending::CopyText => Some(self.kit.text.clone()),
             Ending::Save => Some(Rc::clone(&self.kit.file)),
-            Ending::Cancel | Ending::Pin | Ending::Scroll | Ending::Record | Ending::CopyColor => {
-                kit.destinations.for_ending(ending)
-            }
+            Ending::Cancel
+            | Ending::Pin
+            | Ending::Scroll
+            | Ending::Record
+            | Ending::CopyColor
+            | Ending::CopyCode
+            | Ending::OpenLink => kit.destinations.for_ending(ending),
         }
     }
 
@@ -595,11 +616,17 @@ impl Handover {
     }
 }
 
+impl CodeHandover {
+    fn deliver(&self) {
+        app_window::announce(self.app_window, &self.outlet.take(&self.text), self.texts);
+    }
+}
+
 impl Overlay {
     fn new(app_window: HWND, kit: Rc<CaptureKit>, screen: Frame, stage: Stage) -> Overlay {
         let (color_format, scale) = (kit.settings.load().color_format, stage.viewport.scale());
         let painter = ChromePainter::new(Rc::clone(&kit.chrome_fonts), scale, theme::system_theme());
-        let painter = painter.writing_colors_as(color_format);
+        let painter = painter.writing_colors_as(color_format).writing_names_with(Rc::clone(&kit.video.strong));
         let chrome = ChromeText { measure: kit.chrome_fonts.clone(), texts: kit.texts() };
         let mut session = CaptureSession::new(screen.bounds(), scale, kit.text_fonts.clone(), chrome);
         session.look_through(stage.viewport);
@@ -627,6 +654,7 @@ impl Overlay {
             is_polling_element: Cell::new(false),
             last_press: LastPress::default(),
             coming_words: RefCell::new(None),
+            coming_codes: RefCell::new(None),
         }
     }
 
@@ -640,6 +668,7 @@ impl Overlay {
             WM_MOUSEMOVE => self.move_pointer(window, lparam, pointer_modifiers(wparam)),
             WM_TIMER if wparam.0 == ELEMENT_TIMER => self.change(window, CaptureSession::receive_element),
             WM_TIMER if wparam.0 == WORDS_TIMER => self.receive_words(window),
+            WM_TIMER if wparam.0 == CODES_TIMER => self.receive_codes(window),
             WM_TIMER if wparam.0 == REPORT_TIMER => self.end_report(window),
             WM_TIMER if wparam.0 == CONFIRM_TIMER => self.end_confirmation(window),
             WM_TIMER if wparam.0 == SHIMMER_TIMER => self.take_reading_step(window),
@@ -972,10 +1001,13 @@ impl Overlay {
         self.poll_element(window, is_looking);
         self.look_for_private_data(window);
 
-        match reaction {
-            Reaction::Continue => Outcome::Handled,
-            Reaction::Finish(ending) => Outcome::Finish(ending),
+        if let Reaction::Finish(ending) = reaction {
+            return Outcome::Finish(ending);
         }
+
+        self.look_for_codes(window);
+
+        Outcome::Handled
     }
 
     fn follow_the_paper(&self) -> Vec<Rect> {
@@ -1012,6 +1044,30 @@ impl Overlay {
         let _ = unsafe { KillTimer(Some(window), WORDS_TIMER) };
 
         self.change(window, |session| session.receive_words(&lines))
+    }
+
+    fn look_for_codes(&self, window: HWND) {
+        let Some(area) = self.session.borrow_mut().area_with_codes() else {
+            return;
+        };
+
+        if let Ok(part) = self.screen.region(area) {
+            self.coming_codes.replace(Some(self.kit.codes.read(part.image())));
+            unsafe { SetTimer(Some(window), CODES_TIMER, CODES_POLL_MS, None) };
+        }
+    }
+
+    fn receive_codes(&self, window: HWND) -> Outcome {
+        let received = self.coming_codes.borrow().as_ref().map(Receiver::try_recv);
+
+        if received == Some(Err(TryRecvError::Empty)) {
+            return Outcome::Handled;
+        }
+
+        let codes = received.and_then(std::result::Result::ok).unwrap_or_default();
+        let _ = unsafe { KillTimer(Some(window), CODES_TIMER) };
+
+        self.change(window, |session| session.receive_codes(codes))
     }
 
     fn poll_element(&self, window: HWND, is_looking: bool) {
@@ -1145,6 +1201,7 @@ impl Overlay {
         let recent_areas = self.kit.recent_areas.recall().into_iter().map(|area| area.translated(to_window));
         session.keep_recent_areas(recent_areas.collect());
         session.keep_choices(self.kit.last_choices.recall_choices());
+        session.show_codes_with(self.kit.video.strong.clone());
         let settings = self.kit.settings.load();
 
         if settings.detects_elements {
@@ -1190,6 +1247,19 @@ impl Overlay {
             destination,
             picture: self.picture(ending),
             place: self.on_screen(window, exported),
+        })
+    }
+
+    fn hand_over_code(&self, window: HWND, ending: Ending) -> Option<CodeHandover> {
+        let outlet = self.kit.destinations.for_code(ending)?;
+        let text = self.session.borrow().taken_code(ending)?;
+        self.remember_area(window);
+
+        Some(CodeHandover {
+            app_window: self.app_window,
+            texts: self.kit.texts(),
+            outlet,
+            text,
         })
     }
 
@@ -1392,7 +1462,13 @@ fn confirmed_by(ending: Ending) -> Option<CaptionAction> {
         Ending::Copy => Some(CaptionAction::Copy),
         Ending::CopyText => Some(CaptionAction::CopyText),
         Ending::Save => Some(CaptionAction::Save),
-        Ending::Cancel | Ending::Pin | Ending::Scroll | Ending::Record | Ending::CopyColor => None,
+        Ending::Cancel
+        | Ending::Pin
+        | Ending::Scroll
+        | Ending::Record
+        | Ending::CopyColor
+        | Ending::CopyCode
+        | Ending::OpenLink => None,
     }
 }
 

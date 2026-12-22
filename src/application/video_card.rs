@@ -9,6 +9,7 @@ use super::{
 };
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
+    gif::fits_a_gif,
     input::Cursor,
     texts::{PLACEHOLDER, Texts},
 };
@@ -28,6 +29,7 @@ const ROW_GAP: i32 = 8;
 const ROW_HEIGHT: i32 = 32;
 const ROW_SPACING: i32 = 6;
 const CANCEL_WIDTH: i32 = 36;
+const GIF_WIDTH: i32 = 60;
 const MARGIN: i32 = 12;
 const SHOWN_MS: u32 = 5000;
 const BADGE_HEIGHT: i32 = 18;
@@ -43,7 +45,7 @@ const BEFORE: &str = "{before}";
 const AFTER: &str = "{after}";
 const SHARE: &str = "{share}";
 const DETAILS_SEPARATOR: &str = " · ";
-const FOOTER_WHILE_SHRINKING: [VideoAction; 1] = [VideoAction::Folder];
+const FOOTER_WHILE_MAKING: [VideoAction; 1] = [VideoAction::Folder];
 const FOOTER: [VideoAction; 3] = [VideoAction::Edit, VideoAction::Folder, VideoAction::Close];
 
 pub struct RecordedVideo {
@@ -56,10 +58,17 @@ pub struct RecordedVideo {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoCopy {
+    Smaller,
+    Gif,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VideoAction {
     Shrink,
+    MakeGif,
     Cancel,
-    CopySmaller,
+    CopyMade,
     CopyOriginal,
     Retry,
     Edit,
@@ -71,14 +80,15 @@ pub enum VideoAction {
 pub enum RowLook {
     Primary,
     Quiet,
+    Dimmed,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 enum Stage {
     Ready,
-    Shrinking { done: f32 },
-    Shrunk { smaller: PathBuf, bytes: u64, copies_smaller: bool },
-    Failed,
+    Making { copy: VideoCopy, done: f32 },
+    Made { copy: VideoCopy, file: PathBuf, bytes: u64, is_copied: bool },
+    Failed { copy: VideoCopy },
 }
 
 pub struct VideoCard {
@@ -89,7 +99,7 @@ pub struct VideoCard {
     clock_width: i32,
     pointer: Option<Point>,
     shown_ms: u32,
-    shrinking_ms: u32,
+    making_ms: u32,
     stage: Stage,
 }
 
@@ -109,7 +119,7 @@ impl VideoCard {
             clock_width,
             pointer: None,
             shown_ms: 0,
-            shrinking_ms: 0,
+            making_ms: 0,
             stage: Stage::Ready,
         }
     }
@@ -162,7 +172,7 @@ impl VideoCard {
 
     fn footer(&self) -> &'static [VideoAction] {
         match self.stage {
-            Stage::Shrinking { .. } => &FOOTER_WHILE_SHRINKING,
+            Stage::Making { .. } => &FOOTER_WHILE_MAKING,
             _ => &FOOTER,
         }
     }
@@ -206,16 +216,20 @@ impl VideoCard {
         let (row, spacing) = (self.row(), self.scale.px(ROW_SPACING));
 
         match self.stage {
-            Stage::Ready => vec![(VideoAction::Shrink, row)],
-            Stage::Failed => vec![(VideoAction::Retry, row)],
-            Stage::Shrinking { .. } => {
+            Stage::Ready => {
+                let gif = Rect { left: row.right - self.scale.px(GIF_WIDTH), ..row };
+
+                vec![(VideoAction::Shrink, Rect { right: gif.left - spacing, ..row }), (VideoAction::MakeGif, gif)]
+            }
+            Stage::Failed { .. } => vec![(VideoAction::Retry, row)],
+            Stage::Making { .. } => {
                 vec![(VideoAction::Cancel, Rect { left: row.right - self.scale.px(CANCEL_WIDTH), ..row })]
             }
-            Stage::Shrunk { .. } => {
+            Stage::Made { .. } => {
                 let middle = row.left + (row.width() - spacing) / 2;
 
                 vec![
-                    (VideoAction::CopySmaller, Rect { right: middle, ..row }),
+                    (VideoAction::CopyMade, Rect { right: middle, ..row }),
                     (VideoAction::CopyOriginal, Rect { left: middle + spacing, ..row }),
                 ]
             }
@@ -223,7 +237,7 @@ impl VideoCard {
     }
 
     pub fn progress(&self) -> Option<(Rect, f32)> {
-        let Stage::Shrinking { done } = self.stage else {
+        let Stage::Making { done, .. } = self.stage else {
             return None;
         };
 
@@ -257,7 +271,8 @@ impl VideoCard {
     pub fn row_label(&self, action: VideoAction) -> &'static str {
         match action {
             VideoAction::Shrink => self.texts.shrink,
-            VideoAction::CopySmaller => self.texts.copy_smaller,
+            VideoAction::MakeGif => self.texts.gif,
+            VideoAction::CopyMade => self.texts.copy_made[self.copy_in_hand() as usize],
             VideoAction::CopyOriginal => self.texts.copy_original,
             VideoAction::Retry => self.texts.shrink_retry,
             VideoAction::Cancel | VideoAction::Edit | VideoAction::Folder | VideoAction::Close => "",
@@ -265,20 +280,45 @@ impl VideoCard {
     }
 
     pub fn row_look(&self, action: VideoAction) -> RowLook {
-        let copies_smaller = matches!(self.stage, Stage::Shrunk { copies_smaller: true, .. });
-
         match action {
             VideoAction::Shrink => RowLook::Primary,
-            VideoAction::CopySmaller => [RowLook::Quiet, RowLook::Primary][usize::from(copies_smaller)],
-            VideoAction::CopyOriginal => [RowLook::Primary, RowLook::Quiet][usize::from(copies_smaller)],
+            VideoAction::MakeGif => [RowLook::Dimmed, RowLook::Quiet][usize::from(self.fits_a_gif())],
+            VideoAction::CopyMade => [RowLook::Quiet, RowLook::Primary][usize::from(self.has_copied_what_it_made())],
+            VideoAction::CopyOriginal => {
+                [RowLook::Primary, RowLook::Quiet][usize::from(self.has_copied_what_it_made())]
+            }
             _ => RowLook::Quiet,
         }
+    }
+
+    pub fn copy_asked_by(&self, action: VideoAction) -> Option<VideoCopy> {
+        match action {
+            VideoAction::Shrink => Some(VideoCopy::Smaller),
+            VideoAction::MakeGif => self.fits_a_gif().then_some(VideoCopy::Gif),
+            VideoAction::Retry => Some(self.copy_in_hand()),
+            _ => None,
+        }
+    }
+
+    fn copy_in_hand(&self) -> VideoCopy {
+        match self.stage {
+            Stage::Making { copy, .. } | Stage::Made { copy, .. } | Stage::Failed { copy } => copy,
+            Stage::Ready => VideoCopy::Smaller,
+        }
+    }
+
+    fn fits_a_gif(&self) -> bool {
+        fits_a_gif(self.video.length.as_millis() as i64)
+    }
+
+    fn has_copied_what_it_made(&self) -> bool {
+        matches!(self.stage, Stage::Made { is_copied: true, .. })
     }
 
     pub fn check_mark(&self) -> Option<Rect> {
         let hovers_an_icon =
             matches!(self.hovered(), Some(VideoAction::Edit | VideoAction::Folder | VideoAction::Close));
-        let shows = matches!(self.stage, Stage::Shrunk { copies_smaller: true, .. }) && !hovers_an_icon;
+        let shows = self.has_copied_what_it_made() && !hovers_an_icon;
         let (line, side) = (self.label_line(0), self.scale.px(CHECK_MARK));
 
         shows.then(|| {
@@ -316,13 +356,16 @@ impl VideoCard {
                 let hint = texts.shrink_hint.replace(PLACEHOLDER, &self.video.smaller_share.to_string());
                 return [hint, texts.shrink_estimate.replace(PLACEHOLDER, &estimate)];
             }
+            Stage::Ready if hovered == Some(VideoAction::MakeGif) => {
+                return texts.gif_hints[usize::from(self.fits_a_gif())].map(String::from);
+            }
             Stage::Ready => [texts.video_copied.into(), self.details()],
-            Stage::Shrinking { done } => [texts.shrinking.into(), self.time_left_words(*done)],
-            Stage::Shrunk { bytes, copies_smaller, .. } => [
-                [texts.original_copied, texts.shrunk][usize::from(*copies_smaller)].into(),
-                self.shrunk_details(*bytes),
+            Stage::Making { copy, done } => [texts.making[*copy as usize].into(), self.time_left_words(*done)],
+            Stage::Made { copy, bytes, is_copied, .. } => [
+                [texts.original_copied, texts.made[*copy as usize]][usize::from(*is_copied)].into(),
+                self.made_details(*copy, *bytes),
             ],
-            Stage::Failed => [texts.shrink_failed.into(), texts.original_still_copied.into()],
+            Stage::Failed { copy } => [texts.not_made[*copy as usize].into(), texts.original_still_copied.into()],
         };
 
         let named = match hovered {
@@ -343,12 +386,11 @@ impl VideoCard {
             .join(DETAILS_SEPARATOR)
     }
 
-    fn shrunk_details(&self, bytes: u64) -> String {
+    fn made_details(&self, copy: VideoCopy, bytes: u64) -> String {
         let before = self.video.bytes.max(1);
         let share = HUNDRED.saturating_sub(bytes * HUNDRED / before);
 
-        self.texts
-            .shrunk_details
+        self.texts.made_details[copy as usize]
             .replace(AFTER, &megabytes(bytes, self.texts))
             .replace(BEFORE, &megabytes(self.video.bytes, self.texts))
             .replace(SHARE, &share.to_string())
@@ -359,7 +401,7 @@ impl VideoCard {
             return self.texts.shrink_starting.into();
         }
 
-        let seconds = self.shrinking_ms as f32 * (1.0 - done) / done / MILLISECONDS_PER_SECOND;
+        let seconds = self.making_ms as f32 * (1.0 - done) / done / MILLISECONDS_PER_SECOND;
 
         self.texts.shrink_time_left.replace(PLACEHOLDER, &(seconds.ceil().max(1.0) as u32).to_string())
     }
@@ -369,8 +411,8 @@ impl VideoCard {
     }
 
     pub fn pass(&mut self, elapsed_ms: u32) -> bool {
-        if self.is_shrinking() {
-            self.shrinking_ms = self.shrinking_ms.saturating_add(elapsed_ms);
+        if self.is_making() {
+            self.making_ms = self.making_ms.saturating_add(elapsed_ms);
             return false;
         }
 
@@ -392,28 +434,28 @@ impl VideoCard {
         self.pointer.and_then(|at| self.action_at(at))
     }
 
-    pub fn is_shrinking(&self) -> bool {
-        matches!(self.stage, Stage::Shrinking { .. })
+    pub fn is_making(&self) -> bool {
+        matches!(self.stage, Stage::Making { .. })
     }
 
-    pub fn start_shrinking(&mut self) {
-        self.stage = Stage::Shrinking { done: 0.0 };
-        self.shrinking_ms = 0;
+    pub fn start_making(&mut self, copy: VideoCopy) {
+        self.stage = Stage::Making { copy, done: 0.0 };
+        self.making_ms = 0;
     }
 
-    pub fn advance(&mut self, done: f32) {
-        if self.is_shrinking() {
-            self.stage = Stage::Shrinking { done: done.clamp(0.0, 1.0) };
+    pub fn advance(&mut self, reached: f32) {
+        if let Stage::Making { done, .. } = &mut self.stage {
+            *done = reached.clamp(0.0, 1.0);
         }
     }
 
-    pub fn shrunk(&mut self, smaller: PathBuf, bytes: u64) {
-        self.stage = Stage::Shrunk { smaller, bytes, copies_smaller: true };
+    pub fn made(&mut self, file: PathBuf, bytes: u64) {
+        self.stage = Stage::Made { copy: self.copy_in_hand(), file, bytes, is_copied: true };
         self.shown_ms = 0;
     }
 
     pub fn failed(&mut self) {
-        self.stage = Stage::Failed;
+        self.stage = Stage::Failed { copy: self.copy_in_hand() };
         self.shown_ms = 0;
     }
 
@@ -422,9 +464,9 @@ impl VideoCard {
         self.shown_ms = 0;
     }
 
-    pub fn copy(&mut self, smaller: bool) {
-        if let Stage::Shrunk { copies_smaller, .. } = &mut self.stage {
-            *copies_smaller = smaller;
+    pub fn copy(&mut self, made: bool) {
+        if let Stage::Made { is_copied, .. } = &mut self.stage {
+            *is_copied = made;
         }
 
         self.shown_ms = 0;
@@ -434,16 +476,16 @@ impl VideoCard {
         &self.video.path
     }
 
-    pub fn smaller(&self) -> Option<&Path> {
+    pub fn made_file(&self) -> Option<&Path> {
         match &self.stage {
-            Stage::Shrunk { smaller, .. } => Some(smaller),
+            Stage::Made { file, .. } => Some(file),
             _ => None,
         }
     }
 
     pub fn copied_file(&self) -> &Path {
         match &self.stage {
-            Stage::Shrunk { smaller, copies_smaller: true, .. } => smaller,
+            Stage::Made { file, is_copied: true, .. } => file,
             _ => &self.video.path,
         }
     }
@@ -461,7 +503,9 @@ impl VideoCard {
     }
 
     pub fn cursor_at(&self, at: Point) -> Cursor {
-        match (self.is_dragged_from(at), self.action_at(at).is_some()) {
+        let presses = self.action_at(at).is_some_and(|action| self.row_look(action) != RowLook::Dimmed);
+
+        match (self.is_dragged_from(at), presses) {
             (true, _) => Cursor::Move,
             (false, true) => Cursor::Hand,
             (false, false) => Cursor::Arrow,
@@ -525,8 +569,12 @@ mod tests {
 
         assert_eq!(card.size().width, 280);
         assert_eq!((WORK.right - place.right, WORK.bottom - place.bottom), (12, 12));
-        assert_eq!(row.len(), 1);
-        assert_eq!((row[0].0, row[0].1.left, row[0].1.right, row[0].1.height()), (VideoAction::Shrink, 6, 274, 32));
+        assert_eq!(
+            row.iter().map(|(action, _)| *action).collect::<Vec<_>>(),
+            [VideoAction::Shrink, VideoAction::MakeGif]
+        );
+        assert_eq!([row[0].1.left, row[0].1.right, row[1].1.left, row[1].1.right], [6, 208, 214, 274]);
+        assert_eq!([row[0].1.height(), row[1].1.height()], [32, 32]);
         assert!(card.labels().iter().all(|(_, line)| line.bottom < row[0].1.top));
         assert_eq!(card.size().height - row[0].1.bottom, 6);
         assert!(card.badge().right < card.picture().right && card.badge().bottom < card.picture().bottom);
@@ -553,7 +601,7 @@ mod tests {
     #[test]
     fn while_shrinking_the_card_stays_shows_the_share_done_and_offers_only_cancel_and_the_folder() {
         let mut card = card();
-        card.start_shrinking();
+        card.start_making(VideoCopy::Smaller);
         assert_eq!(words(&card), ["Comprimindo a gravação", "calculando quanto falta"]);
         assert!(!card.pass(60_000));
 
@@ -578,21 +626,21 @@ mod tests {
     #[test]
     fn when_shrunk_both_copies_can_be_copied_and_the_copied_one_is_the_blue_button() {
         let mut card = card();
-        card.start_shrinking();
+        card.start_making(VideoCopy::Smaller);
         card.pass(4_000);
-        card.shrunk(PathBuf::from("C:\\Videos\\Gravação (menor).mp4"), 5_200_000);
+        card.made(PathBuf::from("C:\\Videos\\Gravação (menor).mp4"), 5_200_000);
 
         let row: Vec<VideoAction> = card.row_buttons().into_iter().map(|(action, _)| action).collect();
-        assert_eq!(row, [VideoAction::CopySmaller, VideoAction::CopyOriginal]);
+        assert_eq!(row, [VideoAction::CopyMade, VideoAction::CopyOriginal]);
         assert_eq!(words(&card), ["Cópia menor copiada", "5,2 MB · era 24,3 MB · −79%"]);
-        assert_eq!(card.row_look(VideoAction::CopySmaller), RowLook::Primary);
+        assert_eq!(card.row_look(VideoAction::CopyMade), RowLook::Primary);
         assert!(card.check_mark().is_some());
         assert_eq!(card.copied_file(), Path::new("C:\\Videos\\Gravação (menor).mp4"));
 
         card.copy(false);
         assert_eq!(words(&card)[0], "Original copiado");
         assert_eq!(card.row_look(VideoAction::CopyOriginal), RowLook::Primary);
-        assert_eq!(card.row_look(VideoAction::CopySmaller), RowLook::Quiet);
+        assert_eq!(card.row_look(VideoAction::CopyMade), RowLook::Quiet);
         assert!(card.check_mark().is_none());
         assert_eq!(card.copied_file(), Path::new("C:\\Videos\\Gravação.mp4"));
 
@@ -601,12 +649,56 @@ mod tests {
     }
 
     #[test]
-    fn a_failure_keeps_the_original_and_offers_to_try_again() {
+    fn a_gif_is_made_and_copied_like_the_smaller_copy_and_the_video_can_be_copied_back() {
         let mut card = card();
-        card.start_shrinking();
+        hover(&mut card, VideoAction::MakeGif);
+        assert_eq!(words(&card), ["GIF sem som, repete sozinho", "até 960 px, 15 quadros/s"]);
+        assert_eq!(card.copy_asked_by(VideoAction::MakeGif), Some(VideoCopy::Gif));
+
+        card.point_at(None);
+        card.start_making(VideoCopy::Gif);
+        assert_eq!(words(&card), ["Fazendo o GIF", "calculando quanto falta"]);
+
+        card.made(PathBuf::from("C:\\Videos\\Gravação.gif"), 2_200_000);
+        assert_eq!(words(&card), ["GIF copiado", "2,2 MB · o vídeo tem 24,3 MB"]);
+        assert_eq!(card.row_label(VideoAction::CopyMade), "Copiar o GIF");
+        assert_eq!(card.copied_file(), Path::new("C:\\Videos\\Gravação.gif"));
+
+        card.copy(false);
+        assert_eq!(words(&card)[0], "Original copiado");
+        assert_eq!(card.copied_file(), Path::new("C:\\Videos\\Gravação.mp4"));
+    }
+
+    #[test]
+    fn a_recording_over_a_minute_dims_the_gif_and_says_what_to_do() {
+        let long = RecordedVideo { length: Duration::from_secs(80), ..video() };
+        let size = Size { width: 1920, height: 1080 };
+        let mut card = VideoCard::new(long, size, Scale::from_dpi(96), texts(Language::Portuguese), 26);
+        let gif = button(&card, VideoAction::MakeGif).unwrap().center();
+        hover(&mut card, VideoAction::MakeGif);
+
+        assert_eq!(words(&card), ["GIF só até 1 minuto", "corte antes no lápis"]);
+        assert_eq!(card.row_look(VideoAction::MakeGif), RowLook::Dimmed);
+        assert_eq!((card.cursor_at(gif), card.copy_asked_by(VideoAction::MakeGif)), (Cursor::Arrow, None));
+    }
+
+    #[test]
+    fn a_gif_that_fails_is_the_one_tried_again() {
+        let mut card = card();
+        card.start_making(VideoCopy::Gif);
         card.failed();
 
-        assert_eq!(words(&card), ["Não deu para comprimir", "o original continua copiado"]);
+        assert_eq!(words(&card), ["Não foi possível fazer o GIF", "o original continua copiado"]);
+        assert_eq!(card.copy_asked_by(VideoAction::Retry), Some(VideoCopy::Gif));
+    }
+
+    #[test]
+    fn a_failure_keeps_the_original_and_offers_to_try_again() {
+        let mut card = card();
+        card.start_making(VideoCopy::Smaller);
+        card.failed();
+
+        assert_eq!(words(&card), ["Não foi possível comprimir", "o original continua copiado"]);
         assert_eq!(card.row_buttons()[0].0, VideoAction::Retry);
         assert_eq!(card.copied_file(), Path::new("C:\\Videos\\Gravação.mp4"));
     }
@@ -621,8 +713,8 @@ mod tests {
         assert!(!card.pass(60_000));
         card.point_at(None);
 
-        card.start_shrinking();
-        card.shrunk(PathBuf::from("C:\\Videos\\menor.mp4"), 1);
+        card.start_making(VideoCopy::Smaller);
+        card.made(PathBuf::from("C:\\Videos\\menor.mp4"), 1);
         assert_eq!(card.time_left(), 1.0);
         assert!(!card.pass(4_000));
         card.copy(false);

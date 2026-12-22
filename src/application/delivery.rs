@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use super::{
-    ports::{DeliveryFailure, Destination, Receipt},
+    ports::{CodeOutlet, DeliveryFailure, Destination, Receipt},
     session::Ending,
 };
 use crate::domain::texts::{PLACEHOLDER, Texts};
@@ -14,12 +14,14 @@ pub struct Destinations {
     pub pins: Rc<dyn Destination>,
     pub scrolling: Rc<dyn Destination>,
     pub recording: Rc<dyn Destination>,
+    pub code_copy: Rc<dyn CodeOutlet>,
+    pub browser: Rc<dyn CodeOutlet>,
 }
 
 impl Destinations {
     pub fn for_ending(&self, ending: Ending) -> Option<Rc<dyn Destination>> {
         match ending {
-            Ending::Cancel => None,
+            Ending::Cancel | Ending::CopyCode | Ending::OpenLink => None,
             Ending::Copy => Some(Rc::clone(&self.clipboard)),
             Ending::CopyText => Some(Rc::clone(&self.text)),
             Ending::Save => Some(Rc::clone(&self.file)),
@@ -27,6 +29,14 @@ impl Destinations {
             Ending::Pin => Some(Rc::clone(&self.pins)),
             Ending::Scroll => Some(Rc::clone(&self.scrolling)),
             Ending::Record => Some(Rc::clone(&self.recording)),
+        }
+    }
+
+    pub fn for_code(&self, ending: Ending) -> Option<Rc<dyn CodeOutlet>> {
+        match ending {
+            Ending::CopyCode => Some(Rc::clone(&self.code_copy)),
+            Ending::OpenLink => Some(Rc::clone(&self.browser)),
+            _ => None,
         }
     }
 }

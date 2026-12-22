@@ -21,13 +21,13 @@ use crate::{
 
 const NANOSECONDS_PER_UNIT: u64 = 100;
 
-fn area_drawn(clips: &[&Clip], bounds: Rect) -> Option<Rect> {
+pub fn area_drawn(clips: &[&Clip], bounds: Rect) -> Option<Rect> {
     let drawn = clips.iter().map(|clip| clip.shape.bounds()).reduce(Rect::union)?;
 
     nv12::even(drawn.inflated(INK_REACH)).intersection(bounds)
 }
 
-fn drawn_over(picture: &Image, area: Rect, clips: &[&Clip], fonts: &Fonts) -> Option<Frame> {
+pub fn drawn_over(picture: &Image, area: Rect, clips: &[&Clip], fonts: &Fonts) -> Option<Frame> {
     let clean = Frame::from_image(picture).ok()?;
     let mut drawn = clean.region(area).ok()?;
 

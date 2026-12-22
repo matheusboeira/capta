@@ -36,7 +36,9 @@ use self::video_editor_window::VideoKit;
 use crate::{
     application::{
         delivery::Destinations,
-        ports::{AreaMemory, CaptureMemory, ChoiceMemory, Destination, ElementFinder, SettingsStore, WordReader},
+        ports::{
+            AreaMemory, CaptureMemory, ChoiceMemory, CodeReader, Destination, ElementFinder, SettingsStore, WordReader,
+        },
     },
     domain::{
         picture::Picture,
@@ -65,6 +67,7 @@ pub struct CaptureKit {
     pub last_choices: Rc<dyn ChoiceMemory>,
     pub elements: Rc<dyn ElementFinder>,
     pub words: Rc<dyn WordReader>,
+    pub codes: Rc<dyn CodeReader>,
     pub destinations: Destinations,
     pub clipboard_as_is: Rc<dyn Destination>,
     pub previews: Rc<dyn Destination>,

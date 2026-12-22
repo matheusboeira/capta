@@ -19,7 +19,7 @@ use windows::{
 
 use super::screenshots;
 use crate::{
-    application::ports::{DeliveryFailure, Destination, Receipt, SettingsStore},
+    application::ports::{CodeOutlet, DeliveryFailure, Destination, Receipt, SettingsStore},
     domain::{geometry::Rect, image::Image, picture::Picture, shapes::Color},
 };
 
@@ -48,6 +48,12 @@ impl Clipboard {
 impl Destination for Clipboard {
     fn deliver(&self, picture: &Picture, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
         copy(self.owner, &picture.image).map(|_| Receipt::Copied).map_err(|_| DeliveryFailure::ClipboardBusy)
+    }
+}
+
+impl CodeOutlet for Clipboard {
+    fn take(&self, text: &str) -> std::result::Result<Receipt, DeliveryFailure> {
+        copy_text(self.owner, text).map(|_| Receipt::Copied).map_err(|_| DeliveryFailure::ClipboardBusy)
     }
 }
 

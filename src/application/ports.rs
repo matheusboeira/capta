@@ -11,6 +11,7 @@ use crate::domain::{
     montage::{Millis, Montage},
     picture::Picture,
     private_data::Word,
+    qr::QrCode,
     release::Release,
     settings::{FrameRate, Settings},
     toolbar::LastChoices,
@@ -29,6 +30,7 @@ pub enum Receipt {
     Recording,
     Recorded(PathBuf),
     Dropped,
+    Opened,
 }
 
 impl Receipt {
@@ -40,7 +42,8 @@ impl Receipt {
             | Receipt::Scrolling
             | Receipt::Recording
             | Receipt::Recorded(_)
-            | Receipt::Dropped => None,
+            | Receipt::Dropped
+            | Receipt::Opened => None,
         }
     }
 
@@ -64,6 +67,7 @@ pub enum DeliveryFailure {
     NotRead,
     TooWideToRead(i32),
     NoText,
+    LinkNotOpened,
     Cancelled,
 }
 
@@ -119,6 +123,14 @@ pub trait WordReader {
     fn read(&self, picture: Image) -> Receiver<Lines>;
 }
 
+pub trait CodeReader {
+    fn read(&self, picture: Image) -> Receiver<Vec<QrCode>>;
+}
+
+pub trait CodeOutlet {
+    fn take(&self, text: &str) -> Result<Receipt, DeliveryFailure>;
+}
+
 pub trait VideoRecorder {
     fn start(&self, size: Size, sounds: [bool; 2], fastest: FrameRate) -> Option<Box<dyn VideoTake>>;
     fn shrink(&self, video: &Path, size: Size, length: Duration) -> Box<dyn ShrinkJob>;
@@ -159,6 +171,7 @@ pub trait VideoStudio {
     fn facts_of(&self, video: &Path) -> Option<FilmFacts>;
     fn open(&self, video: &Path, wake: Wake) -> Box<dyn Film>;
     fn render(&self, order: EditOrder) -> Box<dyn ShrinkJob>;
+    fn render_gif(&self, order: EditOrder) -> Box<dyn ShrinkJob>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -32,6 +32,9 @@ pub const UNDO: Icon = Icon(undo);
 pub const REDO: Icon = Icon(redo);
 pub const COPY: Icon = Icon(copy);
 pub const COPY_TEXT: Icon = Icon(copy_text);
+pub const LINK: Icon = Icon(link);
+pub const PAYMENT: Icon = Icon(payment);
+pub const WARNING: Icon = Icon(warning);
 pub const TRASH: Icon = Icon(trash);
 pub const MINUS: Icon = Icon(minus);
 pub const PLUS: Icon = Icon(plus);
@@ -331,6 +334,33 @@ fn copy_text(path: &mut PathBuilder) {
     lines(path, &[at(8.0, 20.0), at(4.0, 20.0), at(4.0, 16.0)]);
     lines(path, &[at(8.0, 9.5), at(16.0, 9.5)]);
     lines(path, &[at(8.0, 14.5), at(13.0, 14.5)]);
+}
+
+fn link(path: &mut PathBuilder) {
+    path.move_to(10.0, 14.0);
+    path.cubic_to(11.57, 15.57, 14.13, 15.57, 15.7, 14.0);
+    path.line_to(19.0, 10.7);
+    path.cubic_to(20.57, 9.13, 20.57, 6.57, 19.0, 5.0);
+    path.cubic_to(17.43, 3.43, 14.87, 3.43, 13.3, 5.0);
+    path.line_to(12.0, 6.3);
+    path.move_to(14.0, 10.0);
+    path.cubic_to(12.43, 8.43, 9.87, 8.43, 8.3, 10.0);
+    path.line_to(5.0, 13.3);
+    path.cubic_to(3.43, 14.87, 3.43, 17.43, 5.0, 19.0);
+    path.cubic_to(6.57, 20.57, 9.13, 20.57, 10.7, 19.0);
+    path.line_to(12.0, 17.7);
+}
+
+fn payment(path: &mut PathBuilder) {
+    closed(path, &[at(12.0, 3.5), at(20.5, 12.0), at(12.0, 20.5), at(3.5, 12.0)]);
+    lines(path, &[at(8.0, 8.0), at(12.0, 12.0), at(16.0, 8.0)]);
+    lines(path, &[at(8.0, 16.0), at(12.0, 12.0), at(16.0, 16.0)]);
+}
+
+fn warning(path: &mut PathBuilder) {
+    closed(path, &[at(12.0, 4.0), at(21.0, 19.5), at(3.0, 19.5)]);
+    lines(path, &[at(12.0, 10.0), at(12.0, 14.5)]);
+    lines(path, &[at(12.0, 17.0), at(12.0, 17.0 + DOT_LENGTH)]);
 }
 
 fn trash(path: &mut PathBuilder) {

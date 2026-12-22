@@ -460,13 +460,16 @@ impl EditingWindow {
         let outcome = self.editor.borrow_mut().check_the_rendering();
 
         if let Outcome::Finished { file, purpose } = &outcome {
-            self.remember_the_edit(file);
+            if *purpose != Purpose::Gif {
+                self.remember_the_edit(file);
+            }
+
             self.deliver(window, file, *purpose);
         }
 
         if outcome == Outcome::Pending {
-            let saving = self.editor.borrow().transport().save;
-            repaint_area(window, saving);
+            let row = self.editor.borrow().transport();
+            repaint_area(window, row.gif.union(row.save));
             return HANDLED;
         }
 
@@ -488,7 +491,7 @@ impl EditingWindow {
 
         match is_delivered {
             true => editor.tell_finished(file, purpose),
-            false => editor.tell_not_copied(),
+            false => editor.tell_not_copied(purpose),
         }
     }
 
