@@ -1,7 +1,10 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    sync::mpsc::{Receiver, TryRecvError},
+    sync::{
+        Arc,
+        mpsc::{Receiver, TryRecvError},
+    },
 };
 
 use windows::{
@@ -29,6 +32,7 @@ use super::{
     CaptureKit, app_window,
     chrome_painter::{ChromePainter, desk},
     copied_card, editor_window,
+    flattening::{Drawn, Sheet},
     map_rail::MapRail,
     messages::{
         LastPress, WM_MOUSELEAVE, ask_for_leave_notice, client_origin, cursor_position, held_modifiers, is_alt_held,
@@ -56,9 +60,8 @@ use crate::{
         geometry::{Point, Rect, Size},
         image::Image,
         input::{Cursor, Modifiers},
-        layers::Layer,
         paper::paper_color,
-        shapes::Shape,
+        picture::{Drawings, Editable, Picture},
         texts::Texts,
     },
     infrastructure::{
@@ -66,9 +69,7 @@ use crate::{
         fonts::Fonts,
         frame::{Frame, dim},
         gdi::{from_win_rect, update_areas, win_rect},
-        process,
-        renderer::FrameCanvas,
-        screen_areas,
+        process, screen_areas,
         text_reader::TextCopy,
         theme,
         window_frame::wait_for_the_next_frame,
@@ -149,10 +150,10 @@ pub fn open(app_window: HWND, kit: Rc<CaptureKit>, preset: Option<Rect>) -> Resu
 
 pub fn draw_in(window: HWND, kit: Rc<CaptureKit>, picture: Frame, mut editing: Editing) {
     let (app_window, area, selecting) = (editing.kit.app_window, editing.area, editing.selecting);
-    let (layers, is_saved) = (std::mem::take(&mut editing.layers), editing.is_saved);
+    let (drawings, is_saved) = (std::mem::take(&mut editing.drawings), editing.is_saved);
     let stage = editing.stage_in(window, &picture);
     let overlay = Overlay::new(app_window, kit, picture, stage);
-    overlay.start_on_picture(layers, selecting);
+    overlay.start_on_picture(drawings, selecting);
 
     if is_saved {
         overlay.session.borrow_mut().keep_as_saved();
@@ -170,7 +171,7 @@ pub struct Editing {
     pub bar: WindowBar,
     pub room: Box<dyn Room>,
     pub viewport: Viewport,
-    pub layers: Vec<Layer>,
+    pub drawings: Drawings,
     pub is_saved: bool,
     pub selecting: fn(&mut CaptureSession),
     pub pinning: Pinning,
@@ -332,7 +333,7 @@ struct Handover {
     app_window: HWND,
     texts: &'static Texts,
     destination: Rc<dyn Destination>,
-    image: Result<Image>,
+    picture: Result<Picture>,
     place: Rect,
 }
 
@@ -394,8 +395,8 @@ fn end_capture(window: HWND, ending: Ending) {
     let is_a_copy = ending == Ending::Copy && delivery == Some(Ok(Receipt::Copied));
     handover.announce(delivery);
 
-    if is_a_copy && let Ok(image) = handover.image {
-        copied_card::show(handover.app_window, image, handover.place);
+    if is_a_copy && let Ok(picture) = handover.picture {
+        copied_card::show(handover.app_window, picture, handover.place);
     }
 }
 
@@ -581,7 +582,7 @@ impl Header for TitledHeader {
 
 impl Handover {
     fn deliver(&self) -> Option<std::result::Result<Receipt, DeliveryFailure>> {
-        self.image.as_ref().ok().map(|image| self.destination.deliver(image, self.place))
+        self.picture.as_ref().ok().map(|picture| self.destination.deliver(picture, self.place))
     }
 
     fn announce(&self, delivery: Option<std::result::Result<Receipt, DeliveryFailure>>) {
@@ -1104,16 +1105,16 @@ impl Overlay {
         let mut part = Frame::blank(area.size())?;
         let nothing = Rect::sized(area.origin(), Size::default());
         let hole = session.lit_area().and_then(|lit| lit.intersection(area)).unwrap_or(nothing);
-        self.lay(&mut part, area.origin(), hole, std::convert::identity);
+        self.sheet().lay(&mut part, area.origin(), hole, std::convert::identity);
         self.veil(&mut part, area.origin(), hole, session);
-        self.draw_shapes(&mut part, area.origin(), hole, session.shapes());
+        self.sheet().draw((&mut part, area.origin()), hole, session.shapes(), &self.text_fonts.0);
         let bands = area.around_hole(hole).into_iter().filter_map(|band| band.intersection(self.screen.bounds()));
 
         for band in bands {
             part.copy_area(&self.screen, band, area.origin(), dim);
         }
 
-        self.draw_shapes(&mut part, area.origin(), area, session.measures());
+        self.sheet().draw((&mut part, area.origin()), area, session.measures(), &self.text_fonts.0);
 
         Ok(part)
     }
@@ -1128,34 +1129,12 @@ impl Overlay {
 
     fn veil(&self, frame: &mut Frame, origin: Point, area: Rect, session: &CaptureSession) {
         for band in session.veiled(area) {
-            self.lay(frame, origin, band, dim);
+            self.sheet().lay(frame, origin, band, dim);
         }
     }
 
-    fn lay(&self, frame: &mut Frame, origin: Point, area: Rect, shade: impl Fn(u32) -> u32) {
-        let nothing = Rect::sized(area.origin(), Size::default());
-        let picture = area.intersection(self.screen.bounds()).unwrap_or(nothing);
-
-        for band in area.around_hole(picture) {
-            frame.fill(band, origin, shade(self.paper_color));
-        }
-
-        frame.copy_area(&self.screen, picture, origin, shade);
-    }
-
-    fn draw_shapes<'a>(
-        &self,
-        frame: &mut Frame,
-        origin: Point,
-        area: Rect,
-        shapes: impl Iterator<Item = &'a (dyn Shape + 'static)>,
-    ) {
-        let mut canvas = FrameCanvas::new(frame, origin, &self.screen, &self.text_fonts.0);
-        let touching = shapes.filter(|shape| shape.bounds().intersection(area).is_some());
-
-        for shape in touching {
-            shape.draw(&mut canvas);
-        }
+    fn sheet(&self) -> Sheet<'_> {
+        Sheet { picture: &self.screen, paper_color: self.paper_color }
     }
 
     fn start_on(&self, preset: Option<Rect>, to_window: Point) {
@@ -1187,16 +1166,15 @@ impl Overlay {
         }
     }
 
-    fn start_on_picture(&self, layers: Vec<Layer>, selecting: fn(&mut CaptureSession)) {
+    fn start_on_picture(&self, drawings: Drawings, selecting: fn(&mut CaptureSession)) {
         let mut session = self.session.borrow_mut();
         session.keep_choices(self.kit.last_choices.recall_choices());
-        session.keep_drawings(layers);
+        session.draw_on_the_picture(drawings);
 
         if !self.kit.settings.load().shows_loupe {
             session.turn_off_loupe();
         }
 
-        session.draw_around_the_picture();
         session.preselect(self.screen.bounds());
         selecting(&mut session);
     }
@@ -1210,7 +1188,7 @@ impl Overlay {
             app_window: self.app_window,
             texts: self.kit.texts(),
             destination,
-            image: self.export(ending),
+            picture: self.picture(ending),
             place: self.on_screen(window, exported),
         })
     }
@@ -1239,12 +1217,25 @@ impl Overlay {
     }
 
     fn flattened(&self, area: Rect, session: &CaptureSession) -> Result<Frame> {
-        let mut region = Frame::blank(area.size())?;
-        self.lay(&mut region, area.origin(), area, std::convert::identity);
-        self.veil(&mut region, area.origin(), area, session);
-        self.draw_shapes(&mut region, area.origin(), area, session.shapes());
+        let shapes: Vec<Drawn<'_>> = session.shapes().collect();
 
-        Ok(region)
+        self.sheet().flattened(area, &shapes, &self.text_fonts.0)
+    }
+
+    fn editable(&self, area: Rect, session: &CaptureSession) -> Option<Editable> {
+        let drawings = session.drawings_over(area);
+        let kept = area.intersection(self.screen.bounds()).filter(|_| !drawings.shapes.is_empty())?;
+        let original = self.screen.region(kept).ok()?;
+
+        Some(Editable { original: Arc::new(original.image()), drawings })
+    }
+
+    fn picture(&self, ending: Ending) -> Result<Picture> {
+        let session = self.session.borrow();
+        let area = session.exported_area(ending).filter(|_| ending.keeps_drawings());
+        let editable = area.and_then(|area| self.editable(area, &session)).map(Rc::new);
+
+        Ok(Picture { image: self.export(ending)?, editable })
     }
 
     fn drawn_picture(&self) -> Result<Option<DrawnPicture>> {
@@ -1273,7 +1264,7 @@ impl Overlay {
     }
 
     fn read_text(&self, window: HWND, copy: &TextCopy, handover: Handover) {
-        let Ok(image) = handover.image else {
+        let Ok(Picture { image, .. }) = handover.picture else {
             app_window::announce_failure(self.app_window, self.kit.texts().capture_failed, self.kit.texts());
             return;
         };
@@ -1338,18 +1329,34 @@ impl Overlay {
         self.change(window, CaptureSession::hide_report)
     }
 
+    fn cut_out(&self, part: DrawnPicture) -> PinnedPicture {
+        let session = self.session.borrow();
+        let drawings = session.drawings_over(part.area());
+
+        match self.screen.region(part.area()) {
+            Ok(original) if !drawings.shapes.is_empty() => PinnedPicture {
+                original,
+                drawings,
+                is_saved: Cell::new(session.is_saved()),
+                corner: part.corner,
+                drawn: Some(DrawnPicture { corner: Point::default(), ..part }),
+            },
+            _ => PinnedPicture::cut(part),
+        }
+    }
+
     fn pin_in(self, window: HWND, drawn: Option<DrawnPicture>) {
         let whole = self.screen.bounds();
 
         let picture = match drawn {
-            Some(part) if part.area().union(whole) != part.area() => PinnedPicture::cut(part),
+            Some(part) if part.area().union(whole) != part.area() => self.cut_out(part),
             drawn => {
                 let mut session = self.session.into_inner();
-                let layers = session.finished_drawings();
+                let drawings = session.finished_drawings();
 
                 PinnedPicture {
                     original: self.screen,
-                    layers,
+                    drawings,
                     is_saved: Cell::new(session.is_saved()),
                     drawn,
                     corner: Point::default(),
@@ -1407,8 +1414,16 @@ mod tests {
             page_window::PageWindow,
             pin::{Pin, PinKind, PinLook, Standing},
         },
-        domain::{geometry::Scale, spine::Spine, texts::PORTUGUESE, toolbar::Placement},
-        infrastructure::fonts::CHROME_FACE,
+        domain::{
+            geometry::Scale,
+            layers::Layer,
+            shapes::{Badge, PALETTE},
+            spine::Spine,
+            texts::PORTUGUESE,
+            toolbar::Placement,
+        },
+        infrastructure::{fonts::CHROME_FACE, frame::tests::frame_of},
+        interface::settings_window::tests::kit,
     };
 
     const WORK: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1032 };
@@ -1428,6 +1443,64 @@ mod tests {
         session.preselect(whole);
 
         session.chrome().and_then(|chrome| chrome.toolbar).unwrap().panel
+    }
+
+    fn drawn_on(picture: Frame, badges: [Point; 2]) -> Overlay {
+        let scale = Scale::from_dpi(96);
+        let look = PinLook { kind: PinKind::Capture, words: &PORTUGUESE };
+        let bar = WindowBar::of_a_pin(picture.size(), look, scale, chrome_text().measure);
+
+        let stage = Stage {
+            viewport: Viewport::of_a_pin(picture.size(), Rect::default(), scale),
+            started_as: WindowState::Restored,
+            exit: Box::new(ScreenExit),
+            header: Box::new(TitledHeader { bar: RefCell::new(bar) }),
+            room: None,
+            rail: None,
+            pinning: None,
+            backdrop: 0,
+            paper_color: 0,
+        };
+
+        let badge = |(index, at): (usize, Point)| Rc::new(Badge::new(at, index + 1, PALETTE[0], 20)) as Layer;
+        let shapes = badges.into_iter().enumerate().map(badge).collect();
+        let overlay = Overlay::new(HWND::default(), Rc::new(kit()), picture, stage);
+        overlay.start_on_picture(Drawings { shapes, grows: true }, CaptureSession::draw_on_a_pin);
+
+        overlay
+    }
+
+    #[test]
+    fn a_pin_cut_with_the_pencil_keeps_its_drawings_apart_from_the_picture() {
+        let pixels: Vec<u32> = (0..200 * 100).map(|index| 0xFF00_0000 | index).collect();
+        let part = Rect { left: 80, top: 20, right: 180, bottom: 90 };
+        let overlay = drawn_on(frame_of(200, &pixels), [Point { x: 120, y: 50 }, Point { x: 150, y: 60 }]);
+        overlay.session.borrow_mut().preselect(part);
+        let cut = overlay.cut_out(overlay.drawn_picture().unwrap().unwrap());
+        let centers: Vec<Rect> = cut.drawings.shapes.iter().map(|shape| shape.bounds()).collect();
+        let shown = cut.drawn.as_ref().unwrap();
+
+        assert_eq!(cut.corner, part.origin());
+        assert_eq!(
+            (cut.original.size(), shown.frame.size(), shown.corner),
+            (part.size(), part.size(), Point::default())
+        );
+        assert_eq!(cut.original.pixel(Point::default()), Some(pixels[20 * 200 + 80]));
+        assert_eq!(centers.iter().map(|bounds| bounds.left).collect::<Vec<_>>(), [28, 58]);
+        assert!(shown.frame.pixels() != cut.original.pixels());
+    }
+
+    #[test]
+    fn a_saved_area_takes_the_picture_under_its_drawings_and_a_color_takes_none() {
+        let pixels: Vec<u32> = (0..200 * 100).map(|index| 0xFF00_0000 | index).collect();
+        let overlay = drawn_on(frame_of(200, &pixels), [Point { x: 60, y: 50 }, Point { x: 150, y: 60 }]);
+        let saved = overlay.picture(Ending::Save).unwrap();
+        let editable = saved.editable.unwrap();
+
+        assert!(editable.original.bgra_pixels == pixels);
+        assert!(saved.image.bgra_pixels != pixels);
+        assert_eq!((editable.drawings.shapes.len(), editable.drawings.grows), (2, true));
+        assert!(overlay.picture(Ending::CopyText).unwrap().editable.is_none());
     }
 
     #[test]

@@ -8,10 +8,13 @@ use std::{
 
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 
-use super::screenshots;
+use super::{
+    kept_drawings::{DrawingsToKeep, KeptDrawings, fingerprint},
+    screenshots,
+};
 use crate::{
     application::ports::{CaptureMemory, DeliveryFailure, Destination, Receipt, SettingsStore},
-    domain::{geometry::Rect, image::Image},
+    domain::{geometry::Rect, image::Image, picture::Picture},
 };
 
 const COPIES_FOLDER: &str = "copies";
@@ -20,15 +23,21 @@ pub struct KeptCopies {
     folder: PathBuf,
     memory: Rc<dyn CaptureMemory>,
     settings: Rc<dyn SettingsStore>,
+    drawings: Rc<KeptDrawings>,
     writing: RefCell<Vec<JoinHandle<()>>>,
 }
 
 impl KeptCopies {
-    pub fn new(memory: Rc<dyn CaptureMemory>, settings: Rc<dyn SettingsStore>) -> KeptCopies {
+    pub fn new(
+        memory: Rc<dyn CaptureMemory>,
+        settings: Rc<dyn SettingsStore>,
+        drawings: Rc<KeptDrawings>,
+    ) -> KeptCopies {
         KeptCopies {
             folder: screenshots::app_data_folder().join(COPIES_FOLDER),
             memory,
             settings,
+            drawings,
             writing: RefCell::new(Vec::new()),
         }
     }
@@ -49,7 +58,9 @@ impl KeptCopies {
         };
 
         for stale in files.filter(|file| !is_kept(file)) {
+            let gone = fingerprint(&stale);
             let _ = fs::remove_file(stale);
+            gone.into_iter().for_each(|copy| self.drawings.forget(copy));
         }
     }
 
@@ -66,7 +77,7 @@ impl KeptCopies {
         }
     }
 
-    fn keep(&self, image: &Image) {
+    fn keep(&self, picture: &Picture) {
         if !self.settings.load().keeps_copies {
             return;
         }
@@ -80,13 +91,13 @@ impl KeptCopies {
 
         self.remember_capture(&file);
         let copy = Image {
-            width: image.width,
-            height: image.height,
-            bgra_pixels: image.bgra_pixels.clone(),
+            bgra_pixels: picture.image.bgra_pixels.clone(),
+            ..picture.image
         };
+        let drawings = self.drawings.to_keep(picture);
         let mut writing = self.writing.borrow_mut();
         writing.retain(|writing| !writing.is_finished());
-        writing.push(thread::spawn(move || write_in_the_background(&copy, &file)));
+        writing.push(thread::spawn(move || write_in_the_background(&copy, drawings.as_ref(), &file)));
     }
 }
 
@@ -96,9 +107,13 @@ impl Drop for KeptCopies {
     }
 }
 
-fn write_in_the_background(image: &Image, file: &Path) {
+fn write_in_the_background(image: &Image, drawings: Option<&DrawingsToKeep>, file: &Path) {
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-    let _ = screenshots::write_png(image, file);
+
+    if screenshots::write_png(image, file).is_ok() {
+        drawings.into_iter().for_each(|drawings| drawings.write_for(file));
+    }
+
     unsafe { CoUninitialize() };
 }
 
@@ -125,9 +140,9 @@ impl KeepingCopy {
 }
 
 impl Destination for KeepingCopy {
-    fn deliver(&self, image: &Image, place: Rect) -> Result<Receipt, DeliveryFailure> {
-        let delivery = self.inner.deliver(image, place);
-        self.copies.keep(image);
+    fn deliver(&self, picture: &Picture, place: Rect) -> Result<Receipt, DeliveryFailure> {
+        let delivery = self.inner.deliver(picture, place);
+        self.copies.keep(picture);
 
         delivery
     }
@@ -139,14 +154,20 @@ impl Destination for KeepingCopy {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::{Cell, RefCell};
+    use std::{
+        cell::{Cell, RefCell},
+        sync::Arc,
+    };
 
     use super::*;
     use crate::{
         application::ports::SettingsNotSaved,
         domain::{
+            geometry::Point,
+            picture::{Drawings, Editable},
             recent::{self, KEPT_CAPTURES},
             settings::Settings,
+            shapes::{Badge, PALETTE},
         },
     };
 
@@ -178,7 +199,7 @@ mod tests {
     struct FixedClipboard(Result<Receipt, DeliveryFailure>);
 
     impl Destination for FixedClipboard {
-        fn deliver(&self, _image: &Image, _place: Rect) -> Result<Receipt, DeliveryFailure> {
+        fn deliver(&self, _picture: &Picture, _place: Rect) -> Result<Receipt, DeliveryFailure> {
             match &self.0 {
                 Ok(_) => Ok(Receipt::Copied),
                 Err(_) => Err(DeliveryFailure::ClipboardBusy),
@@ -191,6 +212,7 @@ mod tests {
         memory: Rc<ListMemory>,
         settings: Rc<Keeping>,
         copies: Rc<KeptCopies>,
+        drawings: Rc<KeptDrawings>,
     }
 
     impl Bench {
@@ -201,14 +223,17 @@ mod tests {
             let memory = Rc::new(ListMemory(RefCell::new(Vec::new())));
             let settings = Rc::new(Keeping(Cell::new(true)));
 
+            let drawings = Rc::new(KeptDrawings::in_folder(folder.join("drawings"), memory.clone(), settings.clone()));
+
             let copies = Rc::new(KeptCopies {
                 folder: folder.clone(),
                 memory: memory.clone(),
                 settings: settings.clone(),
+                drawings: drawings.clone(),
                 writing: RefCell::new(Vec::new()),
             });
 
-            Bench { folder, memory, settings, copies }
+            Bench { folder, memory, settings, copies, drawings }
         }
 
         fn copy(&self, clipboard: Result<Receipt, DeliveryFailure>) {
@@ -218,7 +243,7 @@ mod tests {
 
         fn copy_without_waiting(&self, clipboard: Result<Receipt, DeliveryFailure>) {
             let destination = KeepingCopy::new(Rc::new(FixedClipboard(clipboard)), self.copies.clone());
-            let _ = destination.deliver(&pixel(), Rect::default());
+            let _ = destination.deliver(&Picture::from(pixel()), Rect::default());
         }
 
         fn files(&self) -> usize {
@@ -295,6 +320,27 @@ mod tests {
         bench.copy(Ok(Receipt::Copied));
 
         assert!(file.exists());
+    }
+
+    #[test]
+    fn the_drawings_of_a_copy_are_kept_with_it_and_go_away_with_it() {
+        let bench = Bench::new("drawn");
+        let badge = Badge::new(Point::default(), 4, PALETTE[0], 20);
+        let drawings = Drawings { shapes: vec![Rc::new(badge)], grows: true };
+        let editable = Editable { original: Arc::new(pixel()), drawings };
+        let picture = Picture { image: pixel(), editable: Some(Rc::new(editable)) };
+        let _ = KeepingCopy::new(Rc::new(FixedClipboard(Ok(Receipt::Copied))), bench.copies.clone())
+            .deliver(&picture, Rect::default());
+        bench.copies.finish_writing();
+        let copy = bench.memory.recall_captures().remove(0);
+
+        assert_eq!(bench.drawings.find(&copy).unwrap().drawings.shapes[0].number(), Some(4));
+
+        bench.settings.0.set(false);
+        bench.copies.tidy();
+
+        assert!(!copy.exists());
+        assert_eq!(fs::read_dir(bench.folder.join("drawings")).unwrap().count(), 0);
     }
 
     #[test]

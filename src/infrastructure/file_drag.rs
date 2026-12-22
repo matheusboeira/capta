@@ -14,7 +14,7 @@ use windows::{
 use super::screenshots;
 use crate::{
     application::ports::{DeliveryFailure, Destination, Receipt},
-    domain::{geometry::Rect, image::Image},
+    domain::{geometry::Rect, picture::Picture},
 };
 
 const DRAGGED_FOLDER: &str = "capta";
@@ -22,8 +22,9 @@ const DRAGGED_FOLDER: &str = "capta";
 pub struct FileDrag;
 
 impl Destination for FileDrag {
-    fn deliver(&self, image: &Image, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
-        let file = screenshots::write_png_in(image, &dragged_folder()).map_err(|_| DeliveryFailure::NotSaved)?;
+    fn deliver(&self, picture: &Picture, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
+        let file =
+            screenshots::write_png_in(&picture.image, &dragged_folder()).map_err(|_| DeliveryFailure::NotSaved)?;
 
         match drag(&file) {
             Ok(DROPEFFECT_NONE) => Err(DeliveryFailure::Cancelled),
@@ -73,6 +74,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::domain::image::Image;
 
     #[test]
     fn a_dragged_capture_is_offered_as_a_file() {

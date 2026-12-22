@@ -35,6 +35,7 @@ use crate::{
     domain::{
         geometry::{Point, Rect, Scale, Size},
         image::Image,
+        picture::Picture,
     },
     infrastructure::{frame::Frame, screen_areas::work_area_around, theme},
 };
@@ -49,7 +50,7 @@ const NO_CLASS_STYLE: WNDCLASS_STYLES = WNDCLASS_STYLES(0);
 struct CardWindow {
     app_window: HWND,
     kit: Rc<CaptureKit>,
-    image: Rc<Image>,
+    picture: Rc<Picture>,
     place: Rect,
     area: Rect,
     scale: Scale,
@@ -64,12 +65,12 @@ pub fn register_class() -> Result<()> {
     register(CARD_CLASS, Some(card_proc), NO_CLASS_STYLE)
 }
 
-pub fn show(app_window: HWND, image: Image, place: Rect) {
+pub fn show(app_window: HWND, picture: Picture, place: Rect) {
     let kit = app_window::capture_kit(app_window).filter(|kit| kit.settings.load().shows_copy);
 
     if let Some(kit) = kit {
         leave();
-        let _ = open(app_window, kit, image, place);
+        let _ = open(app_window, kit, picture, place);
     }
 }
 
@@ -79,10 +80,10 @@ pub fn leave() {
     }
 }
 
-fn open(app_window: HWND, kit: Rc<CaptureKit>, image: Image, place: Rect) -> Result<()> {
+fn open(app_window: HWND, kit: Rc<CaptureKit>, picture: Picture, place: Rect) -> Result<()> {
     let work = work_area_around(place).unwrap_or(place);
     let window = create_layered_window(CARD_CLASS, Rect::sized(work.center(), Size::default()))?;
-    let (scale, size) = (scale_of(window), Size { width: image.width, height: image.height });
+    let (scale, size) = (scale_of(window), Size { width: picture.image.width, height: picture.image.height });
     let card = CopiedCard::new(size, scale, kit.texts());
     let area = card.place_in(work);
     let painter = ChromePainter::new(Rc::clone(&kit.chrome_fonts), scale, theme::system_theme());
@@ -90,8 +91,8 @@ fn open(app_window: HWND, kit: Rc<CaptureKit>, image: Image, place: Rect) -> Res
     let state = CardWindow {
         app_window,
         kit,
-        preview: preview_of(&image, card.picture().size())?,
-        image: Rc::new(image),
+        preview: preview_of(&picture.image, card.picture().size())?,
+        picture: Rc::new(picture),
         place,
         area,
         scale,
@@ -159,9 +160,10 @@ fn drag_out(window: HWND, at: Point) {
         return;
     }
 
-    let (app_window, kit, image, place) = (card.app_window, Rc::clone(&card.kit), Rc::clone(&card.image), card.place);
+    let (app_window, kit, picture, place) =
+        (card.app_window, Rc::clone(&card.kit), Rc::clone(&card.picture), card.place);
     let _ = unsafe { KillTimer(Some(window), COUNT_TIMER) };
-    let delivery = kit.file_drag.deliver(&image, place);
+    let delivery = kit.file_drag.deliver(&picture, place);
 
     match delivery.is_ok() {
         true => window_state::close(window),
@@ -226,12 +228,12 @@ impl CardWindow {
 
     fn click(&self, window: HWND, at: Point) -> Option<LRESULT> {
         let action = self.press.finish(self.card.borrow().action_at(at))?;
-        let (app_window, kit, image, place) =
-            (self.app_window, Rc::clone(&self.kit), Rc::clone(&self.image), self.place);
+        let (app_window, kit, picture, place) =
+            (self.app_window, Rc::clone(&self.kit), Rc::clone(&self.picture), self.place);
         put_away(window);
 
         if let Some(destination) = destination_of(action, &kit) {
-            app_window::announce(app_window, &destination.deliver(&image, place), kit.texts());
+            app_window::announce(app_window, &destination.deliver(&picture, place), kit.texts());
         }
 
         window_state::close(window);

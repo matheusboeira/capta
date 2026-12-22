@@ -1,5 +1,6 @@
 use std::f32::consts::TAU;
 
+use super::notation::{Notation, Words, noted};
 use super::{
     Canvas, Color, Extra, Extras, FILL_OPACITY, Ink, Measure, Shape, Stroke, Thickening, Tool, is_near_path, reach,
     span::Span, thicker,
@@ -17,6 +18,14 @@ pub struct Ellipse {
 }
 
 impl Ellipse {
+    pub fn read(words: &mut Words<'_>) -> Option<Box<dyn Shape>> {
+        Some(Box::new(Ellipse {
+            span: Span::read(words)?,
+            ink: Ink::read(words)?,
+            extras: Extras::read(words)?,
+        }))
+    }
+
     pub fn new(at: Point, ink: Ink) -> Ellipse {
         Ellipse { span: Span::starting_at(at), ink, extras: Extras::NONE }
     }
@@ -83,6 +92,10 @@ impl Shape for Ellipse {
 
     fn with_extras(&self, extras: Extras) -> Option<Box<dyn Shape>> {
         Some(Box::new(Ellipse { extras, ..self.clone() }))
+    }
+
+    fn noted(&self) -> Option<String> {
+        noted("ellipse", &[&self.span, &self.ink, &self.extras])
     }
 }
 

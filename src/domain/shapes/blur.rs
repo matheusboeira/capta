@@ -1,3 +1,4 @@
+use super::notation::{Notation, Words, noted};
 use super::{Canvas, Color, Ink, Measure, Shape, Stroke, Thickening, Tool, span::Span};
 use crate::domain::geometry::{Point, Rect};
 
@@ -11,6 +12,10 @@ pub struct Blur {
 }
 
 impl Blur {
+    pub fn read(words: &mut Words<'_>) -> Option<Box<dyn Shape>> {
+        Some(Box::new(Blur { span: Span::read(words)?, radius: i32::read(words)? }))
+    }
+
     pub fn new(at: Point, ink: Ink) -> Blur {
         Blur {
             span: Span::starting_at(at),
@@ -67,6 +72,10 @@ impl Shape for Blur {
 
     fn reshaped(&self, to: Rect, _measure: Measure<'_>) -> Box<dyn Shape> {
         Box::new(Blur { span: self.span.carried(to), ..self.clone() })
+    }
+
+    fn noted(&self) -> Option<String> {
+        noted("blur", &[&self.span, &self.radius])
     }
 }
 

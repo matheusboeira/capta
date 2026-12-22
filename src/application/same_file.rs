@@ -5,7 +5,7 @@ use std::{
 };
 
 use super::ports::{DeliveryFailure, Destination, Overwrite, Receipt};
-use crate::domain::{geometry::Rect, image::Image};
+use crate::domain::{geometry::Rect, picture::Picture};
 
 pub struct SameFile {
     first: Rc<dyn Destination>,
@@ -20,16 +20,16 @@ impl SameFile {
 }
 
 impl Destination for SameFile {
-    fn deliver(&self, image: &Image, place: Rect) -> Result<Receipt, DeliveryFailure> {
+    fn deliver(&self, picture: &Picture, place: Rect) -> Result<Receipt, DeliveryFailure> {
         let saved_to = self.saved_to.borrow().clone();
 
         let Some(file) = saved_to else {
-            let receipt = self.first.deliver(image, place)?;
+            let receipt = self.first.deliver(picture, place)?;
             self.saved_to.replace(receipt.file().map(Path::to_path_buf));
             return Ok(receipt);
         };
 
-        self.again.write_over(image, &file)
+        self.again.write_over(picture, &file)
     }
 
     fn asks_first(&self) -> bool {
@@ -40,6 +40,7 @@ impl Destination for SameFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::image::Image;
 
     struct Folder {
         names: RefCell<Vec<&'static str>>,
@@ -56,7 +57,7 @@ mod tests {
     }
 
     impl Destination for Folder {
-        fn deliver(&self, _image: &Image, _place: Rect) -> Result<Receipt, DeliveryFailure> {
+        fn deliver(&self, _picture: &Picture, _place: Rect) -> Result<Receipt, DeliveryFailure> {
             let name = self.names.borrow_mut().pop().ok_or(DeliveryFailure::Cancelled)?;
             self.written.borrow_mut().push(PathBuf::from(name));
 
@@ -69,19 +70,19 @@ mod tests {
     }
 
     impl Overwrite for Folder {
-        fn write_over(&self, _image: &Image, file: &Path) -> Result<Receipt, DeliveryFailure> {
+        fn write_over(&self, _picture: &Picture, file: &Path) -> Result<Receipt, DeliveryFailure> {
             self.written.borrow_mut().push(file.to_path_buf());
 
             Ok(Receipt::Saved(file.to_path_buf()))
         }
     }
 
-    fn image() -> Image {
-        Image { width: 1, height: 1, bgra_pixels: vec![0] }
+    fn picture() -> Picture {
+        Picture::from(Image { width: 1, height: 1, bgra_pixels: vec![0] })
     }
 
     fn save(file: &SameFile) -> Result<Receipt, DeliveryFailure> {
-        file.deliver(&image(), Rect::default())
+        file.deliver(&picture(), Rect::default())
     }
 
     #[test]

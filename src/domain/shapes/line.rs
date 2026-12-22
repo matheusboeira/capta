@@ -1,3 +1,4 @@
+use super::notation::{Notation, Words, noted};
 use super::{Canvas, Color, Ink, Measure, Shape, Stroke, Thickening, Tool, is_near_path, reach, span::Span, thicker};
 use crate::domain::geometry::{Point, Rect};
 
@@ -8,6 +9,10 @@ pub struct Line {
 }
 
 impl Line {
+    pub fn read(words: &mut Words<'_>) -> Option<Box<dyn Shape>> {
+        Some(Box::new(Line { span: Span::read(words)?, ink: Ink::read(words)? }))
+    }
+
     pub fn new(at: Point, ink: Ink) -> Line {
         Line { span: Span::starting_at(at), ink }
     }
@@ -73,6 +78,10 @@ impl Shape for Line {
             span: self.span.carried(to.deflated(reach(self.ink))),
             ..self.clone()
         })
+    }
+
+    fn noted(&self) -> Option<String> {
+        noted("line", &[&self.span, &self.ink])
     }
 }
 

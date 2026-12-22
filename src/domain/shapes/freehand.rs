@@ -1,5 +1,6 @@
 use std::f32::consts::FRAC_1_SQRT_2;
 
+use super::notation::{Notation, Words, noted};
 use super::{
     ANTIALIAS_MARGIN, Canvas, Color, Extra, Extras, Ink, Measure, Shape, Span, Stroke, Thickening, Tool, is_near_path,
     reach,
@@ -52,6 +53,14 @@ pub struct Freehand {
 }
 
 impl Freehand {
+    pub fn read(stroke: Stroke, words: &mut Words<'_>) -> Option<Box<dyn Shape>> {
+        let points = Vec::<Point>::read(words).filter(|points| points.len() >= STRAIGHT_POINTS)?;
+        let (ink, extras) = (Ink::read(words)?, Extras::read(words)?);
+        let nib = [PEN, MARKERS[usize::from(extras.has(Extra::SquareEnds))]][usize::from(stroke == Stroke::Marker)];
+
+        Some(Box::new(Freehand { points, ink, nib, extras }))
+    }
+
     pub fn pen(at: Point, ink: Ink) -> Freehand {
         Freehand { points: vec![at, at], ink, nib: PEN, extras: Extras::NONE }
     }
@@ -149,6 +158,12 @@ impl Shape for Freehand {
         let points = self.points.iter().map(|point| area.carry(*point, onto)).collect();
 
         Box::new(Freehand { points, ..self.clone() })
+    }
+
+    fn noted(&self) -> Option<String> {
+        let name = ["pen", "marker"][usize::from(self.nib.stroke == Stroke::Marker)];
+
+        noted(name, &[&self.points, &self.ink, &self.extras])
     }
 }
 

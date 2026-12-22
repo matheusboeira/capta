@@ -4,6 +4,7 @@ mod chrome_painter;
 pub mod copied_card;
 pub mod dialog;
 pub mod editor_window;
+mod flattening;
 mod floating_window;
 mod map_rail;
 mod messages;
@@ -24,17 +25,26 @@ pub mod video_preview;
 pub mod welcome_window;
 mod window_state;
 
-use std::{path::PathBuf, rc::Rc};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
+
+use windows::core::Result;
 
 use crate::{
     application::{
         delivery::Destinations,
         ports::{AreaMemory, CaptureMemory, ChoiceMemory, Destination, ElementFinder, SettingsStore, WordReader},
     },
-    domain::texts::{Texts, texts},
+    domain::{
+        picture::Picture,
+        texts::{Texts, texts},
+    },
     infrastructure::{
         fonts::Fonts,
         kept_copies::KeptCopies,
+        kept_drawings::KeptDrawings,
         keys,
         saved_captures::{self, SavedCapture},
     },
@@ -49,6 +59,7 @@ pub struct CaptureKit {
     pub recent_areas: Rc<dyn AreaMemory>,
     pub recent_captures: Rc<dyn CaptureMemory>,
     pub kept_copies: Rc<KeptCopies>,
+    pub kept_drawings: Rc<KeptDrawings>,
     pub last_choices: Rc<dyn ChoiceMemory>,
     pub elements: Rc<dyn ElementFinder>,
     pub words: Rc<dyn WordReader>,
@@ -79,6 +90,13 @@ impl CaptureKit {
         let files = self.recent_captures.recall_captures().into_iter();
 
         files.filter_map(|file| saved_captures::details(&file).map(|found| (file, found)))
+    }
+
+    pub fn capture_in(&self, file: &Path) -> Result<Picture> {
+        let image = saved_captures::read(file)?;
+        self.kept_copies.finish_writing();
+
+        Ok(Picture { image, editable: self.kept_drawings.find(file).map(Rc::new) })
     }
 
     pub fn tray_tooltip(&self) -> String {

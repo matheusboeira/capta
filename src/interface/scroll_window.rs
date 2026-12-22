@@ -43,7 +43,7 @@ use crate::{
     },
     domain::{
         geometry::{Point, Rect, Scale, Size},
-        image::Image,
+        picture::Picture,
         texts::texts,
     },
     infrastructure::{chrome_canvas::CIRCLE, fonts::Fonts, screen_areas, theme::system_theme},
@@ -83,7 +83,7 @@ impl ScrollingCaptures {
 }
 
 impl Destination for ScrollingCaptures {
-    fn deliver(&self, _image: &Image, place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
+    fn deliver(&self, _picture: &Picture, place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
         open(Rc::clone(&self.kit), place).map(|_| Receipt::Scrolling).map_err(|_| DeliveryFailure::NotStarted)
     }
 }
@@ -389,7 +389,7 @@ impl LiveScroll {
 
         if let Some(image) = image {
             let place = result_place(Size { width: image.width, height: image.height }, area, screen);
-            show_result(&kit, &image, place);
+            show_result(&kit, &Picture::from(image), place);
         }
 
         HANDLED
@@ -472,8 +472,8 @@ impl LiveScroll {
     }
 }
 
-fn show_result(kit: &ScrollKit, image: &Image, place: Rect) {
-    let delivery = kit.pins.deliver(image, place);
+fn show_result(kit: &ScrollKit, picture: &Picture, place: Rect) {
+    let delivery = kit.pins.deliver(picture, place);
 
     if delivery.is_err() {
         app_window::announce(kit.app_window, &delivery, texts(kit.settings.load().language));

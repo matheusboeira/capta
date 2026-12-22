@@ -47,6 +47,7 @@ use crate::{
     infrastructure::{
         captures_reader::{Arriving, read_texts, read_thumbnails},
         explorer,
+        kept_drawings::{Fingerprint, fingerprint},
         process::release_free_heap_memory,
         screen_areas,
         screenshots::now,
@@ -481,10 +482,14 @@ impl Captures {
             indexes.iter().filter_map(|index| kept.files.get(*index).cloned()).collect()
         };
 
+        let gone: Vec<Fingerprint> = files.iter().filter_map(|file| fingerprint(file)).collect();
+
         if !explorer::recycle(&files) {
             let texts = self.kit.texts();
             app_window::announce_failure(self.app_window, texts.delete_failed, texts);
         }
+
+        gone.into_iter().for_each(|capture| self.kit.kept_drawings.forget(capture));
 
         self.load(window);
         self.scroll_by(window, 0);

@@ -24,6 +24,7 @@ use infrastructure::{
     fonts::{CHROME_FACE, Fonts, HEADING_FACE, TEXT_FACE},
     framing::Framed,
     kept_copies::{KeepingCopy, KeptCopies},
+    kept_drawings::{KeepingDrawings, KeptDrawings},
     last_update::LastUpdate,
     logical_size::LogicalSize,
     other_copies,
@@ -124,7 +125,7 @@ fn updates_from(feed: impl ReleaseFeed + 'static) -> Updates {
 
 type Files = Rc<dyn Fn() -> Rc<dyn Destination>>;
 
-fn same_files(folder: Rc<ScreenshotsFolder>) -> Files {
+fn same_files(folder: Rc<KeepingDrawings<ScreenshotsFolder>>) -> Files {
     Rc::new(move || -> Rc<dyn Destination> { Rc::new(SameFile::new(folder.clone(), folder.clone())) })
 }
 
@@ -135,14 +136,18 @@ fn logical_files(files: Files, settings: Rc<RegistrySettings>) -> Files {
 fn capture_kit(window: HWND) -> Result<CaptureKit> {
     let settings = Rc::new(RegistrySettings::new());
     let chrome_fonts = Rc::new(Fonts::new(CHROME_FACE)?);
+    let text_fonts = Rc::new(Fonts::new(TEXT_FACE)?);
     let clipboard_as_is = Rc::new(Clipboard::new(window));
-    let kept_copies = Rc::new(KeptCopies::new(settings.clone(), settings.clone()));
+    let kept_drawings = Rc::new(KeptDrawings::new(settings.clone(), settings.clone()));
+    kept_drawings.tidy();
+    let kept_copies = Rc::new(KeptCopies::new(settings.clone(), settings.clone(), kept_drawings.clone()));
     let keeping_copy = Rc::new(KeepingCopy::new(clipboard_as_is.clone(), kept_copies.clone()));
     let clipboard: Rc<dyn Destination> = Rc::new(LogicalSize::new(keeping_copy, settings.clone()));
     let framed_as_is: Rc<dyn Destination> =
         Rc::new(KeepingCopy::new(Rc::new(Framed::new(Rc::new(SeeThroughClipboard::new(window)))), kept_copies.clone()));
     let framed_clipboard: Rc<dyn Destination> = Rc::new(LogicalSize::new(framed_as_is.clone(), settings.clone()));
-    let screenshots = Rc::new(ScreenshotsFolder::new(settings.clone()));
+    let folder = Rc::new(ScreenshotsFolder::new(settings.clone()));
+    let screenshots = Rc::new(KeepingDrawings::new(folder, kept_drawings.clone()));
     let file: Rc<dyn Destination> = Rc::new(LogicalSize::new(screenshots.clone(), settings.clone()));
     let files_as_is = same_files(screenshots.clone());
     let files = logical_files(files_as_is.clone(), settings.clone());
@@ -158,6 +163,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         file: files(),
         new_file: files,
         fonts: chrome_fonts.clone(),
+        text_fonts: text_fonts.clone(),
     });
 
     let pins = Rc::new(ScreenPins::new(pin_kit.clone()));
@@ -172,6 +178,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         file: files_as_is(),
         new_file: files_as_is,
         fonts: chrome_fonts.clone(),
+        text_fonts: text_fonts.clone(),
     });
 
     let scrolling = ScrollingCaptures::new(ScrollKit {
@@ -218,6 +225,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         recent_areas: settings.clone(),
         recent_captures: kept_copies.clone(),
         kept_copies,
+        kept_drawings,
         last_choices: settings.clone(),
         elements: Rc::new(Blueprint::default()),
         words: Rc::new(ScreenWords::new(settings.clone())),
@@ -228,7 +236,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         previews_to_draw: Rc::new(ScreenPins::previews(saved_as_is).with_the_pencil()),
         drawings,
         file_drag,
-        text_fonts: Rc::new(Fonts::new(TEXT_FACE)?),
+        text_fonts,
         chrome_fonts,
     })
 }

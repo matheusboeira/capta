@@ -32,7 +32,7 @@ const HEADING_TOP: i32 = 16;
 const HEADING_HEIGHT: i32 = 28;
 const PANEL_TOP: i32 = 60;
 const APP_ROWS: i32 = 2;
-const AFTER_ROWS: i32 = 3;
+const AFTER_ROWS: i32 = 4;
 const CAPTURE_ROWS: i32 = 4;
 const LOUPE_ROW: i32 = 1;
 const WHERE_ROWS: i32 = 2;
@@ -380,6 +380,7 @@ impl Page<'_> {
         let toggles = [
             (texts.shows_copy, texts.shows_copy_hint, Switch::ShowsCopy, settings.shows_copy),
             (texts.keeps_copies, texts.keeps_copies_hint, Switch::KeepsCopies, settings.keeps_copies),
+            (texts.keeps_drawings, texts.keeps_drawings_hint, Switch::KeepsDrawings, settings.keeps_drawings),
             (texts.notifies, texts.notifies_hint, Switch::Notifies, settings.notifies),
         ];
 
@@ -957,6 +958,7 @@ mod tests {
                 (Control::Startup, true),
                 (Control::Switch(Switch::ShowsCopy), true),
                 (Control::Switch(Switch::KeepsCopies), true),
+                (Control::Switch(Switch::KeepsDrawings), true),
                 (Control::Switch(Switch::Notifies), false)
             ]
         );
@@ -1058,8 +1060,8 @@ mod tests {
         assert_eq!(cards.len(), 2);
         assert!(labels.iter().zip(&cards).all(|(label, card)| label.left == card.left && label.bottom < card.top));
         assert!(labels[1].top > cards[0].bottom);
-        assert_eq!(switches, [1, 3]);
-        assert_eq!(dividers, [1, 2]);
+        assert_eq!(switches, [1, 4]);
+        assert_eq!(dividers, [1, 3]);
     }
 
     fn side_tabs(pieces: &[Piece]) -> Vec<(Rect, &SideTab)> {
@@ -1118,6 +1120,7 @@ mod tests {
                 Control::Startup,
                 Control::Switch(Switch::ShowsCopy),
                 Control::Switch(Switch::KeepsCopies),
+                Control::Switch(Switch::KeepsDrawings),
                 Control::Switch(Switch::Notifies),
             ]
         );

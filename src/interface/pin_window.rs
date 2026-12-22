@@ -1,6 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
+    sync::Arc,
 };
 
 use windows::{
@@ -10,12 +11,12 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
             WindowsAndMessaging::{
-                HTCAPTION, KillTimer, PostMessageW, SHOW_WINDOW_CMD, SIZE_MINIMIZED, SW_MAXIMIZE, SW_MINIMIZE,
-                SW_RESTORE, SetTimer, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CLOSE,
-                WM_COMMAND, WM_DRAWITEM, WM_ENDSESSION, WM_ENTERIDLE, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN,
-                WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MEASUREITEM, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
-                WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT, WM_QUERYENDSESSION,
-                WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SIZING, WM_TIMER,
+                DestroyWindow, HTCAPTION, KillTimer, PostMessageW, SHOW_WINDOW_CMD, SIZE_MINIMIZED, SW_MAXIMIZE,
+                SW_MINIMIZE, SW_RESTORE, SetTimer, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED,
+                WM_CLOSE, WM_COMMAND, WM_DRAWITEM, WM_ENDSESSION, WM_ENTERIDLE, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
+                WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MEASUREITEM, WM_MOUSEHWHEEL,
+                WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT,
+                WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SIZING, WM_TIMER,
             },
         },
     },
@@ -24,8 +25,9 @@ use windows::{
 
 use super::{
     app_window,
-    chrome_painter::ChromePainter,
+    chrome_painter::{ChromePainter, desk},
     editor_window,
+    flattening::Sheet,
     messages::{
         LastPress, WM_MOUSELEAVE, ask_for_leave_notice, ask_for_leave_notice_from_the_frame, client_origin,
         cursor_position, held_modifiers, is_held_down, is_modifier_key, key_from, low_word, point_from, show_cursor,
@@ -44,10 +46,10 @@ use crate::{
         session::CaptureSession,
     },
     domain::{
-        geometry::{Point, Rect},
-        image::Image,
+        geometry::{Point, Rect, Scale},
         input::{Key, Modifiers},
-        layers::Layer,
+        paper::{paper_around, paper_color},
+        picture::{Drawings, Editable, Picture},
         selection::Handle,
         texts::{Texts, texts},
     },
@@ -97,6 +99,7 @@ pub struct PinKit {
     pub file: Rc<dyn Destination>,
     pub new_file: Rc<dyn Fn() -> Rc<dyn Destination>>,
     pub fonts: Rc<Fonts>,
+    pub text_fonts: Rc<Fonts>,
 }
 
 impl PinKit {
@@ -126,7 +129,7 @@ impl DrawnPicture {
 
 pub struct PinnedPicture {
     pub original: Frame,
-    pub layers: Vec<Layer>,
+    pub drawings: Drawings,
     pub is_saved: Cell<bool>,
     pub drawn: Option<DrawnPicture>,
     pub corner: Point,
@@ -136,7 +139,7 @@ impl PinnedPicture {
     pub fn without_drawings(original: Frame) -> PinnedPicture {
         PinnedPicture {
             original,
-            layers: Vec::new(),
+            drawings: Drawings::default(),
             is_saved: Cell::new(false),
             drawn: None,
             corner: Point::default(),
@@ -148,6 +151,47 @@ impl PinnedPicture {
             corner: part.corner,
             ..PinnedPicture::without_drawings(part.frame)
         }
+    }
+
+    fn of(picture: &Picture) -> Result<PinnedPicture> {
+        let Some(editable) = &picture.editable else {
+            return Frame::from_image(&picture.image).map(PinnedPicture::without_drawings);
+        };
+
+        Ok(PinnedPicture {
+            drawings: editable.drawings.clone(),
+            is_saved: Cell::new(true),
+            ..PinnedPicture::without_drawings(Frame::from_image(&editable.original)?)
+        })
+    }
+
+    fn drawn_with(self, fonts: &Fonts, scale: Scale) -> Result<PinnedPicture> {
+        if self.drawings.shapes.is_empty() {
+            return Ok(self);
+        }
+
+        let (picture, shapes) = (self.original.bounds(), self.drawings.drawn());
+        let area = match self.drawings.grows {
+            true => paper_around(picture, shapes.iter().copied(), scale),
+            false => picture,
+        };
+        let color = paper_color(self.original.pixels(), picture.size()).unwrap_or(desk(system_theme()));
+        let frame = Sheet { picture: &self.original, paper_color: color }.flattened(area, &shapes, fonts)?;
+        fonts.forget();
+
+        Ok(PinnedPicture {
+            drawn: Some(DrawnPicture { frame, corner: area.origin() }),
+            ..self
+        })
+    }
+
+    fn picture(&self) -> Picture {
+        let editable = (!self.drawings.shapes.is_empty()).then(|| Editable {
+            original: Arc::new(self.original.image()),
+            drawings: self.drawings.clone(),
+        });
+
+        Picture { image: self.shown().image(), editable: editable.map(Rc::new) }
     }
 
     fn taken_from(&self) -> Rect {
@@ -173,7 +217,7 @@ pub struct ScreenPins {
 
 impl ScreenPins {
     pub fn new(kit: Rc<PinKit>) -> ScreenPins {
-        ScreenPins { kit, arrange: over_place, once_open: |_| {} }
+        ScreenPins { kit, arrange: over_the_whole_place, once_open: |_| {} }
     }
 
     pub fn previews(kit: Rc<PinKit>) -> ScreenPins {
@@ -184,13 +228,18 @@ impl ScreenPins {
         ScreenPins { once_open: press_the_pencil, ..self }
     }
 
-    fn open(&self, image: &Image, place: Rect) -> Result<()> {
-        let picture = Frame::from_image(image)?;
+    fn open(&self, picture: &Picture, place: Rect) -> Result<()> {
+        let pinned = PinnedPicture::of(picture)?;
         let look = self.kit.look_of(PinKind::Capture);
         let window = editor_window::create(place, look.title())?;
-        let pin = Pin::new(picture.size(), look, editor_window::scale_of(window), self.kit.fonts.clone());
-        let pin = (self.arrange)(pin, place);
-        show_in(window, self.kit.for_a_new_window(), pin, PinnedPicture::without_drawings(picture));
+        let scale = editor_window::scale_of(window);
+
+        let pinned = pinned.drawn_with(&self.kit.text_fonts, scale).inspect_err(|_| {
+            let _ = unsafe { DestroyWindow(window) };
+        })?;
+
+        let pin = Pin::new(pinned.original.size(), look, scale, self.kit.fonts.clone()).around(pinned.paper());
+        show_in(window, self.kit.for_a_new_window(), (self.arrange)(pin, place), pinned);
         (self.once_open)(window);
 
         Ok(())
@@ -198,9 +247,13 @@ impl ScreenPins {
 }
 
 impl Destination for ScreenPins {
-    fn deliver(&self, image: &Image, place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
-        self.open(image, place).map(|_| Receipt::Pinned).map_err(|_| DeliveryFailure::NotPinned)
+    fn deliver(&self, picture: &Picture, place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
+        self.open(picture, place).map(|_| Receipt::Pinned).map_err(|_| DeliveryFailure::NotPinned)
     }
+}
+
+fn over_the_whole_place(pin: Pin, place: Rect) -> Pin {
+    pin.over_the_whole(place, work_area_around(place).unwrap_or(place))
 }
 
 pub fn over_place(pin: Pin, place: Rect) -> Pin {
@@ -273,19 +326,19 @@ fn start_drawing(window: HWND) {
     pin.window_for_drawing(editor_window::standing_of(window));
     let editing = Editing {
         is_saved: picture.is_saved.get(),
-        ..drawing_on(pin, kit, picture.layers)
+        ..drawing_on(pin, kit, picture.drawings)
     };
     overlay::draw_in(window, capture_kit, picture.original, editing);
 }
 
-fn drawing_on(mut pin: Pin, kit: Rc<PinKit>, layers: Vec<Layer>) -> Editing {
+fn drawing_on(mut pin: Pin, kit: Rc<PinKit>, drawings: Drawings) -> Editing {
     Editing {
         kit: Rc::clone(&kit),
         area: pin.window(),
         bar: pin.bar_for_drawing(),
         room: Box::new(pin.room_for_drawing()),
         viewport: pin.viewport(),
-        layers,
+        drawings,
         is_saved: false,
         selecting: CaptureSession::draw_on_a_pin,
         pinning: Box::new(move |window, picture, viewport| {
@@ -355,7 +408,7 @@ impl PinnedCapture {
     }
 
     fn warn_before_closing(&self, window: HWND) -> Option<LRESULT> {
-        if self.picture.is_saved.get() || !self.pin.borrow_mut().warn_of(self.picture.layers.len()) {
+        if self.picture.is_saved.get() || !self.pin.borrow_mut().warn_of(self.picture.drawings.shapes.len()) {
             return None;
         }
 
@@ -365,7 +418,7 @@ impl PinnedCapture {
     }
 
     fn warn_before_quitting(&self, window: HWND) -> Option<LRESULT> {
-        if self.picture.is_saved.get() || self.picture.layers.is_empty() {
+        if self.picture.is_saved.get() || self.picture.drawings.shapes.is_empty() {
             return Some(editor_window::HAS_NOTHING_TO_LOSE);
         }
 
@@ -676,7 +729,7 @@ impl PinnedCapture {
     }
 
     fn deliver_to(&self, window: HWND, destination: &dyn Destination, action: CaptionAction) -> Option<LRESULT> {
-        let delivery = destination.deliver(&self.picture.shown().image(), editor_window::area_of(window));
+        let delivery = destination.deliver(&self.picture.picture(), editor_window::area_of(window));
 
         self.report(window, delivery, action)
     }
@@ -815,4 +868,147 @@ fn close(window: HWND) -> Option<LRESULT> {
     window_state::close(window);
 
     HANDLED
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        application::{chrome::ChromeText, ports::TextMeasure, session::Ending},
+        domain::{
+            geometry::Size,
+            image::Image,
+            layers::Layer,
+            shapes::{Badge, Extra, Extras, Font, Ink, PALETTE, Stroke, Text},
+            texts::PORTUGUESE,
+        },
+        infrastructure::{
+            fonts::{CHROME_FACE, TEXT_FACE},
+            frame::tests::frame_of,
+        },
+    };
+
+    const SCREEN: Size = Size { width: 640, height: 420 };
+    const AREA: Rect = Rect { left: 100, top: 60, right: 560, bottom: 380 };
+    const CURVE_ROUNDING: u8 = 10;
+    const PIXELS_OFF: usize = 3;
+    const STROKES: [Stroke; 9] = [
+        Stroke::Spotlight,
+        Stroke::Pen,
+        Stroke::Line,
+        Stroke::Arrow,
+        Stroke::Rectangle,
+        Stroke::Ellipse,
+        Stroke::Marker,
+        Stroke::Pixelate,
+        Stroke::Blur,
+    ];
+
+    fn screen() -> Frame {
+        let pixel = |index: i32| 0xFF00_0000 | (index.wrapping_mul(7919) as u32 & 0x00FF_FFFF);
+        let pixels: Vec<u32> = (0..SCREEN.width * SCREEN.height).map(|index| pixel(index / 5)).collect();
+
+        frame_of(SCREEN.width, &pixels)
+    }
+
+    fn drawn(index: usize, stroke: Stroke) -> Layer {
+        let color = PALETTE[index % PALETTE.len()];
+        let at = Point {
+            x: 120 + 140 * (index as i32 % 3),
+            y: 80 + 90 * (index as i32 / 3),
+        };
+        let mut shape = stroke.start(at, Ink { color, width: 6, opacity: 255 });
+        shape.extend(at.translated(Point { x: 60, y: 20 }));
+        shape.extend(at.translated(Point { x: 110, y: 60 }));
+        let styled = shape.with_extras(Extras::NONE.toggled(Extra::Rounded));
+
+        Layer::from(styled.unwrap_or(shape))
+    }
+
+    fn drawings(fonts: &Fonts) -> Vec<Layer> {
+        let mut text = Text::new(Point { x: 200, y: 330 }, Font { color: PALETTE[1], height: 24 });
+        "Olá, mundo".encode_utf16().for_each(|unit| text.type_unit(unit));
+        text.set_extent(fonts.measure("Olá, mundo", 24));
+        let badge = Badge::new(Point { x: 500, y: 350 }, 1, PALETTE[0], 32);
+        let strokes = STROKES.into_iter().enumerate().map(|(index, stroke)| drawn(index, stroke));
+
+        strokes.chain([Rc::new(text) as Layer, Rc::new(badge)]).collect()
+    }
+
+    fn session_with(shapes: Vec<Layer>, fonts: &Rc<Fonts>) -> CaptureSession {
+        let text = ChromeText {
+            measure: Rc::new(Fonts::new(CHROME_FACE).unwrap()),
+            texts: &PORTUGUESE,
+        };
+        let bounds = Rect::sized(Point::default(), SCREEN);
+        let mut session = CaptureSession::new(bounds, Scale::from_dpi(96), fonts.clone(), text);
+        session.draw_on_the_picture(Drawings { shapes, grows: false });
+        session.preselect(AREA);
+
+        session
+    }
+
+    fn saved(screen: &Frame, shapes: Vec<Layer>, fonts: &Rc<Fonts>) -> Picture {
+        let session = session_with(shapes, fonts);
+        let area = session.exported_area(Ending::Save).unwrap();
+        let shown: Vec<_> = session.shapes().collect();
+        let image = Sheet { picture: screen, paper_color: 0 }.flattened(area, &shown, fonts).unwrap().image();
+
+        let editable = Editable {
+            original: Arc::new(screen.region(area).unwrap().image()),
+            drawings: Drawings::from_notes(&session.drawings_over(area).notes().unwrap()).unwrap(),
+        };
+
+        Picture { image, editable: Some(Rc::new(editable)) }
+    }
+
+    fn look_alike(one: &Image, other: &Image) -> bool {
+        let gap = |(one, other): (&u32, &u32)| {
+            let channels = one.to_le_bytes().into_iter().zip(other.to_le_bytes());
+
+            channels.map(|(one, other)| one.abs_diff(other)).max().unwrap_or_default()
+        };
+
+        let gaps: Vec<u8> = one.bgra_pixels.iter().zip(&other.bgra_pixels).map(gap).filter(|gap| *gap > 0).collect();
+
+        gaps.len() <= PIXELS_OFF && gaps.iter().all(|gap| *gap <= CURVE_ROUNDING)
+    }
+
+    fn reopened(picture: &Picture, fonts: &Fonts) -> Image {
+        let pinned = PinnedPicture::of(picture).unwrap().drawn_with(fonts, Scale::from_dpi(96)).unwrap();
+
+        pinned.shown().image()
+    }
+
+    #[test]
+    fn a_reopened_capture_looks_as_it_was_saved() {
+        let (screen, fonts) = (screen(), Rc::new(Fonts::new(TEXT_FACE).unwrap()));
+
+        for shape in drawings(&fonts) {
+            let note = shape.noted().unwrap();
+            let picture = saved(&screen, vec![shape], &fonts);
+            let again = reopened(&picture, &fonts);
+
+            assert_eq!((again.width, again.height), (AREA.width(), AREA.height()), "{note}");
+            assert!(look_alike(&again, &picture.image), "{note}");
+        }
+
+        let picture = saved(&screen, drawings(&fonts), &fonts);
+
+        assert!(look_alike(&reopened(&picture, &fonts), &picture.image));
+    }
+
+    #[test]
+    fn a_pin_with_drawings_hands_over_what_it_shows_and_what_is_under_it() {
+        let (screen, fonts) = (screen(), Rc::new(Fonts::new(TEXT_FACE).unwrap()));
+        let picture = saved(&screen, drawings(&fonts), &fonts);
+        let pinned = PinnedPicture::of(&picture).unwrap().drawn_with(&fonts, Scale::from_dpi(96)).unwrap();
+        let handed = pinned.picture();
+        let editable = handed.editable.unwrap();
+
+        assert!(look_alike(&handed.image, &picture.image));
+        assert!(editable.original.bgra_pixels == screen.region(AREA).unwrap().pixels());
+        assert_eq!(editable.drawings.notes(), picture.editable.unwrap().drawings.notes());
+        assert!(PinnedPicture::without_drawings(screen).picture().editable.is_none());
+    }
 }

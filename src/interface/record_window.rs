@@ -48,8 +48,8 @@ use crate::{
     },
     domain::{
         geometry::{Point, Rect, Scale, Size},
-        image::Image,
         input::Cursor,
+        picture::Picture,
         selection::{Drag, handle_at},
         sound::Sound,
         texts::texts,
@@ -101,7 +101,7 @@ impl ScreenRecordings {
 }
 
 impl Destination for ScreenRecordings {
-    fn deliver(&self, _image: &Image, place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
+    fn deliver(&self, _picture: &Picture, place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
         open(Rc::clone(&self.kit), place).map(|_| Receipt::Recording).map_err(|_| DeliveryFailure::NotRecorded)
     }
 }

@@ -68,6 +68,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings. For the sin
 - Pin an image from the clipboard or from a file
 - Drag the thumbnail that stays in the corner for 5 seconds into a chat or a folder
 - Find any of the last 50 captures by day, or by the text inside them
+- Open one of them again and change its drawings. The picture without them stays on your computer, never inside the file you send
 
 **The app**
 

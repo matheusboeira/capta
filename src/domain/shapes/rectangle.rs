@@ -1,3 +1,4 @@
+use super::notation::{Notation, Words, noted};
 use super::{
     Canvas, Color, Extra, Extras, FILL_OPACITY, Ink, Measure, Shape, Stroke, Thickening, Tool, is_near_path, reach,
     span::Span, thicker,
@@ -22,6 +23,14 @@ pub struct Rectangle {
 }
 
 impl Rectangle {
+    pub fn read(words: &mut Words<'_>) -> Option<Box<dyn Shape>> {
+        Some(Box::new(Rectangle {
+            span: Span::read(words)?,
+            ink: Ink::read(words)?,
+            extras: Extras::read(words)?,
+        }))
+    }
+
     pub fn new(at: Point, ink: Ink) -> Rectangle {
         Rectangle { span: Span::starting_at(at), ink, extras: Extras::NONE }
     }
@@ -99,6 +108,10 @@ impl Shape for Rectangle {
 
     fn with_extras(&self, extras: Extras) -> Option<Box<dyn Shape>> {
         Some(Box::new(Rectangle { extras, ..self.clone() }))
+    }
+
+    fn noted(&self) -> Option<String> {
+        noted("rectangle", &[&self.span, &self.ink, &self.extras])
     }
 }
 

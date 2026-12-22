@@ -1,3 +1,4 @@
+use super::notation::{Notation, Words, noted};
 use super::{Canvas, Color, Measure, Shape, Stroke, Thickening, Tool, is_near_path, span::Span};
 use crate::domain::geometry::{Point, Rect};
 
@@ -7,6 +8,10 @@ pub struct Spotlight {
 }
 
 impl Spotlight {
+    pub fn read(words: &mut Words<'_>) -> Option<Box<dyn Shape>> {
+        Some(Box::new(Spotlight { span: Span::read(words)? }))
+    }
+
     pub fn new(at: Point) -> Spotlight {
         Spotlight { span: Span::starting_at(at) }
     }
@@ -64,6 +69,20 @@ impl Shape for Spotlight {
     fn spotlit(&self) -> Option<Rect> {
         Some(self.span.area())
     }
+
+    fn noted(&self) -> Option<String> {
+        noted("spotlight", &[&self.span])
+    }
+}
+
+pub fn unlit<'a>(area: Rect, shapes: impl Iterator<Item = &'a (dyn Shape + 'static)>) -> Vec<Rect> {
+    let lit: Vec<Rect> = shapes.filter_map(Shape::spotlit).collect();
+
+    if lit.is_empty() {
+        return Vec::new();
+    }
+
+    area.without(&lit)
 }
 
 #[cfg(test)]

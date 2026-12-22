@@ -211,7 +211,11 @@ impl Pin {
             height: place.height() + paper.height() - self.picture.height,
         };
 
-        self.fitted(size).within(work.size()).moored_at(place.origin().translated(paper.origin()), work)
+        self.over_the_whole(Rect::sized(place.origin().translated(paper.origin()), size), work)
+    }
+
+    pub fn over_the_whole(self, place: Rect, work: Rect) -> Pin {
+        self.fitted(place.size()).within(work.size()).moored_at(place.origin(), work)
     }
 
     pub fn previewed_in(self, work: Rect) -> Pin {

@@ -174,6 +174,7 @@ impl Content for SettingsWindow {
             Control::Tab(tab) => self.choose_tab(window, tab),
             Control::Language(language) => self.change(window, |settings| settings.language = language),
             Control::Switch(Switch::KeepsCopies) => self.toggle_keeping_copies(window),
+            Control::Switch(Switch::KeepsDrawings) => self.toggle_keeping_drawings(window),
             Control::Switch(switch) => self.change(window, |settings| toggle(settings.switched(switch))),
             Control::CheckUpdates => app_window::check_updates_now(self.app_window),
             Control::InstallUpdate => app_window::install_available_update(self.app_window),
@@ -427,6 +428,7 @@ impl SettingsWindow {
             Field::Hotkey(index) => self.reset_hotkey(window, index),
             Field::FileName => self.with_field(|field| field.write(DEFAULT_FILE_NAME)),
             Field::Switch(Switch::KeepsCopies) => self.toggle_keeping_copies(window),
+            Field::Switch(Switch::KeepsDrawings) => self.toggle_keeping_drawings(window),
             _ => self.change(window, |settings| *settings = settings.with_default(field)),
         }
     }
@@ -440,6 +442,12 @@ impl SettingsWindow {
     fn toggle_keeping_copies(&self, window: HWND) {
         self.change(window, |settings| toggle(&mut settings.keeps_copies));
         self.kit.kept_copies.tidy();
+    }
+
+    fn toggle_keeping_drawings(&self, window: HWND) {
+        self.change(window, |settings| toggle(&mut settings.keeps_drawings));
+        self.kit.kept_copies.finish_writing();
+        self.kit.kept_drawings.tidy();
     }
 
     fn change(&self, window: HWND, change: impl FnOnce(&mut Settings)) {
@@ -562,12 +570,14 @@ pub mod tests {
         },
         domain::{
             image::Image,
+            picture::Picture,
             settings::{ImageFormat, PRINT_SCREEN_HOTKEYS},
             toolbar::LastChoices,
         },
         infrastructure::{
             fonts::{CHROME_FACE, Fonts},
             kept_copies::KeptCopies,
+            kept_drawings::KeptDrawings,
         },
     };
 
@@ -639,7 +649,7 @@ pub mod tests {
     struct Nowhere;
 
     impl Destination for Nowhere {
-        fn deliver(&self, _image: &Image, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
+        fn deliver(&self, _picture: &Picture, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
             Err(DeliveryFailure::NotSaved)
         }
     }
@@ -651,7 +661,12 @@ pub mod tests {
             settings: Rc::new(DefaultSettings),
             recent_areas: Rc::new(NoArea),
             recent_captures: Rc::new(NoArea),
-            kept_copies: Rc::new(KeptCopies::new(Rc::new(NoArea), Rc::new(DefaultSettings))),
+            kept_copies: Rc::new(KeptCopies::new(
+                Rc::new(NoArea),
+                Rc::new(DefaultSettings),
+                Rc::new(KeptDrawings::new(Rc::new(NoArea), Rc::new(DefaultSettings))),
+            )),
+            kept_drawings: Rc::new(KeptDrawings::new(Rc::new(NoArea), Rc::new(DefaultSettings))),
             last_choices: Rc::new(NoArea),
             elements: Rc::new(NoElements),
             words: Rc::new(NoWords),

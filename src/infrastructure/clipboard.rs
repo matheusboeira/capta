@@ -20,7 +20,7 @@ use windows::{
 use super::screenshots;
 use crate::{
     application::ports::{DeliveryFailure, Destination, Receipt, SettingsStore},
-    domain::{geometry::Rect, image::Image, shapes::Color},
+    domain::{geometry::Rect, image::Image, picture::Picture, shapes::Color},
 };
 
 const OPEN_ATTEMPTS: u32 = 10;
@@ -46,8 +46,8 @@ impl Clipboard {
 }
 
 impl Destination for Clipboard {
-    fn deliver(&self, image: &Image, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
-        copy(self.owner, image).map(|_| Receipt::Copied).map_err(|_| DeliveryFailure::ClipboardBusy)
+    fn deliver(&self, picture: &Picture, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
+        copy(self.owner, &picture.image).map(|_| Receipt::Copied).map_err(|_| DeliveryFailure::ClipboardBusy)
     }
 }
 
@@ -62,8 +62,10 @@ impl SeeThroughClipboard {
 }
 
 impl Destination for SeeThroughClipboard {
-    fn deliver(&self, image: &Image, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
-        copy_see_through(self.owner, image).map(|_| Receipt::Copied).map_err(|_| DeliveryFailure::ClipboardBusy)
+    fn deliver(&self, picture: &Picture, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
+        copy_see_through(self.owner, &picture.image)
+            .map(|_| Receipt::Copied)
+            .map_err(|_| DeliveryFailure::ClipboardBusy)
     }
 }
 
@@ -79,9 +81,9 @@ impl ColorClipboard {
 }
 
 impl Destination for ColorClipboard {
-    fn deliver(&self, image: &Image, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
+    fn deliver(&self, picture: &Picture, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
         let format = self.settings.load().color_format;
-        let color = image.bgra_pixels.first().map(|pixel| format.write(Color::from_bgra(*pixel)));
+        let color = picture.image.bgra_pixels.first().map(|pixel| format.write(Color::from_bgra(*pixel)));
         let copied = color.ok_or_else(Error::empty).and_then(|color| copy_text(self.owner, &color));
 
         copied.map(|_| Receipt::Copied).map_err(|_| DeliveryFailure::ClipboardBusy)

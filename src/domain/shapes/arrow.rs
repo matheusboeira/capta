@@ -1,3 +1,4 @@
+use super::notation::{Notation, Words, noted};
 use super::{
     Canvas, Color, Extra, Extras, Ink, Measure, Shape, Stroke, Thickening, Tool, is_near_path, reach, span::Span,
     thicker,
@@ -27,6 +28,15 @@ struct Head {
 }
 
 impl Arrow {
+    pub fn read(words: &mut Words<'_>) -> Option<Box<dyn Shape>> {
+        Some(Box::new(Arrow {
+            span: Span::read(words)?,
+            bend: Point::read(words)?,
+            ink: Ink::read(words)?,
+            extras: Extras::read(words)?,
+        }))
+    }
+
     pub fn new(at: Point, ink: Ink) -> Arrow {
         Arrow {
             span: Span::starting_at(at),
@@ -189,6 +199,10 @@ impl Shape for Arrow {
 
     fn with_extras(&self, extras: Extras) -> Option<Box<dyn Shape>> {
         Some(Box::new(Arrow { extras, ..self.clone() }))
+    }
+
+    fn noted(&self) -> Option<String> {
+        noted("arrow", &[&self.span, &self.bend, &self.ink, &self.extras])
     }
 }
 

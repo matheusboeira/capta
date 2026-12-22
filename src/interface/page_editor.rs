@@ -16,7 +16,11 @@ use crate::{
         viewport::Viewport,
         window_bar::WindowBar,
     },
-    domain::{geometry::Rect, image::Image},
+    domain::{
+        geometry::Rect,
+        image::Image,
+        picture::{Drawings, Picture},
+    },
     infrastructure::{frame::Frame, screen_areas::work_area_under_cursor},
 };
 
@@ -59,7 +63,7 @@ impl PageEditor {
             bar,
             viewport: Viewport::of_a_page(page.picture, Rect::default(), page.scale),
             room: Box::new(page),
-            layers: Vec::new(),
+            drawings: Drawings::default(),
             is_saved: false,
             selecting: CaptureSession::draw_on_a_page,
             pinning,
@@ -68,8 +72,8 @@ impl PageEditor {
 }
 
 impl Destination for PageEditor {
-    fn deliver(&self, image: &Image, place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
-        self.open(image, place).map(|_| Receipt::Pinned).map_err(|_| DeliveryFailure::NotPinned)
+    fn deliver(&self, picture: &Picture, place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
+        self.open(&picture.image, place).map(|_| Receipt::Pinned).map_err(|_| DeliveryFailure::NotPinned)
     }
 }
 

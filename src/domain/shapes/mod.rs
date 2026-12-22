@@ -6,6 +6,7 @@ mod extras;
 mod freehand;
 mod line;
 mod measures;
+mod notation;
 mod pixelation;
 mod rectangle;
 mod span;
@@ -15,7 +16,9 @@ mod text;
 pub use badge::Badge;
 pub use extras::{EXTRAS, Extra, Extras};
 pub use measures::Measures;
+pub use notation::shape_from;
 pub use span::Span;
+pub use spotlight::unlit;
 pub use text::{Backing, Text};
 
 use self::{
@@ -241,6 +244,10 @@ pub trait Shape: Send + Sync {
     }
 
     fn editable_text(&self) -> Option<Text> {
+        None
+    }
+
+    fn noted(&self) -> Option<String> {
         None
     }
 

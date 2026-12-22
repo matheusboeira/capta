@@ -6,6 +6,7 @@ use crate::{
     domain::{
         geometry::{Point, Rect, Size},
         image::Image,
+        picture::Picture,
     },
 };
 
@@ -28,10 +29,10 @@ impl Framed {
 }
 
 impl Destination for Framed {
-    fn deliver(&self, image: &Image, place: Rect) -> Result<Receipt, DeliveryFailure> {
-        let framed = framed(image).ok_or(DeliveryFailure::ClipboardBusy)?;
+    fn deliver(&self, picture: &Picture, place: Rect) -> Result<Receipt, DeliveryFailure> {
+        let framed = framed(&picture.image).ok_or(DeliveryFailure::ClipboardBusy)?;
 
-        self.inner.deliver(&framed, place)
+        self.inner.deliver(&picture.showing(framed), place)
     }
 
     fn asks_first(&self) -> bool {

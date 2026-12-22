@@ -11,6 +11,7 @@ use crate::{
     domain::{
         geometry::{Rect, Scale},
         image::Image,
+        picture::Picture,
     },
 };
 
@@ -28,11 +29,12 @@ impl LogicalSize {
 }
 
 impl Destination for LogicalSize {
-    fn deliver(&self, image: &Image, place: Rect) -> Result<Receipt, DeliveryFailure> {
+    fn deliver(&self, picture: &Picture, place: Rect) -> Result<Receipt, DeliveryFailure> {
         let shrinks = self.settings.load().shrinks_zoomed;
-        let shrunk = shrinks.then(|| shrunk(image, scale_around(place))).flatten();
+        let shrunk = shrinks.then(|| shrunk(&picture.image, scale_around(place))).flatten();
+        let smaller = shrunk.map(|image| picture.showing(image));
 
-        self.inner.deliver(shrunk.as_ref().unwrap_or(image), place)
+        self.inner.deliver(smaller.as_ref().unwrap_or(picture), place)
     }
 
     fn asks_first(&self) -> bool {
@@ -75,8 +77,8 @@ mod tests {
     struct Recording(RefCell<Vec<Size>>);
 
     impl Destination for Recording {
-        fn deliver(&self, image: &Image, _place: Rect) -> Result<Receipt, DeliveryFailure> {
-            self.0.borrow_mut().push(Size { width: image.width, height: image.height });
+        fn deliver(&self, picture: &Picture, _place: Rect) -> Result<Receipt, DeliveryFailure> {
+            self.0.borrow_mut().push(Size { width: picture.image.width, height: picture.image.height });
 
             Ok(Receipt::Copied)
         }
@@ -122,7 +124,7 @@ mod tests {
         let destination = LogicalSize::new(recording.clone(), settings);
         let place = Rect::sized(Default::default(), Size { width: 30, height: 21 });
 
-        assert!(destination.deliver(&orange(30, 21), place).is_ok());
+        assert!(destination.deliver(&Picture::from(orange(30, 21)), place).is_ok());
         assert!(destination.asks_first());
         assert_eq!(*recording.0.borrow(), [Size { width: 30, height: 21 }]);
     }

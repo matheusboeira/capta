@@ -33,7 +33,7 @@ const VIDEO_ENCODER: PCWSTR = w!("VideoEncoder");
 const VIDEO_FOLDER: PCWSTR = w!("VideoFolder");
 const SMALLER_SHARE: PCWSTR = w!("SmallerShare");
 const HOTKEYS: [PCWSTR; 4] = [w!("AreaHotkey"), w!("ScreenHotkey"), w!("WindowHotkey"), w!("RecordHotkey")];
-const SWITCHES: [(Switch, PCWSTR); 14] = [
+const SWITCHES: [(Switch, PCWSTR); 15] = [
     (Switch::ShowsCopy, w!("ShowsCopy")),
     (Switch::Notifies, w!("Notifies")),
     (Switch::ChecksUpdates, w!("ChecksUpdates")),
@@ -44,6 +44,7 @@ const SWITCHES: [(Switch, PCWSTR); 14] = [
     (Switch::CapturesCursor, w!("CapturesCursor")),
     (Switch::DetectsElements, w!("DetectsElementsBlueprint")),
     (Switch::KeepsCopies, w!("KeepsCopies")),
+    (Switch::KeepsDrawings, w!("KeepsDrawings")),
     (Switch::ShrinksZoomed, w!("ShrinksZoomed")),
     (Switch::HearsComputer, w!("HearsComputer")),
     (Switch::HearsMicrophone, w!("HearsMicrophone")),
@@ -355,6 +356,7 @@ mod tests {
             captures_cursor: true,
             detects_elements: false,
             keeps_copies: false,
+            keeps_drawings: false,
             folder: Some(PathBuf::from("C:\\Capturas")),
             file_name: "tela {time}".into(),
             format: ImageFormat::Jpeg,

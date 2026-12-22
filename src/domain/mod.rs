@@ -12,6 +12,7 @@ pub mod layers;
 pub mod magnet;
 pub mod montage;
 pub mod paper;
+pub mod picture;
 pub mod private_data;
 pub mod recent;
 pub mod regions;

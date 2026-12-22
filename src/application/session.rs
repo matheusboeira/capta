@@ -29,12 +29,13 @@ use crate::domain::{
     layers::{Layer, Layers},
     magnet::Magnet,
     paper::paper_around,
+    picture::Drawings,
     private_data::Word,
     selection::{
         Adjustable, Croppable, Drag, Handle, Selecting, handle_at, handle_points, handle_squares, label_origin,
         square_around,
     },
-    shapes::{Backing, Badge, Extra, Font, Ink, Measures, PALETTE, Shape, Stroke, Text, Thickening, Tool},
+    shapes::{Backing, Badge, Extra, Font, Ink, Measures, PALETTE, Shape, Stroke, Text, Thickening, Tool, unlit},
     spine::Spine,
     styles::{MINIMUM_THICKNESS, Style, StyleChange},
     texts::Texts,
@@ -105,6 +106,10 @@ pub enum Ending {
 impl Ending {
     pub fn shows_drawings(self) -> bool {
         !matches!(self, Ending::CopyColor)
+    }
+
+    pub fn keeps_drawings(self) -> bool {
+        matches!(self, Ending::Copy | Ending::Save | Ending::Pin)
     }
 }
 
@@ -281,8 +286,33 @@ impl CaptureSession {
         self.place_toolbar(|bar| bar.at(Box::new(spine)));
     }
 
-    pub fn draw_around_the_picture(&mut self) {
-        self.has_paper = true;
+    pub fn draw_on_the_picture(&mut self, drawings: Drawings) {
+        self.has_paper = drawings.grows;
+        self.layers = Layers::starting_with(drawings.shapes, self.chosen_area());
+    }
+
+    pub fn finished_drawings(&mut self) -> Drawings {
+        self.finish_editing();
+
+        Drawings { shapes: self.layers.shapes().to_vec(), grows: self.has_paper }
+    }
+
+    pub fn drawings_over(&self, area: Rect) -> Drawings {
+        let kept = area.intersection(self.bounds).unwrap_or(area);
+        let measure = |text: &str, height| self.text_measure.measure(text, height);
+        let by = kept.origin().opposite();
+
+        let is_needed = |shape: &&(dyn Shape + 'static)| {
+            shape.bounds().intersection(area).is_some() || shape.spotlit().is_some() || shape.number().is_some()
+        };
+
+        let visible = self.shapes().filter(|shape| shape.is_visible()).filter(is_needed);
+        let moved = visible.map(|shape| Layer::from(shape.reshaped(shape.bounds().translated(by), &measure)));
+        let shapes: Vec<Layer> = moved.collect();
+        let picture = Rect::sized(Point::default(), kept.size());
+        let paper = paper_around(picture, shapes.iter().map(Rc::as_ref), self.scale);
+
+        Drawings { shapes, grows: paper == area.translated(by) }
     }
 
     pub fn viewport(&self) -> Viewport {
@@ -294,22 +324,12 @@ impl CaptureSession {
         self.bar = arrange(Bar::new(self.scale, &text));
     }
 
-    pub fn keep_drawings(&mut self, drawings: Vec<Layer>) {
-        self.layers = Layers::starting_with(drawings, self.chosen_area());
-    }
-
     pub fn keep_as_saved(&mut self) {
         self.layers.keep_as_saved();
     }
 
     pub fn is_saved(&self) -> bool {
         self.layers.is_saved()
-    }
-
-    pub fn finished_drawings(&mut self) -> Vec<Layer> {
-        self.finish_editing();
-
-        self.layers.shapes().to_vec()
     }
 
     pub fn look_through(&mut self, viewport: Viewport) {
@@ -784,13 +804,7 @@ impl CaptureSession {
     }
 
     pub fn veiled(&self, area: Rect) -> Vec<Rect> {
-        let lit: Vec<Rect> = self.shapes().filter_map(|shape| shape.spotlit()).collect();
-
-        if lit.is_empty() {
-            return Vec::new();
-        }
-
-        area.without(&lit)
+        unlit(area, self.shapes())
     }
 
     pub fn shapes(&self) -> impl Iterator<Item = &(dyn Shape + 'static)> {
@@ -4077,14 +4091,61 @@ mod tests {
         drag(&mut first, point(450, 150), point(650, 150));
         let kept = first.finished_drawings();
         let mut again = selected();
-        again.keep_drawings(kept.clone());
+        again.draw_on_the_picture(kept.clone());
 
         assert_eq!(shape_bounds(&again), shape_bounds(&first));
         assert!(!again.toolbar().is_enabled(Button::Undo));
 
         again.key(Key::Z, CONTROL);
 
-        assert_eq!(again.finished_drawings().len(), 1);
+        assert_eq!(again.finished_drawings().shapes.len(), 1);
+    }
+
+    #[test]
+    fn the_drawings_over_the_area_are_counted_from_its_corner() {
+        let session = with_line();
+        let drawings = session.drawings_over(AREA);
+        let expected = shape_bounds(&session).into_iter().map(|bounds| bounds.translated(AREA.origin().opposite()));
+
+        assert_eq!(
+            drawings.shapes.iter().map(|shape| shape.bounds()).collect::<Vec<_>>(),
+            expected.collect::<Vec<_>>()
+        );
+        assert!(drawings.grows);
+    }
+
+    #[test]
+    fn a_drawing_cut_by_the_area_keeps_the_paper_as_it_was_and_one_away_from_it_is_left_out() {
+        let session = with_line();
+        let cut = session.drawings_over(Rect { right: 600, ..AREA });
+        let away = session.drawings_over(Rect { left: 800, ..AREA });
+
+        assert_eq!((cut.shapes.len(), cut.grows), (1, false));
+        assert!(away.shapes.is_empty());
+    }
+
+    #[test]
+    fn a_number_out_of_the_area_is_kept_so_the_others_do_not_change() {
+        let mut session = selected();
+        click(&mut session, Button::Tool(Tool::Badge));
+        drag(&mut session, point(450, 200), point(450, 200));
+        drag(&mut session, point(900, 200), point(900, 200));
+        let drawings = session.drawings_over(Rect { left: 800, ..AREA });
+
+        assert_eq!(drawings.shapes.iter().map(|shape| shape.number()).collect::<Vec<_>>(), [Some(1), Some(2)]);
+    }
+
+    #[test]
+    fn a_picture_whose_drawings_were_cut_never_grows_its_paper() {
+        let page = long_page().bounds;
+        let mut session = long_page();
+        let line = with_line().finished_drawings().shapes;
+        session.draw_on_the_picture(Drawings { shapes: line, grows: false });
+        session.key(Key::L, NO_MODIFIERS);
+        drag(&mut session, point(300, 300), point(900, 300));
+
+        assert_eq!(session.exported_area(Ending::Save), Some(page));
+        assert!(!session.finished_drawings().grows);
     }
 
     #[test]
@@ -4096,7 +4157,7 @@ mod tests {
         type_text(&mut session, "hi");
 
         assert!(session.layers.shapes().is_empty());
-        assert_eq!(session.finished_drawings().len(), 1);
+        assert_eq!(session.finished_drawings().shapes.len(), 1);
     }
 
     #[test]
@@ -4188,7 +4249,7 @@ mod tests {
 
     fn page_with_paper(tool: Key) -> CaptureSession {
         let mut session = long_page();
-        session.draw_around_the_picture();
+        session.draw_on_the_picture(Drawings::default());
         session.key(tool, NO_MODIFIERS);
 
         session

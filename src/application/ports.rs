@@ -9,6 +9,7 @@ use crate::domain::{
     geometry::{Point, Rect, Size},
     image::Image,
     montage::{Millis, Montage},
+    picture::Picture,
     private_data::Word,
     release::Release,
     settings::Settings,
@@ -214,7 +215,7 @@ pub trait UpdateMemory: Send + Sync {
 }
 
 pub trait Destination {
-    fn deliver(&self, image: &Image, place: Rect) -> Result<Receipt, DeliveryFailure>;
+    fn deliver(&self, picture: &Picture, place: Rect) -> Result<Receipt, DeliveryFailure>;
 
     fn asks_first(&self) -> bool {
         false
@@ -222,7 +223,7 @@ pub trait Destination {
 }
 
 pub trait Overwrite {
-    fn write_over(&self, image: &Image, file: &Path) -> Result<Receipt, DeliveryFailure>;
+    fn write_over(&self, picture: &Picture, file: &Path) -> Result<Receipt, DeliveryFailure>;
 }
 
 #[cfg(test)]

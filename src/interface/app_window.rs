@@ -45,6 +45,7 @@ use crate::{
     domain::{
         geometry::{Point, Rect, Size},
         image::Image,
+        picture::Picture,
         recent::{CAPTURES_IN_THE_MENU, capture_label},
         release::{Arrival, Release, UpdateStatus, Version},
         settings::{Hotkey, Hotkeys, Moment, PRINT_SCREEN_HOTKEYS},
@@ -337,10 +338,10 @@ pub fn install_available_update(window: HWND) {
 }
 
 pub fn copy_again(window: HWND, kit: &CaptureKit, file: &Path) {
-    reopen(window, kit, file, |image| {
-        let place = Rect::sized(Point::default(), Size { width: image.width, height: image.height });
+    reopen(window, kit, saved_captures::read(file).map(Picture::from), |picture| {
+        let Image { width, height, .. } = picture.image;
 
-        kit.clipboard_as_is.deliver(image, place)
+        kit.clipboard_as_is.deliver(picture, Rect::sized(Point::default(), Size { width, height }))
     });
 }
 
@@ -355,22 +356,22 @@ pub fn capture_kit(window: HWND) -> Option<Rc<CaptureKit>> {
 }
 
 pub fn preview(window: HWND, kit: &CaptureKit, file: &Path, area: Rect) {
-    reopen(window, kit, file, |image| kit.previews.deliver(image, area));
+    reopen(window, kit, kit.capture_in(file), |picture| kit.previews.deliver(picture, area));
 }
 
 pub fn draw_on(window: HWND, kit: &CaptureKit, file: &Path, area: Rect) {
-    reopen(window, kit, file, |image| kit.previews_to_draw.deliver(image, area));
+    reopen(window, kit, kit.capture_in(file), |picture| kit.previews_to_draw.deliver(picture, area));
 }
 
-fn reopen(window: HWND, kit: &CaptureKit, file: &Path, deliver: impl FnOnce(&Image) -> Delivery) {
+fn reopen(window: HWND, kit: &CaptureKit, capture: Result<Picture>, deliver: impl FnOnce(&Picture) -> Delivery) {
     let texts = kit.texts();
 
-    let Ok(image) = saved_captures::read(file) else {
+    let Ok(picture) = capture else {
         announce_failure(window, texts.reopen_failed, texts);
         return;
     };
 
-    announce(window, &deliver(&image), texts);
+    announce(window, &deliver(&picture), texts);
 }
 
 pub fn pump_messages() {
@@ -528,7 +529,7 @@ impl App {
             return;
         };
 
-        self.pin_in_the_middle(window, &image);
+        self.pin_in_the_middle(window, &Picture::from(image));
     }
 
     fn pin_opened_image(&self, window: HWND) {
@@ -538,15 +539,15 @@ impl App {
             return;
         };
 
-        let Ok(image) = saved_captures::read(&file) else {
+        let Ok(picture) = self.kit.capture_in(&file) else {
             announce_failure(window, texts.open_failed, texts);
             return;
         };
 
-        self.pin_in_the_middle(window, &image);
+        self.pin_in_the_middle(window, &picture);
     }
 
-    fn pin_in_the_middle(&self, window: HWND, image: &Image) {
+    fn pin_in_the_middle(&self, window: HWND, picture: &Picture) {
         let texts = self.kit.texts();
 
         let Some(work_area) = screen_areas::work_area_under_cursor() else {
@@ -554,7 +555,7 @@ impl App {
             return;
         };
 
-        announce(window, &self.kit.previews.deliver(image, work_area), texts);
+        announce(window, &self.kit.previews.deliver(picture, work_area), texts);
     }
 
     fn pick_from_menu(&self, menu: Result<Menu>) -> Result<i32> {

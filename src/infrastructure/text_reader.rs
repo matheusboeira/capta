@@ -22,6 +22,7 @@ use crate::{
     domain::{
         geometry::{Point, Rect},
         image::Image,
+        picture::Picture,
         private_data::Word,
         screen_text::{
             ScreenText,
@@ -95,8 +96,8 @@ impl TextCopy {
 }
 
 impl Destination for TextCopy {
-    fn deliver(&self, image: &Image, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
-        self.copy(readable_text(image, self.settings.load().language))
+    fn deliver(&self, picture: &Picture, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
+        self.copy(readable_text(&picture.image, self.settings.load().language))
     }
 }
 

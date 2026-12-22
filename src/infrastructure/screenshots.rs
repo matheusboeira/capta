@@ -36,6 +36,7 @@ use crate::{
     domain::{
         geometry::Rect,
         image::Image,
+        picture::Picture,
         settings::{DEFAULT_FILE_NAME, ImageFormat, Moment, Settings, file_name},
     },
 };
@@ -141,12 +142,12 @@ pub fn unfinished_copy_of(path: &Path) -> PathBuf {
 }
 
 impl Destination for ScreenshotsFolder {
-    fn deliver(&self, image: &Image, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
+    fn deliver(&self, picture: &Picture, _place: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
         if self.asks_first() {
-            return self.save_where_asked(image);
+            return self.save_where_asked(&picture.image);
         }
 
-        self.save(image).map(Receipt::Saved).map_err(|_| DeliveryFailure::NotSaved)
+        self.save(&picture.image).map(Receipt::Saved).map_err(|_| DeliveryFailure::NotSaved)
     }
 
     fn asks_first(&self) -> bool {
@@ -155,8 +156,8 @@ impl Destination for ScreenshotsFolder {
 }
 
 impl Overwrite for ScreenshotsFolder {
-    fn write_over(&self, image: &Image, file: &Path) -> std::result::Result<Receipt, DeliveryFailure> {
-        let written = write_without_leftovers(image, file, &self.settings.load());
+    fn write_over(&self, picture: &Picture, file: &Path) -> std::result::Result<Receipt, DeliveryFailure> {
+        let written = write_without_leftovers(&picture.image, file, &self.settings.load());
 
         written.map(|_| Receipt::Saved(file.to_path_buf())).map_err(|_| DeliveryFailure::NotSaved)
     }

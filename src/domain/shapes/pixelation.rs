@@ -1,3 +1,4 @@
+use super::notation::{Notation, Words, noted};
 use super::{Canvas, Color, Ink, Measure, Shape, Stroke, Thickening, Tool, span::Span};
 use crate::domain::geometry::{Point, Rect};
 
@@ -11,6 +12,10 @@ pub struct Pixelation {
 }
 
 impl Pixelation {
+    pub fn read(words: &mut Words<'_>) -> Option<Box<dyn Shape>> {
+        Some(Box::new(Pixelation { span: Span::read(words)?, block: i32::read(words)? }))
+    }
+
     pub fn new(at: Point, ink: Ink) -> Pixelation {
         Pixelation {
             span: Span::starting_at(at),
@@ -67,6 +72,10 @@ impl Shape for Pixelation {
 
     fn reshaped(&self, to: Rect, _measure: Measure<'_>) -> Box<dyn Shape> {
         Box::new(Pixelation { span: self.span.carried(to), ..self.clone() })
+    }
+
+    fn noted(&self) -> Option<String> {
+        noted("pixelate", &[&self.span, &self.block])
     }
 }
 

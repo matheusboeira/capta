@@ -1,3 +1,4 @@
+use super::notation::{Notation, Words, noted};
 use super::{Canvas, Color, Font, Measure, Shape, Thickening, Tool};
 use crate::domain::geometry::{Point, Rect, Size};
 
@@ -45,6 +46,16 @@ pub struct Text {
 }
 
 impl Text {
+    pub fn read(words: &mut Words<'_>) -> Option<Box<dyn Shape>> {
+        Some(Box::new(Text {
+            at: Point::read(words)?,
+            content: String::read(words)?,
+            font: Font::read(words)?,
+            backing: Backing::read(words)?,
+            extent: Size::read(words)?,
+        }))
+    }
+
     pub fn new(at: Point, font: Font) -> Text {
         Text {
             at,
@@ -177,6 +188,10 @@ impl Shape for Text {
             extent: measure(&self.content, height),
             ..self.clone()
         })
+    }
+
+    fn noted(&self) -> Option<String> {
+        noted("text", &[&self.at, &self.content, &self.font, &self.backing, &self.extent])
     }
 }
 

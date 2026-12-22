@@ -17,6 +17,7 @@ pub mod framing;
 pub mod gdi;
 pub mod icons;
 pub mod kept_copies;
+pub mod kept_drawings;
 pub mod keys;
 pub mod last_update;
 pub mod logical_size;

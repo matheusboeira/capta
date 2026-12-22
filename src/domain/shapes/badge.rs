@@ -1,3 +1,4 @@
+use super::notation::{Notation, Words, noted};
 use super::{ANTIALIAS_MARGIN, Canvas, Color, FULL_OPACITY, Font, Measure, Shape, Span, Thickening, Tool};
 use crate::domain::{
     geometry::{Point, Rect, Vector},
@@ -26,6 +27,16 @@ pub struct Badge {
 }
 
 impl Badge {
+    pub fn read(words: &mut Words<'_>) -> Option<Box<dyn Shape>> {
+        Some(Box::new(Badge {
+            center: Point::read(words)?,
+            number: usize::read(words)?,
+            color: Color::read(words)?,
+            diameter: i32::read(words)?,
+            tip: Notation::read(words)?,
+        }))
+    }
+
     pub fn new(center: Point, number: usize, color: Color, diameter: i32) -> Badge {
         Badge { center, number, color, diameter, tip: None }
     }
@@ -174,6 +185,10 @@ impl Shape for Badge {
 
     fn with_number(&self, number: usize) -> Option<Box<dyn Shape>> {
         Some(Box::new(Badge { number, ..self.clone() }))
+    }
+
+    fn noted(&self) -> Option<String> {
+        noted("badge", &[&self.center, &self.number, &self.color, &self.diameter, &self.tip])
     }
 }
 
