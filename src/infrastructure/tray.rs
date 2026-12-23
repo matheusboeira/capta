@@ -3,8 +3,8 @@ use windows::{
         Foundation::HWND,
         UI::{
             Shell::{
-                NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_ERROR, NIIF_INFO, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-                NIN_BALLOONUSERCLICK, NOTIFY_ICON_INFOTIP_FLAGS, NOTIFYICONDATAW, Shell_NotifyIconW,
+                NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_ERROR, NIIF_INFO, NIIF_WARNING, NIM_ADD, NIM_DELETE,
+                NIM_MODIFY, NIN_BALLOONUSERCLICK, NOTIFY_ICON_INFOTIP_FLAGS, NOTIFYICONDATAW, Shell_NotifyIconW,
             },
             WindowsAndMessaging::{HICON, IDI_APPLICATION, LoadIconW, WM_APP},
         },
@@ -186,6 +186,17 @@ pub fn announce_failure(window: HWND, title: &'static str, texts: &'static Texts
     show(window, Balloon { title, text: texts.try_again.into(), flags: NIIF_ERROR });
 }
 
+pub fn announce_taken_hotkeys(window: HWND, warning: &str, texts: &'static Texts) -> bool {
+    show(
+        window,
+        Balloon {
+            title: texts.hotkeys_taken,
+            text: warning.into(),
+            flags: NIIF_WARNING,
+        },
+    )
+}
+
 pub fn announce_up_to_date(window: HWND, texts: &'static Texts) {
     let text = texts.up_to_date.replace(PLACEHOLDER, VERSION);
     show(window, Balloon { title: texts.up_to_date_title, text, flags: NIIF_INFO });
@@ -344,7 +355,7 @@ pub fn recent_of(command: i32) -> Option<usize> {
     usize::try_from(command - FIRST_RECENT_COMMAND).ok()
 }
 
-fn show(window: HWND, balloon: Balloon) {
+fn show(window: HWND, balloon: Balloon) -> bool {
     let data = NOTIFYICONDATAW {
         uFlags: NIF_INFO,
         dwInfoFlags: balloon.flags,
@@ -353,7 +364,7 @@ fn show(window: HWND, balloon: Balloon) {
         ..icon_data(window)
     };
 
-    let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
+    unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool()
 }
 
 fn icon_data(window: HWND) -> NOTIFYICONDATAW {

@@ -635,7 +635,7 @@ pub mod tests {
             preview: "x.png",
             hotkeys: &keycaps,
             recording: None,
-            refusal: None,
+            taken: Default::default(),
             update: UpdateStatus::Unknown,
             about: &About::default(),
         };

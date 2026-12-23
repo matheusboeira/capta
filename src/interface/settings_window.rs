@@ -35,7 +35,7 @@ use crate::{
         hotkey_recording::{HotkeyChange, HotkeyRecording, Keystroke, Recorded},
         page::{Control, Piece, Tab, area_of},
         ports::TextMeasure,
-        settings_page::{About, PageState, Refusal, client_size, pieces, value_at},
+        settings_page::{About, PageState, client_size, pieces, value_at},
         update::UpdateFailure,
     },
     domain::{
@@ -71,6 +71,7 @@ struct View {
     starts_with_windows: bool,
     sliding: Option<Slider>,
     recording: HotkeyRecording,
+    hotkey_failures: usize,
     example_moment: Moment,
     default_folder: String,
     default_video_folder: String,
@@ -81,14 +82,14 @@ pub fn register_class() -> Result<()> {
     dialog::register_class::<SettingsWindow>(CLASS_NAME)
 }
 
-pub fn open(app_window: HWND, kit: Rc<CaptureKit>) -> Result<()> {
+pub fn open(app_window: HWND, kit: Rc<CaptureKit>, tab: Tab) -> Result<()> {
     if dialog::bring_forward(CLASS_NAME) {
         return Ok(());
     }
 
     let (title, fonts) = (kit.texts().settings_title, Rc::clone(&kit.chrome_fonts));
 
-    dialog::open(CLASS_NAME, title, SettingsWindow::new(app_window, kit), fonts)
+    dialog::open(CLASS_NAME, title, SettingsWindow::new(app_window, kit, tab), fonts)
 }
 
 pub fn refresh() {
@@ -113,6 +114,7 @@ impl Content for SettingsWindow {
         }
 
         self.place_the_field(dialog::scale_of(window));
+        self.resume_hotkeys();
     }
 
     fn pieces(&self, scale: Scale, measure: &dyn TextMeasure) -> Vec<Piece> {
@@ -124,8 +126,7 @@ impl Content for SettingsWindow {
         let stem = file_name(&view.settings.file_name, view.example_moment);
         let preview = format!("{stem}.{}", view.settings.format.extension());
         let hotkeys = view.settings.hotkeys.map(keys::keycaps);
-        let refused = view.recording.refused();
-        let refusal = refused.map(|change| Refusal { index: change.index, hotkey: keys::label(change.to) });
+        let taken = view.recording.taken(view.hotkey_failures, &view.settings.hotkeys);
 
         let about = About {
             last_check: app_window::last_check(self.app_window),
@@ -141,7 +142,7 @@ impl Content for SettingsWindow {
             preview: &preview,
             hotkeys: &hotkeys,
             recording: view.recording.current(),
-            refusal,
+            taken: taken.map(|hotkey| hotkey.map(keys::label)),
             update: app_window::update_status(self.app_window),
             about: &about,
         };
@@ -224,6 +225,7 @@ impl Content for SettingsWindow {
             }
             WM_CAPTURECHANGED => self.stop_sliding(window),
             WM_ACTIVATE if low_word(wparam.0) == WA_INACTIVE => self.stop_recording(window),
+            WM_ACTIVATE => self.try_taken_hotkeys_again(window),
             WM_DESTROY => self.stop_recording(window),
             WM_COMMAND if wparam.0 >> 16 == TEXT_CHANGED => self.file_name_changed(window),
             WM_COMMAND if [FOCUS_TAKEN, FOCUS_LOST].contains(&(wparam.0 >> 16)) => dialog::invalidate(window),
@@ -238,14 +240,15 @@ impl Content for SettingsWindow {
 }
 
 impl SettingsWindow {
-    fn new(app_window: HWND, kit: Rc<CaptureKit>) -> SettingsWindow {
+    fn new(app_window: HWND, kit: Rc<CaptureKit>, tab: Tab) -> SettingsWindow {
         let view = View {
             texts: kit.texts(),
-            tab: Tab::General,
+            tab,
             settings: kit.settings.load(),
             starts_with_windows: startup::is_on(),
             sliding: None,
             recording: HotkeyRecording::default(),
+            hotkey_failures: 0,
             example_moment: now(),
             default_folder: default_folder().map(|path| path.display().to_string()).unwrap_or_default(),
             default_video_folder: default_recordings_folder()
@@ -365,17 +368,28 @@ impl SettingsWindow {
 
     fn stop_recording(&self, window: HWND) {
         if self.view.borrow_mut().recording.stop() {
-            self.recording_stopped(window);
+            self.renew_hotkeys(window);
         }
     }
 
-    fn recording_stopped(&self, window: HWND) {
+    fn renew_hotkeys(&self, window: HWND) {
         self.resume_hotkeys();
         dialog::invalidate(window);
     }
 
     fn resume_hotkeys(&self) -> usize {
-        unsafe { SendMessageW(self.app_window, RESUME_HOTKEYS, None, None) }.0 as usize
+        let failures = unsafe { SendMessageW(self.app_window, RESUME_HOTKEYS, None, None) }.0 as usize;
+        self.view.borrow_mut().hotkey_failures = failures;
+
+        failures
+    }
+
+    fn try_taken_hotkeys_again(&self, window: HWND) {
+        let has_taken = self.view.borrow().hotkey_failures != 0;
+
+        if has_taken && !self.is_recording() {
+            self.renew_hotkeys(window);
+        }
     }
 
     fn record(&self, window: HWND, keystroke: Keystroke) -> Option<LRESULT> {
@@ -383,7 +397,7 @@ impl SettingsWindow {
 
         match recorded {
             Recorded::Ignored => {}
-            Recorded::Cancelled => self.recording_stopped(window),
+            Recorded::Cancelled => self.renew_hotkeys(window),
             Recorded::Chosen(change) => self.change_hotkey(window, change),
         }
 
@@ -395,7 +409,7 @@ impl SettingsWindow {
 
         if is_taken {
             self.view.borrow_mut().recording.refuse(change);
-            self.recording_stopped(window);
+            self.renew_hotkeys(window);
             return;
         }
 
@@ -556,7 +570,10 @@ pub mod tests {
         Foundation::LPARAM,
         UI::{
             Input::KeyboardAndMouse::{VK_LEFT, VK_RETURN, VK_RIGHT, VK_TAB},
-            WindowsAndMessaging::{DestroyWindow, DispatchMessageW, PM_REMOVE, PeekMessageW, PostMessageW},
+            WindowsAndMessaging::{
+                CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_WNDPROC, PM_REMOVE,
+                PeekMessageW, PostMessageW, SetWindowLongPtrW, WINDOW_EX_STYLE, WS_POPUP,
+            },
         },
     };
 
@@ -564,7 +581,7 @@ pub mod tests {
     use crate::{
         application::{
             delivery::Destinations,
-            page::controls,
+            page::{Look, TextStyle, controls},
             ports::{
                 AreaMemory, CaptureMemory, ChoiceMemory, CodeOutlet, CodeReader, DeliveryFailure, Destination,
                 ElementFinder, FoundElement, Lines, Receipt, SettingsNotSaved, SettingsStore, WordReader,
@@ -582,7 +599,7 @@ pub mod tests {
             kept_copies::KeptCopies,
             kept_drawings::KeptDrawings,
         },
-        interface::video_editor_window::tests::kit_keeping_edits_in,
+        interface::{video_editor_window::tests::kit_keeping_edits_in, window_state::Procedure},
     };
 
     const MESSAGE_LIMIT: usize = 1000;
@@ -745,14 +762,17 @@ pub mod tests {
 
     impl Bench {
         fn new(settings: Settings, tab: Tab) -> Bench {
+            Bench::over(HWND::default(), settings, tab)
+        }
+
+        fn over(app_window: HWND, settings: Settings, tab: Tab) -> Bench {
             let _ = register_class();
             let store = Rc::new(SharedSettings(RefCell::new(settings)));
             let kit = Rc::new(CaptureKit { settings: store.clone(), ..kit() });
             let fonts = Rc::clone(&kit.chrome_fonts);
-            let content = SettingsWindow::new(HWND::default(), kit);
+            let content = SettingsWindow::new(app_window, kit, tab);
             let window = dialog::create(CLASS_NAME, "capta", content, fonts).unwrap();
             let content = dialog::content_of::<SettingsWindow>(window).unwrap();
-            content.choose_tab(window, tab);
 
             Bench { window, content, store }
         }
@@ -780,6 +800,28 @@ pub mod tests {
                 self.key(VK_TAB);
             }
         }
+    }
+
+    unsafe extern "system" fn without_the_window_hotkey(
+        window: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match message {
+            RESUME_HOTKEYS => LRESULT(0b0100),
+            _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },
+        }
+    }
+
+    fn app_window_with(procedure: Procedure) -> HWND {
+        let (kind, plain) = (w!("STATIC"), WINDOW_EX_STYLE::default());
+        let window =
+            unsafe { CreateWindowExW(plain, kind, None, WS_POPUP, 0, 0, 0, 0, None, None, None, None).unwrap() };
+
+        unsafe { SetWindowLongPtrW(window, GWLP_WNDPROC, procedure as usize as isize) };
+
+        window
     }
 
     impl Drop for Bench {
@@ -875,12 +917,45 @@ pub mod tests {
         let bench = Bench::new(Settings { hotkeys: PRINT_SCREEN_HOTKEYS, ..Settings::default() }, Tab::Hotkeys);
         let [from, to] = [PRINT_SCREEN_HOTKEYS[0], PRINT_SCREEN_HOTKEYS[1]];
         bench.content.change_hotkey(bench.window, HotkeyChange { index: 0, from, to });
-        let refused = bench.content.view.borrow().recording.refused().is_some();
+        let taken = || bench.content.view.borrow().recording.taken(0, &PRINT_SCREEN_HOTKEYS);
+        let refused = taken();
         bench.content.activate(bench.window, Control::Reset(Field::Hotkey(0)));
 
-        assert!(refused);
-        assert_eq!(bench.content.view.borrow().recording.refused(), None);
+        assert_eq!(refused, [Some(to), None, None, None]);
+        assert_eq!(taken(), [None; 4]);
         assert_eq!(bench.store.load().hotkeys[0], DEFAULT_HOTKEYS[0]);
+    }
+
+    fn is_warning(piece: &Piece) -> bool {
+        matches!(piece.look, Look::Text(_, TextStyle::Warning))
+    }
+
+    #[test]
+    fn a_hotkey_taken_before_the_window_opens_is_marked_at_once() {
+        let app_window = app_window_with(without_the_window_hotkey);
+        let bench = Bench::over(app_window, Settings::default(), Tab::Hotkeys);
+        let warnings: Vec<_> = bench.pieces().into_iter().filter(is_warning).map(|piece| piece.look).collect();
+        let _ = unsafe { DestroyWindow(app_window) };
+
+        assert!(matches!(&warnings[..], [Look::Text(warning, _)] if warning.ends_with("W já está em uso")));
+    }
+
+    #[test]
+    fn a_taken_hotkey_is_tried_again_when_the_window_comes_back() {
+        let bench = Bench::new(Settings::default(), Tab::Hotkeys);
+        let failures = || bench.content.view.borrow().hotkey_failures;
+        let come_back = || unsafe { SendMessageW(bench.window, WM_ACTIVATE, Some(WPARAM(1)), None) };
+        bench.content.view.borrow_mut().hotkey_failures = 0b0100;
+        let marked = bench.pieces().into_iter().filter(is_warning).count();
+
+        bench.content.view.borrow_mut().recording.start(0, DEFAULT_HOTKEYS[0]);
+        come_back();
+        let while_recording = failures();
+        bench.content.view.borrow_mut().recording.stop();
+        come_back();
+
+        assert_eq!([marked, while_recording, failures()], [1, 0b0100, 0]);
+        assert!(!bench.pieces().iter().any(is_warning));
     }
 
     #[test]

@@ -18,11 +18,11 @@ use windows::{
             Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey},
             WindowsAndMessaging::{
                 ASFW_ANY, AllowSetForegroundWindow, CreateWindowExW, DestroyWindow, DispatchMessageW, FindWindowW,
-                GetMessageW, IsWindowVisible, KillTimer, MB_ICONERROR, MB_ICONWARNING, MSG, MessageBoxW, PostMessageW,
-                PostQuitMessage, RegisterWindowMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, SetTimer,
-                TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_COMMAND, WM_COPYDATA, WM_DESTROY,
-                WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DRAWITEM, WM_ENTERIDLE, WM_HOTKEY, WM_LBUTTONUP, WM_MEASUREITEM,
-                WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW,
+                GetMessageW, IsWindowVisible, KillTimer, MB_ICONERROR, MSG, MessageBoxW, PostMessageW, PostQuitMessage,
+                RegisterWindowMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, SetTimer, TranslateMessage,
+                WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_COMMAND, WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE,
+                WM_DPICHANGED, WM_DRAWITEM, WM_ENTERIDLE, WM_HOTKEY, WM_LBUTTONUP, WM_MEASUREITEM, WM_RBUTTONUP,
+                WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW,
             },
         },
     },
@@ -30,7 +30,7 @@ use windows::{
 };
 
 use super::{
-    AREA_HOTKEY, CaptureKit, PLACEHOLDER, captures_window, copied_card, editor_window,
+    CaptureKit, captures_window, copied_card, editor_window,
     messages::{is_theme_change, low_word},
     overlay, record_window, scroll_window, settings_window, video_editor_window, welcome_window,
     window_state::{self, Message},
@@ -38,7 +38,8 @@ use super::{
 use crate::{
     application::{
         delivery::is_announced,
-        hotkey_recording::has_failed,
+        hotkey_recording::taken_warning,
+        page::Tab,
         ports::{DeliveryFailure, Receipt},
         update::{Lookup, UpdateFailure, Updates},
     },
@@ -48,7 +49,7 @@ use crate::{
         picture::Picture,
         recent::{CAPTURES_IN_THE_MENU, capture_label},
         release::{Arrival, Release, UpdateStatus, Version},
-        settings::{Hotkey, Hotkeys, Moment, PRINT_SCREEN_HOTKEYS},
+        settings::{Hotkey, Hotkeys, Moment},
         texts::Texts,
     },
     infrastructure::{
@@ -109,6 +110,12 @@ enum Asker {
     Settings,
 }
 
+#[derive(Clone)]
+enum Announced {
+    File(PathBuf),
+    TakenHotkeys,
+}
+
 enum UpdateEvent {
     Found(Lookup, Asker),
     Installed(std::result::Result<(), UpdateFailure>),
@@ -121,7 +128,8 @@ struct App {
     countdown: Cell<usize>,
     count_icon: RefCell<Option<AppIcon>>,
     recording_icon: RefCell<Option<AppIcon>>,
-    announced_file: RefCell<Option<PathBuf>>,
+    announced: RefCell<Option<Announced>>,
+    taken_hotkeys: RefCell<Option<String>>,
     updates: Arc<Updates>,
     update_events: Sender<UpdateEvent>,
     update_inbox: Receiver<UpdateEvent>,
@@ -164,6 +172,7 @@ pub fn start(window: HWND, kit: CaptureKit, updates: Updates, is_just_updated: b
     let settings = kit.settings.load();
     let texts = kit.texts();
     let (update_events, update_inbox) = mpsc::channel();
+    let failures = register_hotkeys(window, &settings.hotkeys);
 
     let app = App {
         taskbar_created,
@@ -172,7 +181,8 @@ pub fn start(window: HWND, kit: CaptureKit, updates: Updates, is_just_updated: b
         countdown: Cell::new(0),
         count_icon: RefCell::new(None),
         recording_icon: RefCell::new(None),
-        announced_file: RefCell::new(None),
+        announced: RefCell::new(None),
+        taken_hotkeys: RefCell::new(taken_warning(failures, &settings.hotkeys, keys::compact_label, texts)),
         updates: Arc::new(updates),
         update_events,
         update_inbox,
@@ -195,19 +205,8 @@ pub fn start(window: HWND, kit: CaptureKit, updates: Updates, is_just_updated: b
         unsafe { SetTimer(Some(window), UPDATE_TIMER, FIRST_UPDATE_CHECK_MS, None) };
     }
 
+    app.warn_of_taken_hotkeys(window);
     window_state::attach(window, app);
-    let failures = register_hotkeys(window, &settings.hotkeys);
-
-    if has_failed(failures, AREA_HOTKEY) {
-        let area = settings.hotkeys[AREA_HOTKEY];
-
-        let warning = match area == PRINT_SCREEN_HOTKEYS[AREA_HOTKEY] {
-            true => texts.hotkey_taken.into(),
-            false => texts.hotkey_in_use.replace(PLACEHOLDER, &keys::label(area)),
-        };
-
-        unsafe { MessageBoxW(None, &HSTRING::from(warning), TITLE, MB_ICONWARNING) };
-    }
 }
 
 pub fn welcome(window: HWND) {
@@ -292,7 +291,7 @@ pub fn announce(window: HWND, delivery: &std::result::Result<Receipt, DeliveryFa
         return;
     }
 
-    app.announced_file.replace(receipt.and_then(Receipt::shown_file).map(Path::to_path_buf));
+    app.announced.replace(receipt.and_then(Receipt::shown_file).map(|file| Announced::File(file.to_path_buf())));
 }
 
 pub fn remember(window: HWND, receipt: &Receipt) {
@@ -308,7 +307,7 @@ pub fn announce_failure(window: HWND, title: &'static str, texts: &'static Texts
     tray::announce_failure(window, title, texts);
 
     if let Some(app) = window_state::state_of::<App>(window) {
-        app.announced_file.replace(None);
+        app.announced.replace(None);
     }
 }
 
@@ -459,7 +458,21 @@ impl App {
     fn retry_tray_icon(&self, window: HWND) {
         if self.show_tray_icon(window).is_ok() {
             let _ = unsafe { KillTimer(Some(window), TRAY_RETRY_TIMER) };
+            self.warn_of_taken_hotkeys(window);
         }
+    }
+
+    fn warn_of_taken_hotkeys(&self, window: HWND) {
+        let Some(warning) = self.taken_hotkeys.take() else {
+            return;
+        };
+
+        if tray::announce_taken_hotkeys(window, &warning, self.kit.texts()) {
+            self.announced.replace(Some(Announced::TakenHotkeys));
+            return;
+        }
+
+        self.taken_hotkeys.replace(Some(warning));
     }
 
     fn resume_hotkeys(&self, window: HWND) -> usize {
@@ -493,17 +506,19 @@ impl App {
         match event {
             WM_LBUTTONUP => self.click_tray(window),
             WM_RBUTTONUP => self.show_menu(window),
-            tray::BALLOON_CLICK => self.follow_announcement(),
+            tray::BALLOON_CLICK => self.follow_announcement(window),
             _ => {}
         }
     }
 
-    fn follow_announcement(&self) {
-        let Some(file) = self.announced_file.borrow().clone() else {
-            return;
-        };
+    fn follow_announcement(&self, window: HWND) {
+        let announced = self.announced.borrow().clone();
 
-        let _ = explorer::select_in_folder(&file);
+        match announced {
+            Some(Announced::File(file)) => _ = explorer::select_in_folder(&file),
+            Some(Announced::TakenHotkeys) => self.open_settings(window, Tab::Hotkeys),
+            None => {}
+        }
     }
 
     fn show_menu(&self, window: HWND) {
@@ -520,7 +535,7 @@ impl App {
             Ok(tray::CAPTURE_COMMAND) => self.capture(window, None),
             Ok(tray::SCREEN_COMMAND) => self.capture(window, screen_areas::monitor_under_cursor()),
             Ok(tray::WINDOW_COMMAND) => self.capture(window, screen_areas::last_active_window()),
-            Ok(tray::SETTINGS_COMMAND) => self.open_settings(window),
+            Ok(tray::SETTINGS_COMMAND) => self.open_settings(window, Tab::General),
             Ok(tray::CAPTURES_COMMAND) => self.open_captures(window),
             Ok(tray::PASTE_COMMAND) => self.pin_pasted_image(window),
             Ok(tray::OPEN_COMMAND) => self.pin_opened_image(window),
@@ -677,8 +692,8 @@ impl App {
         self.count_icon.replace(None);
     }
 
-    fn open_settings(&self, window: HWND) {
-        if let Err(error) = settings_window::open(window, Rc::clone(&self.kit)) {
+    fn open_settings(&self, window: HWND, tab: Tab) {
+        if let Err(error) = settings_window::open(window, Rc::clone(&self.kit), tab) {
             show_error(&error);
         }
     }
@@ -763,7 +778,7 @@ impl App {
 
         if asker == Asker::Tray && !is_in_the_menu {
             announce(window, self.kit.texts());
-            self.announced_file.replace(None);
+            self.announced.replace(None);
         }
     }
 
@@ -794,7 +809,7 @@ impl App {
     fn fail_update(&self, window: HWND, failure: UpdateFailure) {
         self.is_installing.set(false);
         tray::announce_update_failure(window, failure, self.kit.texts());
-        self.announced_file.replace(None);
+        self.announced.replace(None);
     }
 
     fn show_recording(&self, window: HWND) {

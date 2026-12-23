@@ -1,4 +1,11 @@
-use crate::domain::settings::{Hotkey, PRINT_SCREEN, Settings};
+use std::array;
+
+use crate::domain::{
+    settings::{Hotkey, Hotkeys, PRINT_SCREEN, PRINT_SCREEN_HOTKEYS, Settings},
+    texts::Texts,
+};
+
+const PLAIN_PRINT_SCREEN: Hotkey = PRINT_SCREEN_HOTKEYS[0];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Keystroke {
@@ -60,8 +67,13 @@ impl HotkeyRecording {
         self.refused = Some(change);
     }
 
-    pub fn refused(&self) -> Option<HotkeyChange> {
-        self.refused
+    pub fn taken(&self, failures: usize, hotkeys: &Hotkeys) -> [Option<Hotkey>; 4] {
+        array::from_fn(|index| {
+            let refused = self.refused.filter(|change| change.index == index).map(|change| change.to);
+            let failed = has_failed(failures, index).then_some(hotkeys[index]);
+
+            refused.or(failed).filter(|_| self.current() != Some(index))
+        })
     }
 
     pub fn stop(&mut self) -> bool {
@@ -97,11 +109,30 @@ pub fn has_failed(failures: usize, index: usize) -> bool {
     failures & 1 << index != 0
 }
 
+pub fn taken_warning(
+    failures: usize,
+    hotkeys: &Hotkeys,
+    label: impl Fn(Hotkey) -> String,
+    texts: &Texts,
+) -> Option<String> {
+    let named = texts.hotkeys.into_iter().zip(*hotkeys).enumerate();
+    let taken: Vec<_> = named.filter(|(index, _)| has_failed(failures, *index)).map(|(_, named)| named).collect();
+    let has_print_screen = taken.iter().any(|(_, hotkey)| *hotkey == PLAIN_PRINT_SCREEN);
+    let advice = [texts.change_taken_hotkeys, texts.free_print_screen][usize::from(has_print_screen)];
+    let lines = taken.iter().map(|(action, hotkey)| format!("{action}: {}", label(*hotkey)));
+
+    (!taken.is_empty()).then(|| lines.chain([advice.into()]).collect::<Vec<_>>().join("\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::settings::{DEFAULT_HOTKEYS, PRINT_SCREEN_HOTKEYS};
+    use crate::domain::{
+        settings::{DEFAULT_HOTKEYS, Language},
+        texts::texts,
+    };
 
+    const LONGEST_NOTIFICATION: usize = 255;
     const LETTER_K: u16 = 0x4B;
     const SHIFT_KEY: u16 = 0x10;
 
@@ -150,15 +181,30 @@ mod tests {
 
     #[test]
     fn a_refused_change_is_kept_until_the_next_recording_starts() {
-        let mut recording = recording_second();
-        let change = HotkeyChange { index: 1, from: SHIFT_PRINT_SCREEN, to: CONTROL_K };
-        recording.refuse(change);
+        let mut recording = HotkeyRecording::default();
+        recording.refuse(HotkeyChange { index: 1, from: SHIFT_PRINT_SCREEN, to: CONTROL_K });
 
-        assert_eq!(recording.refused(), Some(change));
+        assert_eq!(recording.taken(0, &PRINT_SCREEN_HOTKEYS), [None, Some(CONTROL_K), None, None]);
 
         recording.start(0, PRINT_SCREEN_HOTKEYS[0]);
 
-        assert_eq!(recording.refused(), None);
+        assert_eq!(recording.taken(0, &PRINT_SCREEN_HOTKEYS), [None; 4]);
+    }
+
+    #[test]
+    fn a_hotkey_windows_did_not_give_is_taken_until_its_row_records_another() {
+        let [area, screen, window, record] = DEFAULT_HOTKEYS;
+        let mut recording = HotkeyRecording::default();
+
+        assert_eq!(recording.taken(0b1101, &DEFAULT_HOTKEYS), [Some(area), None, Some(window), Some(record)]);
+
+        recording.refuse(HotkeyChange { index: 2, from: window, to: screen });
+
+        assert_eq!(recording.taken(0b0100, &DEFAULT_HOTKEYS), [None, None, Some(screen), None]);
+
+        recording.start(2, window);
+
+        assert_eq!(recording.taken(0b1100, &DEFAULT_HOTKEYS), [None, None, None, Some(record)]);
     }
 
     #[test]
@@ -215,5 +261,39 @@ mod tests {
         change.reverted().apply(&mut settings);
 
         assert_eq!(settings.hotkeys, DEFAULT_HOTKEYS);
+    }
+
+    #[test]
+    fn every_taken_hotkey_is_named_in_the_warning() {
+        let texts = texts(Language::Portuguese);
+        let warning_of =
+            |failures| taken_warning(failures, &DEFAULT_HOTKEYS, |hotkey| hotkey.compact_label("K"), texts);
+
+        assert_eq!(warning_of(0b0000), None);
+        assert_eq!(
+            warning_of(0b1100).unwrap(),
+            "Capturar a janela ativa: Ctrl+Shift+K\nGravar a tela ou parar: Ctrl+Shift+K\nClique para trocar."
+        );
+    }
+
+    #[test]
+    fn a_taken_print_screen_says_where_windows_frees_it() {
+        let texts = texts(Language::Portuguese);
+        let label = |hotkey: Hotkey| hotkey.compact_label("PrtSc");
+        let warning_of = |failures| taken_warning(failures, &PRINT_SCREEN_HOTKEYS, label, texts).unwrap();
+
+        assert!(warning_of(0b0101).starts_with("Capturar uma área: PrtSc\nCapturar a janela ativa: Alt+PrtSc\n"));
+        assert!(warning_of(0b0101).ends_with(texts.free_print_screen));
+        assert!(warning_of(0b0110).ends_with(texts.change_taken_hotkeys));
+    }
+
+    #[test]
+    fn the_longest_warning_fits_in_a_notification() {
+        for language in [Language::Portuguese, Language::English] {
+            let label = |hotkey: Hotkey| hotkey.compact_label("PrtSc");
+            let warning = taken_warning(0b1111, &PRINT_SCREEN_HOTKEYS, label, texts(language)).unwrap();
+
+            assert!(warning.encode_utf16().count() <= LONGEST_NOTIFICATION, "{warning}");
+        }
     }
 }

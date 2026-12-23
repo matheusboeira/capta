@@ -113,7 +113,7 @@ pub struct PageState<'a> {
     pub preview: &'a str,
     pub hotkeys: &'a [Vec<String>; 4],
     pub recording: Option<usize>,
-    pub refusal: Option<Refusal>,
+    pub taken: [Option<String>; 4],
     pub update: UpdateStatus,
     pub about: &'a About,
 }
@@ -124,11 +124,6 @@ pub struct About {
     pub now: Moment,
     pub this_copy: String,
     pub older_copy: Option<OlderCopy>,
-}
-
-pub struct Refusal {
-    pub index: usize,
-    pub hotkey: String,
 }
 
 pub fn client_size(scale: Scale) -> Size {
@@ -518,15 +513,13 @@ impl Page<'_> {
         let mut top = card.top;
 
         for (index, name) in texts.hotkeys.into_iter().enumerate() {
-            let refusal = state.refusal.as_ref().filter(|refusal| refusal.index == index);
-
             let row = HotkeyRow {
                 top,
                 index,
                 name,
                 keycaps: &state.hotkeys[index],
                 is_recording: state.recording == Some(index),
-                warning: refusal.map(|refusal| format!("{} {}", refusal.hotkey, texts.hotkey_refused)),
+                warning: state.taken[index].as_ref().map(|hotkey| format!("{hotkey} {}", texts.hotkey_refused)),
             };
 
             self.hotkey_row(card, &row, texts);
@@ -851,15 +844,15 @@ mod tests {
     }
 
     fn page_of(tab: Tab, settings: &Settings) -> Vec<Piece> {
-        page_with(tab, settings, None, None)
+        page_with(tab, settings, None, Taken::default())
     }
 
-    fn hotkeys_page(recording: Option<usize>, refusal: Option<Refusal>) -> Vec<Piece> {
-        page_with(Tab::Hotkeys, &Settings::default(), recording, refusal)
+    fn hotkeys_page(recording: Option<usize>, taken: Taken) -> Vec<Piece> {
+        page_with(Tab::Hotkeys, &Settings::default(), recording, taken)
     }
 
-    fn page_with(tab: Tab, settings: &Settings, recording: Option<usize>, refusal: Option<Refusal>) -> Vec<Piece> {
-        let bench = Bench { recording, refusal, ..bare_bench(UpdateStatus::Unknown) };
+    fn page_with(tab: Tab, settings: &Settings, recording: Option<usize>, taken: Taken) -> Vec<Piece> {
+        let bench = Bench { recording, taken, ..bare_bench(UpdateStatus::Unknown) };
 
         page_on_bench(tab, settings, bench)
     }
@@ -875,15 +868,17 @@ mod tests {
     fn bare_bench(update: UpdateStatus) -> Bench {
         Bench {
             recording: None,
-            refusal: None,
+            taken: Taken::default(),
             update,
             about: About::default(),
         }
     }
 
+    type Taken = [Option<String>; 4];
+
     struct Bench {
         recording: Option<usize>,
-        refusal: Option<Refusal>,
+        taken: Taken,
         update: UpdateStatus,
         about: About,
     }
@@ -901,7 +896,7 @@ mod tests {
             preview: "x.png",
             hotkeys: &hotkeys,
             recording: bench.recording,
-            refusal: bench.refusal,
+            taken: bench.taken,
             update: bench.update,
             about: &bench.about,
         };
@@ -1006,7 +1001,7 @@ mod tests {
             preview: "x.png",
             hotkeys: &hotkeys,
             recording: None,
-            refusal: None,
+            taken: Taken::default(),
             update: UpdateStatus::Unknown,
             about: &About::default(),
         };
@@ -1044,8 +1039,8 @@ mod tests {
             ..Settings::default()
         };
 
-        let page = page_with(Tab::Hotkeys, &settings, None, None);
-        let recording = page_with(Tab::Hotkeys, &settings, Some(1), None);
+        let page = page_with(Tab::Hotkeys, &settings, None, Taken::default());
+        let recording = page_with(Tab::Hotkeys, &settings, Some(1), Taken::default());
 
         assert!(area_of(&page, Control::Reset(Field::Hotkey(1))).is_some());
         assert_eq!(area_of(&page, Control::Reset(Field::Hotkey(0))), None);
@@ -1228,7 +1223,7 @@ mod tests {
 
     #[test]
     fn each_key_is_its_own_keycap_and_the_hotkey_being_recorded_asks_for_keys() {
-        let page = hotkeys_page(Some(1), None);
+        let page = hotkeys_page(Some(1), Taken::default());
         let keycaps = page.iter().filter(|piece| matches!(piece.look, Look::Key(_))).count();
         let alt = areas_of(&page, &Look::Key("Alt".into()))[0];
         let print_screen = last_area_of(&page, Look::Key("PrtSc".into()));
@@ -1241,7 +1236,7 @@ mod tests {
 
     #[test]
     fn every_drawing_tool_and_capture_key_is_listed_in_two_columns() {
-        let page = hotkeys_page(None, None);
+        let page = hotkeys_page(None, Taken::default());
         let cards = areas_of(&page, &Look::Card);
         let name = |text: &str| last_area_of(&page, Look::Text(text.into(), TextStyle::Title));
         let key = |text: &str| last_area_of(&page, Look::Key(text.into()));
@@ -1259,14 +1254,18 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_hotkey_is_named_under_its_row_title() {
-        let page = hotkeys_page(None, Some(Refusal { index: 2, hotkey: "Ctrl + F9".into() }));
+    fn every_taken_hotkey_is_named_under_its_row_title() {
+        let page = hotkeys_page(None, [None, None, Some("Ctrl + F9".into()), Some("Ctrl + F8".into())]);
         let warnings = page.iter().filter(|piece| matches!(piece.look, Look::Text(_, TextStyle::Warning))).count();
-        let title = last_area_of(&page, Look::Text(PORTUGUESE.hotkeys[2].into(), TextStyle::Title));
-        let warning = last_area_of(&page, Look::Text("Ctrl + F9 já está em uso".into(), TextStyle::Warning));
 
-        assert_eq!(warnings, 1);
-        assert!(title.bottom <= warning.top && title.left == warning.left);
+        assert_eq!(warnings, 2);
+
+        for (index, warning) in [(2, "Ctrl + F9 já está em uso"), (3, "Ctrl + F8 já está em uso")] {
+            let title = last_area_of(&page, Look::Text(PORTUGUESE.hotkeys[index].into(), TextStyle::Title));
+            let warning = last_area_of(&page, Look::Text(warning.into(), TextStyle::Warning));
+
+            assert!(title.bottom <= warning.top && title.left == warning.left);
+        }
     }
 
     fn areas_of(pieces: &[Piece], look: &Look) -> Vec<Rect> {
