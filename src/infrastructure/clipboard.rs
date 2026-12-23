@@ -10,7 +10,7 @@ use windows::{
                 RegisterClipboardFormatW, SetClipboardData,
             },
             Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
-            Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT},
+            Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT, CLIPBOARD_FORMAT},
         },
         UI::Shell::DROPFILES,
     },
@@ -130,7 +130,7 @@ pub fn pasted_image(owner: HWND) -> Option<Image> {
     let mut pasted = None;
 
     with_clipboard(owner, || {
-        pasted = dib_bytes().and_then(|bytes| image_from_dib(&bytes));
+        pasted = bytes_on_clipboard(CF_DIB).and_then(|bytes| image_from_dib(&bytes));
         Ok(())
     })
     .ok()?;
@@ -138,8 +138,27 @@ pub fn pasted_image(owner: HWND) -> Option<Image> {
     pasted
 }
 
-fn dib_bytes() -> Option<Vec<u8>> {
-    let memory = HGLOBAL(unsafe { GetClipboardData(CF_DIB.0.into()) }.ok()?.0);
+pub fn pasted_text(owner: HWND) -> Option<String> {
+    let mut pasted = None;
+
+    with_clipboard(owner, || {
+        pasted = bytes_on_clipboard(CF_UNICODETEXT);
+        Ok(())
+    })
+    .ok()?;
+
+    pasted.map(|bytes| text_from_utf16(&bytes))
+}
+
+fn text_from_utf16(bytes: &[u8]) -> String {
+    let units = bytes.as_chunks().0.iter().map(|pair| u16::from_le_bytes(*pair));
+    let written: Vec<u16> = units.take_while(|unit| *unit != 0).collect();
+
+    String::from_utf16_lossy(&written)
+}
+
+fn bytes_on_clipboard(format: CLIPBOARD_FORMAT) -> Option<Vec<u8>> {
+    let memory = HGLOBAL(unsafe { GetClipboardData(format.0.into()) }.ok()?.0);
     let size = unsafe { GlobalSize(memory) };
     let start = unsafe { GlobalLock(memory).cast::<u8>() };
 
@@ -382,6 +401,13 @@ mod tests {
 
         assert_eq!((header.biWidth, header.biHeight, header.biBitCount, header.biSizeImage), (2, 2, 32, 16));
         assert_eq!(pixels, [3, 4, 1, 2]);
+    }
+
+    #[test]
+    fn a_pasted_text_ends_at_its_first_zero() {
+        let units: Vec<u16> = "#1A73E8\0lixo".encode_utf16().collect();
+
+        assert_eq!(text_from_utf16(&utf16_bytes(&units)), "#1A73E8");
     }
 
     fn dib(header_bytes: u32, width: i32, height: i32, bits: u16, compression: u32, rest: &[u8]) -> Vec<u8> {

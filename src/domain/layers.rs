@@ -35,15 +35,16 @@ enum Nudged {
     Area,
     Moved(Layer),
     Thickened(Layer),
+    Recolored(Layer),
 }
 
 impl Nudged {
     fn is_continued_by(&self, next: &Nudged) -> bool {
         match (self, next) {
             (Nudged::Area, Nudged::Area) => true,
-            (Nudged::Moved(last), Nudged::Moved(next)) | (Nudged::Thickened(last), Nudged::Thickened(next)) => {
-                Rc::ptr_eq(last, next)
-            }
+            (Nudged::Moved(last), Nudged::Moved(next))
+            | (Nudged::Thickened(last), Nudged::Thickened(next))
+            | (Nudged::Recolored(last), Nudged::Recolored(next)) => Rc::ptr_eq(last, next),
             _ => false,
         }
     }
@@ -140,6 +141,23 @@ impl Layers {
 
     pub fn thicken(&mut self, layer: &Layer, by: Layer) {
         self.adjust(layer, by, Nudged::Thickened);
+    }
+
+    pub fn recolor(&mut self, layer: &Layer, by: Layer) {
+        self.recolor_all(vec![(Rc::clone(layer), by)]);
+    }
+
+    pub fn recolor_all(&mut self, pairs: Vec<(Layer, Layer)>) {
+        let Some((from, to)) = pairs.first().cloned() else {
+            return;
+        };
+
+        let (next, _) = self.edited(|layers| pairs.into_iter().for_each(|(layer, by)| replacing(&layer, by)(layers)));
+        self.keep_nudge(next, Nudged::Recolored(from), Nudged::Recolored(to));
+    }
+
+    pub fn end_step(&mut self) {
+        self.nudged = None;
     }
 
     pub fn next_number(&self) -> usize {

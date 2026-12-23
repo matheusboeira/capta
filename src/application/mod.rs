@@ -5,6 +5,7 @@ pub mod captures_page;
 pub mod chrome;
 pub mod code_chip;
 pub mod code_spots;
+pub mod color_panel;
 pub mod copied_card;
 pub mod corner_bar;
 pub mod delivery;

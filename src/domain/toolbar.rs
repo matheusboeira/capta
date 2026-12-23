@@ -2,8 +2,8 @@ use std::slice;
 
 use super::{
     geometry::{Point, Rect, Size},
-    shapes::{Extra, PALETTE, Stroke, Tool},
-    styles::{Style, StyleChange, TOOL_ORDER, ToolStyles},
+    shapes::{Color, Extra, PALETTE, Stroke, Tool},
+    styles::{FIRST_OWN_COLOR, Style, StyleChange, TOOL_ORDER, ToolStyles},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,6 +13,7 @@ pub enum Button {
     Backing,
     Extra(Extra),
     Color(usize),
+    AnyColor,
     Size(usize),
     HideData,
     Delete,
@@ -31,7 +32,9 @@ pub enum Button {
 
 impl Button {
     pub fn restyles(self) -> bool {
-        matches!(self, Button::Backing | Button::Extra(_) | Button::Color(_) | Button::Size(_))
+        let is_a_color = matches!(self, Button::Color(_) | Button::AnyColor);
+
+        is_a_color || matches!(self, Button::Backing | Button::Extra(_) | Button::Size(_))
     }
 }
 
@@ -53,7 +56,7 @@ const TOOL_EXTRAS: [(Tool, &[Extra]); 4] = [
     (Tool::Stroke(Stroke::Marker), &[Extra::SquareEnds]),
 ];
 
-const COLORS: [Button; PALETTE.len()] = [
+const COLORS: [Button; PALETTE.len() + 1] = [
     Button::Color(0),
     Button::Color(1),
     Button::Color(2),
@@ -61,6 +64,7 @@ const COLORS: [Button; PALETTE.len()] = [
     Button::Color(4),
     Button::Color(5),
     Button::Color(6),
+    Button::AnyColor,
 ];
 
 const SIZES: [Button; 3] = [Button::Size(0), Button::Size(1), Button::Size(2)];
@@ -100,7 +104,7 @@ impl Metrics {
     fn width(&self, button: Button) -> i32 {
         match button {
             Button::Variant(tool) => self.variant_width(tool),
-            Button::Color(_) => self.color,
+            Button::Color(_) | Button::AnyColor => self.color,
             Button::Size(_) => self.size,
             Button::Backing | Button::Extra(_) | Button::Delete => self.option,
             _ => self.button,
@@ -192,11 +196,23 @@ const WORD_HEIGHT: i32 = 12;
 
 pub struct Floating;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LastChoices {
     positions: [usize; 3],
     tool: usize,
     styles: ToolStyles,
+    own_color: Color,
+}
+
+impl Default for LastChoices {
+    fn default() -> LastChoices {
+        LastChoices {
+            positions: Default::default(),
+            tool: 0,
+            styles: ToolStyles::default(),
+            own_color: FIRST_OWN_COLOR,
+        }
+    }
 }
 
 impl LastChoices {
@@ -213,6 +229,10 @@ impl LastChoices {
         LastChoices { styles, ..self }
     }
 
+    pub fn with_own_color(self, own_color: Color) -> LastChoices {
+        LastChoices { own_color, ..self }
+    }
+
     pub fn with_tool_at(self, position: usize) -> LastChoices {
         LastChoices { tool: position.min(TOOL_ORDER.len() - 1), ..self }
     }
@@ -227,6 +247,10 @@ impl LastChoices {
 
     pub fn tool(self) -> Tool {
         TOOL_ORDER[self.tool]
+    }
+
+    pub fn own_color(self) -> Color {
+        self.own_color
     }
 
     pub fn styles(self) -> ToolStyles {
@@ -692,8 +716,8 @@ pub mod tests {
         let offered = |tool: Tool| option_slots(Subject { tool, is_picked: false }).concat();
         let count = |tool: Tool| offered(tool).len();
 
-        assert_eq!(count(PEN), 7 + 3);
-        assert_eq!(count(ARROW), 2 + 7 + 3 + 1);
+        assert_eq!(count(PEN), 8 + 3);
+        assert_eq!(count(ARROW), 2 + 8 + 3 + 1);
         assert_eq!(count(PIXELATE), 3 + 3);
         assert_eq!(offered(SPOTLIGHT), EFFECTS.map(Button::Variant));
     }
@@ -739,7 +763,7 @@ pub mod tests {
             .map(|subject| as_wide_as_the_widest(Some(subject)))
             .collect();
         let pen = as_wide_as_the_widest(in_hand(PEN));
-        let is_fixed = |button: &Button| matches!(button, Button::Color(_) | Button::Size(_));
+        let is_fixed = |button: &Button| matches!(button, Button::Color(_) | Button::AnyColor | Button::Size(_));
 
         for layout in &layouts {
             let mut fixed = layout.buttons.iter().filter(|(button, _)| is_fixed(button));

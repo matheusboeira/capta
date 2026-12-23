@@ -10,6 +10,7 @@ pub fn tip_text(button: Button, texts: &Texts) -> &'static str {
         Button::Backing => texts.backing,
         Button::Extra(extra) => texts.extras[extra as usize],
         Button::Color(index) => texts.colors.get(index).copied().unwrap_or_default(),
+        Button::AnyColor => texts.any_color,
         Button::Size(index) => texts.sizes.get(index).copied().unwrap_or_default(),
         Button::HideData => texts.hide_one,
         Button::Delete => texts.delete,

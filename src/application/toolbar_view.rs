@@ -54,6 +54,10 @@ impl ToolbarView<'_> {
         }
     }
 
+    pub fn own_color(&self) -> Color {
+        [self.choices.own_color(), self.shown_color()][usize::from(self.is_active(Button::AnyColor))]
+    }
+
     pub fn shown_backing(&self) -> Backing {
         self.restyled.and_then(Shape::editable_text).map_or(self.style.backing, |text| text.backing())
     }
@@ -81,6 +85,7 @@ impl ToolbarView<'_> {
         let (tool, color) = match button {
             Button::Tool(tool) => (tool, self.choices.style_of(tool).color),
             Button::Size(_) => (self.subject?.tool, self.shown_color()),
+            Button::AnyColor => return Some(self.own_color()),
             _ => return None,
         };
 
@@ -92,6 +97,7 @@ impl ToolbarView<'_> {
             Button::Tool(tool) => self.tool == Some(tool),
             Button::Variant(tool) => self.subject.map(|subject| subject.tool) == Some(tool),
             Button::Color(index) => PALETTE.get(index) == Some(&self.shown_color()),
+            Button::AnyColor => !PALETTE.contains(&self.shown_color()),
             Button::Backing => self.shown_backing() == Backing::Plate,
             Button::Extra(extra) => self.shown_extras().has(extra),
             Button::Size(index) => nearest_preset(self.style.thickness) == Some(index),

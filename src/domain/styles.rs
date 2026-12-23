@@ -2,8 +2,10 @@ use super::shapes::{Backing, Color, Extras, PALETTE, Stroke, Tool};
 
 pub const MINIMUM_THICKNESS: i32 = 1;
 pub const MAXIMUM_THICKNESS: i32 = 20;
+pub const FIRST_OWN_COLOR: Color = Color { red: 0x00, green: 0xA6, blue: 0x95 };
 pub const BACKINGS: [Backing; 2] = [Backing::Bare, Backing::Plate];
 
+const OWN_COLOR_MARK: u32 = 0x100_0000;
 const FIRST_STYLE: Style = Style {
     color: PALETTE[0],
     thickness: 4,
@@ -47,7 +49,7 @@ pub struct ToolStyles([Style; TOOL_ORDER.len()]);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StyleNumbers {
-    pub color: usize,
+    pub color: u32,
     pub thickness: i32,
     pub backing: usize,
     pub extras: u8,
@@ -78,7 +80,7 @@ impl ToolStyles {
             let numbers = numbers.get(position)?;
 
             Some(Style {
-                color: *PALETTE.get(numbers.color)?,
+                color: color_numbered(numbers.color)?,
                 thickness: numbers.thickness.clamp(MINIMUM_THICKNESS, MAXIMUM_THICKNESS),
                 backing: BACKINGS.get(numbers.backing).copied().unwrap_or_default(),
                 extras: Extras::from_bits(numbers.extras),
@@ -89,10 +91,8 @@ impl ToolStyles {
     }
 
     pub fn numbers(self) -> [StyleNumbers; TOOL_ORDER.len()] {
-        let swatch = |color: Color| PALETTE.iter().position(|swatch| *swatch == color).unwrap_or_default();
-
         self.0.map(|style| StyleNumbers {
-            color: swatch(style.color),
+            color: number_of(style.color),
             thickness: style.thickness,
             backing: style.backing as usize,
             extras: style.extras.bits(),
@@ -110,6 +110,18 @@ impl ToolStyles {
     }
 }
 
+fn number_of(color: Color) -> u32 {
+    let swatch = PALETTE.iter().position(|swatch| *swatch == color);
+
+    swatch.map_or(OWN_COLOR_MARK | color.number(), |index| index as u32)
+}
+
+fn color_numbered(number: u32) -> Option<Color> {
+    let is_own = number & OWN_COLOR_MARK != 0;
+
+    if is_own { Some(Color::from_bgra(number)) } else { PALETTE.get(number as usize).copied() }
+}
+
 fn position_of(tool: Tool) -> usize {
     TOOL_ORDER.iter().position(|ordered| *ordered == tool).unwrap_or_default()
 }
@@ -122,7 +134,7 @@ mod tests {
     const ARROW: Tool = Tool::Stroke(Stroke::Arrow);
     const MARKER: Tool = Tool::Stroke(Stroke::Marker);
 
-    fn numbers(color: usize, thickness: i32) -> StyleNumbers {
+    fn numbers(color: u32, thickness: i32) -> StyleNumbers {
         StyleNumbers { color, thickness, backing: 9, extras: 0 }
     }
 
@@ -158,7 +170,8 @@ mod tests {
                     ..FIRST_STYLE
                 },
             )
-            .with(Tool::Text, plated);
+            .with(Tool::Text, plated)
+            .with(MARKER, Style { color: Color::from_bgra(0x1A_73E8), ..FIRST_STYLE });
 
         assert_eq!(ToolStyles::from_numbers(&styles.numbers()), styles);
     }

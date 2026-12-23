@@ -56,7 +56,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings. For the sin
 - Arrows with a head at one or both ends, and a handle in the middle to bend them
 - Rectangles and ellipses with an optional fill in their own color, and rectangles with round corners
 - Drag a numbered step to give it a pointer
-- 7 colors and 3 sizes per tool, kept for the next capture
+- 7 colors, any other you mix, type or take from the capture, and 3 sizes per tool, kept for the next capture
 - Spotlight, pixelate and blur
 - Pixelate outlines what looks like an e-mail, a phone, a card or a CPF number, so you can hide it with a click. It can miss some, so look before you send
 - Select several drawings to move, recolor or delete them together

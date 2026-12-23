@@ -46,6 +46,10 @@ impl Color {
         Color { red, green, blue }
     }
 
+    pub fn number(self) -> u32 {
+        u32::from_be_bytes([0, self.red, self.green, self.blue])
+    }
+
     pub fn contrasting(self) -> Color {
         let channels = [self.red, self.green, self.blue].map(u32::from);
         let luma: u32 = channels.into_iter().zip(LUMA_WEIGHTS).map(|(channel, weight)| channel * weight).sum();
@@ -72,7 +76,7 @@ impl Color {
     }
 }
 
-fn hue_of([red, green, blue]: [f32; 3], max: f32, chroma: f32) -> f32 {
+pub fn hue_of([red, green, blue]: [f32; 3], max: f32, chroma: f32) -> f32 {
     if chroma == 0.0 {
         return 0.0;
     }

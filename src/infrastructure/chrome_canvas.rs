@@ -1,16 +1,17 @@
 use std::{f32::consts::TAU, slice};
 
 use tiny_skia::{
-    FillRule, FilterQuality, LineCap, LineJoin, Paint, Path, PathBuilder, Pattern, PixmapMut, PixmapRef, SpreadMode,
-    Stroke, StrokeDash, Transform,
+    FillRule, FilterQuality, GradientStop, LineCap, LineJoin, LinearGradient, Paint, Path, PathBuilder, Pattern,
+    PixmapMut, PixmapRef, Shader, SpreadMode, Stroke, StrokeDash, SweepGradient, Transform,
 };
 
 use super::{
     frame::Frame,
     icons::{self, Icon},
-    renderer::{paint_of, push_rounded},
+    renderer::{in_bgra_order, paint_of, push_rounded},
 };
 use crate::domain::{
+    color_mix::ColorMix,
     geometry::{Point, Rect, Size, Vector},
     image::Image,
     shapes::{Color, FULL_OPACITY},
@@ -20,6 +21,11 @@ pub const CIRCLE: f32 = f32::MAX;
 
 const UNSCALED: f32 = 1.0;
 const QUARTER_TURN_BACK: f32 = -90.0;
+const FULL_TURN: f32 = 360.0;
+const HUE_STOPS: usize = 7;
+const WHITE: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
+const BLACK: Color = Color { red: 0, green: 0, blue: 0 };
+const CLEAR: u8 = 0;
 
 #[derive(Clone, Copy)]
 pub struct Tint {
@@ -101,6 +107,48 @@ impl<'a> ChromeCanvas<'a> {
         };
 
         self.fill(&path, tint);
+    }
+
+    pub fn fill_shades_of(&mut self, area: Rect, radius: f32, pure: Color) {
+        let corners = area.corners();
+        let washed = [Tint::opaque(WHITE), Tint::opaque(pure)];
+        let darkened = [Tint { color: BLACK, opacity: CLEAR }, Tint::opaque(BLACK)];
+        self.fill_between(area, radius, [corners[0], corners[1]], &washed);
+        self.fill_between(area, radius, [corners[0], corners[3]], &darkened);
+    }
+
+    pub fn fill_hues(&mut self, area: Rect, radius: f32) {
+        let ends = [area.origin(), Point { x: area.right, y: area.top }];
+        self.fill_between(area, radius, ends, &hues());
+    }
+
+    pub fn fill_rainbow(&mut self, area: Rect, diameter: f32) {
+        let center = area_center(self.local(area.origin()), area);
+        let center = tiny_skia::Point { x: center.x, y: center.y };
+        let from_the_top = Transform::from_rotate_at(QUARTER_TURN_BACK, center.x, center.y);
+        let shader = SweepGradient::new(center, 0.0, FULL_TURN, stops_of(&hues()), SpreadMode::Pad, from_the_top);
+
+        self.fill_with(self.circle(area, diameter / 2.0), shader);
+    }
+
+    fn fill_between(&mut self, area: Rect, radius: f32, ends: [Point; 2], tints: &[Tint]) {
+        let [start, end] = ends.map(|point| self.local(point)).map(|at| tiny_skia::Point { x: at.x, y: at.y });
+        let shader = LinearGradient::new(start, end, stops_of(tints), SpreadMode::Pad, Transform::identity());
+
+        self.fill_with(self.rounded(area, radius, 0.0), shader);
+    }
+
+    fn fill_with(&mut self, path: Option<Path>, shader: Option<Shader<'static>>) {
+        let (Some(path), Some(shader)) = (path, shader) else {
+            return;
+        };
+
+        let Some(mut pixmap) = self.pixmap_touching(path.bounds(), 0.0) else {
+            return;
+        };
+
+        let paint = Paint { shader, anti_alias: true, ..Paint::default() };
+        pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
     }
 
     pub fn outline_circle(&mut self, area: Rect, diameter: f32, tint: Tint, width: f32) {
@@ -274,11 +322,7 @@ impl<'a> ChromeCanvas<'a> {
     }
 
     fn circle(&self, area: Rect, radius: f32) -> Option<Path> {
-        let corner = self.local(area.origin());
-        let center = Vector {
-            x: corner.x + area.width() as f32 / 2.0,
-            y: corner.y + area.height() as f32 / 2.0,
-        };
+        let center = area_center(self.local(area.origin()), area);
 
         PathBuilder::from_circle(center.x, center.y, radius)
     }
@@ -291,13 +335,36 @@ impl<'a> ChromeCanvas<'a> {
     }
 }
 
+fn area_center(corner: Vector, area: Rect) -> Vector {
+    Vector {
+        x: corner.x + area.width() as f32 / 2.0,
+        y: corner.y + area.height() as f32 / 2.0,
+    }
+}
+
+fn hues() -> [Tint; HUE_STOPS] {
+    std::array::from_fn(|index| {
+        let hue = FULL_TURN * index as f32 / (HUE_STOPS - 1) as f32;
+
+        Tint::opaque(ColorMix { hue, ..ColorMix::default() }.pure())
+    })
+}
+
+fn stops_of(tints: &[Tint]) -> Vec<GradientStop> {
+    let last = (tints.len() - 1).max(1) as f32;
+    let stop =
+        |(index, tint): (usize, &Tint)| GradientStop::new(index as f32 / last, in_bgra_order(tint.color, tint.opacity));
+
+    tints.iter().enumerate().map(stop).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{domain::shapes::PALETTE, infrastructure::frame::tests::pixel_at};
 
     const ORIGIN: Point = Point { x: 100, y: 200 };
-    const WHITE: Tint = Tint::opaque(PALETTE[5]);
+    const WHITE_TINT: Tint = Tint::opaque(PALETTE[5]);
     const SQUARE: Rect = Rect { left: 100, top: 200, right: 124, bottom: 224 };
 
     fn blank() -> Frame {
@@ -307,7 +374,7 @@ mod tests {
     #[test]
     fn an_arc_starts_at_the_top_and_turns_clockwise_for_its_share() {
         let mut frame = blank();
-        ChromeCanvas::new(&mut frame, ORIGIN).outline_arc(SQUARE, 24.0, 0.5, WHITE, 2.0);
+        ChromeCanvas::new(&mut frame, ORIGIN).outline_arc(SQUARE, 24.0, 0.5, WHITE_TINT, 2.0);
 
         assert_ne!(pixel_at(&frame, Point { x: 22, y: 12 }), 0);
         assert_eq!(pixel_at(&frame, Point { x: 1, y: 12 }), 0);
@@ -315,9 +382,47 @@ mod tests {
     }
 
     #[test]
+    fn the_shades_go_from_white_to_the_pure_color_and_down_to_black() {
+        let mut frame = blank();
+        let pure = Color { red: 0, green: 0xFF, blue: 0x80 };
+        ChromeCanvas::new(&mut frame, ORIGIN).fill_shades_of(SQUARE, 0.0, pure);
+        let color = |x, y| Color::from_bgra(pixel_at(&frame, Point { x, y }));
+        let is_near = |one: Color, other: Color| {
+            let channels = [(one.red, other.red), (one.green, other.green), (one.blue, other.blue)];
+
+            channels.into_iter().all(|(one, other)| one.abs_diff(other) <= 14)
+        };
+
+        assert!(is_near(color(0, 0), super::WHITE), "{:?}", color(0, 0));
+        assert!(is_near(color(23, 0), pure), "{:?}", color(23, 0));
+        assert!(is_near(color(0, 23), BLACK) && is_near(color(23, 23), BLACK));
+    }
+
+    #[test]
+    fn the_hues_start_and_end_in_red_with_green_and_blue_between() {
+        let mut frame = blank();
+        ChromeCanvas::new(&mut frame, ORIGIN).fill_hues(SQUARE, 0.0);
+        let color = |x| Color::from_bgra(pixel_at(&frame, Point { x, y: 12 }));
+
+        assert!([0, 23].into_iter().all(|x| color(x).red > 0xF0 && color(x).green < 0x40 && color(x).blue < 0x40));
+        assert!(color(8).green > 0xF0 && color(8).red < 0x40);
+        assert!(color(16).blue > 0xF0 && color(16).red < 0x40);
+    }
+
+    #[test]
+    fn the_rainbow_starts_in_red_at_the_top() {
+        let mut frame = blank();
+        ChromeCanvas::new(&mut frame, ORIGIN).fill_rainbow(SQUARE, 24.0);
+        let color = |x, y| Color::from_bgra(pixel_at(&frame, Point { x, y }));
+
+        assert!(color(12, 1).red > 0xF0, "{:?}", color(12, 1));
+        assert!(color(12, 22).green > 0xE0 && color(12, 22).blue > 0xE0, "{:?}", color(12, 22));
+    }
+
+    #[test]
     fn a_rounded_fill_leaves_its_corners_untouched() {
         let mut frame = blank();
-        ChromeCanvas::new(&mut frame, ORIGIN).fill_rounded(SQUARE, 8.0, WHITE);
+        ChromeCanvas::new(&mut frame, ORIGIN).fill_rounded(SQUARE, 8.0, WHITE_TINT);
 
         assert_eq!(pixel_at(&frame, Point { x: 0, y: 0 }), 0);
         assert_eq!(pixel_at(&frame, Point { x: 12, y: 0 }), 0xFFFF_FFFF);
@@ -327,7 +432,7 @@ mod tests {
     #[test]
     fn a_fill_rounded_on_top_keeps_its_bottom_corners_square() {
         let mut frame = blank();
-        ChromeCanvas::new(&mut frame, ORIGIN).fill_rounded_on_top(SQUARE, 8.0, WHITE);
+        ChromeCanvas::new(&mut frame, ORIGIN).fill_rounded_on_top(SQUARE, 8.0, WHITE_TINT);
 
         assert_eq!([0, 23].map(|x| pixel_at(&frame, Point { x, y: 0 })), [0, 0]);
         assert_eq!([0, 23].map(|x| pixel_at(&frame, Point { x, y: 23 })), [0xFFFF_FFFF; 2]);
@@ -337,7 +442,7 @@ mod tests {
     #[test]
     fn an_outline_stays_inside_its_area() {
         let mut frame = blank();
-        ChromeCanvas::new(&mut frame, ORIGIN).outline_rounded(SQUARE, 0.0, WHITE, 1.0);
+        ChromeCanvas::new(&mut frame, ORIGIN).outline_rounded(SQUARE, 0.0, WHITE_TINT, 1.0);
 
         assert_eq!(pixel_at(&frame, Point { x: 0, y: 12 }), 0xFFFF_FFFF);
         assert_eq!(pixel_at(&frame, Point { x: 23, y: 12 }), 0xFFFF_FFFF);
@@ -349,9 +454,9 @@ mod tests {
     fn shapes_that_only_reach_into_the_frame_still_draw_their_visible_part() {
         let mut frame = blank();
         let mut canvas = ChromeCanvas::new(&mut frame, ORIGIN);
-        canvas.outline_rounded(SQUARE.translated(Point { x: -20, y: 0 }), 0.0, WHITE, 1.0);
-        canvas.fill_rounded(SQUARE.translated(Point { x: 0, y: 26 }), 0.0, WHITE);
-        canvas.fill_rounded(SQUARE.translated(Point { x: 40, y: 0 }), 0.0, WHITE);
+        canvas.outline_rounded(SQUARE.translated(Point { x: -20, y: 0 }), 0.0, WHITE_TINT, 1.0);
+        canvas.fill_rounded(SQUARE.translated(Point { x: 0, y: 26 }), 0.0, WHITE_TINT);
+        canvas.fill_rounded(SQUARE.translated(Point { x: 40, y: 0 }), 0.0, WHITE_TINT);
 
         assert_eq!(pixel_at(&frame, Point { x: 3, y: 12 }), 0xFFFF_FFFF);
         assert_eq!(pixel_at(&frame, Point { x: 12, y: 27 }), 0xFFFF_FFFF);
@@ -378,7 +483,7 @@ mod tests {
     #[test]
     fn an_icon_is_drawn_inside_its_square() {
         let mut frame = blank();
-        ChromeCanvas::new(&mut frame, ORIGIN).icon(icons::CLOSE, SQUARE, WHITE);
+        ChromeCanvas::new(&mut frame, ORIGIN).icon(icons::CLOSE, SQUARE, WHITE_TINT);
         let lit = frame.image().bgra_pixels.iter().filter(|pixel| **pixel != 0).count();
 
         assert!(lit > 0);

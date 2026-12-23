@@ -1,6 +1,7 @@
 pub mod bright_colors;
 pub mod click_mark;
 pub mod code_content;
+pub mod color_mix;
 pub mod drawing_sizes;
 pub mod elements;
 pub mod exact_size;

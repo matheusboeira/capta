@@ -14,7 +14,7 @@ const HIDE_DATA: Grid = Grid { columns: 1, cell: Size { width: 56, height: 40 },
 const COLORS: Grid = Grid { columns: 2, cell: Size { width: 24, height: 24 }, gap: 0 };
 const CHOICES: Grid = Grid { columns: 2, cell: Size { width: 26, height: 28 }, gap: 0 };
 const TOOL_COUNT: usize = 8;
-const COLOR_COUNT: usize = 7;
+const COLOR_COUNT: usize = 8;
 const SIZE_COUNT: usize = 3;
 const MOST_CHOICES: usize = EFFECTS.len() + 1;
 const HISTORY_COUNT: usize = 2;
@@ -176,7 +176,8 @@ impl Spine {
 
     fn option_parts(&self, options: &Options, stack: Stack, panel: Rect) -> Vec<OptionPart> {
         let offered = options.slots.concat();
-        let (colors, others): (Vec<_>, Vec<_>) = offered.into_iter().partition(|one| matches!(one, Button::Color(_)));
+        let is_a_color = |one: &Button| matches!(one, Button::Color(_) | Button::AnyColor);
+        let (colors, others): (Vec<_>, Vec<_>) = offered.into_iter().partition(is_a_color);
         let (sizes, choices): (Vec<_>, Vec<_>) = others.into_iter().partition(|one| matches!(one, Button::Size(_)));
         let hiding = (options.at_the_end == OptionsEnd::HideData).then_some(Button::HideData);
         let down = |top: i32| self.down(panel, top);
@@ -383,7 +384,7 @@ mod tests {
     #[test]
     fn changing_tools_moves_no_color_and_no_size() {
         let pen = spine(760, in_hand(PEN));
-        let is_fixed = |button: &Button| matches!(button, Button::Color(_) | Button::Size(_));
+        let is_fixed = |button: &Button| matches!(button, Button::Color(_) | Button::AnyColor | Button::Size(_));
 
         for tool in TOOL_ORDER {
             let layout = spine(760, in_hand(tool));

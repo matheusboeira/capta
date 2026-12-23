@@ -16,6 +16,7 @@ use crate::{
             PRINT_SCREEN_HOTKEYS, Settings, Slider, Switch, VIDEO_ENCODERS, VIDEO_FORMATS, VIDEO_QUALITIES,
             jpeg_quality,
         },
+        shapes::Color,
         styles::{StyleNumbers, ToolStyles},
         toolbar::LastChoices,
     },
@@ -62,6 +63,7 @@ const SIDE_SEPARATOR: &str = ",";
 const LAST_CHOICES: [PCWSTR; 3] = [w!("LastLineTool"), w!("LastBoxTool"), w!("LastEffect")];
 const LAST_TOOL: PCWSTR = w!("LastTool");
 const TOOL_STYLES: PCWSTR = w!("ToolStyles");
+const OWN_COLOR: PCWSTR = w!("OwnColor");
 const STYLE_SEPARATOR: &str = ";";
 const NUMBER_SEPARATOR: char = ',';
 const LANGUAGES: [Language; 2] = [Language::Portuguese, Language::English];
@@ -295,7 +297,10 @@ impl ChoiceMemory for RegistrySettings {
 
         let styles = registry::read_text(self.key, TOOL_STYLES).and_then(|text| parsed_styles(&text));
 
-        LastChoices::from_positions(positions).with_tool_at(tool).with_styles(styles.unwrap_or_default())
+        let choices = LastChoices::from_positions(positions).with_tool_at(tool).with_styles(styles.unwrap_or_default());
+        let own_color = registry::read_number(self.key, OWN_COLOR).map(Color::from_bgra);
+
+        choices.with_own_color(own_color.unwrap_or(choices.own_color()))
     }
 
     fn remember_choices(&self, choices: LastChoices) {
@@ -304,6 +309,7 @@ impl ChoiceMemory for RegistrySettings {
         }
 
         let _ = registry::write_number(self.key, LAST_TOOL, choices.tool_position() as u32);
+        let _ = registry::write_number(self.key, OWN_COLOR, choices.own_color().number());
         let _ = registry::write_text(self.key, TOOL_STYLES, &written_styles(choices.styles()));
     }
 }
@@ -517,7 +523,12 @@ mod tests {
             backing: Some(Backing::Plate),
             extras: Some(Extras::NONE.toggled(Extra::TwoHeads)),
         };
-        let chosen = LastChoices::from_positions([1, 0, 1]).with_tool_at(8).styling(Tool::Text, thick_blue);
+        let of_a_brand = Color::from_bgra(0x1A_73E8);
+        let chosen = LastChoices::from_positions([1, 0, 1])
+            .with_tool_at(8)
+            .styling(Tool::Text, thick_blue)
+            .styling(Tool::Badge, StyleChange { color: Some(of_a_brand), ..StyleChange::default() })
+            .with_own_color(Color::from_bgra(0x12_3456));
         store.remember_choices(chosen);
         let recalled = store.recall_choices();
         clean_up(key);

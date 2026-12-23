@@ -6,6 +6,7 @@ use super::{
     chrome::{self, Chrome, ChromeText, Guide, LABEL_TEXT_HEIGHT, Label, Loupe},
     code_chip::{ChipLook, CodeChip},
     code_spots::{CodeSpots, FoundCode},
+    color_panel::{ColorChrome, ColorLook, ColorPanel, ColorPart},
     element_search::ElementSearch,
     gathering::{Gathering, toggled, touched_by},
     loupe::loupe_at,
@@ -39,7 +40,9 @@ use crate::domain::{
         Adjustable, Croppable, Drag, Handle, Selecting, handle_at, handle_points, handle_squares, label_origin,
         square_around,
     },
-    shapes::{Backing, Badge, Extra, Font, Ink, Measures, PALETTE, Shape, Stroke, Text, Thickening, Tool, unlit},
+    shapes::{
+        Backing, Badge, Color, Extra, Font, Ink, Measures, PALETTE, Shape, Stroke, Text, Thickening, Tool, unlit,
+    },
     spine::Spine,
     styles::{MINIMUM_THICKNESS, Style, StyleChange},
     texts::Texts,
@@ -172,6 +175,9 @@ pub struct CaptureSession {
     choices: LastChoices,
     bar_hover: BarHover,
     size_form: SizeForm,
+    color_panel: ColorPanel,
+    shown_colors: Option<ColorChrome>,
+    wanted_pixel: Option<Point>,
     is_area_locked: bool,
     records_when_picked: bool,
     notices: Notices,
@@ -221,6 +227,9 @@ impl CaptureSession {
             choices: LastChoices::default(),
             bar_hover: BarHover::default(),
             size_form: SizeForm::default(),
+            color_panel: ColorPanel::default(),
+            shown_colors: None,
+            wanted_pixel: None,
             is_area_locked: false,
             records_when_picked: false,
             notices: Notices::default(),
@@ -426,6 +435,10 @@ impl CaptureSession {
             return reaction;
         }
 
+        if self.press_on_colors(at) {
+            return Reaction::Continue;
+        }
+
         if let Some(action) = self.code_chip().and_then(|chip| chip.action_at(at)) {
             return Reaction::Finish(action.ending());
         }
@@ -470,6 +483,10 @@ impl CaptureSession {
             return Reaction::Continue;
         }
 
+        if self.is_for_the_colors(at) {
+            return self.press(at, modifiers);
+        }
+
         let reaction = self.press(at, modifiers);
         let layer = self.shape_at(self.on_picture(at), modifiers).filter(|_| !self.is_off_the_picture(at));
 
@@ -484,6 +501,11 @@ impl CaptureSession {
         let guide_before = self.guide_areas();
         self.pointer = Some(at);
         self.hover(at, modifiers);
+
+        if self.pull_color(at) {
+            return;
+        }
+
         let pixel = self.on_picture(at);
         let dragged_area = DRAGGED_AREAS[usize::from(modifiers.is_shift)];
 
@@ -521,6 +543,10 @@ impl CaptureSession {
     }
 
     pub fn release(&mut self) -> Reaction {
+        if self.color_panel.let_go() {
+            return Reaction::Continue;
+        }
+
         let Some(drag) = self.drag.take() else {
             self.drop_what_is_held();
             return Reaction::Continue;
@@ -572,6 +598,10 @@ impl CaptureSession {
     pub fn key(&mut self, key: Key, modifiers: Modifiers) -> Reaction {
         if self.form_panel().is_some() {
             return self.key_on_form(key);
+        }
+
+        if self.key_on_colors(key) {
+            return Reaction::Continue;
         }
 
         if key != Key::Escape {
@@ -631,6 +661,10 @@ impl CaptureSession {
 
         if self.form_panel().is_some() {
             return self.key_on_form(Key::Escape);
+        }
+
+        if self.key_on_colors(Key::Escape) {
+            return Reaction::Continue;
         }
 
         if self.let_go() {
@@ -724,7 +758,31 @@ impl CaptureSession {
             return;
         }
 
+        if self.is_writing_a_color() {
+            let color = self.color_panel.type_unit(unit);
+            self.mix_color(color);
+            return;
+        }
+
         self.edit_text(|text| text.type_unit(unit));
+    }
+
+    pub fn is_writing_a_color(&self) -> bool {
+        self.color_area().is_some() && self.color_panel.is_writing()
+    }
+
+    pub fn paste_color(&mut self, text: &str) {
+        let color = self.color_panel.paste(text);
+        self.mix_color(color);
+    }
+
+    pub fn take_wanted_pixel(&mut self) -> Option<Point> {
+        self.wanted_pixel.take()
+    }
+
+    pub fn receive_pixel(&mut self, color: Color) {
+        self.color_panel.take(color);
+        self.mix_color(Some(color));
     }
 
     pub fn takes_confirmation(&mut self) -> bool {
@@ -780,6 +838,7 @@ impl CaptureSession {
         self.refresh_loupe();
         self.refresh_veil();
         self.refresh_paper();
+        self.refresh_colors();
         let on_window = std::mem::take(&mut self.dirty_on_window);
         let on_picture = std::mem::take(&mut self.dirty);
 
@@ -788,7 +847,9 @@ impl CaptureSession {
 
     pub fn loupe(&self) -> Option<Loupe> {
         let is_sizing = self.drag.map_or(self.chosen_area().is_none(), Drag::is_sizing);
-        let at = self.pointer.filter(|_| self.shows_loupe && is_sizing && self.measures.is_none())?;
+        let is_measuring = self.measures.is_some();
+        let is_wanted = |at: &Point| self.is_picking_at(*at) || self.shows_loupe && is_sizing && !is_measuring;
+        let at = self.pointer.filter(is_wanted)?;
         let pixel = Some(self.on_picture(at)).filter(|pixel| self.bounds.contains(*pixel))?;
 
         Some(loupe_at(at, self.scale, self.stage(), self.chrome_measure.as_ref()).showing(pixel))
@@ -819,6 +880,10 @@ impl CaptureSession {
 
         if self.stroke.is_some() {
             return Cursor::Crosshair;
+        }
+
+        if let Some(cursor) = self.cursor_on_colors(at) {
+            return cursor;
         }
 
         let is_on_the_form = self.form_panel().is_some_and(|panel| panel.contains(at));
@@ -893,6 +958,7 @@ impl CaptureSession {
             size_badge: self.labeled(area).and_then(|area| self.size_badge(area)),
             size_form: self.form_panel().map(|panel| self.form_look().chrome(panel, &self.size_form)),
             toolbar: Some(self.toolbar().chrome(&self.place_of(area))),
+            color_panel: self.color_chrome(),
             tip: self.tip(area).or_else(|| self.pull_hint()),
             picked_outline: self.picked_frame().map(|frame| self.shown(frame)),
             gathered_frame: self.gathered_frame().map(|frame| self.shown(frame)),
@@ -965,6 +1031,7 @@ impl CaptureSession {
             size_badge: None,
             size_form: None,
             toolbar: None,
+            color_panel: None,
             tip: None,
             picked_outline: None,
             picked_handles: Vec::new(),
@@ -1165,6 +1232,10 @@ impl CaptureSession {
     }
 
     fn change_gathered(&mut self, change: impl Fn(&Layer) -> Layer) {
+        self.alter_gathered(change, Layers::replace_all);
+    }
+
+    fn alter_gathered(&mut self, change: impl Fn(&Layer) -> Layer, keep: fn(&mut Layers, Vec<(Layer, Layer)>)) {
         let group = self.gathering.group().to_vec();
         let changed: Vec<Layer> = group.iter().map(&change).collect();
         let pairs = group.into_iter().zip(changed.iter().cloned());
@@ -1174,7 +1245,7 @@ impl CaptureSession {
             return;
         }
 
-        self.layers.replace_all(replaced);
+        keep(&mut self.layers, replaced);
         let outlines = self.gathering.gather(changed);
         self.extend_outlines(outlines);
         self.forget_hover();
@@ -1543,6 +1614,7 @@ impl CaptureSession {
             Button::Backing => self.choose_backing(self.toolbar().shown_backing().other()),
             Button::Extra(extra) => self.toggle_extra(extra),
             Button::Color(index) => self.choose_color(index),
+            Button::AnyColor => self.toggle_colors(),
             Button::Size(index) => self.choose_size(index),
             Button::HideData => self.hide_all(),
             Button::Delete => self.delete_picked(),
@@ -1768,13 +1840,163 @@ impl CaptureSession {
     }
 
     fn choose_color(&mut self, index: usize) -> Reaction {
-        self.restyle(StyleChange { color: PALETTE.get(index).copied(), ..StyleChange::default() });
-        self.recolor_picked();
-        let color = self.style().color;
-        self.edit_text(|text| text.set_font(Font { color, ..text.font() }));
-        self.refresh_toolbar();
+        self.layers.end_step();
+        PALETTE.get(index).into_iter().for_each(|color| self.color_with(*color));
 
         Reaction::Continue
+    }
+
+    fn color_with(&mut self, color: Color) {
+        self.restyle(StyleChange { color: Some(color), ..StyleChange::default() });
+        self.recolor_picked();
+        self.edit_text(|text| text.set_font(Font { color, ..text.font() }));
+        self.refresh_toolbar();
+    }
+
+    fn mix_color(&mut self, color: Option<Color>) {
+        let Some(color) = color else {
+            return;
+        };
+
+        self.choices = self.choices.with_own_color(color);
+        self.color_with(color);
+    }
+
+    fn toggle_colors(&mut self) -> Reaction {
+        if self.color_panel.close() {
+            return Reaction::Continue;
+        }
+
+        let color = self.toolbar().own_color();
+        self.layers.end_step();
+        self.color_panel.open(color);
+        self.mix_color(Some(color));
+
+        Reaction::Continue
+    }
+
+    fn press_on_colors(&mut self, at: Point) -> bool {
+        let Some(area) = self.color_area() else {
+            return false;
+        };
+
+        if area.contains(at) {
+            let part = self.color_look().part_at(area, at);
+            self.color_panel.press(part);
+            self.pull_color(at);
+            return true;
+        }
+
+        if self.is_picking_at(at) {
+            self.wanted_pixel = Some(self.on_picture(at));
+            return true;
+        }
+
+        if self.button_at(at) != Some(Button::AnyColor) {
+            self.color_panel.close();
+        }
+
+        false
+    }
+
+    fn key_on_colors(&mut self, key: Key) -> bool {
+        if self.color_area().is_none() {
+            return false;
+        }
+
+        if key == Key::Escape {
+            self.color_panel.step_back();
+            return true;
+        }
+
+        let is_writing = self.color_panel.is_writing();
+
+        if !is_writing {
+            self.color_panel.close();
+        }
+
+        is_writing
+    }
+
+    fn pull_color(&mut self, at: Point) -> bool {
+        let Some((area, part)) = self.color_area().zip(self.color_panel.held()) else {
+            return false;
+        };
+
+        let share = self.color_look().share_at(area, part, at);
+        let color = self.color_panel.pull(share);
+        self.mix_color(Some(color));
+
+        true
+    }
+
+    fn is_picking_at(&self, at: Point) -> bool {
+        let is_beside = self.color_area().is_some_and(|area| !area.contains(at));
+
+        is_beside && self.color_panel.is_picking() && !self.is_off_the_picture(at)
+    }
+
+    fn is_for_the_colors(&self, at: Point) -> bool {
+        self.color_area().is_some_and(|area| area.contains(at)) || self.is_picking_at(at)
+    }
+
+    fn cursor_on_colors(&self, at: Point) -> Option<Cursor> {
+        if self.is_picking_at(at) {
+            return Some(Cursor::Crosshair);
+        }
+
+        let area = self.color_area().filter(|area| area.contains(at) || self.color_panel.held().is_some())?;
+
+        match self.color_panel.held().or_else(|| self.color_look().part_at(area, at)) {
+            Some(ColorPart::Square) => Some(Cursor::Crosshair),
+            Some(ColorPart::Code) => Some(Cursor::TextBeam),
+            Some(ColorPart::Hue | ColorPart::Pick) | None => Some(Cursor::Arrow),
+        }
+    }
+
+    fn color_look(&self) -> ColorLook<'_> {
+        ColorLook {
+            scale: self.scale,
+            measure: self.chrome_measure.as_ref(),
+            texts: self.texts,
+        }
+    }
+
+    fn color_area(&self) -> Option<Rect> {
+        let area = self.chosen_area().filter(|_| self.color_panel.is_open())?;
+        let bar = self.toolbar_layout(area);
+        let (_, button) = bar.buttons.iter().find(|(button, _)| *button == Button::AnyColor)?;
+        let size = self.color_look().size();
+
+        let at_the_end = Rect {
+            left: bar.panel.right - size.width,
+            right: bar.panel.right,
+            ..*button
+        };
+
+        let anchor = Anchor { button: at_the_end, panel: bar.panel };
+
+        Some(Rect::sized(self.bar.tip_origin(anchor, size, self.stage()), size))
+    }
+
+    fn color_chrome(&self) -> Option<ColorChrome> {
+        let changes_a_drawing = self.restyled().is_some();
+
+        self.color_area()
+            .map(|area| self.color_look().chrome(area, &self.color_panel, (self.bar.look(), changes_a_drawing)))
+    }
+
+    fn refresh_colors(&mut self) {
+        let colors = self.color_chrome();
+
+        if colors == self.shown_colors {
+            return;
+        }
+
+        let reach = self.scale.px(FORM_SHADOW);
+        let panels = [&self.shown_colors, &colors].map(|shown| shown.as_ref().map(|colors| colors.panel));
+        self.dirty_on_window.extend(panels.into_iter().flatten().map(|panel| panel.inflated(reach)));
+        self.shown_colors = colors;
     }
 
     fn choose_backing(&mut self, backing: Backing) -> Reaction {
@@ -1818,8 +2040,8 @@ impl CaptureSession {
 
     fn recolor_picked(&mut self) {
         let color = self.style().color;
-        self.change_picked(|layer| Rc::from(layer.recolored(color)));
-        self.change_gathered(|layer| Rc::from(layer.recolored(color)));
+        self.alter_picked(|layer| Rc::from(layer.recolored(color)), Layers::recolor);
+        self.alter_gathered(|layer| Rc::from(layer.recolored(color)), Layers::recolor_all);
     }
 
     fn thicken_picked(&mut self, steps: i32) {
@@ -1950,17 +2172,22 @@ impl CaptureSession {
             && self.stroke.is_none()
             && !self.typing.is_typing()
             && !self.picking.is_editing()
-            && !self.gathering.is_moving();
+            && !self.gathering.is_moving()
+            && self.color_panel.held().is_none();
         let panel = self.form_panel();
         let part = panel.and_then(|panel| self.form_look().part_at(panel, at));
-        let is_off_the_form = panel.is_none_or(|panel| !panel.contains(at));
+        let is_off_the_form = panel.is_none_or(|panel| !panel.contains(at)) && !self.is_for_the_colors(at);
+        let color_part = self.color_area().and_then(|area| self.color_look().part_at(area, at));
+        self.color_panel.hover(color_part);
 
         if self.size_form.hover(part) {
             self.refresh_form();
         }
 
         let hovered = self.control_at(at).filter(|_| is_pointer_free && is_off_the_form);
-        let layer = self.shape_at(self.on_picture(at), modifiers).filter(|_| is_pointer_free && hovered.is_none());
+        let layer = self
+            .shape_at(self.on_picture(at), modifiers)
+            .filter(|_| is_pointer_free && is_off_the_form && hovered.is_none());
         let changed = self.picking.hover(layer);
         self.extend_outlines(changed);
         self.hover_window(at, modifiers);
@@ -2397,7 +2624,7 @@ impl CaptureSession {
     }
 
     fn tip(&self, area: Rect) -> Option<Label> {
-        let (button, place) = self.bar_hover.tip_on()?;
+        let (button, place) = self.bar_hover.tip_on().filter(|_| !self.color_panel.is_open())?;
         let anchor = Anchor { button: place, panel: self.panel_around(area, place) };
         let told = if self.toolbar().is_enabled(button) { tip_text } else { blocked_tip };
         let text = with_shift_hint(told(button, self.texts), button, self.texts);
@@ -4546,7 +4773,7 @@ mod tests {
     }
 
     fn toolbar_stays_inside_the_bottom_of_the_view(scale: Scale) {
-        let page = Rect { left: 0, top: 0, right: 960, bottom: 2600 };
+        let page = Rect { left: 0, top: 0, right: 1000, bottom: 2600 };
         let under_a_title_bar = Rect { left: 0, top: scale.px(32), right: 1440, bottom: 900 };
         let top = Viewport::new(page.size(), under_a_title_bar, scale);
         let measure = Rc::new(HalfHeightPerCharacter);
@@ -5528,6 +5755,203 @@ mod tests {
         session.key(Key::Z, CONTROL);
 
         assert_eq!(shape_bounds(&session), drawn);
+    }
+
+    fn colors_of_the_panel(session: &CaptureSession) -> Option<ColorChrome> {
+        session.chrome().and_then(|chrome| chrome.color_panel)
+    }
+
+    fn color_on(session: &CaptureSession, button: Button) -> Option<Color> {
+        let items = session.chrome().unwrap().toolbar.unwrap().items;
+
+        items.into_iter().find(|item| item.button == button).unwrap().color
+    }
+
+    fn with_a_picked_line() -> CaptureSession {
+        let mut session = with_line();
+        drag(&mut session, point(600, 200), point(600, 200));
+
+        session
+    }
+
+    fn own(number: u32) -> Color {
+        Color::from_bgra(number)
+    }
+
+    fn write_code(session: &mut CaptureSession, code: &str) {
+        let field = colors_of_the_panel(session).unwrap().code.area.center();
+        drag(session, field, field);
+        code.encode_utf16().for_each(|unit| session.type_unit(unit));
+    }
+
+    #[test]
+    fn the_circle_after_black_opens_the_colors_and_closes_them() {
+        let mut session = selected();
+        click(&mut session, PEN);
+        click(&mut session, Button::AnyColor);
+        let panel = colors_of_the_panel(&session).unwrap();
+        let bar = session.chrome().unwrap().toolbar.unwrap().panel;
+
+        assert_eq!((panel.panel.right, panel.panel.top), (bar.right, bar.bottom + TIP_GAP));
+        assert_eq!(panel.color, LastChoices::default().own_color());
+        assert_eq!(color_on(&session, PEN), Some(panel.color));
+        assert!(is_active(&session, Button::AnyColor));
+
+        click(&mut session, Button::AnyColor);
+
+        assert_eq!(colors_of_the_panel(&session), None);
+        assert!(is_active(&session, Button::AnyColor));
+    }
+
+    #[test]
+    fn a_picked_drawing_changes_while_the_color_is_pulled_and_one_undo_brings_it_back() {
+        let mut session = with_a_picked_line();
+        let before = colors(&session);
+        click(&mut session, Button::AnyColor);
+        let square = colors_of_the_panel(&session).unwrap().square;
+        session.press(square.center(), NO_MODIFIERS);
+        session.move_to(point(square.right - 1, square.top), NO_MODIFIERS);
+        let pulled = colors(&session);
+        session.move_to(point(square.right + 300, square.bottom + 300), NO_MODIFIERS);
+        session.release();
+
+        assert_eq!(pulled, vec![colors_of_the_panel(&session).unwrap().pure]);
+        assert_eq!(colors(&session), vec![own(0)]);
+
+        session.key(Key::Z, CONTROL);
+
+        assert_eq!(colors(&session), before);
+        assert_eq!(colors_of_the_panel(&session), None);
+    }
+
+    #[test]
+    fn each_opening_of_the_colors_is_an_undo_step_of_its_own() {
+        let mut session = with_a_picked_line();
+
+        for code in ["111111", "222222"] {
+            click(&mut session, Button::AnyColor);
+            write_code(&mut session, code);
+            click(&mut session, Button::AnyColor);
+        }
+
+        session.key(Key::Z, CONTROL);
+
+        assert_eq!(colors(&session), vec![own(0x11_1111)]);
+    }
+
+    #[test]
+    fn keys_go_to_the_code_only_after_a_click_on_it_and_enter_copies_nothing() {
+        let mut session = selected();
+        click(&mut session, PEN);
+        click(&mut session, Button::AnyColor);
+        write_code(&mut session, "1a73e8");
+        let reaction = session.key(Key::Enter, NO_MODIFIERS);
+        session.type_unit(0x0D);
+
+        assert_eq!(reaction, Reaction::Continue);
+        assert_eq!(color_on(&session, PEN), Some(own(0x1A_73E8)));
+        assert!(!session.is_writing_a_color() && colors_of_the_panel(&session).is_some());
+
+        session.key(Key::A, NO_MODIFIERS);
+
+        assert_eq!(colors_of_the_panel(&session), None);
+        assert!(is_active(&session, Button::Tool(Tool::Stroke(Stroke::Arrow))));
+    }
+
+    #[test]
+    fn escape_leaves_the_picking_then_the_colors_and_only_then_the_tool() {
+        let mut session = selected();
+        click(&mut session, PEN);
+        click(&mut session, Button::AnyColor);
+        let pick = colors_of_the_panel(&session).unwrap().pick.area.center();
+        drag(&mut session, pick, pick);
+        let mut left = || {
+            session.key(Key::Escape, NO_MODIFIERS);
+
+            (colors_of_the_panel(&session).map(|colors| colors.is_picking), session.tool.is_some())
+        };
+
+        assert_eq!([left(), left(), left()], [(Some(false), true), (None, true), (None, false)]);
+    }
+
+    #[test]
+    fn a_click_on_the_capture_takes_its_color_without_drawing() {
+        let mut session = with_a_picked_line();
+        session.turn_off_loupe();
+        click(&mut session, Button::AnyColor);
+        let pick = colors_of_the_panel(&session).unwrap().pick.area.center();
+        let anywhere = point(AREA.left - 200, AREA.top + 30);
+        drag(&mut session, pick, pick);
+        session.move_to(anywhere, NO_MODIFIERS);
+
+        assert_eq!(session.loupe().map(|loupe| loupe.pixel), Some(anywhere));
+        assert_eq!(session.cursor_at(anywhere, NO_MODIFIERS), Cursor::Crosshair);
+
+        drag(&mut session, anywhere, anywhere);
+
+        assert_eq!((session.take_wanted_pixel(), session.take_wanted_pixel()), (Some(anywhere), None));
+
+        session.receive_pixel(own(0x12_3456));
+
+        assert_eq!(colors(&session), vec![own(0x12_3456)]);
+        assert!(session.picking.picked().is_some() && session.loupe().is_none());
+        assert!(!colors_of_the_panel(&session).unwrap().is_picking);
+    }
+
+    #[test]
+    fn drawing_right_after_choosing_closes_the_colors_and_draws() {
+        let mut session = selected();
+        click(&mut session, PEN);
+        click(&mut session, Button::AnyColor);
+        write_code(&mut session, "1a73e8");
+        drag(&mut session, point(450, 150), point(550, 250));
+
+        assert_eq!(colors_of_the_panel(&session), None);
+        assert_eq!(colors(&session), vec![own(0x1A_73E8)]);
+    }
+
+    #[test]
+    fn a_text_being_typed_takes_the_color_and_goes_on() {
+        let mut session = selected();
+        click(&mut session, TEXT);
+        drag(&mut session, point(450, 150), point(450, 150));
+        session.type_unit(u16::from(b'a'));
+        click(&mut session, Button::AnyColor);
+        write_code(&mut session, "1a73e8");
+        session.type_unit(0x0D);
+        session.type_unit(u16::from(b'b'));
+        let text = session.typing.text().unwrap();
+
+        assert_eq!((text.content(), text.font().color), ("ab", own(0x1A_73E8)));
+    }
+
+    #[test]
+    fn the_circle_keeps_the_last_color_while_another_tool_has_its_own() {
+        let mut session = selected();
+        click(&mut session, PEN);
+        click(&mut session, Button::AnyColor);
+        write_code(&mut session, "1a73e8");
+        click(&mut session, TEXT);
+
+        assert!(!is_active(&session, Button::AnyColor));
+        assert_eq!(color_on(&session, Button::AnyColor), Some(own(0x1A_73E8)));
+        assert_eq!(color_on(&session, TEXT), Some(PALETTE[0]));
+    }
+
+    #[test]
+    fn a_change_in_the_colors_repaints_the_panel_and_nothing_does_when_nothing_changes() {
+        let mut session = selected();
+        click(&mut session, PEN);
+        session.take_dirty();
+        click(&mut session, Button::AnyColor);
+        let panel = colors_of_the_panel(&session).unwrap().panel;
+
+        assert!(session.take_dirty().iter().any(|area| area.union(panel) == *area));
+        assert!(session.take_dirty().is_empty());
+
+        session.key(Key::Escape, NO_MODIFIERS);
+
+        assert!(session.take_dirty().iter().any(|area| area.union(panel) == *area));
     }
 
     #[test]

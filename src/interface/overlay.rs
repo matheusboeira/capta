@@ -59,14 +59,15 @@ use crate::{
     domain::{
         geometry::{Point, Rect, Size},
         image::Image,
-        input::{Cursor, Modifiers},
+        input::{Cursor, Key, Modifiers},
         paper::paper_color,
         picture::{Drawings, Editable, Picture},
         qr::QrCode,
+        shapes::Color,
         texts::Texts,
     },
     infrastructure::{
-        cursor,
+        clipboard, cursor,
         fonts::Fonts,
         frame::{Frame, dim},
         frozen_screen,
@@ -679,6 +680,7 @@ impl Overlay {
             WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP if is_alt_key(wparam) => self.follow_alt(window),
             WM_KEYDOWN | WM_KEYUP if is_modifier_key(wparam) => self.follow_modifiers(window),
             WM_KEYDOWN if self.is_warning() && is_held_down(lparam) => Outcome::Handled,
+            WM_KEYDOWN if self.pastes_a_color(wparam) => self.paste_color(window),
             WM_KEYDOWN => self.react(window, |session| session.key(key_from(wparam), held_modifiers())),
             WM_CHAR => self.change(window, |session| session.type_unit(wparam.0 as u16)),
             WM_MOUSEWHEEL => self.turn_wheel(window, wparam, lparam),
@@ -985,6 +987,7 @@ impl Overlay {
         let (reaction, dirty, is_looking, is_confirming) = {
             let mut session = self.session.borrow_mut();
             let reaction = act(&mut session);
+            self.hand_over_the_pixel(&mut session);
 
             (reaction, session.take_dirty(), session.is_looking_for_element(), session.takes_confirmation())
         };
@@ -1009,6 +1012,24 @@ impl Overlay {
         self.look_for_codes(window);
 
         Outcome::Handled
+    }
+
+    fn hand_over_the_pixel(&self, session: &mut CaptureSession) {
+        let pixel = session.take_wanted_pixel().and_then(|at| self.screen.pixel(at));
+
+        if let Some(pixel) = pixel {
+            session.receive_pixel(Color::from_bgra(pixel));
+        }
+    }
+
+    fn pastes_a_color(&self, key: WPARAM) -> bool {
+        key_from(key) == Key::V && held_modifiers().is_control && self.session.borrow().is_writing_a_color()
+    }
+
+    fn paste_color(&self, window: HWND) -> Outcome {
+        let text = clipboard::pasted_text(window).unwrap_or_default();
+
+        self.change(window, |session| session.paste_color(&text))
     }
 
     fn follow_the_paper(&self) -> Vec<Rect> {

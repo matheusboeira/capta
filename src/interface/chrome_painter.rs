@@ -17,6 +17,7 @@ use crate::{
         caption::{CaptionAction, CaptionButton, TitleBar, ZOOM},
         chrome::{Chrome, Guide, Label, Loupe, OptionsTitle, ToolbarChrome, ToolbarItem},
         code_chip::{ChipKind, CodeChip},
+        color_panel::ColorChrome,
         copied_card::{CARD_ACTIONS, CardAction, CopiedCard},
         corner_bar::CornerButtons,
         notice::report_parts,
@@ -24,7 +25,7 @@ use crate::{
         recording::RecordPhase,
         scroll_panel::{PanelIcon, PanelLook, PanelPiece, PieceState, ScrollPanel},
         scrolling::{Phase, Preview},
-        size_form::{FormChrome, SizeBadge},
+        size_form::{FieldBox, FormChrome, SizeBadge},
         video_card::{BADGE_TEXT, RowLook, VideoAction, VideoCard},
     },
     domain::{
@@ -100,6 +101,13 @@ const COUNTDOWN_WIDTH: f32 = 2.0;
 const SMALL_ICON: i32 = 8;
 const CARD_ICONS: [Icon; 4] = [icons::PEN, icons::PIN, icons::SAVE, icons::CLOSE];
 const EXTRA_ICONS: [Icon; EXTRAS.len()] = [icons::TWO_HEADS, icons::FILLED, icons::ROUNDED, icons::SQUARE_ENDS];
+const RAINBOW_INSET: f32 = 5.5;
+const RAINBOW_GROWTH: f32 = 1.5;
+const RAINBOW_GAP: f32 = 1.25;
+const COLOR_PANEL_RADIUS: f32 = 10.0;
+const COLOR_MARK_SIZE: f32 = 10.0;
+const MARK_LINE: f32 = 1.5;
+const THUMB_LINE: f32 = 2.0;
 const HALO_WIDTH: i32 = 2;
 const HALO_OPACITY: u8 = 0x40;
 const PICKED_CELL_RING: i32 = 1;
@@ -421,7 +429,7 @@ const FLOATING: BarShape = BarShape {
     ring_gap: 3.5,
     ring_width: 1.5,
     size_dots: [4.0, 7.0, 10.0],
-    is_ringed: |button| matches!(button, Button::Color(_) | Button::Size(_)),
+    is_ringed: |button| matches!(button, Button::Color(_) | Button::AnyColor | Button::Size(_)),
     mark: |bar, canvas, button, color| bar.paint_trace(canvas, button, color),
 };
 
@@ -435,7 +443,7 @@ const COLUMN: BarShape = BarShape {
     ring_gap: 3.0,
     ring_width: 2.0,
     size_dots: [6.0, 10.0, 15.0],
-    is_ringed: |button| matches!(button, Button::Color(_)),
+    is_ringed: |button| matches!(button, Button::Color(_) | Button::AnyColor),
     mark: |bar, canvas, button, color| bar.paint_color_mark(canvas, button, color),
 };
 
@@ -507,7 +515,7 @@ impl ChromePainter {
 
     fn paint_notice_pill(&self, scene: &mut Frame, origin: Point, area: Rect) {
         let mut canvas = ChromeCanvas::new(scene, origin);
-        self.cast_shadow(&mut canvas, area);
+        self.cast_shadow(&mut canvas, area, CIRCLE);
         canvas.fill_rounded(area.inflated(LIGHT_EDGE_WIDTH), CIRCLE, self.window.edge);
         canvas.fill_rounded(area, CIRCLE, Tint::opaque(self.window.surface));
     }
@@ -519,11 +527,11 @@ impl ChromePainter {
         with_viewport(dc, origin, || write_centered(dc, &notice.text, area, font, colorref(self.window.text)));
     }
 
-    fn cast_shadow(&self, canvas: &mut ChromeCanvas, area: Rect) {
+    fn cast_shadow(&self, canvas: &mut ChromeCanvas, area: Rect, radius: f32) {
         let below = area.translated(Point { x: 0, y: self.scale.px(SHADOW_DROP) });
 
         for step in 1..=self.scale.px(SHADOW_STEPS) {
-            canvas.fill_rounded(below.inflated(step), CIRCLE, SHADOW_STEP);
+            canvas.fill_rounded(below.inflated(step), radius + step as f32, SHADOW_STEP);
         }
     }
 
@@ -1063,6 +1071,10 @@ impl ChromePainter {
             self.paint_size_form(dc, canvas, form);
         }
 
+        if let Some(colors) = &chrome.color_panel {
+            self.paint_color_panel(dc, canvas, colors);
+        }
+
         if let Some(chip) = &chrome.code_chip {
             self.paint_code_chip(dc, canvas, chip);
         }
@@ -1139,7 +1151,7 @@ impl ChromePainter {
             ChipKind::Doubtful => (icons::WARNING, DOUBT, DOUBT_EDGE),
         };
 
-        self.cast_shadow(canvas, chip.panel);
+        self.cast_shadow(canvas, chip.panel, CIRCLE);
         canvas.fill_rounded(chip.panel, radius, Tint::opaque(PANEL));
         canvas.outline_rounded(chip.panel, radius, edge, self.scale.exact_px(HAIRLINE));
         canvas.icon_lined(icon, chip.icon, Tint::opaque(ink), self.scale.exact_px(CAPTION_LINE));
@@ -1281,7 +1293,7 @@ impl ChromePainter {
         }
 
         let px = |radius| self.scale.exact_px(radius);
-        self.cast_shadow(canvas, form.panel);
+        self.cast_shadow(canvas, form.panel, px(FORM_RADIUS));
         canvas.fill_rounded(form.panel, px(FORM_RADIUS), Tint::opaque(PANEL));
         canvas.outline_rounded(form.panel, px(FORM_RADIUS), EDGE, px(HAIRLINE));
         let write =
@@ -1292,29 +1304,7 @@ impl ChromePainter {
 
         form.captions.iter().for_each(|caption| write(caption, HINT));
 
-        for field in &form.fields {
-            canvas.fill_rounded(field.area, px(BOX_RADIUS), FIELD_FILL);
-
-            if field.is_focused {
-                canvas.outline_rounded(field.area, px(BOX_RADIUS), Tint::opaque(ACCENT), px(HAIRLINE));
-            }
-
-            if field.is_focused && field.is_fresh && !field.text.text.is_empty() {
-                let chosen = Rect {
-                    left: field.text.area.left - self.scale.px(CHOSEN_TEXT_MARGIN),
-                    top: field.area.top + self.scale.px(CHOSEN_TEXT_INSET),
-                    right: field.text.area.right + self.scale.px(CHOSEN_TEXT_MARGIN),
-                    bottom: field.area.bottom - self.scale.px(CHOSEN_TEXT_INSET),
-                };
-                canvas.fill_rounded(chosen, px(KEY_RADIUS) / 2.0, CHOSEN_TEXT_FILL);
-            }
-
-            write(&field.text, WHITE);
-
-            if let Some(caret) = field.caret {
-                canvas.fill_rounded(caret, 0.0, Tint::opaque(WHITE));
-            }
-        }
+        form.fields.iter().for_each(|field| self.paint_field(dc, canvas, field, (FIELD_FILL, WHITE)));
 
         center(&form.times, HINT);
         let apply_fill = COPY_FILLS[usize::from(form.apply.is_hovered)];
@@ -1347,6 +1337,83 @@ impl ChromePainter {
         }
 
         canvas.fill_rounded(form.divider, 0.0, BADGE_DIVIDER);
+    }
+
+    fn paint_field(&self, dc: HDC, canvas: &mut ChromeCanvas, field: &FieldBox, (fill, ink): (Tint, Color)) {
+        let px = |radius| self.scale.exact_px(radius);
+        canvas.fill_rounded(field.area, px(BOX_RADIUS), fill);
+
+        if field.is_focused {
+            canvas.outline_rounded(field.area, px(BOX_RADIUS), Tint::opaque(ACCENT), px(HAIRLINE));
+        }
+
+        if field.is_focused && field.is_fresh && !field.text.text.is_empty() {
+            let chosen = Rect {
+                left: field.text.area.left - self.scale.px(CHOSEN_TEXT_MARGIN),
+                top: field.area.top + self.scale.px(CHOSEN_TEXT_INSET),
+                right: field.text.area.right + self.scale.px(CHOSEN_TEXT_MARGIN),
+                bottom: field.area.bottom - self.scale.px(CHOSEN_TEXT_INSET),
+            };
+            canvas.fill_rounded(chosen, px(KEY_RADIUS) / 2.0, CHOSEN_TEXT_FILL);
+        }
+
+        write_left(dc, &field.text.text, field.text.area, self.font_of(&field.text), colorref(ink));
+
+        if let Some(caret) = field.caret {
+            canvas.fill_rounded(caret, 0.0, Tint::opaque(ink));
+        }
+    }
+
+    fn paint_color_panel(&self, dc: HDC, canvas: &mut ChromeCanvas, panel: &ColorChrome) {
+        if !canvas.touches(panel.panel.inflated(self.scale.px(SHADOW_STEPS + SHADOW_DROP))) {
+            return;
+        }
+
+        let px = |size| self.scale.exact_px(size);
+        let colors = self.bar_painter(panel.look).colors;
+        self.cast_shadow(canvas, panel.panel, px(COLOR_PANEL_RADIUS));
+        canvas.fill_rounded(panel.panel, px(COLOR_PANEL_RADIUS), Tint::opaque(colors.panel));
+        canvas.outline_rounded(panel.panel, px(COLOR_PANEL_RADIUS), Tint::opaque(colors.divider), px(HAIRLINE));
+        self.paint_shades(canvas, panel);
+
+        canvas.fill_rounded(panel.sample, px(BOX_RADIUS), Tint::opaque(panel.color));
+        canvas.outline_rounded(panel.sample, px(BOX_RADIUS), colors.swatch_edge, px(HAIRLINE));
+        canvas.outline_rounded(panel.code.area.inflated(1), px(BOX_RADIUS), colors.swatch_edge, px(HAIRLINE));
+        self.paint_field(dc, canvas, &panel.code, (Tint::opaque(colors.key), colors.icon));
+        self.paint_pick(dc, canvas, panel, colors);
+
+        for line in &panel.hint {
+            write_left(dc, &line.text, line.area, self.font_of(line), colorref(colors.name));
+        }
+    }
+
+    fn paint_shades(&self, canvas: &mut ChromeCanvas, panel: &ColorChrome) {
+        let px = |size| self.scale.exact_px(size);
+        canvas.fill_shades_of(panel.square, px(BOX_RADIUS), panel.pure);
+        canvas.fill_hues(panel.hue, CIRCLE);
+
+        let marks =
+            [(panel.square_mark, px(COLOR_MARK_SIZE), MARK_LINE), (panel.hue_mark, panel.thumb as f32, THUMB_LINE)];
+
+        for (at, diameter, line) in marks {
+            let spot = Rect::sized(at, Size { width: 1, height: 1 });
+            canvas.outline_circle(spot, diameter + 2.0 * px(HAIRLINE), Tint::opaque(BLACK), px(HAIRLINE));
+            canvas.outline_circle(spot, diameter, Tint::opaque(WHITE), px(line));
+        }
+    }
+
+    fn paint_pick(&self, dc: HDC, canvas: &mut ChromeCanvas, panel: &ColorChrome, colors: &ToolbarPalette) {
+        let radius = self.scale.exact_px(BOX_RADIUS);
+
+        let (fill, ink) = match (panel.is_picking, panel.is_pick_hovered) {
+            (true, _) => (PRIMARY, WHITE),
+            (false, true) => (colors.hover, colors.icon),
+            (false, false) => (colors.key, colors.icon),
+        };
+
+        canvas.fill_rounded(panel.pick.area, radius, Tint::opaque(fill));
+        canvas.outline_rounded(panel.pick.area, radius, colors.swatch_edge, self.scale.exact_px(HAIRLINE));
+        write_centered(dc, &panel.pick.text, panel.pick.area, self.font_of(&panel.pick), colorref(ink));
     }
 
     fn font_of(&self, label: &Label) -> HFONT {
@@ -1427,6 +1494,7 @@ impl BarPainter<'_> {
 
         match item.button {
             Button::Color(index) => self.paint_swatch(canvas, item, index),
+            Button::AnyColor => self.paint_rainbow(canvas, item),
             Button::Size(index) => self.paint_size(canvas, item, index),
             _ => self.paint_button(dc, canvas, item),
         }
@@ -1438,6 +1506,7 @@ impl BarPainter<'_> {
             | Button::Backing
             | Button::Extra(_)
             | Button::Color(_)
+            | Button::AnyColor
             | Button::Size(_)
             | Button::HideData
             | Button::Delete => self.shape.option_inset,
@@ -1512,7 +1581,19 @@ impl BarPainter<'_> {
         let dot = self.scale.exact_px(diameter);
         canvas.fill_circle(item.area, dot, Tint::opaque(color));
         canvas.outline_circle(item.area, dot, self.colors.swatch_edge, self.scale.exact_px(HAIRLINE));
+        self.paint_ring(canvas, item, diameter);
+    }
 
+    fn paint_rainbow(&self, canvas: &mut ChromeCanvas, item: &ToolbarItem) {
+        let px = |size| self.scale.exact_px(size);
+        let own = self.shape.swatch - RAINBOW_INSET;
+        canvas.fill_rainbow(item.area, px(self.shape.swatch + RAINBOW_GROWTH));
+        canvas.fill_circle(item.area, px(own + 2.0 * RAINBOW_GAP), Tint::opaque(self.colors.panel));
+        canvas.fill_circle(item.area, px(own), Tint::opaque(item.color.unwrap_or(self.colors.icon)));
+        self.paint_ring(canvas, item, self.shape.swatch);
+    }
+
+    fn paint_ring(&self, canvas: &mut ChromeCanvas, item: &ToolbarItem, diameter: f32) {
         if item.is_active && (self.shape.is_ringed)(item.button) {
             let ring = self.scale.exact_px(diameter + 2.0 * self.shape.ring_gap);
             let width = self.scale.exact_px(self.shape.ring_width);
@@ -1561,7 +1642,7 @@ fn distance(one: Color, other: Color) -> u32 {
 fn icon(button: Button) -> Option<Icon> {
     match button {
         Button::Tool(tool) | Button::Variant(tool) => Some(tool_icon(tool)),
-        Button::Color(_) | Button::Size(_) | Button::HideData => None,
+        Button::Color(_) | Button::AnyColor | Button::Size(_) | Button::HideData => None,
         Button::Backing => Some(icons::TEXT_ON_PLATE),
         Button::Extra(extra) => Some(EXTRA_ICONS[extra as usize]),
         Button::Delete => Some(icons::TRASH),
@@ -1756,6 +1837,7 @@ mod tests {
         application::{
             chrome::{ChromeText, ItemText},
             code_chip::ChipLook,
+            color_panel::{ColorLook, ColorPanel},
             loupe::loupe_at,
             pin::PinKind,
             ports::TextMeasure,
@@ -1810,6 +1892,34 @@ mod tests {
     }
 
     #[test]
+    fn the_words_of_the_color_panel_fit_in_their_places_in_both_languages() {
+        let fonts = Fonts::new(CHROME_FACE).unwrap();
+
+        for (dpi, language) in [96, 120, 144, 168, 192]
+            .into_iter()
+            .flat_map(|dpi| [Language::Portuguese, Language::English].map(|one| (dpi, one)))
+        {
+            let texts = texts(language);
+            let look = ColorLook { scale: Scale::from_dpi(dpi), measure: &fonts, texts };
+            let mut colors = ColorPanel::default();
+            colors.open(WHITE);
+            let chrome = look.chrome(Rect::sized(Point::default(), look.size()), &colors, (BarLook::Floating, true));
+            let width_of = |text: &str, height: i32| fonts.measure(text, height).width;
+            let hints = [texts.color_repaints, texts.color_for_the_next, texts.color_picking, texts.color_picked];
+            let widest =
+                hints.iter().flat_map(|hint| hint.lines()).map(|line| width_of(line, chrome.hint[0].text_height));
+            let code = width_of("#DDDDDD", chrome.code.text.text_height);
+
+            assert!(widest.max().unwrap() <= chrome.hint[0].area.width(), "{dpi} {language:?}");
+            assert!(
+                width_of(&chrome.pick.text, chrome.pick.text_height) < chrome.pick.area.width(),
+                "{dpi} {language:?}"
+            );
+            assert!(chrome.code.text.area.left + code < chrome.code.area.right, "{dpi} {language:?}");
+        }
+    }
+
+    #[test]
     fn the_widest_colors_fit_on_the_loupe_line() {
         let fonts = Fonts::new(CHROME_FACE).unwrap();
         let screen = Rect::sized(Point::default(), Size { width: 1920, height: 1080 });
@@ -1848,6 +1958,7 @@ mod tests {
             size_badge: None,
             size_form: None,
             toolbar,
+            color_panel: None,
             tip: None,
             picked_outline: None,
             picked_handles: Vec::new(),

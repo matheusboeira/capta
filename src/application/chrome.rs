@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use super::{
     code_chip::CodeChip,
+    color_panel::ColorChrome,
     ports::TextMeasure,
     size_form::{FormChrome, SizeBadge},
 };
@@ -29,6 +30,7 @@ pub struct Chrome {
     pub size_badge: Option<SizeBadge>,
     pub size_form: Option<FormChrome>,
     pub toolbar: Option<ToolbarChrome>,
+    pub color_panel: Option<ColorChrome>,
     pub tip: Option<Label>,
     pub picked_outline: Option<Rect>,
     pub picked_handles: Vec<Rect>,
