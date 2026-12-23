@@ -12,7 +12,7 @@ use super::{
     video_transport::{Lettering, PickedWords, Transport, TransportWords},
 };
 use crate::domain::{
-    drawing_sizes::{badge_diameter, font, ink, nearest_preset, preset_thickness, thickening},
+    drawing_sizes::{badge_diameter, exactly, font, ink, nearest_preset, preset_thickness},
     geometry::{Point, Rect, Scale, Size},
     gif::fits_a_gif,
     history::History,
@@ -834,13 +834,16 @@ impl VideoEditor {
     }
 
     fn choose_size(&mut self, size: usize) {
-        self.restyle(StyleChange { thickness: preset_thickness(size), ..StyleChange::default() });
-        let (scale, drawn) = (self.drawing_scale(), Rc::clone(&self.fonts.drawn));
+        let Some(thickness) = preset_thickness(size) else {
+            return;
+        };
+
+        self.restyle(StyleChange { thickness: Some(thickness), ..StyleChange::default() });
+        let ([up, down], drawn) = (exactly(thickness, self.drawing_scale()), Rc::clone(&self.fonts.drawn));
 
         self.change_picked(|clip| {
-            let steps = thickness_of(size) - thickness_of(clip.size);
             let measure = |text: &str, height| drawn.measure(text, height);
-            let shape = Arc::from(clip.shape.thickened(thickening(steps, scale), &measure));
+            let shape = Arc::from(clip.shape.thickened(up, &measure).thickened(down, &measure));
 
             Clip { shape, size, ..clip.clone() }
         });
@@ -1482,10 +1485,6 @@ impl ShrinkJob for Ready {
     }
 }
 
-fn thickness_of(size: usize) -> i32 {
-    preset_thickness(size).unwrap_or_default()
-}
-
 fn number_in(words: &str) -> Option<usize> {
     let digits: String = words.chars().filter(char::is_ascii_digit).take(LONGEST_NUMBER).collect();
 
@@ -1586,16 +1585,16 @@ pub mod tests {
     }
 
     pub fn editor() -> (VideoEditor, Rc<Projector>) {
+        editor_of(Size { width: 1280, height: 720 })
+    }
+
+    fn editor_of(size: Size) -> (VideoEditor, Rc<Projector>) {
         let projector = Rc::new(Projector::default());
         let studio = Rc::new(Studio(Rc::clone(&projector)));
         let film = studio.open(Path::new(""), Arc::new(|| {}));
         let footage = Footage {
             path: "C:\\Videos\\Screen Recordings\\take.mp4".into(),
-            facts: FilmFacts {
-                size: Size { width: 1280, height: 720 },
-                length: LENGTH,
-                has_sound: true,
-            },
+            facts: FilmFacts { size, length: LENGTH, has_sound: true },
         };
         let fonts = EditorFonts {
             plain: Rc::new(HalfHeight),
@@ -1978,6 +1977,19 @@ pub mod tests {
 
         press(&mut editor, Control::Delete);
         assert!(editor.montage().clips.is_empty() && editor.picked().is_none());
+    }
+
+    #[test]
+    fn a_size_chosen_for_a_picked_drawing_makes_it_as_thick_as_a_new_one_in_a_larger_video() {
+        let (mut editor, _) = editor_of(Size { width: 1920, height: 1080 });
+        editor.key(Key::A, NONE);
+        press(&mut editor, Control::Size(0));
+        drag(&mut editor, MIDDLE, Point { x: 800, y: 300 });
+        press(&mut editor, Control::Bar(0));
+        press(&mut editor, Control::Size(2));
+        let picked = editor.montage().clips[0].shape.thickness();
+
+        assert_eq!(picked, Some(ink(editor.style_of(Tool::Stroke(Stroke::Arrow)), editor.drawing_scale()).width));
     }
 
     #[test]

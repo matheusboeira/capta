@@ -64,6 +64,10 @@ impl Shape for Blur {
         Tool::Stroke(Stroke::Blur)
     }
 
+    fn thickness(&self) -> Option<i32> {
+        Some(self.radius / RADIUS_PER_WIDTH)
+    }
+
     fn thickened(&self, by: Thickening, _measure: Measure<'_>) -> Box<dyn Shape> {
         let radius = by.stroke.times(RADIUS_PER_WIDTH).stepped(self.radius, by.steps);
 

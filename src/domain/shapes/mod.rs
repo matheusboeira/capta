@@ -196,6 +196,10 @@ pub trait Shape: Send + Sync {
     fn tool(&self) -> Tool;
     fn thickened(&self, by: Thickening, measure: Measure<'_>) -> Box<dyn Shape>;
 
+    fn thickness(&self) -> Option<i32> {
+        None
+    }
+
     fn constrained(&self, to: Point) -> Point {
         to
     }

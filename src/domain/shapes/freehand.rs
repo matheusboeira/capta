@@ -147,6 +147,10 @@ impl Shape for Freehand {
         Some(Box::new(Freehand { nib, extras, ..self.clone() }))
     }
 
+    fn thickness(&self) -> Option<i32> {
+        Some(self.ink.width / self.nib.widening)
+    }
+
     fn thickened(&self, by: Thickening, _measure: Measure<'_>) -> Box<dyn Shape> {
         let width = by.stroke.times(self.nib.widening).stepped(self.ink.width, by.steps);
 

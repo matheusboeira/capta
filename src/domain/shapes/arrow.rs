@@ -152,6 +152,10 @@ impl Shape for Arrow {
         Tool::Stroke(Stroke::Arrow)
     }
 
+    fn thickness(&self) -> Option<i32> {
+        Some(self.ink.width)
+    }
+
     fn thickened(&self, by: Thickening, _measure: Measure<'_>) -> Box<dyn Shape> {
         Box::new(Arrow { ink: thicker(self.ink, by), ..self.clone() })
     }

@@ -46,7 +46,7 @@ use crate::domain::{
         Backing, Badge, Color, Extra, Font, Ink, Measures, PALETTE, Shape, Stroke, Text, Thickening, Tool, unlit,
     },
     spine::Spine,
-    styles::{MINIMUM_THICKNESS, Style, StyleChange},
+    styles::{Style, StyleChange},
     texts::Texts,
     toolbar::{Anchor, Button, Floating, LastChoices, Layout, Place, Placement, Subject},
 };
@@ -1283,6 +1283,7 @@ impl CaptureSession {
         let (by, text_measure) = (self.thickening(steps), Rc::clone(&self.text_measure));
         let measure = |text: &str, height: i32| text_measure.measure(text, height);
         self.change_gathered(|layer| Rc::from(layer.thickened(by, &measure)));
+        self.refresh_toolbar();
     }
 
     fn change_gathered(&mut self, change: impl Fn(&Layer) -> Layer) {
@@ -1904,14 +1905,11 @@ impl CaptureSession {
     }
 
     fn resize_picked(&mut self) {
-        let steps_past_any_size_on_screen = self.bounds.width().max(self.bounds.height());
-        let thinnest = self.thickening(-steps_past_any_size_on_screen);
-        let chosen = self.thickening(self.style().thickness - MINIMUM_THICKNESS);
+        let [up, down] = drawing_sizes::exactly(self.style().thickness, self.scale);
         let text_measure = Rc::clone(&self.text_measure);
         let measure = |text: &str, height: i32| text_measure.measure(text, height);
 
-        let resized =
-            |layer: &Layer| -> Layer { Rc::from(layer.thickened(thinnest, &measure).thickened(chosen, &measure)) };
+        let resized = |layer: &Layer| -> Layer { Rc::from(layer.thickened(up, &measure).thickened(down, &measure)) };
 
         self.change_picked(resized);
         self.change_gathered(resized);
@@ -2307,6 +2305,7 @@ impl CaptureSession {
         let (by, text_measure) = (self.thickening(steps), Rc::clone(&self.text_measure));
         let measure = |text: &str, height: i32| text_measure.measure(text, height);
         self.alter_picked(|layer| Rc::from(layer.thickened(by, &measure)), Layers::thicken);
+        self.refresh_toolbar();
     }
 
     fn nudge_picked(&mut self, by: Point) {
@@ -2901,6 +2900,7 @@ impl CaptureSession {
     fn toolbar(&self) -> ToolbarView<'_> {
         ToolbarView {
             bar: &self.bar,
+            scale: self.scale,
             choices: self.choices,
             tool: self.tool,
             subject: self.subject(),
@@ -6168,6 +6168,33 @@ mod tests {
         session.key(Key::Escape, NO_MODIFIERS);
 
         assert!(is_active(&session, Button::Color(3)));
+    }
+
+    #[test]
+    fn the_sizes_show_the_picked_shapes_own_thickness_until_it_is_let_go() {
+        let mut session = selected();
+        session.key(Key::A, NO_MODIFIERS);
+        click(&mut session, Button::Size(0));
+        drag(&mut session, point(500, 350), point(700, 350));
+        click(&mut session, Button::Size(2));
+        drag(&mut session, point(500, 200), point(700, 200));
+        session.key(Key::Escape, NO_MODIFIERS);
+        drag(&mut session, point(600, 350), point(600, 350));
+
+        assert!(is_active(&session, Button::Size(0)));
+        assert!(!is_active(&session, Button::Size(2)));
+
+        drag(&mut session, point(600, 200), point(600, 200));
+
+        assert!(is_active(&session, Button::Size(2)));
+
+        drag(&mut session, point(600, 350), point(600, 350));
+        session.take_dirty();
+        session.wheel(10);
+        let panel = bar_of(&session).panel;
+
+        assert!(is_active(&session, Button::Size(2)));
+        assert!(session.take_dirty().iter().any(|area| area.intersection(panel) == Some(panel)));
     }
 
     #[test]

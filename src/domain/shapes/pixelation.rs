@@ -64,6 +64,10 @@ impl Shape for Pixelation {
         Tool::Stroke(Stroke::Pixelate)
     }
 
+    fn thickness(&self) -> Option<i32> {
+        Some(self.block / BLOCK_PER_WIDTH)
+    }
+
     fn thickened(&self, by: Thickening, _measure: Measure<'_>) -> Box<dyn Shape> {
         let block = by.stroke.times(BLOCK_PER_WIDTH).stepped(self.block, by.steps);
 

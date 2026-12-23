@@ -57,6 +57,10 @@ impl Shape for Line {
         Tool::Stroke(Stroke::Line)
     }
 
+    fn thickness(&self) -> Option<i32> {
+        Some(self.ink.width)
+    }
+
     fn thickened(&self, by: Thickening, _measure: Measure<'_>) -> Box<dyn Shape> {
         Box::new(Line { ink: thicker(self.ink, by), ..self.clone() })
     }

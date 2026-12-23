@@ -91,6 +91,10 @@ impl Shape for Rectangle {
         Tool::Stroke(Stroke::Rectangle)
     }
 
+    fn thickness(&self) -> Option<i32> {
+        Some(self.ink.width)
+    }
+
     fn thickened(&self, by: Thickening, _measure: Measure<'_>) -> Box<dyn Shape> {
         Box::new(Rectangle { ink: thicker(self.ink, by), ..self.clone() })
     }

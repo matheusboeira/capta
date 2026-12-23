@@ -153,6 +153,10 @@ impl Shape for Badge {
         Tool::Badge
     }
 
+    fn thickness(&self) -> Option<i32> {
+        Some(self.diameter)
+    }
+
     fn thickened(&self, by: Thickening, _measure: Measure<'_>) -> Box<dyn Shape> {
         Box::new(Badge {
             diameter: by.badge.stepped(self.diameter, by.steps),

@@ -171,6 +171,10 @@ impl Shape for Text {
         Some(self.clone())
     }
 
+    fn thickness(&self) -> Option<i32> {
+        Some(self.font.height)
+    }
+
     fn thickened(&self, by: Thickening, measure: Measure<'_>) -> Box<dyn Shape> {
         let height = by.text.stepped(self.font.height, by.steps);
         let extent = measure(&self.content, height);

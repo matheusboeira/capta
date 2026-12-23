@@ -75,6 +75,10 @@ impl Shape for Ellipse {
         Tool::Stroke(Stroke::Ellipse)
     }
 
+    fn thickness(&self) -> Option<i32> {
+        Some(self.ink.width)
+    }
+
     fn thickened(&self, by: Thickening, _measure: Measure<'_>) -> Box<dyn Shape> {
         Box::new(Ellipse { ink: thicker(self.ink, by), ..self.clone() })
     }

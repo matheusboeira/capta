@@ -4,8 +4,8 @@ use super::{
     chrome::{ToolbarChrome, ToolbarItem},
 };
 use crate::domain::{
-    drawing_sizes::nearest_preset,
-    geometry::Rect,
+    drawing_sizes::{nearest_preset, preset_of},
+    geometry::{Rect, Scale},
     layers::Layers,
     shapes::{Backing, Color, Extras, PALETTE, Shape, Tool},
     styles::Style,
@@ -14,6 +14,7 @@ use crate::domain::{
 
 pub struct ToolbarView<'a> {
     pub bar: &'a Bar,
+    pub scale: Scale,
     pub choices: LastChoices,
     pub tool: Option<Tool>,
     pub subject: Option<Subject>,
@@ -103,13 +104,19 @@ impl ToolbarView<'_> {
             Button::Backdrop => self.shows_backdrops,
             Button::Backing => self.shown_backing() == Backing::Plate,
             Button::Extra(extra) => self.shown_extras().has(extra),
-            Button::Size(index) => nearest_preset(self.style.thickness) == Some(index),
+            Button::Size(index) => self.shown_size() == Some(index),
             _ => false,
         }
     }
 
     fn shown_color(&self) -> Color {
         self.restyled.and_then(Shape::color).unwrap_or(self.style.color)
+    }
+
+    fn shown_size(&self) -> Option<usize> {
+        let own = self.restyled.and_then(|shape| preset_of(shape, self.scale));
+
+        own.or_else(|| nearest_preset(self.style.thickness))
     }
 }
 
@@ -140,6 +147,7 @@ mod tests {
 
         ToolbarView {
             bar,
+            scale: Scale::from_dpi(96),
             choices,
             tool: None,
             subject: None,
