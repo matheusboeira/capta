@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.15.1 — 2026-12-23
+
+### App
+
+- **Text on a capture can be edited anywhere.** Click between two letters to put the caret there. Arrows, Home, End and Delete work, Shift marks, a double click marks a word and a third click marks it all. Ctrl+V pastes, and Ctrl+C copies only what is marked, or the capture when nothing is.
+- **A long text wraps by itself** before the edge of the area, and the grip on its right side changes the width. Drag the dashed border to move the text and keep typing.
+- **Outline the letters** with the new button beside the text background, to read them over a photo without covering it.
+- **Emoji show in color.** Skin tones, families and flags are not put together yet: a flag comes out as its two letters.
+- **Magnify a detail beside it.** Z draws a round or rectangular glass with the part of the capture you pick, at the zoom you choose. What was pixelated stays pixelated in the glass.
+
+### Fixes
+
+- **The bar shows the thickness of the drawing you pick.** It kept showing the one used last. On a screen with zoom, a size chosen for a drawing already made now matches that of a new one.
+- **Ctrl+Z while typing takes back a word**, not the whole text, and Ctrl+arrow no longer moves the area.
+
 ## 0.15.0 — 2026-12-23
 
 ### App
