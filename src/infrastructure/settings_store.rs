@@ -41,7 +41,7 @@ const SWITCHES: [(Switch, PCWSTR); 15] = [
     (Switch::ShowsCopy, w!("ShowsCopy")),
     (Switch::Notifies, w!("Notifies")),
     (Switch::ChecksUpdates, w!("ChecksUpdates")),
-    (Switch::InstallsUpdates, w!("InstallsUpdates")),
+    (Switch::InstallsUpdates, w!("InstallsUpdatesByItself")),
     (Switch::RemembersArea, w!("RemembersArea")),
     (Switch::ShowsLoupe, w!("ShowsLoupe")),
     (Switch::AsksWhereToSave, w!("AsksWhereToSave")),
@@ -55,6 +55,7 @@ const SWITCHES: [(Switch, PCWSTR); 15] = [
     (Switch::MarksClicks, w!("MarksClicks")),
 ];
 const ACCESSIBLE_DETECTS_ELEMENTS: PCWSTR = w!("DetectsElements");
+const INSTALLS_UPDATES_WHEN_OFF_BY_DEFAULT: PCWSTR = w!("InstallsUpdates");
 const LAST_AREA: [PCWSTR; 4] = [w!("LastAreaLeft"), w!("LastAreaTop"), w!("LastAreaRight"), w!("LastAreaBottom")];
 const RECENT_AREAS: PCWSTR = w!("RecentAreas");
 const RECENT_CAPTURES: PCWSTR = w!("RecentCaptures");
@@ -92,6 +93,7 @@ impl RegistrySettings {
         registry::write_number(self.key, LANGUAGE, settings.language as u32)?;
         self.write_switches(&mut settings.clone())?;
         let _ = registry::delete(self.key, ACCESSIBLE_DETECTS_ELEMENTS);
+        let _ = registry::delete(self.key, INSTALLS_UPDATES_WHEN_OFF_BY_DEFAULT);
         registry::write_text(self.key, FILE_NAME, &settings.file_name)?;
         registry::write_number(self.key, IMAGE_FORMAT, settings.format as u32)?;
         registry::write_number(self.key, JPEG_QUALITY, u32::from(settings.jpeg_quality))?;
@@ -368,7 +370,7 @@ mod tests {
             shows_copy: false,
             notifies: false,
             checks_updates: false,
-            installs_updates: true,
+            installs_updates: false,
             remembers_area: true,
             shows_loupe: true,
             asks_where_to_save: false,
@@ -408,6 +410,22 @@ mod tests {
         assert_eq!(first, Settings::default());
         assert_eq!(loaded, changed);
         assert_eq!(without_folder, None);
+    }
+
+    #[test]
+    fn a_copy_that_had_automatic_updates_off_by_default_starts_with_them_on_and_can_turn_them_off() {
+        let key = w!("Software\\capta-tests\\automatic-updates");
+        let store = RegistrySettings { key, windows_language: Language::Portuguese };
+        registry::write_number(key, INSTALLS_UPDATES_WHEN_OFF_BY_DEFAULT, 0).unwrap();
+        let updated = store.load();
+        store.save(&Settings { installs_updates: false, ..updated.clone() }).unwrap();
+        let turned_off = store.load();
+        let old_value = registry::read_number(key, INSTALLS_UPDATES_WHEN_OFF_BY_DEFAULT);
+        clean_up(key);
+
+        assert!(updated.installs_updates);
+        assert!(!turned_off.installs_updates);
+        assert_eq!(old_value, None);
     }
 
     #[test]

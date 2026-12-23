@@ -266,7 +266,7 @@ impl Default for Settings {
             shows_copy: true,
             notifies: true,
             checks_updates: true,
-            installs_updates: false,
+            installs_updates: true,
             remembers_area: false,
             shows_loupe: false,
             asks_where_to_save: true,
