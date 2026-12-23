@@ -944,8 +944,8 @@ mod tests {
 
     fn drawings(fonts: &Fonts) -> Vec<Layer> {
         let mut text = Text::new(Point { x: 200, y: 330 }, Font { color: PALETTE[1], height: 24 });
-        "Olá, mundo".encode_utf16().for_each(|unit| text.type_unit(unit));
-        text.set_extent(fonts.measure("Olá, mundo", 24));
+        text.write("Olá, mundo");
+        text.lay_out(&|words, height| fonts.measure(words, height));
         let badge = Badge::new(Point { x: 500, y: 350 }, 1, PALETTE[0], 32);
         let strokes = STROKES.into_iter().enumerate().map(|(index, stroke)| drawn(index, stroke));
 

@@ -238,6 +238,7 @@ impl Notation for Backing {
         match u8::read(words)? {
             0 => Some(Backing::Bare),
             1 => Some(Backing::Plate),
+            2 => Some(Backing::Outline),
             _ => None,
         }
     }
@@ -280,8 +281,8 @@ mod tests {
 
     fn every_drawing() -> Vec<Box<dyn Shape>> {
         let mut text = Text::new(AT, Font { color: PALETTE[1], height: 22 }).on(Backing::Plate);
-        "Olá, \\mundo;\r\"ção\"  -".encode_utf16().for_each(|unit| text.type_unit(unit));
-        text.set_extent(Size { width: 120, height: 44 });
+        text.write("Olá, \\mundo;\n\"ção\"  -");
+        text.lay_out(&|_, _| Size { width: 120, height: 44 });
         let badge = Badge::new(AT, 7, PALETTE[2], 30);
         let pulled = badge.with_pointer(Point { x: 200, y: 90 }).unwrap();
         let arrow = Stroke::Arrow.start(AT, Ink { color: PALETTE[0], width: 4, opacity: 255 });

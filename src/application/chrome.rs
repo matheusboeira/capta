@@ -36,7 +36,7 @@ pub struct Chrome {
     pub picked_handles: Vec<Rect>,
     pub pull_handle: Option<Rect>,
     pub hovered_outline: Option<Rect>,
-    pub editing_box: Option<Rect>,
+    pub typing: Option<TypingChrome>,
     pub window_outline: Option<Rect>,
     pub measured_outline: Option<Rect>,
     pub found_outlines: Vec<Rect>,
@@ -45,6 +45,14 @@ pub struct Chrome {
     pub gathered_outlines: Vec<Rect>,
     pub marquee: Option<Rect>,
     pub guide: Option<Guide>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TypingChrome {
+    pub frame: Rect,
+    pub grip: Rect,
+    pub caret: Option<Rect>,
+    pub ink: Color,
 }
 
 #[derive(Clone, Debug, PartialEq)]

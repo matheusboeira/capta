@@ -13,6 +13,7 @@ mod rectangle;
 mod span;
 mod spotlight;
 mod text;
+mod wrapping;
 
 pub use badge::Badge;
 pub use extras::{EXTRAS, Extra, Extras};
@@ -180,6 +181,7 @@ pub trait Canvas {
     fn tint_box(&mut self, area: Rect, radius: i32, color: Color, opacity: u8);
     fn tint_oval(&mut self, area: Rect, color: Color, opacity: u8);
     fn write(&mut self, at: Point, text: &str, font: Font);
+    fn write_rim(&mut self, at: Point, text: &str, font: Font, reach: i32);
     fn write_centered(&mut self, area: Rect, text: &str, font: Font);
     fn pixelate(&mut self, area: Rect, block: i32);
     fn blur(&mut self, area: Rect, radius: i32);
@@ -429,6 +431,7 @@ pub mod tests {
         Circle(Rect, Color, u8),
         Rounded(Rect, i32, Color),
         Text(Point, String, Font),
+        Rim(Point, String, Font, i32),
         CenteredText(Rect, String, Font),
         Pixelated(Rect, i32),
         Blurred(Rect, i32),
@@ -489,6 +492,10 @@ pub mod tests {
             self.drawn.push(Drawn::Text(at, text.to_owned(), font));
         }
 
+        fn write_rim(&mut self, at: Point, text: &str, font: Font, reach: i32) {
+            self.drawn.push(Drawn::Rim(at, text.to_owned(), font, reach));
+        }
+
         fn write_centered(&mut self, area: Rect, text: &str, font: Font) {
             self.drawn.push(Drawn::CenteredText(area, text.to_owned(), font));
         }
@@ -528,7 +535,7 @@ pub mod tests {
             | Drawn::TintedBox(_, _, color, _)
             | Drawn::TintedOval(_, color, _) => Some(color),
             Drawn::Text(_, _, font) | Drawn::CenteredText(_, _, font) => Some(font.color),
-            Drawn::Pixelated(_, _) | Drawn::Blurred(_, _) | Drawn::Magnified(_) => None,
+            Drawn::Pixelated(..) | Drawn::Blurred(..) | Drawn::Magnified(_) | Drawn::Rim(..) => None,
         });
 
         colors.collect()

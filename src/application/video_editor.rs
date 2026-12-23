@@ -47,7 +47,6 @@ const GRIP_SHARE: i32 = 3;
 const USUAL_VIDEO: Size = Size { width: 1280, height: 720 };
 const DPI: i32 = 96;
 const DPI_ON_A_USUAL_VIDEO: i32 = 168;
-const BACKSPACE: u16 = 8;
 const LONGEST_NUMBER: usize = 3;
 const FROM: &str = "{from}";
 const TO: &str = "{to}";
@@ -984,9 +983,8 @@ impl VideoEditor {
     }
 
     fn written(&self, mut text: Text, words: &str) -> Drawing {
-        (0..text.content().chars().count()).for_each(|_| text.type_unit(BACKSPACE));
-        words.encode_utf16().for_each(|unit| text.type_unit(unit));
-        text.set_extent(self.fonts.drawn.measure(text.content(), text.font().height));
+        text.write(words);
+        text.lay_out(&|words, height| self.fonts.drawn.measure(words, height));
 
         Arc::new(text)
     }

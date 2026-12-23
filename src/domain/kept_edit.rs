@@ -82,7 +82,7 @@ mod tests {
         let ink = Ink { color: PALETTE[2], width: 7, opacity: 255 };
         let strokes = [Stroke::Pen, Stroke::Arrow, Stroke::Rectangle, Stroke::Marker, Stroke::Pixelate];
         let mut text = Text::new(AT, Font { color: PALETTE[1], height: 30 }).on(Backing::Plate);
-        "Clique  aqui\nagora".encode_utf16().for_each(|unit| text.type_unit(unit));
+        text.write("Clique  aqui\nagora");
 
         let drawn = strokes.into_iter().map(|stroke| {
             let mut shape = stroke.start(AT, ink);

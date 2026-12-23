@@ -2,9 +2,11 @@ use tiny_skia::{BlendMode, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder
 
 use super::{
     blurring::{Blurring, Source, blurred},
-    fonts::Fonts,
+    emoji::LayerInk,
+    fonts::{Fonts, Placed},
     frame::Frame,
     magnifying::Magnifying,
+    rim::rim_of,
 };
 use crate::{
     application::ports::TextMeasure,
@@ -17,6 +19,7 @@ use crate::{
 const CIRCLE_CONTROL: f32 = 0.552_284_7;
 const HALF: f32 = 2.0;
 const HALVES: i32 = 2;
+const MASK: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
 
 const ROUNDED: Nib = Nib {
     line_cap: LineCap::Round,
@@ -109,6 +112,16 @@ impl<'a> FrameCanvas<'a> {
         let nib = HIGHLIGHTERS[usize::from(is_light(self.screen.average(ground)))];
         self.frame.make_opaque(ground.translated(self.origin.opposite()));
         self.stroke_path(&path, ink, Nib { line_cap, ..nib });
+    }
+
+    fn lay_emoji(&mut self, at: Point, inks: Vec<LayerInk>, words: Color) {
+        for LayerInk { path, color, opacity } in inks {
+            let placed = path.transform(Transform::from_translate(at.x as f32, at.y as f32));
+
+            if let Some(path) = placed {
+                self.fill_path(&path, color.unwrap_or(words), opacity);
+            }
+        }
     }
 
     fn painted(&self) -> Rect {
@@ -208,8 +221,32 @@ impl Canvas for FrameCanvas<'_> {
     }
 
     fn write(&mut self, at: Point, text: &str, font: Font) {
-        let corner = Point { x: at.x - self.origin.x, y: at.y - self.origin.y };
-        self.fonts.write(self.frame.dc(), corner, text, font);
+        let corner = at.translated(self.origin.opposite());
+
+        for piece in self.fonts.placed(text, font.height) {
+            match piece {
+                Placed::Words(by, words) => self.fonts.write(self.frame.dc(), corner.translated(by), words, font),
+                Placed::Emoji(by, inks) => self.lay_emoji(at.translated(by), inks, font.color),
+            }
+        }
+    }
+
+    fn write_rim(&mut self, at: Point, text: &str, font: Font, reach: i32) {
+        let whole = Rect::sized(at, self.fonts.measure(text, font.height)).inflated(reach);
+
+        let Some(visible) = whole.intersection(self.painted()) else {
+            return;
+        };
+
+        let around = visible.inflated(reach);
+
+        let Ok(mut letters) = Frame::blank(around.size()) else {
+            return;
+        };
+
+        let font_of_the_mask = Font { color: MASK, ..font };
+        FrameCanvas::new(&mut letters, around.origin(), self.screen, self.fonts).write(at, text, font_of_the_mask);
+        self.frame.blend(&rim_of(letters, reach, font.color), around.origin(), self.origin);
     }
 
     fn write_centered(&mut self, area: Rect, text: &str, font: Font) {

@@ -22,6 +22,8 @@ pub enum Key {
     Right,
     Up,
     Down,
+    Home,
+    End,
     C,
     F,
     S,

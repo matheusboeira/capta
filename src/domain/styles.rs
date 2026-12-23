@@ -3,7 +3,7 @@ use super::shapes::{Backing, Color, Extras, PALETTE, Stroke, Tool};
 pub const MINIMUM_THICKNESS: i32 = 1;
 pub const MAXIMUM_THICKNESS: i32 = 20;
 pub const FIRST_OWN_COLOR: Color = Color { red: 0x00, green: 0xA6, blue: 0x95 };
-pub const BACKINGS: [Backing; 2] = [Backing::Bare, Backing::Plate];
+pub const BACKINGS: [Backing; 3] = [Backing::Bare, Backing::Plate, Backing::Outline];
 
 const OWN_COLOR_MARK: u32 = 0x100_0000;
 const FIRST_STYLE: Style = Style {

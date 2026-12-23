@@ -1,5 +1,5 @@
 use crate::domain::{
-    shapes::{Stroke, Tool},
+    shapes::{Backing, Stroke, Tool},
     texts::Texts,
     toolbar::Button,
 };
@@ -7,7 +7,8 @@ use crate::domain::{
 pub fn tip_text(button: Button, texts: &Texts) -> &'static str {
     match button {
         Button::Tool(tool) | Button::Variant(tool) => tool_tip(tool, texts),
-        Button::Backing => texts.backing,
+        Button::Backing(Backing::Outline) => texts.outline,
+        Button::Backing(_) => texts.backing,
         Button::Extra(extra) => texts.extras[extra as usize],
         Button::Color(index) => texts.colors.get(index).copied().unwrap_or_default(),
         Button::AnyColor => texts.any_color,

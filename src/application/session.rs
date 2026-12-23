@@ -4,7 +4,7 @@ use super::{
     backdrop_panel::{BackdropChrome, BackdropLook, BackdropPanel, BackdropPart},
     bar::Bar,
     bar_hover::{BarHover, Hovered},
-    chrome::{self, Chrome, ChromeText, Guide, LABEL_TEXT_HEIGHT, Label, Loupe},
+    chrome::{self, Chrome, ChromeText, Guide, LABEL_TEXT_HEIGHT, Label, Loupe, TypingChrome},
     code_chip::{ChipLook, CodeChip},
     code_spots::{CodeSpots, FoundCode},
     color_panel::{ColorChrome, ColorLook, ColorPanel, ColorPart},
@@ -18,7 +18,7 @@ use super::{
     private_spots::{HIDING, PrivateSpots, spot_clicked},
     recent_areas::{Recalled, RecentAreas, on_screen},
     size_form::{BadgeButton, FormLook, SizeBadge, SizeForm},
-    text_editing::TextEditing,
+    text_editing::{TextEditing, TextPart},
     tips::{blocked_tip, tip_text, with_shift_hint},
     toolbar_view::ToolbarView,
     viewport::Viewport,
@@ -61,6 +61,9 @@ type ChosenPlace = fn(usize, usize) -> usize;
 const GRIP_REACH: i32 = 6;
 const MAGNET_REACH: i32 = 6;
 const HANDLE_SIZE: i32 = 8;
+const TEXT_MARGIN: i32 = 16;
+const CARET_WIDTH: i32 = 2;
+const CARET_INSET_SHARE: i32 = 12;
 const CARD_EDGE: i32 = 2;
 const PANEL_TIP_GAP: i32 = 6;
 const PULL_HANDLE_SIZE: i32 = 12;
@@ -487,9 +490,16 @@ impl CaptureSession {
             return Reaction::Finish(action.ending());
         }
 
+        if let Some(part) = self.typing_part_at(at) {
+            let pixel = self.on_picture(at);
+            self.show_notice(None);
+            self.change_typing(|typing| typing.hold(part, pixel, modifiers));
+            return Reaction::Continue;
+        }
+
         let button = self.button_at(at);
 
-        if !button.is_some_and(Button::restyles) {
+        if !button.is_some_and(Button::keeps_typing) {
             self.finish_editing();
         }
 
@@ -531,14 +541,32 @@ impl CaptureSession {
             return self.press(at, modifiers);
         }
 
+        if self.typing_part_at(at) == Some(TextPart::Words) {
+            let pixel = self.on_picture(at);
+            self.change_typing(|typing| typing.mark_the_word(pixel));
+            return Reaction::Continue;
+        }
+
         let reaction = self.press(at, modifiers);
         let layer = self.shape_at(self.on_picture(at), modifiers).filter(|_| !self.is_off_the_picture(at));
 
         if let Some((layer, text)) = layer.and_then(|layer| layer.editable_text().map(|text| (layer, text))) {
             self.reopen(layer, text);
+            let pixel = self.on_picture(at);
+            self.change_typing(|typing| typing.go_near(pixel, Modifiers::default()));
         }
 
         reaction
+    }
+
+    pub fn triple_press(&mut self, at: Point, modifiers: Modifiers) -> Reaction {
+        if self.is_for_a_panel(at) || self.typing_part_at(at) != Some(TextPart::Words) {
+            return self.press(at, modifiers);
+        }
+
+        self.change_typing(TextEditing::mark_everything);
+
+        Reaction::Continue
     }
 
     pub fn move_to(&mut self, at: Point, modifiers: Modifiers) {
@@ -552,6 +580,12 @@ impl CaptureSession {
         }
 
         let pixel = self.on_picture(at);
+
+        if self.typing.held().is_some() {
+            self.pull_typing(pixel);
+            return;
+        }
+
         let dragged_area = DRAGGED_AREAS[usize::from(modifiers.is_shift)];
 
         if let Some(drag) = self.drag {
@@ -588,7 +622,7 @@ impl CaptureSession {
     }
 
     pub fn release(&mut self) -> Reaction {
-        if self.color_panel.let_go() || self.backdrop_panel.let_go() {
+        if self.color_panel.let_go() || self.backdrop_panel.let_go() || self.typing.let_go() {
             return Reaction::Continue;
         }
 
@@ -655,8 +689,8 @@ impl CaptureSession {
             self.show_notice(None);
         }
 
-        if self.typing.is_typing() && !modifiers.is_control {
-            return self.key_while_editing(key);
+        if let Some(reaction) = self.key_while_editing(key, modifiers) {
+            return reaction;
         }
 
         if let Some(step) = key.arrow_step() {
@@ -677,8 +711,8 @@ impl CaptureSession {
             (Key::C, true, false) => self.push(Button::Copy),
             (Key::C, true, true) => self.push(Button::CopyText),
             (Key::S, true, _) => self.push(Button::Save),
-            (Key::Z, true, false) => self.walk_history(Layers::undo),
-            (Key::Z, true, true) | (Key::Y, true, _) => self.walk_history(Layers::redo),
+            (Key::Z, true, false) => self.undo(),
+            (Key::Z, true, true) | (Key::Y, true, _) => self.redo(),
             (Key::U, false, false) => self.recall_older_area(),
             (Key::U, false, true) => self.recall_newer_area(),
             (Key::C, false, false) if self.loupe().is_some() => Reaction::Finish(Ending::CopyColor),
@@ -811,15 +845,41 @@ impl CaptureSession {
             return;
         }
 
-        self.edit_text(|text| text.type_unit(unit));
+        self.change_typing(|typing| typing.write(|writing| writing.type_unit(unit)));
+    }
+
+    pub fn takes_a_paste(&self) -> bool {
+        self.is_writing_a_color() || self.typing.is_typing()
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        if self.is_writing_a_color() {
+            self.mix_with(|colors| colors.paste(text));
+            return;
+        }
+
+        self.change_typing(|typing| typing.write(|writing| writing.paste(text)));
+    }
+
+    pub fn marked_words(&self) -> Option<&str> {
+        let words = self.typing.writing().filter(|_| !self.is_writing_a_color())?.marked_words();
+
+        Some(words).filter(|words| !words.is_empty())
+    }
+
+    pub fn caret_beat(&self) -> Option<u32> {
+        self.typing.beat()
+    }
+
+    pub fn blink_caret(&mut self) {
+        let before = self.typing_chrome();
+        self.typing.blink();
+        let looks = [before, self.typing_chrome()].into_iter().flatten();
+        self.dirty_on_window.extend(looks.filter_map(|look| look.caret));
     }
 
     pub fn is_writing_a_color(&self) -> bool {
         self.backdrop_panel.is_writing() || self.color_area().is_some() && self.color_panel.is_writing()
-    }
-
-    pub fn paste_color(&mut self, text: &str) {
-        self.mix_with(|colors| colors.paste(text));
     }
 
     pub fn take_wanted_pixel(&mut self) -> Option<Point> {
@@ -926,7 +986,7 @@ impl CaptureSession {
             return drag.cursor();
         }
 
-        if let Some(cursor) = self.picking.cursor() {
+        if let Some(cursor) = self.picking.cursor().or(self.typing.held().map(TextPart::cursor)) {
             return cursor;
         }
 
@@ -946,6 +1006,10 @@ impl CaptureSession {
 
         if self.button_at(at).is_some() || is_on_the_form || self.is_on_the_chip(at) {
             return Cursor::Arrow;
+        }
+
+        if let Some(part) = self.typing_part_at(at) {
+            return part.cursor();
         }
 
         let pixel = self.on_picture(at);
@@ -1021,7 +1085,7 @@ impl CaptureSession {
             picked_handles: self.picked_handles(),
             pull_handle: self.pull_handle(),
             hovered_outline: self.picking.hovered_bounds().map(|bounds| self.shown(self.outline(bounds))),
-            editing_box: self.typing.text().map(|text| self.shown(text.editing_box())),
+            typing: self.typing_chrome(),
             window_outline: self.hovered_window.map(|window| self.shown(window)),
             measured_outline: self.measured_element(),
             found_outlines: self.private_outlines().into_iter().chain(self.code_outlines()).collect(),
@@ -1093,7 +1157,7 @@ impl CaptureSession {
             picked_handles: Vec::new(),
             pull_handle: None,
             hovered_outline: None,
-            editing_box: None,
+            typing: None,
             window_outline: self.measures.is_none().then_some(self.shown(window)),
             measured_outline: self.measured_element(),
             found_outlines: Vec::new(),
@@ -1630,13 +1694,72 @@ impl CaptureSession {
     }
 
     fn start_text(&mut self, at: Point) {
-        let editing_box = self.typing.start(Text::new(at, self.font()).on(self.style().backing));
-        self.dirty.push(editing_box);
+        let text = Text::new(at, self.font()).on(self.style().backing);
+        self.typing.start(text, self.room_for_text(at));
+        self.change_typing(|_| {});
+    }
+
+    fn change_typing<T>(&mut self, change: impl FnOnce(&mut TextEditing) -> T) -> Option<T> {
+        let before = self.typing.frame()?;
+        let steps = [Button::Undo, Button::Redo].map(|button| self.toolbar().is_enabled(button));
+        let answer = change(&mut self.typing);
+        let after = self.typing.frame().unwrap_or(before);
+        self.dirty.push(before.union(after).inflated(self.picture_px(HANDLE_SIZE)));
+
+        if steps != [Button::Undo, Button::Redo].map(|button| self.toolbar().is_enabled(button)) {
+            self.refresh_toolbar();
+        }
+
+        Some(answer)
     }
 
     fn edit_text(&mut self, change: impl FnOnce(&mut Text)) {
-        let changed = self.typing.edit(change);
-        self.dirty.extend(changed);
+        self.change_typing(|typing| typing.edit(change));
+    }
+
+    fn typing_part_at(&self, at: Point) -> Option<TextPart> {
+        let is_free = !self.is_off_the_picture(at) && self.button_at(at).is_none();
+
+        self.typing.part_at(self.on_picture(at), self.picture_px(GRIP_REACH)).filter(|_| is_free)
+    }
+
+    fn pull_typing(&mut self, to: Point) {
+        let (area, around, margin) = (self.text_area(), self.room_to_draw(), self.scale.px(TEXT_MARGIN));
+        self.change_typing(|typing| typing.pull(to, |at| room_beside(at, [area, around]) - margin));
+    }
+
+    fn room_for_text(&self, at: Point) -> i32 {
+        room_beside(at, [self.text_area(), self.room_to_draw()]) - self.scale.px(TEXT_MARGIN)
+    }
+
+    fn text_area(&self) -> Rect {
+        self.chosen_area().unwrap_or(self.bounds)
+    }
+
+    fn typing_chrome(&self) -> Option<TypingChrome> {
+        let look = self.typing.look()?;
+        let caret_width = self.scale.px(CARET_WIDTH);
+        let grip = self.viewport.point_on_window(look.grip.origin());
+
+        let caret = look.caret.map(|caret| {
+            let shown = self.shown(caret);
+            let inset = shown.height() / CARET_INSET_SHARE;
+            let left = shown.left - caret_width / 2;
+
+            Rect {
+                left,
+                top: shown.top + inset,
+                right: left + caret_width,
+                bottom: shown.bottom - inset,
+            }
+        });
+
+        Some(TypingChrome {
+            frame: self.shown(look.frame),
+            grip: square_around(grip, self.scale.px(HANDLE_SIZE)),
+            caret,
+            ..look
+        })
     }
 
     fn finish_editing(&mut self) {
@@ -1644,7 +1767,7 @@ impl CaptureSession {
             return;
         };
 
-        self.dirty.push(text.editing_box());
+        self.dirty.push(text.editing_box().inflated(self.picture_px(HANDLE_SIZE)));
 
         let Some(original) = reopened else {
             self.keep(Box::new(text));
@@ -1656,8 +1779,10 @@ impl CaptureSession {
 
     fn reopen(&mut self, layer: Layer, text: Text) {
         self.clear_picking();
-        let changed = self.typing.reopen(layer, text);
-        self.dirty.extend(changed);
+        self.dirty.push(layer.bounds());
+        let room = self.room_for_text(text.at());
+        self.typing.reopen(layer, text, room);
+        self.change_typing(|_| {});
     }
 
     fn put_back(&mut self, original: &Layer, text: Text) {
@@ -1669,7 +1794,7 @@ impl CaptureSession {
             return;
         }
 
-        let is_unchanged = original.editable_text().is_some_and(|before| is_same_text(&before, &text));
+        let is_unchanged = original.editable_text().is_some_and(|before| before.is_same(&text));
 
         if is_unchanged {
             return;
@@ -1678,12 +1803,32 @@ impl CaptureSession {
         self.layers.replace(original, Rc::new(text));
     }
 
-    fn key_while_editing(&mut self, key: Key) -> Reaction {
-        if key == Key::Escape {
+    fn key_while_editing(&mut self, key: Key, modifiers: Modifiers) -> Option<Reaction> {
+        if self.typing.is_typing() && key == Key::Escape {
             self.finish_editing();
+            return Some(Reaction::Continue);
         }
 
-        Reaction::Continue
+        let is_taken = self.change_typing(|typing| typing.press_key(key, modifiers))?;
+
+        (is_taken || !modifiers.is_control).then_some(Reaction::Continue)
+    }
+
+    fn undo(&mut self) -> Reaction {
+        match self.change_typing(TextEditing::undo) {
+            Some(true) => Reaction::Continue,
+            _ => self.walk_history(Layers::undo),
+        }
+    }
+
+    fn redo(&mut self) -> Reaction {
+        let redone = self.change_typing(|typing| {
+            typing.write(|writing| {
+                writing.redo();
+            })
+        });
+
+        redone.map_or_else(|| self.walk_history(Layers::redo), |_| Reaction::Continue)
     }
 
     fn keep(&mut self, shape: Box<dyn Shape>) {
@@ -1712,7 +1857,7 @@ impl CaptureSession {
         match button {
             Button::Tool(tool) => self.choose_tool(tool),
             Button::Variant(tool) => self.choose_variant(tool),
-            Button::Backing => self.choose_backing(self.toolbar().shown_backing().other()),
+            Button::Backing(backing) => self.toggle_backing(backing),
             Button::Extra(extra) => self.toggle_extra(extra),
             Button::Color(index) => self.choose_color(index),
             Button::AnyColor => self.toggle_colors(),
@@ -1721,8 +1866,8 @@ impl CaptureSession {
             Button::HideData => self.hide_all(),
             Button::Backdrop => self.toggle_backdrops(),
             Button::Delete => self.delete_picked(),
-            Button::Undo => self.walk_history(Layers::undo),
-            Button::Redo => self.walk_history(Layers::redo),
+            Button::Undo => self.undo(),
+            Button::Redo => self.redo(),
             Button::Copy => self.finish(Ending::Copy),
             Button::CopyText => self.finish(Ending::CopyText),
             Button::Save => self.finish(Ending::Save),
@@ -2282,6 +2427,12 @@ impl CaptureSession {
         let panels = [&self.shown_colors, &colors].map(|shown| shown.as_ref().map(|colors| colors.panel));
         self.dirty_on_window.extend(panels.into_iter().flatten().map(|panel| panel.inflated(reach)));
         self.shown_colors = colors;
+    }
+
+    fn toggle_backing(&mut self, wanted: Backing) -> Reaction {
+        let is_on = self.toolbar().is_active(Button::Backing(wanted));
+
+        self.choose_backing([wanted, Backing::Bare][usize::from(is_on)])
     }
 
     fn choose_backing(&mut self, backing: Backing) -> Reaction {
@@ -2958,6 +3109,7 @@ impl CaptureSession {
             to_hide: self.to_hide().len(),
             hovered: self.bar_hover.hovered(),
             shows_backdrops: self.backdrop_panel.is_open(),
+            writing: self.typing.writing(),
         }
     }
 
@@ -3175,8 +3327,10 @@ fn with_pointer_at(layer: &Layer, to: Point) -> Layer {
     layer.with_pointer(to).map_or_else(|| Rc::clone(layer), Rc::from)
 }
 
-fn is_same_text(before: &Text, after: &Text) -> bool {
-    before.content() == after.content() && before.font() == after.font() && before.backing() == after.backing()
+fn room_beside(at: Point, areas: [Rect; 2]) -> i32 {
+    let [area, around] = areas.map(|area| area.right);
+
+    [around, area][usize::from(at.x < area)] - at.x
 }
 
 #[cfg(test)]
@@ -3218,7 +3372,13 @@ mod tests {
 
     impl TextMeasure for HalfHeightPerCharacter {
         fn measure(&self, text: &str, height: i32) -> Size {
-            Size { width: text.chars().count() as i32 * height / 2, height }
+            let lines = text.split('\n');
+            let longest = lines.clone().map(|line| line.chars().count()).max().unwrap_or_default();
+
+            Size {
+                width: longest as i32 * height / 2,
+                height: lines.count() as i32 * height,
+            }
         }
     }
 
@@ -3734,7 +3894,7 @@ mod tests {
         session.press(point(500, 200), NO_MODIFIERS);
         session.release();
 
-        assert!(session.chrome().is_some_and(|chrome| chrome.editing_box.is_some()));
+        assert!(session.chrome().is_some_and(|chrome| chrome.typing.is_some()));
 
         for unit in "hi".encode_utf16() {
             session.type_unit(unit);
@@ -3742,7 +3902,7 @@ mod tests {
 
         assert_eq!(session.key(Key::Enter, NO_MODIFIERS), Reaction::Continue);
         assert_eq!(session.key(Key::Escape, NO_MODIFIERS), Reaction::Continue);
-        assert_eq!(session.chrome().and_then(|chrome| chrome.editing_box), None);
+        assert_eq!(session.chrome().and_then(|chrome| chrome.typing), None);
         assert_eq!(session.shapes().count(), 1);
         assert_eq!(session.key(Key::Escape, NO_MODIFIERS), Reaction::Continue);
         assert_eq!(label_text(&session), "600 × 400");
@@ -3873,7 +4033,7 @@ mod tests {
         session.double_press(point(505, 205), NO_MODIFIERS);
         session.release();
 
-        assert!(session.chrome().is_some_and(|chrome| chrome.editing_box.is_some()));
+        assert!(session.chrome().is_some_and(|chrome| chrome.typing.is_some()));
         assert_eq!(session.shapes().count(), 1);
 
         type_text(&mut session, "!");
@@ -3884,6 +4044,187 @@ mod tests {
         session.key(Key::Z, CONTROL);
 
         assert_eq!(shape_bounds(&session), typed);
+    }
+
+    fn writing(text: &str) -> CaptureSession {
+        let mut session = selected();
+        click(&mut session, TEXT);
+        session.press(point(500, 200), NO_MODIFIERS);
+        session.release();
+        type_text(&mut session, text);
+
+        session
+    }
+
+    fn open_words(session: &CaptureSession) -> &str {
+        session.typing.text().unwrap().content()
+    }
+
+    #[test]
+    fn a_press_inside_the_open_text_puts_the_caret_there_and_one_away_from_it_ends_the_text() {
+        let mut session = writing("Confrir");
+        assert_eq!(session.cursor_at(point(540, 210), NO_MODIFIERS), Cursor::TextBeam);
+
+        session.press(point(544, 210), NO_MODIFIERS);
+        session.release();
+        type_text(&mut session, "e");
+        assert_eq!(open_words(&session), "Conferir");
+
+        session.press(point(500, 400), NO_MODIFIERS);
+        session.release();
+        assert_eq!((open_words(&session), session.layers.shapes().len()), ("", 1));
+    }
+
+    #[test]
+    fn a_double_click_marks_a_word_and_typing_or_pasting_takes_its_place() {
+        let mut session = writing("ver sexta");
+        session.double_press(point(560, 210), NO_MODIFIERS);
+        session.release();
+        assert_eq!(session.marked_words(), Some("sexta"));
+        assert_eq!(session.chrome().unwrap().typing.map(|typing| typing.caret), Some(None));
+
+        type_text(&mut session, "a");
+        assert_eq!((open_words(&session), session.marked_words()), ("ver a", None));
+
+        session.key(Key::A, CONTROL);
+        assert!(session.takes_a_paste());
+
+        session.paste("colado");
+        assert_eq!(open_words(&session), "colado");
+    }
+
+    #[test]
+    fn a_third_click_marks_the_whole_text_and_away_from_it_is_a_plain_press() {
+        let mut session = writing("ver sexta");
+        session.double_press(point(560, 210), NO_MODIFIERS);
+        session.release();
+        session.triple_press(point(560, 210), NO_MODIFIERS);
+        session.release();
+        assert_eq!(session.marked_words(), Some("ver sexta"));
+
+        session.triple_press(point(500, 400), NO_MODIFIERS);
+        session.release();
+        assert_eq!((open_words(&session), session.layers.shapes().len()), ("", 1));
+    }
+
+    #[test]
+    fn arrows_with_control_walk_through_the_words_and_leave_the_area_alone() {
+        let mut session = writing("um dois");
+        session.key(Key::Left, CONTROL);
+        type_text(&mut session, "x");
+        session.key(Key::Up, CONTROL);
+        type_text(&mut session, "y");
+
+        assert_eq!(open_words(&session), "yum xdois");
+        assert_eq!(session.selection(), Some(AREA));
+    }
+
+    #[test]
+    fn undo_takes_back_the_last_word_and_the_drawing_before_once_the_text_is_empty() {
+        for undo in [None, Some(Button::Undo)] {
+            let mut session = with_line();
+            click(&mut session, TEXT);
+            session.press(point(500, 400), NO_MODIFIERS);
+            session.release();
+            type_text(&mut session, "um dois");
+
+            let back = |session: &mut CaptureSession| match undo {
+                Some(button) => click(session, button),
+                None => session.key(Key::Z, CONTROL),
+            };
+
+            back(&mut session);
+            assert_eq!(open_words(&session), "um");
+            assert!(session.toolbar().is_enabled(Button::Redo));
+
+            session.key(Key::Y, CONTROL);
+            assert_eq!(open_words(&session), "um dois");
+
+            back(&mut session);
+            back(&mut session);
+            assert_eq!((open_words(&session), session.layers.shapes().len()), ("", 1));
+
+            back(&mut session);
+            assert!(!session.typing.is_typing() && session.layers.shapes().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_long_text_goes_down_before_the_edge_of_the_area() {
+        let mut session = writing(&"palavra ".repeat(12));
+        let frame = session.chrome().unwrap().typing.unwrap().frame;
+        session.key(Key::Escape, NO_MODIFIERS);
+
+        assert!((AREA.right - 100..AREA.right).contains(&frame.right), "{frame:?}");
+    }
+
+    #[test]
+    fn the_dashed_edge_moves_the_open_text_and_the_grip_changes_its_width() {
+        let mut session = writing("um dois tres");
+        let before = session.chrome().unwrap().typing.unwrap();
+        let grip = before.grip.center();
+        assert_eq!(session.cursor_at(grip, NO_MODIFIERS), Cursor::ResizeHorizontal);
+        assert_eq!(session.cursor_at(point(540, before.frame.top), NO_MODIFIERS), Cursor::Move);
+
+        session.take_dirty();
+        drag(&mut session, grip, point(grip.x - 40, grip.y));
+        let narrow = session.typing.text().unwrap().bounds();
+        assert!(narrow.right < before.frame.right - 30);
+
+        drag(&mut session, point(540, before.frame.top), point(560, before.frame.top + 50));
+        assert_eq!(session.typing.text().unwrap().bounds(), narrow.translated(point(20, 50)));
+        assert_eq!(session.selection(), Some(AREA));
+
+        type_text(&mut session, "!");
+        assert_eq!(open_words(&session), "um dois tres!");
+    }
+
+    #[test]
+    fn a_text_only_opened_moved_and_put_back_makes_no_step() {
+        let mut session = with_a_text_open_again(None);
+        let frame = session.chrome().unwrap().typing.unwrap().frame;
+        let edge = point(frame.left + 5, frame.top);
+        drag(&mut session, edge, point(edge.x + 30, edge.y));
+        drag(&mut session, point(edge.x + 30, edge.y), edge);
+        session.key(Key::Escape, NO_MODIFIERS);
+        session.key(Key::Z, CONTROL);
+
+        assert!(session.layers.shapes().is_empty());
+    }
+
+    #[test]
+    fn a_double_click_on_a_kept_text_puts_the_caret_where_it_was_made() {
+        let mut session = with_a_text_open_again(None);
+        type_text(&mut session, "!");
+
+        assert_eq!(open_words(&session), "!hi");
+    }
+
+    #[test]
+    fn a_blink_repaints_only_the_caret() {
+        let mut session = writing("um dois");
+        session.take_dirty();
+        let beat = session.caret_beat();
+        let caret = session.chrome().unwrap().typing.unwrap().caret.unwrap();
+        session.blink_caret();
+
+        assert_eq!(session.take_dirty(), [caret]);
+        assert_eq!(session.chrome().unwrap().typing.unwrap().caret, None);
+        assert_eq!(session.caret_beat(), beat);
+        assert_eq!(caret.width(), 2);
+    }
+
+    #[test]
+    fn the_background_and_the_outline_take_the_place_of_each_other() {
+        let mut session = writing("hi");
+        let backing = |session: &CaptureSession| session.typing.text().unwrap().backing();
+
+        for (button, wanted) in
+            [(Backing::Plate, Backing::Plate), (Backing::Outline, Backing::Outline), (Backing::Outline, Backing::Bare)]
+        {
+            click(&mut session, Button::Backing(button));
+            assert_eq!((backing(&session), open_words(&session)), (wanted, "hi"));
+        }
     }
 
     fn with_a_text_open_again(tool: Option<Key>) -> CaptureSession {
@@ -3912,7 +4253,7 @@ mod tests {
             let mut session = with_a_text_open_again(tool);
             let before = session.typing.text().cloned().unwrap();
 
-            for button in [Button::Color(3), Button::Size(2), Button::Backing] {
+            for button in [Button::Color(3), Button::Size(2), Button::Backing(Backing::Plate)] {
                 click(&mut session, button);
 
                 assert!(session.typing.is_typing() && is_active(&session, button), "{button:?}");
@@ -3962,14 +4303,14 @@ mod tests {
     fn a_background_chosen_for_the_text_tool_goes_under_the_next_texts() {
         let mut session = selected();
         click(&mut session, TEXT);
-        assert!(!is_active(&session, Button::Backing));
+        assert!(!is_active(&session, Button::Backing(Backing::Plate)));
 
-        click(&mut session, Button::Backing);
+        click(&mut session, Button::Backing(Backing::Plate));
         session.press(point(500, 200), NO_MODIFIERS);
         type_text(&mut session, "oi");
         session.finish_editing();
 
-        assert!(is_active(&session, Button::Backing));
+        assert!(is_active(&session, Button::Backing(Backing::Plate)));
         assert_eq!(backings(&session), [Backing::Plate]);
         assert_eq!(session.choices().style_of(Tool::Text).backing, Backing::Plate);
     }
@@ -3983,9 +4324,9 @@ mod tests {
         session.finish_editing();
         session.press(point(505, 205), NO_MODIFIERS);
         session.release();
-        click(&mut session, Button::Backing);
+        click(&mut session, Button::Backing(Backing::Plate));
 
-        assert!(is_active(&session, Button::Backing));
+        assert!(is_active(&session, Button::Backing(Backing::Plate)));
         assert_eq!(backings(&session), [Backing::Plate]);
 
         session.key(Key::Z, CONTROL);
@@ -3994,7 +4335,7 @@ mod tests {
         session.key(Key::Y, CONTROL);
         session.press(point(505, 205), NO_MODIFIERS);
         session.release();
-        click(&mut session, Button::Backing);
+        click(&mut session, Button::Backing(Backing::Plate));
         assert_eq!(backings(&session), [Backing::Bare]);
     }
 
@@ -4029,8 +4370,8 @@ mod tests {
         let bare = session.layers.shapes()[0].editable_text().unwrap();
         let plated = bare.clone().on(Backing::Plate);
 
-        assert!(is_same_text(&bare, &bare.clone()));
-        assert!(!is_same_text(&bare, &plated));
+        assert!(bare.is_same(&bare.clone()));
+        assert!(!bare.is_same(&plated));
     }
 
     #[test]

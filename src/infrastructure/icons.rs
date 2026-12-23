@@ -29,6 +29,7 @@ pub const MAGNIFIER: Icon = Icon(magnifier);
 pub const ROUND: Icon = Icon(round);
 pub const TEXT: Icon = Icon(text);
 pub const TEXT_ON_PLATE: Icon = Icon(text_on_plate);
+pub const HOLLOW_TEXT: Icon = Icon(hollow_text);
 pub const BADGE: Icon = Icon(badge);
 pub const BACKDROP: Icon = Icon(backdrop);
 pub const UNDO: Icon = Icon(undo);
@@ -220,6 +221,12 @@ fn text_on_plate(path: &mut PathBuilder) {
     push_rounded(path, at(3.5, 3.5), at(20.5, 20.5), 3.0);
     lines(path, &[at(8.0, 8.5), at(16.0, 8.5)]);
     lines(path, &[at(12.0, 8.5), at(12.0, 16.0)]);
+}
+
+fn hollow_text(path: &mut PathBuilder) {
+    let bar = [at(4.0, 4.5), at(20.0, 4.5), at(20.0, 9.5), at(14.7, 9.5)];
+    let stem = [at(14.7, 19.5), at(9.3, 19.5), at(9.3, 9.5), at(4.0, 9.5)];
+    closed(path, &[bar, stem].concat());
 }
 
 fn badge(path: &mut PathBuilder) {
@@ -640,7 +647,7 @@ fn handle(center: Vector, radius: f32, degrees: f32, reach: f32) -> Vector {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 60] = [
+    const ALL: [Icon; 61] = [
         SPEAKER,
         SPEAKER_OFF,
         MICROPHONE,
@@ -655,6 +662,7 @@ mod tests {
         UNLOCK,
         STOP,
         TEXT_ON_PLATE,
+        HOLLOW_TEXT,
         CHECK,
         INFO,
         MONITOR,

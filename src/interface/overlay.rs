@@ -15,13 +15,13 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
             WindowsAndMessaging::{
-                CS_DBLCLKS, CreateWindowExW, DestroyWindow, FindWindowW, GW_OWNER, GetWindow, HTCAPTION, IDC_CROSS,
-                KillTimer, LoadCursorW, PostMessageW, SHOW_WINDOW_CMD, SIZE_MINIMIZED, SW_MAXIMIZE, SW_MINIMIZE,
-                SW_RESTORE, SetTimer, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR,
-                WM_CLOSE, WM_ENDSESSION, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-                WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_QUERYENDSESSION,
-                WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW,
-                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                CS_DBLCLKS, CreateWindowExW, DestroyWindow, FindWindowW, GW_OWNER, GetCaretBlinkTime, GetWindow,
+                HTCAPTION, IDC_CROSS, KillTimer, LoadCursorW, PostMessageW, SHOW_WINDOW_CMD, SIZE_MINIMIZED,
+                SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SetTimer, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP,
+                WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_ENDSESSION, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP,
+                WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+                WM_NCHITTEST, WM_PAINT, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SYSKEYDOWN,
+                WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -35,9 +35,9 @@ use super::{
     flattening::{Drawn, Sheet},
     map_rail::MapRail,
     messages::{
-        LastPress, WM_MOUSELEAVE, ask_for_leave_notice, client_origin, cursor_position, held_modifiers, is_alt_held,
-        is_alt_key, is_held_down, is_modifier_key, key_from, low_word, point_from, pointer_modifiers, show_cursor,
-        wheel_delta, whole_notches,
+        LastDoublePress, LastPress, WM_MOUSELEAVE, ask_for_leave_notice, client_origin, cursor_position,
+        held_modifiers, is_alt_held, is_alt_key, is_held_down, is_modifier_key, key_from, low_word, point_from,
+        pointer_modifiers, show_cursor, wheel_delta, whole_notches,
     },
     picture_scene::{PictureScene, show},
     pin_window::{DrawnPicture, PinKit, PinnedPicture},
@@ -68,6 +68,7 @@ use crate::{
         qr::QrCode,
         shapes::Color,
         texts::Texts,
+        writing::BACKSPACE,
     },
     infrastructure::{
         clipboard, cursor,
@@ -101,8 +102,12 @@ const WORDS_TIMER: usize = 4;
 const WORDS_POLL_MS: u32 = 30;
 const CODES_TIMER: usize = 8;
 const CODES_POLL_MS: u32 = 30;
+const CARET_TIMER: usize = 9;
+const NEVER_BLINKS: u32 = u32::MAX;
 const CONFIRM_TIMER: usize = 6;
 const CONFIRM_SHOWN_MS: u32 = 1100;
+
+type Press = fn(&mut CaptureSession, Point, Modifiers) -> Reaction;
 
 fn start_polling_element(window: HWND) {
     unsafe { SetTimer(Some(window), ELEMENT_TIMER, ELEMENT_POLL_MS, None) };
@@ -282,8 +287,10 @@ struct Overlay {
     wheel_rest: Cell<i32>,
     is_polling_element: Cell<bool>,
     last_press: LastPress,
+    last_double_press: LastDoublePress,
     coming_words: RefCell<Option<Receiver<Lines>>>,
     coming_codes: RefCell<Option<Receiver<Vec<QrCode>>>>,
+    caret_beat: Cell<Option<u32>>,
 }
 
 struct Stage {
@@ -444,7 +451,7 @@ fn pin_in_place(window: HWND) {
 
     let _ = unsafe { ReleaseCapture() };
 
-    for timer in [TIP_TIMER, WORDS_TIMER, REPORT_TIMER, CONFIRM_TIMER] {
+    for timer in [TIP_TIMER, WORDS_TIMER, REPORT_TIMER, CONFIRM_TIMER, CARET_TIMER] {
         let _ = unsafe { KillTimer(Some(window), timer) };
     }
 
@@ -669,8 +676,10 @@ impl Overlay {
             wheel_rest: Cell::new(0),
             is_polling_element: Cell::new(false),
             last_press: LastPress::default(),
+            last_double_press: LastDoublePress::default(),
             coming_words: RefCell::new(None),
             coming_codes: RefCell::new(None),
+            caret_beat: Cell::new(None),
         }
     }
 
@@ -688,13 +697,15 @@ impl Overlay {
             WM_TIMER if wparam.0 == REPORT_TIMER => self.end_report(window),
             WM_TIMER if wparam.0 == CONFIRM_TIMER => self.end_confirmation(window),
             WM_TIMER if wparam.0 == SHIMMER_TIMER => self.take_reading_step(window),
+            WM_TIMER if wparam.0 == CARET_TIMER => self.change(window, CaptureSession::blink_caret),
             WM_TIMER => self.show_tip(window),
             WM_LBUTTONUP => self.release(window),
             WM_CAPTURECHANGED => self.lose_capture(),
             WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP if is_alt_key(wparam) => self.follow_alt(window),
             WM_KEYDOWN | WM_KEYUP if is_modifier_key(wparam) => self.follow_modifiers(window),
             WM_KEYDOWN if self.is_warning() && is_held_down(lparam) => Outcome::Handled,
-            WM_KEYDOWN if self.pastes_a_color(wparam) => self.paste_color(window),
+            WM_KEYDOWN if self.pastes(wparam) => self.paste(window),
+            WM_KEYDOWN if self.copies_words(wparam) => self.copy_words(window, key_from(wparam)),
             WM_KEYDOWN => self.react(window, |session| session.key(key_from(wparam), held_modifiers())),
             WM_CHAR => self.change(window, |session| session.type_unit(wparam.0 as u16)),
             WM_MOUSEWHEEL => self.turn_wheel(window, wparam, lparam),
@@ -840,11 +851,28 @@ impl Overlay {
 
     fn press(&self, window: HWND, lparam: LPARAM, modifiers: Modifiers) -> Outcome {
         self.last_press.note();
-        self.past_the_header(window, lparam, |at| self.react(window, |session| session.press(at, modifiers)))
+        let press = self.triple_or(CaptureSession::press, lparam);
+
+        self.past_the_header(window, lparam, |at| self.react(window, |session| press(session, at, modifiers)))
     }
 
     fn double_press(&self, window: HWND, lparam: LPARAM, modifiers: Modifiers) -> Outcome {
-        self.past_the_header(window, lparam, |at| self.react(window, |session| session.double_press(at, modifiers)))
+        let press = self.triple_or(CaptureSession::double_press, lparam);
+        self.last_double_press.note(point_from(lparam));
+
+        self.past_the_header(window, lparam, |at| self.react(window, |session| press(session, at, modifiers)))
+    }
+
+    fn triple_or(&self, press: Press, lparam: LPARAM) -> Press {
+        let at = point_from(lparam);
+
+        if !self.last_double_press.is_followed_at(at) {
+            return press;
+        }
+
+        self.last_double_press.note(at);
+
+        CaptureSession::triple_press
     }
 
     fn past_the_header(&self, window: HWND, lparam: LPARAM, press: impl FnOnce(Point) -> Outcome) -> Outcome {
@@ -1028,6 +1056,7 @@ impl Overlay {
 
         self.poll_element(window, is_looking);
         self.look_for_private_data(window);
+        self.follow_the_caret(window);
 
         if let Reaction::Finish(ending) = reaction {
             return Outcome::Finish(ending);
@@ -1061,14 +1090,52 @@ impl Overlay {
         }
     }
 
-    fn pastes_a_color(&self, key: WPARAM) -> bool {
-        key_from(key) == Key::V && held_modifiers().is_control && self.session.borrow().is_writing_a_color()
+    fn pastes(&self, key: WPARAM) -> bool {
+        key_from(key) == Key::V && held_modifiers().is_control && self.session.borrow().takes_a_paste()
     }
 
-    fn paste_color(&self, window: HWND) -> Outcome {
+    fn paste(&self, window: HWND) -> Outcome {
         let text = clipboard::pasted_text(window).unwrap_or_default();
 
-        self.change(window, |session| session.paste_color(&text))
+        self.change(window, |session| session.paste(&text))
+    }
+
+    fn copies_words(&self, key: WPARAM) -> bool {
+        let copies = matches!(key_from(key), Key::C | Key::X);
+        let modifiers = held_modifiers();
+
+        copies && modifiers.is_control && !modifiers.is_shift && self.session.borrow().marked_words().is_some()
+    }
+
+    fn copy_words(&self, window: HWND, key: Key) -> Outcome {
+        let words = self.session.borrow().marked_words().map(str::to_owned).unwrap_or_default();
+
+        match clipboard::copy_text(window, &words) {
+            Ok(()) if key == Key::X => self.change(window, |session| session.type_unit(BACKSPACE)),
+            Ok(()) => Outcome::Handled,
+            Err(_) => {
+                app_window::announce(self.app_window, &Err(DeliveryFailure::ClipboardBusy), self.kit.texts());
+
+                Outcome::Handled
+            }
+        }
+    }
+
+    fn follow_the_caret(&self, window: HWND) {
+        let beat = self.session.borrow().caret_beat();
+
+        if self.caret_beat.replace(beat) == beat {
+            return;
+        }
+
+        let pace = unsafe { GetCaretBlinkTime() };
+
+        if beat.is_none() || pace == 0 || pace == NEVER_BLINKS {
+            let _ = unsafe { KillTimer(Some(window), CARET_TIMER) };
+            return;
+        }
+
+        unsafe { SetTimer(Some(window), CARET_TIMER, pace, None) };
     }
 
     fn follow_the_paper(&self) -> Vec<Rect> {

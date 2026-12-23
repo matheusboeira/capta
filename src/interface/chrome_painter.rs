@@ -7,8 +7,8 @@ use windows::{
         Foundation::{COLORREF, RECT},
         Graphics::Gdi::{
             DC_BRUSH, DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DrawFocusRect, FrameRect, GetClipBox,
-            GetStockObject, HBRUSH, HDC, HFONT, RestoreDC, SaveDC, SetBkMode, SetDCBrushColor, SetTextColor,
-            SetViewportOrgEx, TRANSPARENT,
+            GetStockObject, HBRUSH, HDC, HFONT, RestoreDC, SaveDC, SetBkColor, SetBkMode, SetDCBrushColor,
+            SetTextColor, SetViewportOrgEx, TRANSPARENT,
         },
     },
     core::Result,
@@ -17,7 +17,7 @@ use windows::{
 use crate::{
     application::{
         caption::{CaptionAction, CaptionButton, TitleBar, ZOOM},
-        chrome::{Chrome, Guide, Label, Loupe, OptionsTitle, ToolbarChrome, ToolbarItem},
+        chrome::{Chrome, Guide, Label, Loupe, OptionsTitle, ToolbarChrome, ToolbarItem, TypingChrome},
         code_chip::{ChipKind, CodeChip},
         color_panel::{ColorChrome, PickButton, Shades},
         copied_card::{CARD_ACTIONS, CardAction, CopiedCard},
@@ -34,7 +34,7 @@ use crate::{
         geometry::{Point, Rect, Scale, Size},
         image::Image,
         settings::ColorFormat,
-        shapes::{Color, EXTRAS, PALETTE, Stroke, Tool},
+        shapes::{Backing, Color, EXTRAS, PALETTE, Stroke, Tool},
         toolbar::{BarLook, Button},
     },
     infrastructure::{
@@ -1084,6 +1084,10 @@ impl ChromePainter {
             (None, None) => {}
         }
 
+        if let Some(typing) = &chrome.typing {
+            self.paint_typing(dc, canvas, typing);
+        }
+
         if let Some(toolbar) = &chrome.toolbar {
             self.paint_toolbar(canvas, toolbar);
         }
@@ -1106,10 +1110,6 @@ impl ChromePainter {
 
         if let Some(guide) = &chrome.guide {
             self.paint_label(dc, canvas, &guide.label);
-        }
-
-        if let Some(area) = chrome.editing_box {
-            let _ = unsafe { DrawFocusRect(dc, &win_rect(area)) };
         }
     }
 
@@ -1160,6 +1160,20 @@ impl ChromePainter {
 
             canvas.outline_dashed(*area, self.scale.exact_px(PRIVATE_RADIUS), Tint::opaque(PRIVATE), dashes);
         }
+    }
+
+    fn paint_typing(&self, dc: HDC, canvas: &mut ChromeCanvas, typing: &TypingChrome) {
+        if let Some(caret) = typing.caret {
+            canvas.fill_rounded(caret, 0.0, Tint::opaque(typing.ink));
+        }
+
+        unsafe {
+            SetTextColor(dc, colorref(BLACK));
+            SetBkColor(dc, colorref(WHITE));
+            let _ = DrawFocusRect(dc, &win_rect(typing.frame));
+        }
+
+        self.paint_handle(canvas, typing.grip);
     }
 
     fn paint_code_chip(&self, dc: HDC, canvas: &mut ChromeCanvas, chip: &CodeChip) {
@@ -1524,7 +1538,7 @@ impl BarPainter<'_> {
     fn fill_area(&self, item: &ToolbarItem) -> Rect {
         let inset = match item.button {
             Button::Variant(_)
-            | Button::Backing
+            | Button::Backing(_)
             | Button::Extra(_)
             | Button::Color(_)
             | Button::AnyColor
@@ -1668,7 +1682,8 @@ fn icon(button: Button) -> Option<Icon> {
         Button::Color(_) | Button::AnyColor | Button::Size(_) | Button::Zoom(_) | Button::HideData => None,
         Button::Round(is_round) => Some(GLASS_ICONS[usize::from(is_round)]),
         Button::Backdrop => Some(icons::BACKDROP),
-        Button::Backing => Some(icons::TEXT_ON_PLATE),
+        Button::Backing(Backing::Outline) => Some(icons::HOLLOW_TEXT),
+        Button::Backing(_) => Some(icons::TEXT_ON_PLATE),
         Button::Extra(extra) => Some(EXTRA_ICONS[extra as usize]),
         Button::Delete => Some(icons::TRASH),
         Button::Undo => Some(icons::UNDO),
@@ -2069,7 +2084,7 @@ mod tests {
             picked_handles: Vec::new(),
             pull_handle: None,
             hovered_outline: None,
-            editing_box: None,
+            typing: None,
             window_outline: None,
             measured_outline: None,
             found_outlines: Vec::new(),

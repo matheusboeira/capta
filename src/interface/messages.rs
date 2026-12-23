@@ -6,14 +6,15 @@ use windows::{
         Graphics::Gdi::{ClientToScreen, ScreenToClient},
         UI::{
             Input::KeyboardAndMouse::{
-                GetKeyState, MAPVK_VK_TO_CHAR, MapVirtualKeyW, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT,
-                TRACKMOUSEEVENT_FLAGS, TrackMouseEvent, VIRTUAL_KEY, VK_A, VK_B, VK_C, VK_CONTROL, VK_D, VK_DELETE,
-                VK_DOWN, VK_E, VK_ESCAPE, VK_F, VK_G, VK_L, VK_LEFT, VK_M, VK_MENU, VK_N, VK_P, VK_R, VK_RETURN,
-                VK_RIGHT, VK_S, VK_SHIFT, VK_SPACE, VK_T, VK_TAB, VK_U, VK_UP, VK_V, VK_X, VK_Y, VK_Z,
+                GetDoubleClickTime, GetKeyState, MAPVK_VK_TO_CHAR, MapVirtualKeyW, TME_LEAVE, TME_NONCLIENT,
+                TRACKMOUSEEVENT, TRACKMOUSEEVENT_FLAGS, TrackMouseEvent, VIRTUAL_KEY, VK_A, VK_B, VK_C, VK_CONTROL,
+                VK_D, VK_DELETE, VK_DOWN, VK_E, VK_END, VK_ESCAPE, VK_F, VK_G, VK_HOME, VK_L, VK_LEFT, VK_M, VK_MENU,
+                VK_N, VK_P, VK_R, VK_RETURN, VK_RIGHT, VK_S, VK_SHIFT, VK_SPACE, VK_T, VK_TAB, VK_U, VK_UP, VK_V, VK_X,
+                VK_Y, VK_Z,
             },
             WindowsAndMessaging::{
-                GetCursorPos, GetMessageTime, IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW,
-                IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, LoadCursorW, SetCursor,
+                GetCursorPos, GetMessageTime, GetSystemMetrics, IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_SIZEALL,
+                IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, LoadCursorW, SM_CXDOUBLECLK, SetCursor,
             },
         },
     },
@@ -50,6 +51,30 @@ impl LastPress {
     pub fn is_close_behind(&self) -> bool {
         is_accidental_second_click(self.time.get(), unsafe { GetMessageTime() })
     }
+}
+
+#[derive(Default)]
+pub struct LastDoublePress {
+    made: Cell<Option<(i32, Point)>>,
+}
+
+impl LastDoublePress {
+    pub fn note(&self, at: Point) {
+        self.made.set(Some((unsafe { GetMessageTime() }, at)));
+    }
+
+    pub fn is_followed_at(&self, at: Point) -> bool {
+        let now = unsafe { GetMessageTime() };
+        let (time, reach) = unsafe { (GetDoubleClickTime() as i32, GetSystemMetrics(SM_CXDOUBLECLK)) };
+
+        self.made.get().is_some_and(|made| is_one_more_click(made, (now, at), (time, reach)))
+    }
+}
+
+fn is_one_more_click(first: (i32, Point), second: (i32, Point), (time, reach): (i32, i32)) -> bool {
+    let away = second.1.translated(first.1.opposite());
+
+    second.0.wrapping_sub(first.0) <= time && away.x.abs().max(away.y.abs()) <= reach
 }
 
 fn is_accidental_second_click(first: i32, second: i32) -> bool {
@@ -100,6 +125,8 @@ pub fn key_from(wparam: WPARAM) -> Key {
         VK_RIGHT => Key::Right,
         VK_UP => Key::Up,
         VK_DOWN => Key::Down,
+        VK_HOME => Key::Home,
+        VK_END => Key::End,
         VK_A => Key::A,
         VK_B => Key::B,
         VK_V => Key::V,
@@ -242,6 +269,15 @@ mod tests {
         assert!(is_accidental_second_click(1_000, 1_150));
         assert!(!is_accidental_second_click(1_000, 1_250));
         assert!(is_accidental_second_click(i32::MAX - 50, i32::MIN + 50));
+    }
+
+    #[test]
+    fn one_more_click_counts_only_soon_after_the_double_one_and_in_its_place() {
+        let made = (1_000, Point { x: 50, y: 50 });
+        let follows = |time: i32, x: i32| is_one_more_click(made, (time, Point { x, y: 50 }), (500, 4));
+
+        assert!(follows(1_400, 50) && follows(1_500, 46));
+        assert!(!follows(1_501, 50) && !follows(1_400, 55));
     }
 
     #[test]

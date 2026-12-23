@@ -10,6 +10,7 @@ use crate::domain::{
     shapes::{Backing, Color, Extra, Extras, PALETTE, Shape, Tool},
     styles::Style,
     toolbar::{BarLook, Button, LastChoices, Layout, Place, Subject, has_color},
+    writing::Writing,
 };
 
 pub struct ToolbarView<'a> {
@@ -24,6 +25,7 @@ pub struct ToolbarView<'a> {
     pub to_hide: usize,
     pub hovered: Option<Hovered>,
     pub shows_backdrops: bool,
+    pub writing: Option<&'a Writing>,
 }
 
 impl ToolbarView<'_> {
@@ -49,8 +51,8 @@ impl ToolbarView<'_> {
 
     pub fn is_enabled(&self, button: Button) -> bool {
         match button {
-            Button::Undo => self.layers.can_undo(),
-            Button::Redo => self.layers.can_redo(),
+            Button::Undo => self.layers.can_undo() || self.writing.is_some_and(Writing::can_undo),
+            Button::Redo => self.writing.map_or(self.layers.can_redo(), Writing::can_redo),
             Button::Backdrop => self.bar.look() == BarLook::Column,
             Button::Scroll | Button::Record => self.bar.offers(button) && self.layers.shapes().is_empty(),
             _ => true,
@@ -102,7 +104,7 @@ impl ToolbarView<'_> {
             Button::Color(index) => PALETTE.get(index) == Some(&self.shown_color()),
             Button::AnyColor => !PALETTE.contains(&self.shown_color()),
             Button::Backdrop => self.shows_backdrops,
-            Button::Backing => self.shown_backing() == Backing::Plate,
+            Button::Backing(backing) => self.shown_backing() == backing,
             Button::Extra(extra) => self.shown_extras().has(extra),
             Button::Round(is_round) => self.shown_extras().has(Extra::Round) == is_round,
             Button::Size(index) | Button::Zoom(index) => self.shown_size() == Some(index),
@@ -158,6 +160,7 @@ mod tests {
             to_hide: 0,
             hovered: None,
             shows_backdrops: false,
+            writing: None,
         }
     }
 

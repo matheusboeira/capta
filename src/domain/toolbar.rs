@@ -4,7 +4,7 @@ use super::{
     backdrop::Backdrop,
     drawing_sizes::LENS,
     geometry::{Point, Rect, Size},
-    shapes::{Color, Extra, PALETTE, Stroke, Tool},
+    shapes::{Backing, Color, Extra, PALETTE, Stroke, Tool},
     styles::{FIRST_OWN_COLOR, Style, StyleChange, TOOL_ORDER, ToolStyles},
 };
 
@@ -12,7 +12,7 @@ use super::{
 pub enum Button {
     Tool(Tool),
     Variant(Tool),
-    Backing,
+    Backing(Backing),
     Extra(Extra),
     Color(usize),
     AnyColor,
@@ -41,12 +41,17 @@ impl Button {
 
         let is_a_size = matches!(self, Button::Size(_) | Button::Zoom(_));
 
-        is_a_color || is_a_size || matches!(self, Button::Backing | Button::Extra(_) | Button::Round(_))
+        is_a_color || is_a_size || matches!(self, Button::Backing(_) | Button::Extra(_) | Button::Round(_))
+    }
+
+    pub fn keeps_typing(self) -> bool {
+        self.restyles() || matches!(self, Button::Undo | Button::Redo)
     }
 }
 
 pub const EFFECTS: [Tool; 4] = [PIXELATE, SPOTLIGHT, BLUR, LENS];
 
+const BACKING_BUTTONS: [Button; 2] = [Button::Backing(Backing::Plate), Button::Backing(Backing::Outline)];
 const PEN: Tool = Tool::Stroke(Stroke::Pen);
 const MARKER: Tool = Tool::Stroke(Stroke::Marker);
 const PIXELATE: Tool = Tool::Stroke(Stroke::Pixelate);
@@ -115,7 +120,7 @@ impl Metrics {
             Button::Variant(tool) => self.variant_width(tool),
             Button::Color(_) | Button::AnyColor => self.color,
             Button::Size(_) | Button::Zoom(_) => self.size,
-            Button::Backing | Button::Extra(_) | Button::Round(_) | Button::Delete => self.option,
+            Button::Backing(_) | Button::Extra(_) | Button::Round(_) | Button::Delete => self.option,
             _ => self.button,
         }
     }
@@ -459,7 +464,7 @@ pub fn option_slots(subject: Subject) -> Slots {
     let family = FAMILIES_WITH_VARIANTS.iter().find(|family| family.contains(&tool));
     let variants: Vec<Button> =
         family.into_iter().flat_map(|family| family.iter().map(|variant| Button::Variant(*variant))).collect();
-    let backing: Vec<Button> = [Button::Backing].into_iter().filter(|_| tool == Tool::Text).collect();
+    let backing: Vec<Button> = BACKING_BUTTONS.into_iter().filter(|_| tool == Tool::Text).collect();
     let extras = [backing, extras_of(tool)].concat();
     let sizes = sizes_of(tool);
 
@@ -783,8 +788,8 @@ pub mod tests {
     fn a_text_offers_its_background_in_hand_and_picked() {
         let slots = |is_picked| option_slots(Subject { tool: Tool::Text, is_picked });
 
-        assert_eq!(slots(false)[2], [Button::Backing]);
-        assert_eq!(slots(true)[2], [Button::Backing, Button::Delete]);
+        assert_eq!(slots(false)[2], BACKING_BUTTONS);
+        assert_eq!(slots(true)[2], [BACKING_BUTTONS.as_slice(), &[Button::Delete]].concat());
     }
 
     #[test]
