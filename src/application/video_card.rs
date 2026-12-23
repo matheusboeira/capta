@@ -587,7 +587,7 @@ mod tests {
         assert_eq!(words(&card), ["Gravação copiada", "00:42 · 1920 × 1080 · 24,3 MB"]);
 
         hover(&mut card, VideoAction::Shrink);
-        assert_eq!(words(&card), ["Cópia menor, 60% do tamanho", "fica com uns 14,6 MB · o original fica"]);
+        assert_eq!(words(&card), ["Cópia com 60% do tamanho", "uns 14,6 MB · o original fica"]);
 
         hover(&mut card, VideoAction::Folder);
         assert_eq!(words(&card)[0], "Abrir a pasta");

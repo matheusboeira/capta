@@ -1845,7 +1845,10 @@ fn panel_icon(icon: PanelIcon) -> Icon {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::{
+        path::PathBuf,
+        time::{Duration, Instant},
+    };
 
     use windows::Win32::{
         Foundation::POINT,
@@ -1863,6 +1866,7 @@ mod tests {
             pin::PinKind,
             ports::TextMeasure,
             session::CaptureSession,
+            video_card::RecordedVideo,
         },
         domain::{
             backdrop::{Backdrop, DIALS, OWN},
@@ -1995,6 +1999,38 @@ mod tests {
                 let width = fonts.measure(color, loupe.text_height).width;
 
                 assert!(width <= loupe.lines[1].width(), "{dpi}: {color} is {width} wide");
+            }
+        }
+    }
+
+    #[test]
+    fn what_the_card_of_a_recording_says_of_its_buttons_fits_beside_them() {
+        let fonts = Fonts::new(CHROME_FACE).unwrap();
+        let size = Size { width: 1920, height: 1080 };
+        let looks = [96, 120, 144, 192]
+            .map(Scale::from_dpi)
+            .into_iter()
+            .flat_map(|scale| [Language::Portuguese, Language::English].map(|language| (scale, texts(language))));
+
+        for (scale, texts) in looks {
+            let video = RecordedVideo {
+                path: PathBuf::default(),
+                size,
+                length: Duration::from_secs(42),
+                bytes: 888_800_000,
+                smaller_bytes: 488_800_000,
+                smaller_share: 55,
+            };
+            let mut card = VideoCard::new(video, size, scale, texts, scale.px(26));
+
+            for (_, button) in card.row_buttons() {
+                card.point_at(Some(button.center()));
+
+                for (words, line) in card.labels() {
+                    let width = fonts.measure(&words, scale.px(CARD_TEXT)).width;
+
+                    assert!(width <= line.width(), "{words} is {width} wide in {}", line.width());
+                }
             }
         }
     }

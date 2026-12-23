@@ -24,10 +24,13 @@ pub struct Stay {
 
 impl Stay {
     pub fn starting_at(at: Millis, cut: Stay, length: Millis) -> Stay {
-        let until_the_cut = (at + SHORTEST_NEW_STAY).min(cut.to);
-        let to = (at + USUAL_STAY).max(until_the_cut).min(length);
+        let is_at_the_end_of_the_cut = (0..SHORTEST_NEW_STAY).contains(&(cut.to - at));
+        let from = if is_at_the_end_of_the_cut { (cut.to - USUAL_STAY).max(cut.from) } else { at };
 
-        Stay { from: at.min(length - SHORTEST_STAY).max(0), to }
+        Stay {
+            from: from.min(length - SHORTEST_STAY).max(0),
+            to: (at + USUAL_STAY).min(length),
+        }
     }
 
     pub fn length(self) -> Millis {
@@ -185,7 +188,17 @@ mod tests {
 
         assert_eq!(Stay::starting_at(16_400, whole, LENGTH), stay(16_400, 19_400));
         assert_eq!(Stay::starting_at(22_000, whole, LENGTH), stay(22_000, LENGTH));
-        assert_eq!(Stay::starting_at(LENGTH, whole, LENGTH), stay(LENGTH - SHORTEST_STAY, LENGTH));
+    }
+
+    #[test]
+    fn a_drawing_made_at_the_end_of_the_cut_shows_before_it() {
+        let cut = stay(2_000, 9_000);
+
+        assert_eq!(Stay::starting_at(9_000, cut, LENGTH), stay(6_000, 12_000));
+        assert_eq!(Stay::starting_at(8_700, cut, LENGTH), stay(6_000, 11_700));
+        assert_eq!(Stay::starting_at(8_000, cut, LENGTH), stay(8_000, 11_000));
+        assert_eq!(Stay::starting_at(3_000, stay(2_000, 3_000), LENGTH), stay(2_000, 6_000));
+        assert_eq!(Stay::starting_at(LENGTH, stay(0, LENGTH), LENGTH), stay(LENGTH - USUAL_STAY, LENGTH));
     }
 
     #[test]

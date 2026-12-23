@@ -562,10 +562,10 @@ pub const PORTUGUESE: Texts = Texts {
     recorded: "Gravação salva e copiada",
     video_copied: "Gravação copiada",
     shrink: "Comprimir para enviar",
-    shrink_hint: "Cópia menor, {}% do tamanho",
+    shrink_hint: "Cópia com {}% do tamanho",
     smaller_share: "Tamanho da cópia menor",
     smaller_share_hint: "Mesma resolução. Recomendado: 50%",
-    shrink_estimate: "fica com uns {} · o original fica",
+    shrink_estimate: "uns {} · o original fica",
     gif: "GIF",
     gif_hints: [
         ["GIF só até 1 minuto", "corte antes no lápis"],
@@ -943,7 +943,7 @@ pub const ENGLISH: Texts = Texts {
     shrink_hint: "Smaller copy, {}% of the size",
     smaller_share: "Smaller copy size",
     smaller_share_hint: "Same resolution. Recommended: 50%",
-    shrink_estimate: "about {} · the original stays",
+    shrink_estimate: "about {} · original kept",
     gif: "GIF",
     gif_hints: [
         ["GIF only up to 1 minute", "cut it first with the pencil"],
