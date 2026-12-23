@@ -225,7 +225,7 @@ impl ColorPanel {
     pub fn paste(&mut self, text: &str) -> Option<Color> {
         let color = color_written(text.trim().trim_start_matches('#'))?;
         self.mix = ColorMix::of(color);
-        self.code = Code::Shown;
+        self.code = Code::Chosen;
 
         Some(color)
     }
@@ -533,6 +533,9 @@ mod tests {
         assert!(colors.is_writing());
         assert_eq!(colors.paste(" #1a73e8\r\n").map(Color::hex).as_deref(), Some("#1A73E8"));
         assert_eq!(shown(&colors).code.text.text, "#1A73E8");
+        assert!(colors.is_writing());
+        assert_eq!(colors.type_unit(CARRIAGE_RETURN), None);
+        assert!(!colors.is_writing());
     }
 
     #[test]

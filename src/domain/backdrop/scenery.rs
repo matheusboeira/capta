@@ -49,10 +49,7 @@ impl Scenery {
     }
 
     pub fn beside_the_card(&self, area: Rect) -> Vec<Rect> {
-        let nothing = Rect::sized(area.origin(), Size::default());
-        let shown = area.intersection(self.canvas).unwrap_or(nothing);
-
-        shown.around_hole(shown.intersection(self.area).unwrap_or(nothing))
+        area.intersection(self.canvas).map(|shown| shown.without(&[self.area])).unwrap_or_default()
     }
 
     pub fn round_corners(&self, area: Rect) -> Vec<Rect> {
@@ -103,6 +100,21 @@ mod tests {
         assert_eq!(scenery.round_corners(AREA).len(), 4);
         assert!(scenery.round_corners(Rect { left: 100, right: 300, ..AREA }).is_empty());
         assert!(scenery.beside_the_card(Rect { left: 100, top: 50, right: 300, bottom: 100 }).is_empty());
+    }
+
+    #[test]
+    fn a_piece_past_the_edge_of_the_canvas_shows_only_what_is_inside_it() {
+        let scenery = Scenery::new(plain(), AREA);
+        let Rect { left, top, .. } = scenery.canvas();
+        let past_the_corner = Rect {
+            left: left - 20,
+            top: top - 20,
+            right: left + 10,
+            bottom: top + 10,
+        };
+        let corner = Rect { left, top, right: left + 10, bottom: top + 10 };
+
+        assert_eq!(scenery.beside_the_card(past_the_corner), [corner]);
     }
 
     #[test]

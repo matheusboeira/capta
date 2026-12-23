@@ -640,6 +640,8 @@ impl CaptureSession {
     }
 
     pub fn key(&mut self, key: Key, modifiers: Modifiers) -> Reaction {
+        self.hide_panel_tip();
+
         if self.form_panel().is_some() {
             return self.key_on_form(key);
         }
@@ -2514,8 +2516,12 @@ impl CaptureSession {
     }
 
     fn hide_tip(&mut self) {
-        self.refresh_tip();
+        self.hide_panel_tip();
         self.bar_hover.hide_tip();
+    }
+
+    fn hide_panel_tip(&mut self) {
+        self.refresh_tip();
         self.is_panel_tip_shown = false;
     }
 
@@ -2599,7 +2605,8 @@ impl CaptureSession {
         };
 
         let pixel = self.on_picture(at);
-        let is_outside = self.handle_under(area, pixel).is_none() && !self.is_on_toolbar(at);
+        let is_on_a_control = self.is_on_toolbar(at) || self.button_at(at).is_some() || self.size_form.is_open();
+        let is_outside = self.handle_under(area, pixel).is_none() && !is_on_a_control;
 
         self.tool.is_none() && is_outside && self.shape_at(pixel, modifiers).is_none()
     }
@@ -2951,7 +2958,8 @@ impl CaptureSession {
     }
 
     fn bar_tip(&self, area: Rect) -> Option<Label> {
-        let (button, place) = self.bar_hover.tip_on().filter(|_| !self.color_panel.is_open())?;
+        let has_panel_open = self.color_panel.is_open() || self.size_form.is_open();
+        let (button, place) = self.bar_hover.tip_on().filter(|_| !has_panel_open)?;
         let anchor = Anchor { button: place, panel: self.panel_around(area, place) };
         let told = if self.toolbar().is_enabled(button) { tip_text } else { blocked_tip };
         let text = with_shift_hint(told(button, self.texts), button, self.texts);
@@ -5042,6 +5050,18 @@ mod tests {
     }
 
     #[test]
+    fn a_key_that_closes_a_panel_takes_its_tip_from_the_screen() {
+        let mut session = dressed();
+        let reset = part_of_backdrops(&session, BackdropPart::Reset);
+        let shown = tip_over_the_panel(&mut session, reset).map(|tip| tip.area);
+        session.take_dirty();
+        session.key(Key::D, NO_MODIFIERS);
+
+        assert_eq!((session.backdrop_chrome().is_some(), tip(&session)), (false, None));
+        assert!(shown.is_some_and(|area| session.take_dirty().contains(&area)));
+    }
+
+    #[test]
     fn the_wheel_over_a_slider_of_the_background_changes_it_by_one() {
         let mut session = dressed();
         let first = Backdrop::default();
@@ -6756,6 +6776,21 @@ mod tests {
         assert_eq!(shown_tip.as_deref(), Some("Tamanho exato e proporção"));
         assert_eq!(fields.iter().map(|field| field.text.text.as_str()).collect::<Vec<_>>(), ["600", "400"]);
         assert!(session.chrome().and_then(|chrome| chrome.size_badge).is_some_and(|badge| badge.is_open));
+    }
+
+    #[test]
+    fn the_open_form_has_no_tip_over_it_and_no_window_outlined_around_it() {
+        let mut session = with_windows();
+        drag(&mut session, point(400, 300), point(1000, 600));
+        let chevron = session.chrome().and_then(|chrome| chrome.size_badge).unwrap().chevron;
+        session.move_to(chevron.center(), NO_MODIFIERS);
+        let over_the_label = window_outline(&session);
+        open_size_form(&mut session);
+        session.show_tip();
+        let over_the_form = tip(&session);
+        session.move_to(point(1200, 700), NO_MODIFIERS);
+
+        assert_eq!((over_the_label, over_the_form, window_outline(&session)), (None, None, None));
     }
 
     #[test]
