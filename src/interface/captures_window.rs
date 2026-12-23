@@ -598,7 +598,10 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
+    use windows::Win32::{
+        System::Com::{COINIT_MULTITHREADED, CoInitializeEx},
+        UI::WindowsAndMessaging::DestroyWindow,
+    };
 
     use super::*;
     use crate::{
@@ -608,6 +611,7 @@ mod tests {
     };
 
     const PATIENCE: Duration = Duration::from_secs(5);
+    const SHORT_WAIT: Duration = Duration::from_millis(10);
 
     struct Listed(Vec<PathBuf>);
 
@@ -619,8 +623,18 @@ mod tests {
         fn remember_capture(&self, _file: &Path) {}
     }
 
+    fn delete_once_read(file: &Path) {
+        let asked_at = Instant::now();
+
+        while std::fs::remove_file(file).is_err() {
+            assert!(asked_at.elapsed() < PATIENCE);
+            sleep(SHORT_WAIT);
+        }
+    }
+
     #[test]
     fn the_window_lists_the_captures_fills_their_pictures_and_narrows_them() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let _ = register_class();
         let file = temp_dir().join(format!("capta-test-captures-{}.png", std::process::id()));
         let picture = Image {
@@ -654,7 +668,7 @@ mod tests {
         let found = shown();
         let width = thumbnail_size(content.view.borrow().scale).width;
         unsafe { DestroyWindow(window).unwrap() };
-        std::fs::remove_file(&file).unwrap();
+        delete_once_read(&file);
 
         assert_eq!((listed, copied, found), (vec![0], vec![], vec![]));
         assert_eq!(pictures, [Some(width)]);
@@ -662,6 +676,7 @@ mod tests {
 
     #[test]
     fn deleting_all_is_asked_again_when_the_captures_shown_change() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let _ = register_class();
         let file = temp_dir().join(format!("capta-test-confirming-{}.png", std::process::id()));
         let picture = Image { width: 1, height: 1, bgra_pixels: vec![0x0033_6699] };
@@ -685,7 +700,7 @@ mod tests {
         content.take_texts(vec![(file.clone(), "nota fiscal".into())]);
         let after_a_text_found = is_confirming();
         unsafe { DestroyWindow(window).unwrap() };
-        std::fs::remove_file(&file).unwrap();
+        delete_once_read(&file);
 
         assert_eq!([after_a_text_out_of_the_search, after_loading, after_a_text_found], [true, false, false]);
     }
