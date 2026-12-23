@@ -60,7 +60,7 @@ use crate::{
     },
     domain::{
         backdrop::{Scenery, main_hue},
-        geometry::{Point, Rect, Size},
+        geometry::{Monitor, Point, Rect, Size},
         image::Image,
         input::{Cursor, Key, Modifiers},
         paper::paper_color,
@@ -265,7 +265,7 @@ struct Overlay {
     kit: Rc<CaptureKit>,
     text_fonts: FontsInUse,
     screen: Frame,
-    painter: ChromePainter,
+    painter: RefCell<ChromePainter>,
     reading: ShimmeringReading,
     session: RefCell<CaptureSession>,
     viewport: Cell<Viewport>,
@@ -652,7 +652,7 @@ impl Overlay {
             text_fonts: FontsInUse(Rc::clone(&kit.text_fonts)),
             kit,
             screen,
-            painter,
+            painter: RefCell::new(painter),
             reading: ShimmeringReading::default(),
             session: RefCell::new(session),
             viewport: Cell::new(stage.viewport),
@@ -1172,13 +1172,14 @@ impl Overlay {
 
     fn paint_areas(&self, dc: HDC, areas: &[Rect]) {
         let session = self.session.borrow();
+        self.painter.borrow_mut().draw_at(session.scale());
         let shown = self.shown(&session);
         let rail = self.rail.borrow();
 
         for area in areas {
             if let Ok(mut scene) = self.compose(*area, &shown) {
-                rail.iter().for_each(|rail| rail.paint(&self.painter, &mut scene, *area, self.viewport.get()));
-                self.header.paint(&self.painter, &mut scene, *area);
+                rail.iter().for_each(|rail| rail.paint(&self.painter.borrow(), &mut scene, *area, self.viewport.get()));
+                self.header.paint(&self.painter.borrow(), &mut scene, *area);
                 self.paint_notice(&mut scene, *area, &session);
                 show(dc, &scene, *area);
             }
@@ -1189,11 +1190,11 @@ impl Overlay {
         let touches = |label: &&Label| label.area.intersection(dirty).is_some();
 
         if let Some(notice) = session.notice().filter(touches) {
-            self.painter.paint_notice(scene, dirty.origin(), notice);
+            self.painter.borrow().paint_notice(scene, dirty.origin(), notice);
         }
 
         if let Some(report) = session.report().filter(touches) {
-            self.painter.paint_report(scene, dirty.origin(), report);
+            self.painter.borrow().paint_report(scene, dirty.origin(), report);
         }
     }
 
@@ -1226,17 +1227,17 @@ impl Overlay {
         self.paint_scroll_bars(&mut scene, dirty);
 
         if let Some((backdrops, miniature)) = &shown.backdrops {
-            self.painter.paint_backdrops(&mut scene, dirty.origin(), backdrops, miniature.as_deref());
+            self.painter.borrow().paint_backdrops(&mut scene, dirty.origin(), backdrops, miniature.as_deref());
         }
 
         if let Some(chrome) = &shown.chrome {
-            self.painter.paint(&mut scene, dirty.origin(), chrome);
+            self.painter.borrow().paint(&mut scene, dirty.origin(), chrome);
         }
 
         let loupe = shown.loupe.as_ref().filter(|loupe| loupe.panel.intersection(dirty).is_some());
 
         if let Some(loupe) = loupe {
-            self.painter.paint_loupe(&mut scene, dirty.origin(), loupe, &self.screen);
+            self.painter.borrow().paint_loupe(&mut scene, dirty.origin(), loupe, &self.screen);
         }
 
         Ok(scene)
@@ -1276,7 +1277,7 @@ impl Overlay {
         let bars = self.scroll_bars.borrow().thumbs(self.viewport.get());
 
         for bar in bars.into_iter().filter(|bar| bar.intersection(dirty).is_some()) {
-            self.painter.paint_scroll_bar(scene, dirty.origin(), bar);
+            self.painter.borrow().paint_scroll_bar(scene, dirty.origin(), bar);
         }
     }
 
@@ -1292,8 +1293,11 @@ impl Overlay {
 
     fn start_on(&self, preset: Option<Rect>, to_window: Point) {
         let mut session = self.session.borrow_mut();
-        let areas = screen_areas::visible_windows().into_iter().chain(screen_areas::monitors());
-        session.keep_windows(areas.map(|area| area.translated(to_window)));
+        let in_the_window = |monitor: Monitor| Monitor { area: monitor.area.translated(to_window), ..monitor };
+        let monitors: Vec<Monitor> = screen_areas::monitors().into_iter().map(in_the_window).collect();
+        let windows = screen_areas::visible_windows().into_iter().map(|area| area.translated(to_window));
+        session.keep_windows(windows.chain(monitors.iter().map(|monitor| monitor.area)));
+        session.keep_monitors(monitors);
 
         let recent_areas = self.kit.recent_areas.recall().into_iter().map(|area| area.translated(to_window));
         session.keep_recent_areas(recent_areas.collect());

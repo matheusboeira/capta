@@ -9,6 +9,7 @@ use windows::{
             },
         },
         System::Threading::GetCurrentThreadId,
+        UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
         UI::WindowsAndMessaging::{
             EnumThreadWindows, EnumWindows, GWL_EXSTYLE, GetClassNameW, GetCursorPos, GetForegroundWindow,
             GetWindowLongPtrW, IsIconic, IsWindowVisible, WINDOW_EX_STYLE, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
@@ -18,10 +19,11 @@ use windows::{
 };
 
 use super::gdi::{from_win_rect, win_rect};
-use crate::domain::geometry::{Point, Rect};
+use crate::domain::geometry::{Monitor, Point, Rect, Scale};
 
 const DESKTOP_CLASSES: [&str; 2] = ["Progman", "WorkerW"];
 const CLASS_NAME_LENGTH: usize = 64;
+const UNZOOMED_DPI: i32 = 96;
 
 pub fn monitor_under_cursor() -> Option<Rect> {
     monitor_info_under_cursor().map(|info| from_win_rect(info.rcMonitor))
@@ -103,8 +105,12 @@ pub fn class_of(window: HWND) -> String {
     String::from_utf16_lossy(&name[..length])
 }
 
-pub fn monitors() -> Vec<Rect> {
-    let mut monitors: Vec<Rect> = Vec::new();
+pub fn scale_around(area: Rect) -> Scale {
+    scale_of(unsafe { MonitorFromRect(&win_rect(area), MONITOR_DEFAULTTONEAREST) })
+}
+
+pub fn monitors() -> Vec<Monitor> {
+    let mut monitors: Vec<Monitor> = Vec::new();
     let list = LPARAM((&raw mut monitors) as isize);
     let _ = unsafe { EnumDisplayMonitors(None, None, Some(collect_monitor), list) };
 
@@ -117,10 +123,21 @@ unsafe extern "system" fn collect_window(window: HWND, list: LPARAM) -> BOOL {
     BOOL::from(true)
 }
 
-unsafe extern "system" fn collect_monitor(_monitor: HMONITOR, _dc: HDC, area: *mut RECT, list: LPARAM) -> BOOL {
-    unsafe { (*(list.0 as *mut Vec<Rect>)).push(from_win_rect(*area)) };
+unsafe extern "system" fn collect_monitor(monitor: HMONITOR, _dc: HDC, area: *mut RECT, list: LPARAM) -> BOOL {
+    let found = Monitor {
+        area: from_win_rect(unsafe { *area }),
+        scale: scale_of(monitor),
+    };
+    unsafe { (*(list.0 as *mut Vec<Monitor>)).push(found) };
 
     BOOL::from(true)
+}
+
+fn scale_of(monitor: HMONITOR) -> Scale {
+    let (mut dpi_x, mut dpi_y) = (0, 0);
+    let found = unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) };
+
+    Scale::from_dpi(found.map_or(UNZOOMED_DPI, |_| dpi_x as i32))
 }
 
 fn pickable_area(window: HWND) -> Option<Rect> {

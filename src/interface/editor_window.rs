@@ -1,6 +1,6 @@
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
         Graphics::Gdi::{InvalidateRect, UpdateWindow},
         System::{
             LibraryLoader::GetModuleHandleW,
@@ -14,9 +14,9 @@ use windows::{
                 HWND_TOPMOST, IDC_CROSS, IsIconic, IsZoomed, LoadCursorW, MINMAXINFO, SC_SIZE, SET_WINDOW_POS_FLAGS,
                 SHOW_WINDOW_CMD, SW_RESTORE, SW_SHOW, SW_SHOWMAXIMIZED, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE,
                 SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPlacement,
-                SetWindowPos, ShowWindow, WINDOW_STYLE, WINDOWPLACEMENT, WM_APP, WM_NCCALCSIZE, WM_NCHITTEST,
-                WM_NCLBUTTONDOWN, WM_SETCURSOR, WM_SYSCOMMAND, WMSZ_LEFT, WNDCLASSEXW, WS_CAPTION, WS_CLIPCHILDREN,
-                WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WVR_REDRAW,
+                SetWindowPos, ShowWindow, WINDOW_STYLE, WINDOWPLACEMENT, WM_APP, WM_DPICHANGED, WM_GETDPISCALEDSIZE,
+                WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_SETCURSOR, WM_SYSCOMMAND, WMSZ_LEFT, WNDCLASSEXW,
+                WS_CAPTION, WS_CLIPCHILDREN, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WVR_REDRAW,
             },
         },
     },
@@ -214,6 +214,8 @@ pub fn handle_frame(message: Message) -> Option<LRESULT> {
     match message.id {
         WM_NCCALCSIZE => Some(paint_over_the_whole_frame(message)),
         WM_NCHITTEST => edge_under(message).map(|edge| LRESULT(hit_code(edge) as isize)),
+        WM_GETDPISCALEDSIZE => keep_the_size(message),
+        WM_DPICHANGED => Some(LRESULT(0)),
         WM_SETCURSOR => cursor_over(low_word(message.lparam.0 as usize)).map(show_edge_cursor),
         WM_NCLBUTTONDOWN => sizing_from(message.wparam.0 as u32).map(|sizing| start_sizing(message, sizing)),
         _ => None,
@@ -240,6 +242,14 @@ unsafe extern "system" fn empty_proc(window: HWND, id: u32, wparam: WPARAM, lpar
     let message = Message { window, id, wparam, lparam };
 
     handle_frame(message).unwrap_or_else(|| window_state::default_handling(message))
+}
+
+fn keep_the_size(message: Message) -> Option<LRESULT> {
+    let size = unsafe { (message.lparam.0 as *mut SIZE).as_mut() }?;
+    let area = area_of(message.window);
+    *size = SIZE { cx: area.width(), cy: area.height() };
+
+    Some(LRESULT(1))
 }
 
 fn paint_over_the_whole_frame(message: Message) -> LRESULT {
@@ -384,6 +394,23 @@ mod tests {
 
         assert!(!is_held_back_by_plain_editors && is_held_back);
         assert!(!warn_before_quitting());
+    }
+
+    #[test]
+    fn a_monitor_of_another_scale_does_not_shrink_the_window_around_its_picture() {
+        let _ = register_class();
+        let window = create(EDITOR_AREA, "moving").unwrap();
+        let mut size = SIZE {
+            cx: EDITOR_AREA.width() * 2 / 3,
+            cy: EDITOR_AREA.height() * 2 / 3,
+        };
+        let tell = |id: u32, lparam: LPARAM| handle_frame(Message { window, id, wparam: WPARAM(96), lparam });
+        let asked = tell(WM_GETDPISCALEDSIZE, LPARAM(&raw mut size as isize));
+        let moved = tell(WM_DPICHANGED, LPARAM(0));
+        unsafe { DestroyWindow(window) }.unwrap();
+
+        assert_eq!((asked, moved), (Some(LRESULT(1)), Some(LRESULT(0))));
+        assert_eq!((size.cx, size.cy), (EDITOR_AREA.width(), EDITOR_AREA.height()));
     }
 
     #[test]

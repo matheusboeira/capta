@@ -327,8 +327,14 @@ pub struct Scale {
     dpi: i32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Monitor {
+    pub area: Rect,
+    pub scale: Scale,
+}
+
 impl Scale {
-    pub fn from_dpi(dpi: i32) -> Scale {
+    pub const fn from_dpi(dpi: i32) -> Scale {
         Scale { dpi }
     }
 

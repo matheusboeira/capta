@@ -213,7 +213,7 @@ fn live_recording(
         layout: PanelLayout { scale, measure: kit.fonts.clone(), texts },
         painter: ChromePainter::new(Rc::clone(&kit.fonts), scale, system_theme()),
         screen: Cell::new(screen_areas::work_area_around(area).unwrap_or(area)),
-        bounds: screen_areas::monitors().into_iter().reduce(Rect::union).unwrap_or(area),
+        bounds: screen_areas::monitors().into_iter().map(|monitor| monitor.area).reduce(Rect::union).unwrap_or(area),
         ring,
         tip,
         asked_at: Cell::new(None),

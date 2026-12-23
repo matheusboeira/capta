@@ -18,10 +18,13 @@ use crate::domain::geometry::Point;
 
 const OPAQUE: u8 = 0xFF;
 
-pub fn round_corners(window: HWND) {
+pub fn round_corners(window: HWND) -> bool {
     let corners = DWMWCP_ROUND;
     let size = size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32;
-    let _ = unsafe { DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const corners).cast(), size) };
+    let rounded =
+        unsafe { DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const corners).cast(), size) };
+
+    rounded.is_ok()
 }
 
 pub fn wait_for_the_next_frame() {

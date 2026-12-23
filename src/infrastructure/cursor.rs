@@ -1,20 +1,25 @@
-use windows::Win32::{
-    Foundation::{HANDLE, HWND, POINT},
-    Graphics::Gdi::{DeleteObject, MONITOR_DEFAULTTONEAREST, MonitorFromPoint},
-    UI::{
-        HiDpi::{GetDpiForMonitor, GetSystemMetricsForDpi, MDT_EFFECTIVE_DPI},
-        Input::KeyboardAndMouse::{GetAsyncKeyState, VIRTUAL_KEY, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON},
-        WindowsAndMessaging::{
-            CURSOR_SHOWING, CURSORINFO, CopyImage, DI_NORMAL, DestroyCursor, DrawIconEx, GetCursorInfo, GetCursorPos,
-            GetIconInfo, GetWindowDisplayAffinity, HCURSOR, HICON, ICONINFO, IMAGE_CURSOR, IMAGE_FLAGS,
-            LR_COPYFROMRESOURCE, LR_DEFAULTCOLOR, SM_CXCURSOR, WDA_EXCLUDEFROMCAPTURE, WindowFromPoint,
+use windows::{
+    Win32::{
+        Foundation::{HANDLE, HWND, POINT},
+        Graphics::Gdi::{BITMAP, DeleteObject, GetObjectW, HBITMAP, MONITOR_DEFAULTTONEAREST, MonitorFromPoint},
+        UI::{
+            HiDpi::{GetDpiForMonitor, GetSystemMetricsForDpi, MDT_EFFECTIVE_DPI},
+            Input::KeyboardAndMouse::{GetAsyncKeyState, VIRTUAL_KEY, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON},
+            WindowsAndMessaging::{
+                CURSOR_SHOWING, CURSORINFO, CopyImage, DI_NORMAL, DestroyCursor, DrawIconEx, GetCursorInfo,
+                GetCursorPos, GetIconInfo, GetWindowDisplayAffinity, HCURSOR, HICON, ICONINFO, IMAGE_CURSOR,
+                IMAGE_FLAGS, LR_COPYFROMRESOURCE, LR_DEFAULTCOLOR, SM_CXCURSOR, WDA_EXCLUDEFROMCAPTURE,
+                WindowFromPoint,
+            },
         },
     },
+    core::{PCWSTR, w},
 };
 
 use super::{
     chrome_canvas::{ChromeCanvas, Tint},
     frame::Frame,
+    registry,
 };
 use crate::domain::{
     click_mark::MouseButtons,
@@ -22,6 +27,9 @@ use crate::domain::{
     shapes::Color,
 };
 
+const POINTERS: PCWSTR = w!("Control Panel\\Cursors");
+const CHOSEN_SIDE: PCWSTR = w!("CursorBaseSize");
+const ORDINARY_SIDE: i32 = 32;
 const STILL_FRAME: u32 = 0;
 const RELOADED_THEN_STRETCHED: [IMAGE_FLAGS; 2] = [LR_COPYFROMRESOURCE, LR_DEFAULTCOLOR];
 const MOUSE_BUTTONS: [VIRTUAL_KEY; 3] = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON];
@@ -58,7 +66,7 @@ pub fn draw_pointer(frame: &mut Frame, origin: Point) {
         return;
     };
 
-    let Some(hotspot) = hotspot(sized.icon) else {
+    let Some(hotspot) = hotspot(&sized) else {
         return;
     };
 
@@ -117,14 +125,28 @@ fn shown_pointer() -> Option<Pointer> {
 }
 
 fn sized_for_its_monitor(pointer: &Pointer) -> Option<SizedPointer> {
-    let side = unsafe { GetSystemMetricsForDpi(SM_CXCURSOR, monitor_dpi(pointer.at)) };
-    let source = HANDLE(pointer.icon.0);
+    sized(pointer.icon, pointer_side(monitor_dpi(pointer.at)))
+}
+
+fn sized(icon: HICON, side: i32) -> Option<SizedPointer> {
+    let source = HANDLE(icon.0);
 
     RELOADED_THEN_STRETCHED.into_iter().find_map(|flags| {
         let copy = unsafe { CopyImage(source, IMAGE_CURSOR, side, side, flags) }.ok()?;
 
         Some(SizedPointer { icon: HICON(copy.0), side })
     })
+}
+
+fn pointer_side(dpi: u32) -> i32 {
+    let ordinary = unsafe { GetSystemMetricsForDpi(SM_CXCURSOR, dpi) };
+    let chosen = registry::read_number(POINTERS, CHOSEN_SIDE).map(|side| side as i32);
+
+    enlarged(ordinary, chosen)
+}
+
+fn enlarged(ordinary: i32, chosen: Option<i32>) -> i32 {
+    chosen.map_or(ordinary, |chosen| ordinary * chosen.max(ORDINARY_SIDE) / ORDINARY_SIDE)
 }
 
 fn monitor_dpi(at: Point) -> u32 {
@@ -135,20 +157,32 @@ fn monitor_dpi(at: Point) -> u32 {
     dpi_x
 }
 
-fn hotspot(icon: HICON) -> Option<Point> {
+fn hotspot(pointer: &SizedPointer) -> Option<Point> {
     let mut info = ICONINFO::default();
-    unsafe { GetIconInfo(icon, &mut info) }.ok()?;
+    unsafe { GetIconInfo(pointer.icon, &mut info) }.ok()?;
+    let own_side = width_of(info.hbmMask).max(1);
 
     unsafe {
         let _ = DeleteObject(info.hbmMask.into());
         let _ = DeleteObject(info.hbmColor.into());
     }
 
-    Some(Point { x: info.xHotspot as i32, y: info.yHotspot as i32 })
+    let stretched = |place: u32| place as i32 * pointer.side / own_side;
+
+    Some(Point { x: stretched(info.xHotspot), y: stretched(info.yHotspot) })
+}
+
+fn width_of(bitmap: HBITMAP) -> i32 {
+    let mut facts = BITMAP::default();
+    unsafe { GetObjectW(bitmap.into(), size_of::<BITMAP>() as i32, Some((&raw mut facts).cast())) };
+
+    facts.bmWidth
 }
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::UI::WindowsAndMessaging::{IDC_CROSS, IDC_IBEAM, LoadCursorW};
+
     use super::*;
     use crate::domain::geometry::Size;
 
@@ -174,10 +208,33 @@ mod tests {
     }
 
     #[test]
+    fn the_pointer_has_the_size_chosen_in_windows_times_the_scale_of_its_monitor() {
+        let drawn = |chosen| [32, 48].map(|ordinary| enlarged(ordinary, chosen));
+
+        assert_eq!([drawn(None), drawn(Some(32)), drawn(Some(64))], [[32, 48], [32, 48], [64, 96]]);
+    }
+
+    #[test]
+    fn the_point_a_pointer_marks_grows_with_it_also_when_windows_has_no_larger_one() {
+        let marked = |name, side| {
+            let icon = HICON(unsafe { LoadCursorW(None, name) }.unwrap().0);
+
+            hotspot(&sized(icon, side).unwrap()).unwrap()
+        };
+
+        for name in [IDC_IBEAM, IDC_CROSS] {
+            let (ordinary, larger) = (marked(name, 32), marked(name, 96));
+
+            assert!(ordinary.x > 0);
+            assert_eq!(larger, Point { x: 3 * ordinary.x, y: 3 * ordinary.y });
+        }
+    }
+
+    #[test]
     #[ignore]
     fn the_pointer_is_drawn_where_it_stands_at_the_size_of_its_monitor() {
         let pointer = shown_pointer().expect("the mouse pointer is shown");
-        let side = unsafe { GetSystemMetricsForDpi(SM_CXCURSOR, monitor_dpi(pointer.at)) };
+        let side = pointer_side(monitor_dpi(pointer.at));
 
         let origin = Point {
             x: pointer.at.x - AROUND_THE_POINTER / 2,

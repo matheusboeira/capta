@@ -477,6 +477,13 @@ impl ChromePainter {
         }
     }
 
+    pub fn draw_at(&mut self, scale: Scale) {
+        if scale != self.scale {
+            self.scale = scale;
+            self.drawn_toolbar.take();
+        }
+    }
+
     pub fn writing_colors_as(self, color_format: ColorFormat) -> ChromePainter {
         ChromePainter { color_format, ..self }
     }

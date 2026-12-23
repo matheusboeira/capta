@@ -1,11 +1,6 @@
 use std::rc::Rc;
 
-use windows::Win32::{
-    Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromRect},
-    UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
-};
-
-use super::{frame::Frame, gdi::win_rect};
+use super::{frame::Frame, screen_areas::scale_around};
 use crate::{
     application::ports::{DeliveryFailure, Destination, Receipt, SettingsStore},
     domain::{
@@ -14,8 +9,6 @@ use crate::{
         picture::Picture,
     },
 };
-
-const UNZOOMED_DPI: i32 = 96;
 
 pub struct LogicalSize {
     inner: Rc<dyn Destination>,
@@ -52,14 +45,6 @@ fn shrunk(image: &Image, scale: Scale) -> Option<Image> {
     target.stretch(&source, source.bounds(), target.bounds());
 
     Some(target.image())
-}
-
-fn scale_around(area: Rect) -> Scale {
-    let monitor = unsafe { MonitorFromRect(&win_rect(area), MONITOR_DEFAULTTONEAREST) };
-    let (mut dpi_x, mut dpi_y) = (0, 0);
-    let found = unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) };
-
-    Scale::from_dpi(found.map_or(UNZOOMED_DPI, |_| dpi_x as i32))
 }
 
 #[cfg(test)]

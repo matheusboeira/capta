@@ -30,7 +30,7 @@ use crate::domain::{
     drawing_sizes::{self, badge_diameter, preset_thickness, wheeled_thickness},
     exact_size::placed,
     gaps::gaps,
-    geometry::{Point, Rect, Scale, Size},
+    geometry::{Monitor, Point, Rect, Scale, Size},
     input::{Cursor, Key, Modifiers},
     layers::{Layer, Layers},
     magnet::Magnet,
@@ -155,6 +155,8 @@ pub struct CaptureSession {
     bounds: Rect,
     viewport: Viewport,
     scale: Scale,
+    monitors: Vec<Monitor>,
+    monitor: Option<Monitor>,
     text_measure: Rc<dyn TextMeasure>,
     chrome_measure: Rc<dyn TextMeasure>,
     texts: &'static Texts,
@@ -210,6 +212,8 @@ impl CaptureSession {
             bounds,
             viewport: Viewport::new(bounds.size(), bounds, scale),
             scale,
+            monitors: Vec::new(),
+            monitor: None,
             text_measure: Rc::clone(&text_measure),
             chrome_measure: chrome.measure,
             texts: chrome.texts,
@@ -406,8 +410,7 @@ impl CaptureSession {
     }
 
     pub fn place_toolbar(&mut self, arrange: impl FnOnce(Bar) -> Bar) {
-        let text = ChromeText { measure: Rc::clone(&self.chrome_measure), texts: self.texts };
-        self.bar = arrange(Bar::new(self.scale, &text));
+        self.bar = arrange(self.new_bar());
     }
 
     pub fn keep_as_saved(&mut self) {
@@ -440,6 +443,14 @@ impl CaptureSession {
             || self.picking.picked().is_some()
             || !self.gathering.is_empty()
             || self.typing.is_typing()
+    }
+
+    pub fn keep_monitors(&mut self, monitors: Vec<Monitor>) {
+        self.monitors = monitors;
+    }
+
+    pub fn scale(&self) -> Scale {
+        self.scale
     }
 
     pub fn keep_recent_areas(&mut self, areas: Vec<Rect>) {
@@ -532,6 +543,7 @@ impl CaptureSession {
     pub fn move_to(&mut self, at: Point, modifiers: Modifiers) {
         let guide_before = self.guide_areas();
         self.pointer = Some(at);
+        self.follow_the_monitor();
         self.hover(at, modifiers);
 
         if self.pull_color(at) || self.pull_backdrop(at) {
@@ -2408,6 +2420,7 @@ impl CaptureSession {
         self.refresh_surroundings();
         self.selection = self.selecting.kept(self.selection, selection);
         self.is_area_locked &= self.chosen_area().is_some();
+        self.follow_the_monitor();
         self.refresh_surroundings();
         self.refresh_change(before, self.chosen_area());
         self.show_window(window.filter(|_| self.is_pending_click()));
@@ -2982,7 +2995,31 @@ impl CaptureSession {
     }
 
     fn stage(&self) -> Rect {
-        self.viewport.stage()
+        self.monitor.map_or(self.viewport.stage(), |monitor| monitor.area)
+    }
+
+    fn new_bar(&self) -> Bar {
+        Bar::new(self.scale, &ChromeText { measure: Rc::clone(&self.chrome_measure), texts: self.texts })
+    }
+
+    fn follow_the_monitor(&mut self) {
+        let under_the_pointer = self.pointer.map(|at| Rect::sized(at, ONE_PIXEL));
+
+        let Some(area) = self.chosen_area().or(under_the_pointer) else {
+            return;
+        };
+
+        let shared = |monitor: &Monitor| monitor.area.intersection(area).map_or(0, |part| part.width() * part.height());
+        let holding = self.monitors.iter().copied().filter(|monitor| shared(monitor) > 0).max_by_key(shared);
+
+        let Some(monitor) = holding.filter(|_| holding != self.monitor) else {
+            return;
+        };
+
+        self.monitor = holding;
+        self.scale = monitor.scale;
+        self.bar = self.new_bar();
+        self.dirty_on_window.push(self.viewport.stage());
     }
 
     fn shown(&self, area: Rect) -> Rect {
@@ -3149,6 +3186,23 @@ mod tests {
         session
     }
 
+    const ROUNDING: i32 = 8;
+    const LAPTOP: Monitor = Monitor { area: SCREEN, scale: Scale::from_dpi(96) };
+
+    fn on_two_monitors() -> (CaptureSession, Monitor) {
+        let below = Rect {
+            top: SCREEN.bottom,
+            bottom: SCREEN.bottom + 1200,
+            right: SCREEN.right + 600,
+            ..SCREEN
+        };
+        let zoomed = Monitor { area: below, scale: Scale::from_dpi(144) };
+        let mut session = fresh_on(SCREEN.union(below));
+        session.keep_monitors(vec![LAPTOP, zoomed]);
+
+        (session, zoomed)
+    }
+
     fn click(session: &mut CaptureSession, button: Button) -> Reaction {
         if area_of(session, button) == Rect::default() {
             return choose_beside_its_family(session, button);
@@ -3207,6 +3261,46 @@ mod tests {
 
     fn label_text(session: &CaptureSession) -> String {
         session.chrome().and_then(|chrome| chrome.label).map(|label| label.text).unwrap_or_default()
+    }
+
+    #[test]
+    fn the_toolbar_stays_inside_the_monitor_of_the_area_and_has_its_scale() {
+        let (mut session, zoomed) = on_two_monitors();
+        session.preselect(AREA);
+        let on_the_laptop = session.chrome().unwrap();
+        session.preselect(zoomed.area);
+        let below = session.chrome().unwrap();
+        let (small, large) = (on_the_laptop.toolbar.unwrap().panel, below.toolbar.unwrap().panel);
+
+        assert_eq!(small.intersection(LAPTOP.area), Some(small));
+        assert_eq!(large.intersection(zoomed.area), Some(large));
+        assert!((small.height() * 3 - large.height() * 2).abs() <= ROUNDING, "{small:?} {large:?}");
+        assert_eq!(below.label.unwrap().text_height * 2, on_the_laptop.label.unwrap().text_height * 3);
+    }
+
+    #[test]
+    fn an_area_over_two_monitors_takes_the_one_that_holds_most_of_it() {
+        let (mut session, zoomed) = on_two_monitors();
+        let (edge, scale) = (SCREEN.bottom, |session: &CaptureSession| session.scale());
+        session.preselect(Rect { left: 10, top: edge - 200, right: 400, bottom: edge + 100 });
+        assert_eq!(scale(&session), LAPTOP.scale);
+
+        session.take_dirty();
+        session.preselect(Rect { left: 10, top: edge - 100, right: 400, bottom: edge + 200 });
+        assert_eq!(scale(&session), zoomed.scale);
+        assert!(session.take_dirty().contains(&SCREEN.union(zoomed.area)));
+    }
+
+    #[test]
+    fn before_an_area_the_magnifier_has_the_scale_of_the_monitor_under_the_pointer() {
+        let (mut session, zoomed) = on_two_monitors();
+        session.move_to(point(5, 5), NO_MODIFIERS);
+        let small = session.loupe().unwrap().panel;
+        session.move_to(zoomed.area.center(), NO_MODIFIERS);
+        let large = session.loupe().unwrap().panel;
+
+        assert!(large.width() > small.width());
+        assert_eq!(large.intersection(zoomed.area), Some(large));
     }
 
     #[test]

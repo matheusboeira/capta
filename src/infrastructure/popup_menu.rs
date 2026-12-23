@@ -21,11 +21,11 @@ use windows::{
                 GetMenuItemInfoW, GetMenuItemRect, HMENU, InsertMenuItemW, MENU_ITEM_STATE, MENU_ITEM_TYPE, MENUINFO,
                 MENUITEMINFOW, MFS_DISABLED, MFS_ENABLED, MFS_HILITE, MFT_OWNERDRAW, MFT_SEPARATOR, MIIM_DATA,
                 MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_SUBMENU, MIM_BACKGROUND, MN_GETHMENU, MSG, MSGF_MENU,
-                MenuItemFromPoint, PostMessageW, SendMessageW, SetForegroundWindow, SetMenuInfo, SetMenuItemInfoW,
-                SetWindowsHookExW, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TPM_VERTICAL,
-                TPMPARAMS, TRACK_POPUP_MENU_FLAGS, TrackPopupMenu, TrackPopupMenuEx, UnhookWindowsHookEx, WH_MSGFILTER,
-                WM_COMMAND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL,
-                WM_RBUTTONDOWN, WM_RBUTTONUP,
+                MenuItemFromPoint, PostMessageW, SW_HIDE, SendMessageW, SetForegroundWindow, SetMenuInfo,
+                SetMenuItemInfoW, SetWindowsHookExW, ShowWindow, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTALIGN,
+                TPM_RIGHTBUTTON, TPM_VERTICAL, TPMPARAMS, TRACK_POPUP_MENU_FLAGS, TrackPopupMenu, TrackPopupMenuEx,
+                UnhookWindowsHookEx, WH_MSGFILTER, WM_COMMAND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+                WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_RBUTTONDOWN, WM_RBUTTONUP,
             },
         },
     },
@@ -76,6 +76,7 @@ const NARROWEST_SELECT: i32 = 112;
 const STEPS: usize = 3;
 const MIDDLE_STEP: usize = 1;
 const MENU_CLASS: &str = "#32768";
+const SQUARE_SHADOW_CLASS: &str = "SysShadow";
 
 struct MenuPalette {
     background: Color,
@@ -523,7 +524,12 @@ fn pointer_on(dc: HDC, item: Rect) -> Option<Point> {
 
 pub fn frame_open_menus() -> Option<LRESULT> {
     let palette = &PALETTES[system_theme() as usize];
-    thread_windows().into_iter().for_each(|window| frame_menu(window, palette));
+    let (menus, others): (Vec<HWND>, Vec<HWND>) = thread_windows().into_iter().partition(|window| is_menu(*window));
+    let has_round_corners = menus.into_iter().map(|menu| frame_menu(menu, palette)).last().unwrap_or_default();
+
+    if has_round_corners {
+        others.into_iter().filter(|window| class_of(*window) == SQUARE_SHADOW_CLASS).for_each(hide);
+    }
 
     None
 }
@@ -910,13 +916,14 @@ fn track_beside(window: HWND, menu: HMENU, button: Rect, (side, x): (TRACK_POPUP
     }
 }
 
-fn frame_menu(window: HWND, palette: &MenuPalette) {
-    if !is_menu(window) {
-        return;
-    }
+fn frame_menu(menu: HWND, palette: &MenuPalette) -> bool {
+    color_border(menu, colorref(palette.edge));
 
-    round_corners(window);
-    color_border(window, colorref(palette.edge));
+    round_corners(menu)
+}
+
+fn hide(window: HWND) {
+    let _ = unsafe { ShowWindow(window, SW_HIDE) };
 }
 
 #[cfg(test)]
