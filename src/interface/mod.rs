@@ -17,6 +17,7 @@ pub mod scroll_window;
 mod settings_painter;
 pub mod settings_window;
 mod shimmering_reading;
+mod side_panel;
 mod text_field;
 pub mod video_card;
 pub mod video_editor_window;

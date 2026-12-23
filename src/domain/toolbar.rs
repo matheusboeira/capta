@@ -1,6 +1,7 @@
 use std::slice;
 
 use super::{
+    backdrop::Backdrop,
     geometry::{Point, Rect, Size},
     shapes::{Color, Extra, PALETTE, Stroke, Tool},
     styles::{FIRST_OWN_COLOR, Style, StyleChange, TOOL_ORDER, ToolStyles},
@@ -16,6 +17,7 @@ pub enum Button {
     AnyColor,
     Size(usize),
     HideData,
+    Backdrop,
     Delete,
     Undo,
     Redo,
@@ -202,6 +204,7 @@ pub struct LastChoices {
     tool: usize,
     styles: ToolStyles,
     own_color: Color,
+    backdrop: Backdrop,
 }
 
 impl Default for LastChoices {
@@ -211,6 +214,7 @@ impl Default for LastChoices {
             tool: 0,
             styles: ToolStyles::default(),
             own_color: FIRST_OWN_COLOR,
+            backdrop: Backdrop::default(),
         }
     }
 }
@@ -233,6 +237,10 @@ impl LastChoices {
         LastChoices { own_color, ..self }
     }
 
+    pub fn with_backdrop(self, backdrop: Backdrop) -> LastChoices {
+        LastChoices { backdrop, ..self }
+    }
+
     pub fn with_tool_at(self, position: usize) -> LastChoices {
         LastChoices { tool: position.min(TOOL_ORDER.len() - 1), ..self }
     }
@@ -251,6 +259,10 @@ impl LastChoices {
 
     pub fn own_color(self) -> Color {
         self.own_color
+    }
+
+    pub fn backdrop(self) -> Backdrop {
+        self.backdrop
     }
 
     pub fn styles(self) -> ToolStyles {

@@ -28,8 +28,10 @@ pub const BLUR: Icon = Icon(blur);
 pub const TEXT: Icon = Icon(text);
 pub const TEXT_ON_PLATE: Icon = Icon(text_on_plate);
 pub const BADGE: Icon = Icon(badge);
+pub const BACKDROP: Icon = Icon(backdrop);
 pub const UNDO: Icon = Icon(undo);
 pub const REDO: Icon = Icon(redo);
+pub const PIPETTE: Icon = Icon(pipette);
 pub const COPY: Icon = Icon(copy);
 pub const COPY_TEXT: Icon = Icon(copy_text);
 pub const LINK: Icon = Icon(link);
@@ -210,6 +212,11 @@ fn text_on_plate(path: &mut PathBuilder) {
 fn badge(path: &mut PathBuilder) {
     path.push_circle(12.0, 12.0, 9.0);
     lines(path, &[at(10.5, 9.5), at(12.5, 8.0), at(12.5, 16.0)]);
+}
+
+fn backdrop(path: &mut PathBuilder) {
+    push_rounded(path, at(4.0, 4.0), at(20.0, 20.0), 2.5);
+    push_rounded(path, at(8.2, 8.5), at(15.8, 15.5), 0.8);
 }
 
 fn pin(path: &mut PathBuilder) {
@@ -481,6 +488,13 @@ fn recent(path: &mut PathBuilder) {
     lines(path, &[at(12.0, 8.0), at(12.0, 12.0), at(14.5, 14.0)]);
 }
 
+fn pipette(path: &mut PathBuilder) {
+    lines(path, &[at(10.5, 7.5), at(16.5, 13.5)]);
+    arc(path, at(17.5, 6.5), 2.121, -135.0, 45.0);
+    path.line_to(15.0, 12.0);
+    lines(path, &[at(16.0, 5.0), at(5.5, 15.5), at(4.5, 19.5), at(8.5, 18.5), at(15.0, 12.0)]);
+}
+
 fn refresh(path: &mut PathBuilder) {
     arc(path, at(12.0, 12.0), 7.5, 200.0, 330.0);
     lines(path, &[at(18.5, 3.75), at(18.5, 8.25), at(14.0, 8.25)]);
@@ -613,7 +627,7 @@ fn handle(center: Vector, radius: f32, degrees: f32, reach: f32) -> Vector {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 56] = [
+    const ALL: [Icon; 58] = [
         SPEAKER,
         SPEAKER_OFF,
         MICROPHONE,
@@ -644,8 +658,10 @@ mod tests {
         BLUR,
         TEXT,
         BADGE,
+        BACKDROP,
         UNDO,
         REDO,
+        PIPETTE,
         COPY,
         COPY_TEXT,
         SAVE,

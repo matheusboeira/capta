@@ -454,7 +454,7 @@ impl Pin {
     }
 
     pub fn warn_of(&mut self, drawings: usize) -> bool {
-        if drawings == 0 || self.notice.is_some() {
+        if self.notice.is_some() {
             return false;
         }
 
@@ -604,7 +604,7 @@ impl Pin {
         }
     }
 
-    fn within(mut self, room: Size) -> Pin {
+    pub fn within(mut self, room: Size) -> Pin {
         for _ in PIN_ZOOMS {
             if self.fits(room) {
                 break;
@@ -967,10 +967,10 @@ mod tests {
 
     #[test]
     fn drawing_opens_in_the_middle_of_the_screen_with_the_column_at_the_left_and_a_margin_around() {
-        let place = Rect { bottom: 940, ..PLACE };
+        let place = Rect { bottom: 960, ..PLACE };
         let mut pin = pin_over(place);
         let (window, viewport) = drawn_on(&mut pin, standing(&pin_over(place)));
-        let size = Size { width: 56 + 20 + 800 + 20, height: 36 + 28 + 640 + 28 };
+        let size = Size { width: 56 + 20 + 800 + 20, height: 36 + 28 + 660 + 28 };
 
         assert_eq!(window, Rect::sized(point((1920 - size.width) / 2, (1032 - size.height) / 2), size));
         assert_eq!(pin.window_for_viewing(Standing { window, work: WORK }), place);
@@ -1159,7 +1159,13 @@ mod tests {
         let (mut pin, larger) = pulled(pin_over(PLACE), RIGHT, Rect { right: 1800, ..PLACE });
         let (window, _) = drawn_on(&mut pin, Standing { window: larger, work: WORK });
 
-        assert_eq!(window.size(), Size { width: 76 + 1300 + 20, height: 36 + 28 + 650 + 28 });
+        assert_eq!(
+            window.size(),
+            Size {
+                width: 76 + 1300 + 20,
+                height: 36 + roomy_height(Scale::from_dpi(96))
+            }
+        );
         assert_eq!(pin.window_for_viewing(Standing { window, work: WORK }), larger);
     }
 
@@ -1271,7 +1277,6 @@ mod tests {
     fn closing_asks_once_when_there_are_drawings() {
         let mut pin = pin_over(PLACE);
 
-        assert!(!pin.warn_of(0));
         assert!(pin.warn_of(2));
         assert_eq!(pin.notice().map(|notice| notice.text.as_str()), Some("Fechar de novo descarta 2 desenhos"));
         assert!(!pin.warn_of(2));

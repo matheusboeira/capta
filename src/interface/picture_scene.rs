@@ -12,7 +12,8 @@ use crate::{
     },
 };
 
-const ZOOMED_BAND: i32 = 64;
+const SHORTEST_BAND: i32 = 64;
+const BAND_PIXELS: i32 = 500_000;
 const PICTURE_SHADOW: Shadow = Shadow { drop: 14, blur: 34, lip: 2, opacity: 0.34 };
 const BLUR_TO_SPREAD: f32 = 0.5;
 const PIXEL_MIDDLE: f32 = 0.5;
@@ -22,7 +23,7 @@ const ERF_TERMS: [f32; 5] = [0.254_829_6, -0.284_496_7, 1.421_413_7, -1.453_152,
 
 pub struct PictureScene {
     pub viewport: Viewport,
-    pub backdrop: u32,
+    pub desk: u32,
 }
 
 impl PictureScene {
@@ -41,7 +42,7 @@ impl PictureScene {
         let mut scene = Frame::blank(dirty.size())?;
         let shown = self.viewport.area_on_window(self.viewport.paper()).intersection(dirty);
 
-        for band in shown.into_iter().flat_map(bands_of) {
+        for band in shown.into_iter().flat_map(|shown| bands_of(shown, self.viewport.area_on_picture(shown))) {
             self.zoom_band(&mut scene, band, dirty.origin(), &part)?;
         }
 
@@ -78,7 +79,7 @@ impl PictureScene {
         let hole = shown.and_then(|shown| shown.intersection(dirty)).unwrap_or(nothing);
 
         for band in dirty.around_hole(hole) {
-            scene.fill(band, dirty.origin(), self.backdrop);
+            scene.fill(band, dirty.origin(), self.desk);
             let picture = self.viewport.area_on_window(self.viewport.paper());
             cast_shadow(scene, (band, dirty.origin()), picture, (&PICTURE_SHADOW, self.viewport.scale()));
         }
@@ -144,10 +145,13 @@ pub fn show(dc: HDC, scene: &Frame, area: Rect) {
     let _ = unsafe { BitBlt(dc, area.left, area.top, area.width(), area.height(), Some(scene.dc()), 0, 0, SRCCOPY) };
 }
 
-fn bands_of(area: Rect) -> impl Iterator<Item = Rect> {
-    (area.top..area.bottom).step_by(ZOOMED_BAND as usize).map(move |top| Rect {
+fn bands_of(area: Rect, on_picture: Rect) -> impl Iterator<Item = Rect> {
+    let rows_on_picture = BAND_PIXELS / on_picture.width().max(1);
+    let height = (rows_on_picture * area.height() / on_picture.height().max(1)).max(SHORTEST_BAND);
+
+    (area.top..area.bottom).step_by(height as usize).map(move |top| Rect {
         top,
-        bottom: (top + ZOOMED_BAND).min(area.bottom),
+        bottom: (top + height).min(area.bottom),
         ..area
     })
 }
@@ -180,7 +184,7 @@ mod tests {
     fn the_picture_casts_a_shadow_below_it_on_the_desk_and_nowhere_else() {
         let stage = Rect { left: 0, top: 0, right: 600, bottom: 400 };
         let viewport = Viewport::of_a_pin(PICTURE, stage, Scale::from_dpi(96)).framed_on(stage);
-        let scene = PictureScene { viewport, backdrop: DESK };
+        let scene = PictureScene { viewport, desk: DESK };
 
         let composed = scene.compose(stage, |area| {
             let mut part = Frame::blank(area.size())?;

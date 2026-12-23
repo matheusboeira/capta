@@ -15,6 +15,7 @@ const ACROSS: Centering = Centering { across: 1, down: 0 };
 const IN_THE_MIDDLE: Centering = Centering { across: 1, down: 1 };
 const SMALLEST_ZOOM: i32 = 1;
 const PER_PERCENT: i32 = 10;
+const LONG_PAPER_RATIO: i32 = 2;
 
 type ScrollAxis = (fn(Viewport) -> bool, fn(Viewport, i32) -> Viewport);
 
@@ -232,6 +233,31 @@ impl Viewport {
         let zoom = share(room.width, self.paper.width()).min(share(room.height, self.paper.height()));
 
         self.at(zoom.clamp(SMALLEST_ZOOM, ACTUAL_SIZE), self.paper.top)
+    }
+
+    pub fn stage_for_the_paper(self) -> Size {
+        let around = room_around_a_framed_picture(self.scale);
+        let whole = self.paper.height() + around.height;
+
+        Size {
+            width: self.stage.width().max(self.paper.width() + around.width),
+            height: self.stage.height().max([whole, 0][usize::from(self.has_a_long_paper())]),
+        }
+    }
+
+    fn has_a_long_paper(self) -> bool {
+        self.paper.height() > LONG_PAPER_RATIO * self.paper.width()
+    }
+
+    pub fn showing_the_paper(self) -> Viewport {
+        if !self.has_a_long_paper() {
+            return self.fitted();
+        }
+
+        let across = share(self.room().width, ACTUAL_SIZE, self.paper.width());
+        let top = self.on_picture(self.stage.origin()).y.max(self.paper.top);
+
+        self.at(across.clamp(SMALLEST_ZOOM, ACTUAL_SIZE), top)
     }
 
     pub fn scroll(self) -> Point {

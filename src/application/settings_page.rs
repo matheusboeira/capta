@@ -541,6 +541,7 @@ impl Page<'_> {
             KeyHint { name: texts.last_area, keys: vec![LAST_AREA_KEY] },
             KeyHint::of(texts.undo),
             KeyHint::of(texts.measure),
+            KeyHint::of(texts.backdrop),
         ];
 
         self.key_hints(self.next_group_top(card), texts.capture_keys_group, &capturing);
@@ -842,7 +843,7 @@ mod tests {
 
     const STANDARD_DPI: i32 = 96;
     const NEWS_VERSION: &str = "0.14.0";
-    const KEYS_OF_THE_HINTS: usize = DRAWING_TOOLS.len() + 6;
+    const KEYS_OF_THE_HINTS: usize = DRAWING_TOOLS.len() + 7;
 
     fn scale() -> Scale {
         Scale::from_dpi(STANDARD_DPI)

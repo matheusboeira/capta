@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use super::{
+    backdrop_panel::{BackdropChrome, BackdropLook, BackdropPanel, BackdropPart},
     bar::Bar,
     bar_hover::{BarHover, Hovered},
     chrome::{self, Chrome, ChromeText, Guide, LABEL_TEXT_HEIGHT, Label, Loupe},
@@ -24,6 +25,7 @@ use super::{
     window_targets::WindowTargets,
 };
 use crate::domain::{
+    backdrop::{Backdrop, Dial},
     code_content::CodeContent,
     drawing_sizes::{self, badge_diameter, preset_thickness, wheeled_thickness},
     exact_size::placed,
@@ -46,7 +48,7 @@ use crate::domain::{
     spine::Spine,
     styles::{MINIMUM_THICKNESS, Style, StyleChange},
     texts::Texts,
-    toolbar::{Anchor, Button, LastChoices, Layout, Place, Subject},
+    toolbar::{Anchor, Button, Floating, LastChoices, Layout, Place, Placement, Subject},
 };
 
 type DraggedArea = fn(Drag, Point, Rect) -> Rect;
@@ -59,6 +61,8 @@ type ChosenPlace = fn(usize, usize) -> usize;
 const GRIP_REACH: i32 = 6;
 const MAGNET_REACH: i32 = 6;
 const HANDLE_SIZE: i32 = 8;
+const CARD_EDGE: i32 = 2;
+const PANEL_TIP_GAP: i32 = 6;
 const PULL_HANDLE_SIZE: i32 = 12;
 const CLICK_SLOP: i32 = 4;
 const WINDOW_OUTLINE_REACH: i32 = 2;
@@ -135,6 +139,12 @@ struct ShownPrivacy {
     to_hide: usize,
 }
 
+#[derive(Default)]
+struct ShownBackdrop {
+    panel: Option<BackdropChrome>,
+    dressed: Option<(Backdrop, Rect)>,
+}
+
 #[derive(Default, PartialEq)]
 struct ShownCodes {
     outlines: Vec<Rect>,
@@ -177,6 +187,9 @@ pub struct CaptureSession {
     size_form: SizeForm,
     color_panel: ColorPanel,
     shown_colors: Option<ColorChrome>,
+    backdrop_panel: BackdropPanel,
+    is_panel_tip_shown: bool,
+    shown_backdrop: ShownBackdrop,
     wanted_pixel: Option<Point>,
     is_area_locked: bool,
     records_when_picked: bool,
@@ -229,6 +242,9 @@ impl CaptureSession {
             size_form: SizeForm::default(),
             color_panel: ColorPanel::default(),
             shown_colors: None,
+            backdrop_panel: BackdropPanel::default(),
+            is_panel_tip_shown: false,
+            shown_backdrop: ShownBackdrop::default(),
             wanted_pixel: None,
             is_area_locked: false,
             records_when_picked: false,
@@ -244,7 +260,7 @@ impl CaptureSession {
 
     pub fn preselect(&mut self, area: Rect) {
         self.select(self.on_screen(area));
-        self.layers = Layers::starting_with(self.layers.shapes().to_vec(), self.chosen_area());
+        self.layers = Layers::starting_with(self.layers.shapes().to_vec(), self.chosen_area(), self.layers.backdrop());
     }
 
     pub fn draw_on_a_pin(&mut self) {
@@ -347,13 +363,17 @@ impl CaptureSession {
 
     pub fn draw_on_the_picture(&mut self, drawings: Drawings) {
         self.has_paper = drawings.grows;
-        self.layers = Layers::starting_with(drawings.shapes, self.chosen_area());
+        self.layers = Layers::starting_with(drawings.shapes, self.chosen_area(), drawings.backdrop);
     }
 
     pub fn finished_drawings(&mut self) -> Drawings {
         self.finish_editing();
 
-        Drawings { shapes: self.layers.shapes().to_vec(), grows: self.has_paper }
+        Drawings {
+            shapes: self.layers.shapes().to_vec(),
+            grows: self.has_paper,
+            backdrop: self.layers.backdrop(),
+        }
     }
 
     pub fn drawings_over(&self, area: Rect) -> Drawings {
@@ -361,8 +381,11 @@ impl CaptureSession {
         let measure = |text: &str, height| self.text_measure.measure(text, height);
         let by = kept.origin().opposite();
 
+        let backdrop = self.layers.backdrop();
+        let shown = backdrop.map_or(area, |backdrop| backdrop.canvas(area));
+
         let is_needed = |shape: &&(dyn Shape + 'static)| {
-            shape.bounds().intersection(area).is_some() || shape.spotlit().is_some() || shape.number().is_some()
+            shape.bounds().intersection(shown).is_some() || shape.spotlit().is_some() || shape.number().is_some()
         };
 
         let visible = self.shapes().filter(|shape| shape.is_visible()).filter(is_needed);
@@ -371,7 +394,11 @@ impl CaptureSession {
         let picture = Rect::sized(Point::default(), kept.size());
         let paper = paper_around(picture, shapes.iter().map(Rc::as_ref), self.scale);
 
-        Drawings { shapes, grows: paper == area.translated(by) }
+        Drawings {
+            shapes,
+            grows: backdrop.is_some() || paper == area.translated(by),
+            backdrop,
+        }
     }
 
     pub fn viewport(&self) -> Viewport {
@@ -404,10 +431,15 @@ impl CaptureSession {
         self.pointer = None;
         self.set_hover(None);
         self.forget_hover();
+        self.color_panel.hover(None);
+        self.backdrop_panel.hover(None);
     }
 
     pub fn takes_the_wheel(&self) -> bool {
-        self.picking.picked().is_some() || !self.gathering.is_empty() || self.typing.is_typing()
+        self.hovered_dial().is_some()
+            || self.picking.picked().is_some()
+            || !self.gathering.is_empty()
+            || self.typing.is_typing()
     }
 
     pub fn keep_recent_areas(&mut self, areas: Vec<Rect>) {
@@ -435,7 +467,7 @@ impl CaptureSession {
             return reaction;
         }
 
-        if self.press_on_colors(at) {
+        if self.press_on_colors(at) || self.press_on_backdrops(at) {
             return Reaction::Continue;
         }
 
@@ -483,7 +515,7 @@ impl CaptureSession {
             return Reaction::Continue;
         }
 
-        if self.is_for_the_colors(at) {
+        if self.is_for_a_panel(at) {
             return self.press(at, modifiers);
         }
 
@@ -502,7 +534,7 @@ impl CaptureSession {
         self.pointer = Some(at);
         self.hover(at, modifiers);
 
-        if self.pull_color(at) {
+        if self.pull_color(at) || self.pull_backdrop(at) {
             return;
         }
 
@@ -543,7 +575,7 @@ impl CaptureSession {
     }
 
     pub fn release(&mut self) -> Reaction {
-        if self.color_panel.let_go() {
+        if self.color_panel.let_go() || self.backdrop_panel.let_go() {
             return Reaction::Continue;
         }
 
@@ -600,7 +632,7 @@ impl CaptureSession {
             return self.key_on_form(key);
         }
 
-        if self.key_on_colors(key) {
+        if self.key_on_colors(key) || self.key_on_backdrops(key) {
             return Reaction::Continue;
         }
 
@@ -637,6 +669,7 @@ impl CaptureSession {
             (Key::C, false, false) if self.loupe().is_some() => Reaction::Finish(Ending::CopyColor),
             (Key::F, false, false) => self.push(Button::Pin),
             (Key::G, false, false) => self.push(Button::Record),
+            (Key::D, false, false) => self.push(Button::Backdrop),
             (_, false, false) => self.choose_tool_by_key(key),
             _ => Reaction::Continue,
         }
@@ -647,7 +680,7 @@ impl CaptureSession {
             return Reaction::Continue;
         }
 
-        if self.let_go() {
+        if self.let_go() || self.close_backdrops() {
             return Reaction::Continue;
         }
 
@@ -663,11 +696,11 @@ impl CaptureSession {
             return self.key_on_form(Key::Escape);
         }
 
-        if self.key_on_colors(Key::Escape) {
+        if self.key_on_colors(Key::Escape) || self.key_on_backdrops(Key::Escape) {
             return Reaction::Continue;
         }
 
-        if self.let_go() {
+        if self.let_go() || self.close_backdrops() {
             self.show_notice(None);
             return Reaction::Continue;
         }
@@ -720,7 +753,7 @@ impl CaptureSession {
         self.finish_editing();
         let discarded = self.layers.shapes().len();
 
-        if discarded == 0 || self.layers.is_saved() {
+        if self.layers.is_empty() || self.layers.is_saved() {
             return false;
         }
 
@@ -759,8 +792,7 @@ impl CaptureSession {
         }
 
         if self.is_writing_a_color() {
-            let color = self.color_panel.type_unit(unit);
-            self.mix_color(color);
+            self.mix_with(|colors| colors.type_unit(unit));
             return;
         }
 
@@ -768,12 +800,11 @@ impl CaptureSession {
     }
 
     pub fn is_writing_a_color(&self) -> bool {
-        self.color_area().is_some() && self.color_panel.is_writing()
+        self.backdrop_panel.is_writing() || self.color_area().is_some() && self.color_panel.is_writing()
     }
 
     pub fn paste_color(&mut self, text: &str) {
-        let color = self.color_panel.paste(text);
-        self.mix_color(color);
+        self.mix_with(|colors| colors.paste(text));
     }
 
     pub fn take_wanted_pixel(&mut self) -> Option<Point> {
@@ -781,8 +812,11 @@ impl CaptureSession {
     }
 
     pub fn receive_pixel(&mut self, color: Color) {
-        self.color_panel.take(color);
-        self.mix_color(Some(color));
+        self.mix_with(|colors| {
+            colors.take(color);
+
+            Some(color)
+        });
     }
 
     pub fn takes_confirmation(&mut self) -> bool {
@@ -798,6 +832,11 @@ impl CaptureSession {
     }
 
     pub fn wheel(&mut self, steps: i32) {
+        if let Some((dial, backdrop)) = self.hovered_dial() {
+            self.change_backdrop(Some(backdrop.stepped(dial, steps)));
+            return;
+        }
+
         if !self.gathering.is_empty() {
             self.thicken_gathered(steps);
             return;
@@ -828,6 +867,7 @@ impl CaptureSession {
 
     pub fn show_tip(&mut self) {
         self.bar_hover.show_tip(self.notices.notice().is_none());
+        self.is_panel_tip_shown = self.notices.notice().is_none() && self.hovered_panel_button().is_some();
         self.refresh_tip();
     }
 
@@ -839,6 +879,7 @@ impl CaptureSession {
         self.refresh_veil();
         self.refresh_paper();
         self.refresh_colors();
+        self.refresh_backdrops();
         let on_window = std::mem::take(&mut self.dirty_on_window);
         let on_picture = std::mem::take(&mut self.dirty);
 
@@ -859,9 +900,8 @@ impl CaptureSession {
         match ending {
             Ending::CopyColor => self.loupe().map(|loupe| Rect::sized(loupe.pixel, ONE_PIXEL)),
             Ending::Cancel | Ending::CopyCode | Ending::OpenLink => None,
-            Ending::Copy | Ending::CopyText | Ending::Save | Ending::Pin | Ending::Scroll | Ending::Record => {
-                self.taken_area()
-            }
+            Ending::CopyText => self.card(),
+            Ending::Copy | Ending::Save | Ending::Pin | Ending::Scroll | Ending::Record => self.taken_area(),
         }
     }
 
@@ -882,7 +922,7 @@ impl CaptureSession {
             return Cursor::Crosshair;
         }
 
-        if let Some(cursor) = self.cursor_on_colors(at) {
+        if let Some(cursor) = self.cursor_on_colors(at).or_else(|| self.cursor_on_backdrops(at)) {
             return cursor;
         }
 
@@ -1468,10 +1508,14 @@ impl CaptureSession {
     }
 
     fn draws_around(&self) -> bool {
-        self.has_paper && self.chosen_area() == Some(self.bounds)
+        (self.has_paper || self.layers.backdrop().is_some()) && self.chosen_area() == Some(self.bounds)
     }
 
     fn room_to_draw(&self) -> Rect {
+        if self.layers.backdrop().is_some() {
+            return self.paper();
+        }
+
         if !self.draws_around() {
             return self.bounds;
         }
@@ -1480,7 +1524,7 @@ impl CaptureSession {
     }
 
     fn kept_on_paper(&self, at: Point) -> Point {
-        if !self.draws_around() {
+        if !self.draws_around() && self.layers.backdrop().is_none() {
             return at;
         }
 
@@ -1488,6 +1532,10 @@ impl CaptureSession {
     }
 
     fn paper(&self) -> Rect {
+        if let Some((backdrop, card)) = self.layers.backdrop().zip(self.chosen_area()) {
+            return backdrop.canvas(card).union(self.bounds);
+        }
+
         if !self.draws_around() {
             return self.bounds;
         }
@@ -1496,9 +1544,24 @@ impl CaptureSession {
     }
 
     fn taken_area(&self) -> Option<Rect> {
-        let area = self.chosen_area()?;
+        let card = self.card()?;
 
-        Some([area, self.paper()][usize::from(self.draws_around())])
+        Some(self.layers.backdrop().map_or(card, |backdrop| backdrop.canvas(card)))
+    }
+
+    pub fn card(&self) -> Option<Rect> {
+        let area = self.chosen_area()?;
+        let is_grown = self.draws_around() && self.layers.backdrop().is_none();
+
+        Some(if is_grown { self.paper() } else { area })
+    }
+
+    pub fn backdrop(&self) -> Option<Backdrop> {
+        self.layers.backdrop()
+    }
+
+    pub fn paint_backdrops_for(&mut self, hue: Option<f32>) {
+        self.choices = self.choices.with_backdrop(self.choices.backdrop().on_a_picture_of(hue));
     }
 
     fn begin_drag(&mut self, at: Point) {
@@ -1617,6 +1680,7 @@ impl CaptureSession {
             Button::AnyColor => self.toggle_colors(),
             Button::Size(index) => self.choose_size(index),
             Button::HideData => self.hide_all(),
+            Button::Backdrop => self.toggle_backdrops(),
             Button::Delete => self.delete_picked(),
             Button::Undo => self.walk_history(Layers::undo),
             Button::Redo => self.walk_history(Layers::redo),
@@ -1931,13 +1995,194 @@ impl CaptureSession {
     }
 
     fn is_picking_at(&self, at: Point) -> bool {
-        let is_beside = self.color_area().is_some_and(|area| !area.contains(at));
+        let is_beside = self.color_area().is_none_or(|area| !area.contains(at));
+        let is_picking = self.color_panel.is_picking() || self.backdrop_panel.is_picking();
 
-        is_beside && self.color_panel.is_picking() && !self.is_off_the_picture(at)
+        is_picking && is_beside && !self.is_off_the_picture(at)
     }
 
-    fn is_for_the_colors(&self, at: Point) -> bool {
-        self.color_area().is_some_and(|area| area.contains(at)) || self.is_picking_at(at)
+    fn is_for_a_panel(&self, at: Point) -> bool {
+        let panels = [self.color_area(), self.backdrop_area()];
+
+        panels.into_iter().flatten().any(|area| area.contains(at)) || self.is_picking_at(at)
+    }
+
+    fn mix_with(&mut self, change: impl FnOnce(&mut ColorPanel) -> Option<Color>) {
+        if self.color_panel.is_open() {
+            let color = change(&mut self.color_panel);
+            self.mix_color(color);
+            return;
+        }
+
+        let color = change(self.backdrop_panel.colors());
+        let repainted = color.zip(self.layers.backdrop());
+
+        if let Some((color, backdrop)) = repainted {
+            self.change_backdrop(Some(self.backdrop_panel.repaint(backdrop, color)));
+        }
+    }
+
+    fn toggle_backdrops(&mut self) -> Reaction {
+        if self.close_backdrops() {
+            return Reaction::Continue;
+        }
+
+        self.backdrop_panel.open();
+        self.layers.end_step();
+        self.change_backdrop(Some(self.layers.backdrop().unwrap_or(self.choices.backdrop())));
+
+        Reaction::Continue
+    }
+
+    fn close_backdrops(&mut self) -> bool {
+        let was_open = self.backdrop_panel.close();
+        self.refresh_toolbar();
+
+        was_open
+    }
+
+    fn change_backdrop(&mut self, backdrop: Option<Backdrop>) {
+        self.choices = backdrop.map_or(self.choices, |backdrop| self.choices.with_backdrop(backdrop));
+        self.layers.put_on(backdrop);
+        self.backdrop_panel.follow(backdrop);
+        self.refresh_toolbar();
+    }
+
+    pub fn backdrop_room(&self) -> Size {
+        if !self.backdrop_panel.is_open() {
+            return Size::default();
+        }
+
+        self.backdrop_look().size()
+    }
+
+    fn backdrop_area(&self) -> Option<Rect> {
+        let stage = self.stage();
+
+        self.backdrop_panel.is_open().then(|| Rect {
+            left: stage.left - self.backdrop_room().width,
+            right: stage.left,
+            ..stage
+        })
+    }
+
+    fn backdrop_look(&self) -> BackdropLook<'_> {
+        BackdropLook {
+            colors: self.color_look(),
+            card: self.card().unwrap_or(self.bounds).size(),
+        }
+    }
+
+    fn press_on_backdrops(&mut self, at: Point) -> bool {
+        let Some(area) = self.backdrop_area() else {
+            return false;
+        };
+
+        if self.is_picking_at(at) {
+            self.wanted_pixel = Some(self.on_picture(at));
+            return true;
+        }
+
+        if !area.contains(at) {
+            self.backdrop_panel.rest();
+            return false;
+        }
+
+        self.finish_editing();
+        self.show_notice(None);
+        self.layers.end_step();
+        let shown = self.layers.backdrop();
+        let part = self.backdrop_look().part_at(area, shown, at);
+        let grip = self.backdrop_look().grip_at(area, shown, at);
+        let next = self.backdrop_panel.press(part, shown, self.choices.backdrop());
+        self.backdrop_panel.grab(grip);
+        self.change_backdrop(next);
+        self.pull_backdrop(at);
+
+        true
+    }
+
+    fn pull_backdrop(&mut self, at: Point) -> bool {
+        let held = self.backdrop_area().zip(self.backdrop_panel.held()).zip(self.layers.backdrop());
+
+        let Some(((area, part), backdrop)) = held else {
+            return false;
+        };
+
+        let at = Point { x: at.x + self.backdrop_panel.grip(), ..at };
+        let share = self.backdrop_look().share_at(area, Some(backdrop), (part, at));
+        let pulled = self.backdrop_panel.pull(share, backdrop);
+        self.change_backdrop(Some(pulled));
+
+        true
+    }
+
+    fn key_on_backdrops(&mut self, key: Key) -> bool {
+        let is_writing = self.backdrop_panel.is_writing();
+        let is_busy = is_writing || self.backdrop_panel.is_picking();
+
+        if key == Key::Escape && is_busy {
+            self.backdrop_panel.rest();
+        }
+
+        is_writing || key == Key::Escape && is_busy
+    }
+
+    fn cursor_on_backdrops(&self, at: Point) -> Option<Cursor> {
+        let held = self.backdrop_panel.held();
+        let area = self.backdrop_area().filter(|area| area.contains(at) || held.is_some())?;
+
+        match held.or_else(|| self.backdrop_look().part_at(area, self.layers.backdrop(), at)) {
+            Some(BackdropPart::Color(ColorPart::Square)) => Some(Cursor::Crosshair),
+            Some(BackdropPart::Color(ColorPart::Code)) => Some(Cursor::TextBeam),
+            _ => Some(Cursor::Arrow),
+        }
+    }
+
+    pub fn backdrop_chrome(&self) -> Option<BackdropChrome> {
+        let area = self.backdrop_area()?;
+
+        Some(self.backdrop_look().chrome(area, &self.backdrop_panel, self.layers.backdrop()))
+    }
+
+    fn hover_backdrops(&mut self, at: Point) {
+        let area = self.backdrop_area().filter(|_| self.backdrop_panel.held().is_none());
+        let part = area.and_then(|area| self.backdrop_look().part_at(area, self.layers.backdrop(), at));
+
+        if self.backdrop_panel.held().is_none() && part != self.backdrop_panel.hovered() {
+            self.layers.end_step();
+        }
+
+        self.backdrop_panel.hover(part);
+    }
+
+    fn hovered_dial(&self) -> Option<(Dial, Backdrop)> {
+        match (self.backdrop_panel.hovered(), self.backdrop_panel.held()) {
+            (Some(BackdropPart::Dial(dial)), None) => self.layers.backdrop().map(|backdrop| (dial, backdrop)),
+            _ => None,
+        }
+    }
+
+    fn refresh_backdrops(&mut self) {
+        let shown = ShownBackdrop {
+            panel: self.backdrop_chrome(),
+            dressed: self.layers.backdrop().zip(self.chosen_area()),
+        };
+
+        if shown.dressed != self.shown_backdrop.dressed {
+            let changed = self.around_the_still_card(self.viewport);
+            self.dirty_on_window.extend(changed);
+        }
+
+        if shown.panel != self.shown_backdrop.panel {
+            let changed = match (&self.shown_backdrop.panel, &shown.panel) {
+                (Some(before), Some(now)) => now.changed_since(before),
+                (before, now) => before.iter().chain(now).map(|chrome| chrome.panel).collect(),
+            };
+            self.dirty_on_window.extend(changed);
+        }
+
+        self.shown_backdrop = shown;
     }
 
     fn cursor_on_colors(&self, at: Point) -> Option<Cursor> {
@@ -2077,6 +2322,7 @@ impl CaptureSession {
         let changed = step(&mut self.layers);
         self.dirty.extend(changed);
         self.show_kept_area();
+        self.backdrop_panel.follow(self.layers.backdrop());
         self.refresh_toolbar();
 
         Reaction::Continue
@@ -2173,12 +2419,12 @@ impl CaptureSession {
             && !self.typing.is_typing()
             && !self.picking.is_editing()
             && !self.gathering.is_moving()
-            && self.color_panel.held().is_none();
+            && self.color_panel.held().is_none()
+            && self.backdrop_panel.held().is_none();
         let panel = self.form_panel();
         let part = panel.and_then(|panel| self.form_look().part_at(panel, at));
-        let is_off_the_form = panel.is_none_or(|panel| !panel.contains(at)) && !self.is_for_the_colors(at);
-        let color_part = self.color_area().and_then(|area| self.color_look().part_at(area, at));
-        self.color_panel.hover(color_part);
+        let is_off_the_form = panel.is_none_or(|panel| !panel.contains(at)) && !self.is_for_a_panel(at);
+        self.hover_panels(at);
 
         if self.size_form.hover(part) {
             self.refresh_form();
@@ -2198,6 +2444,24 @@ impl CaptureSession {
         }
 
         self.set_hover(hovered);
+    }
+
+    fn hover_panels(&mut self, at: Point) {
+        self.refresh_tip();
+        let color_part = self.color_area().and_then(|area| self.color_look().part_at(area, at));
+        self.color_panel.hover(color_part);
+        self.hover_backdrops(at);
+        self.is_panel_tip_shown &= self.hovered_panel_button().is_some();
+        self.refresh_tip();
+    }
+
+    fn hovered_panel_button(&self) -> Option<(&'static str, Rect)> {
+        let of_the_colors = self.color_area().filter(|_| self.color_panel.hovered() == Some(ColorPart::Pick));
+        let pick = of_the_colors.map(|area| (self.texts.color_from_capture, self.color_look().pick_area(area)));
+
+        pick.or_else(|| {
+            self.backdrop_look().hovered_button(self.backdrop_area()?, &self.backdrop_panel, self.layers.backdrop())
+        })
     }
 
     fn set_hover(&mut self, hovered: Option<Hovered>) {
@@ -2239,6 +2503,7 @@ impl CaptureSession {
     fn hide_tip(&mut self) {
         self.refresh_tip();
         self.bar_hover.hide_tip();
+        self.is_panel_tip_shown = false;
     }
 
     fn refresh_tip(&mut self) {
@@ -2537,8 +2802,29 @@ impl CaptureSession {
             return;
         }
 
-        self.viewport = before.around(paper);
-        self.dirty_on_window.push(self.viewport.stage());
+        let is_dressed_anew = self.shown_backdrop.dressed.map(|(backdrop, _)| backdrop) != self.layers.backdrop();
+        let laid = before.around(paper);
+        self.viewport = if is_dressed_anew { laid.showing_the_paper() } else { laid };
+        let changed = self.around_the_still_card(before);
+        self.dirty_on_window.extend(changed);
+    }
+
+    fn around_the_still_card(&self, before: Viewport) -> Vec<Rect> {
+        let stage = self.stage();
+        let dressed = self.shown_backdrop.dressed.zip(self.layers.backdrop().zip(self.chosen_area()));
+
+        let still = dressed.filter(|((_, shown), (_, card))| {
+            shown == card && before.area_on_window(*shown) == self.viewport.area_on_window(*card)
+        });
+
+        let kept = still.and_then(|((last, _), (backdrop, card))| {
+            let corner = self.viewport.zoomed_length(last.corner.max(backdrop.corner)) + self.scale.px(CARD_EDGE);
+            let inside = self.viewport.area_on_window(card).inflated(-corner);
+
+            Some(inside).filter(|inside| !inside.is_empty())?.intersection(stage)
+        });
+
+        kept.map_or_else(|| vec![stage], |kept| stage.around_hole(kept))
     }
 
     fn forget_empty_selection(&mut self) {
@@ -2603,6 +2889,7 @@ impl CaptureSession {
             layers: &self.layers,
             to_hide: self.to_hide().len(),
             hovered: self.bar_hover.hovered(),
+            shows_backdrops: self.backdrop_panel.is_open(),
         }
     }
 
@@ -2611,7 +2898,13 @@ impl CaptureSession {
     }
 
     fn place_of(&self, area: Rect) -> Place {
-        Place { selection: self.in_view(area), bounds: self.stage() }
+        let stage = self.stage();
+        let left = self.backdrop_area().map_or(stage.left, |panel| panel.left);
+
+        Place {
+            selection: self.in_view(area),
+            bounds: Rect { left, ..stage },
+        }
     }
 
     fn subject(&self) -> Option<Subject> {
@@ -2624,18 +2917,34 @@ impl CaptureSession {
     }
 
     fn tip(&self, area: Rect) -> Option<Label> {
+        self.panel_tip().or_else(|| self.bar_tip(area))
+    }
+
+    fn panel_tip(&self) -> Option<Label> {
+        let (name, place) = self.hovered_panel_button().filter(|_| self.is_panel_tip_shown)?;
+        let anchor = Anchor { button: place, panel: place };
+        let bounds = self.backdrop_area().map_or(self.stage(), |area| area.union(self.stage()));
+        let origin = Floating.tip_origin(anchor, self.label_size(name), self.scale.px(PANEL_TIP_GAP), bounds);
+
+        Some(self.tip_label(name.to_owned(), origin))
+    }
+
+    fn tip_label(&self, text: String, origin: Point) -> Label {
+        Label {
+            area: Rect::sized(origin, self.label_size(&text)),
+            text,
+            text_height: self.scale.px(LABEL_TEXT_HEIGHT),
+        }
+    }
+
+    fn bar_tip(&self, area: Rect) -> Option<Label> {
         let (button, place) = self.bar_hover.tip_on().filter(|_| !self.color_panel.is_open())?;
         let anchor = Anchor { button: place, panel: self.panel_around(area, place) };
         let told = if self.toolbar().is_enabled(button) { tip_text } else { blocked_tip };
         let text = with_shift_hint(told(button, self.texts), button, self.texts);
-        let size = self.label_size(&text);
-        let origin = self.bar.tip_origin(anchor, size, self.stage());
+        let origin = self.bar.tip_origin(anchor, self.label_size(&text), self.stage());
 
-        Some(Label {
-            text,
-            area: Rect::sized(origin, size),
-            text_height: self.scale.px(LABEL_TEXT_HEIGHT),
-        })
+        Some(self.tip_label(text, origin))
     }
 
     fn panel_around(&self, area: Rect, place: Rect) -> Rect {
@@ -2784,6 +3093,7 @@ mod tests {
             viewport::{ACTUAL_SIZE, Viewport},
         },
         domain::{
+            backdrop::OWN,
             elements::Element,
             shapes::{
                 Color, Extras,
@@ -4495,12 +4805,198 @@ mod tests {
         assert_eq!(drawings.shapes.iter().map(|shape| shape.number()).collect::<Vec<_>>(), [Some(1), Some(2)]);
     }
 
+    fn dressed() -> CaptureSession {
+        let mut session = long_page();
+        session.draw_on_a_page();
+        session.key(Key::D, NO_MODIFIERS);
+
+        session
+    }
+
+    fn part_of_backdrops(session: &CaptureSession, part: BackdropPart) -> Point {
+        let area = session.backdrop_area().unwrap();
+        let spots = (area.top..area.bottom).flat_map(|y| (area.left..area.right).map(move |x| point(x, y)));
+        let look = session.backdrop_look();
+        let found: Vec<Point> = spots.filter(|at| look.part_at(area, session.backdrop(), *at) == Some(part)).collect();
+        let (first, last) = (found[0], found[found.len() - 1]);
+
+        point((first.x + last.x) / 2, (first.y + last.y) / 2)
+    }
+
+    fn press_part(session: &mut CaptureSession, part: BackdropPart) {
+        let at = part_of_backdrops(session, part);
+        drag(session, at, at);
+    }
+
+    #[test]
+    fn the_background_key_dresses_a_long_capture_and_a_pin_but_never_an_area() {
+        let mut area = selected();
+        let mut pin = long_page();
+        pin.draw_on_a_pin();
+        area.key(Key::D, NO_MODIFIERS);
+        pin.key(Key::D, NO_MODIFIERS);
+
+        assert_eq!((area.backdrop(), area.backdrop_room()), (None, Size::default()));
+        assert_eq!([pin.backdrop(), dressed().backdrop()], [Some(Backdrop::default()); 2]);
+        assert_eq!(pin.backdrop_chrome().unwrap().panel.size().width, pin.backdrop_room().width);
+    }
+
+    #[test]
+    fn a_dressed_capture_is_copied_with_its_background_and_read_without_it() {
+        let session = dressed();
+        let page = session.selection().unwrap();
+        let canvas = Backdrop::default().canvas(page);
+
+        assert_eq!(session.exported_area(Ending::Copy), Some(canvas));
+        assert_eq!(session.exported_area(Ending::Save), Some(canvas));
+        assert_eq!(session.exported_area(Ending::CopyText), Some(page));
+        assert!(canvas.width() > page.width() && canvas.height() > page.height());
+    }
+
+    #[test]
+    fn dragging_a_slider_of_the_background_is_one_undo_step() {
+        let mut session = dressed();
+        let start = part_of_backdrops(&session, BackdropPart::Dial(Dial::Corner));
+        session.press(start, NO_MODIFIERS);
+        (1..20).for_each(|step| session.move_to(point(start.x + step, start.y), NO_MODIFIERS));
+        session.release();
+        let rounder = session.backdrop().unwrap().corner;
+        session.key(Key::Z, CONTROL);
+        let before = session.backdrop().unwrap().corner;
+        session.key(Key::Z, CONTROL);
+
+        assert!(rounder > before);
+        assert_eq!((before, session.backdrop()), (Backdrop::default().corner, None));
+    }
+
+    #[test]
+    fn escape_leaves_the_color_code_then_the_panel_and_keeps_the_background() {
+        let mut session = dressed();
+        press_part(&mut session, BackdropPart::Swatch(OWN));
+        press_part(&mut session, BackdropPart::Color(ColorPart::Code));
+        let was_writing = session.is_writing_a_color();
+        session.key(Key::Escape, NO_MODIFIERS);
+        let (is_writing, is_open) = (session.is_writing_a_color(), session.backdrop_chrome().is_some());
+        session.key(Key::Escape, NO_MODIFIERS);
+
+        assert_eq!((was_writing, is_writing, is_open), (true, false, true));
+        assert_eq!((session.backdrop_chrome(), session.backdrop_room()), (None, Size::default()));
+        assert!(session.backdrop().is_some_and(|backdrop| backdrop.is_own()));
+    }
+
+    #[test]
+    fn a_color_of_the_capture_paints_the_background_and_the_first_ones_come_back() {
+        let mut session = dressed();
+        press_part(&mut session, BackdropPart::Swatch(OWN));
+        press_part(&mut session, BackdropPart::Color(ColorPart::Pick));
+        drag(&mut session, point(500, 400), point(500, 400));
+        let is_wanted = session.take_wanted_pixel().is_some();
+        session.receive_pixel(PALETTE[3]);
+        let picked = session.backdrop().unwrap().own_ends[0];
+        press_part(&mut session, BackdropPart::Reset);
+
+        assert!(is_wanted);
+        assert_eq!(picked, PALETTE[3]);
+        assert_eq!(session.backdrop().unwrap().own_ends, Backdrop::default().own_ends);
+    }
+
+    fn tip_over_the_panel(session: &mut CaptureSession, at: Point) -> Option<Label> {
+        session.move_to(at, NO_MODIFIERS);
+        session.show_tip();
+
+        tip(session)
+    }
+
+    #[test]
+    fn the_buttons_with_no_words_of_the_background_panel_have_a_tip_under_them() {
+        let mut session = dressed();
+        press_part(&mut session, BackdropPart::Swatch(OWN));
+        let buttons = [BackdropPart::Turn, BackdropPart::Color(ColorPart::Pick), BackdropPart::Reset];
+        let names = [PORTUGUESE.backdrop_turn, PORTUGUESE.color_from_capture, PORTUGUESE.backdrop_reset];
+
+        for (button, name) in buttons.into_iter().zip(names) {
+            let at = part_of_backdrops(&session, button);
+            let shown = tip_over_the_panel(&mut session, at).unwrap();
+
+            assert_eq!(shown.text, name);
+            assert!(shown.area.top > at.y && !shown.area.contains(at));
+        }
+
+        let slider = part_of_backdrops(&session, BackdropPart::Dial(Dial::Shadow));
+
+        assert_eq!(tip_over_the_panel(&mut session, slider), None);
+
+        session.move_to(part_of_backdrops(&session, BackdropPart::Reset), NO_MODIFIERS);
+
+        assert_eq!(tip(&session), None);
+    }
+
+    #[test]
+    fn a_press_or_a_pointer_gone_takes_the_tip_of_a_panel_away() {
+        let mut session = dressed();
+        let reset = part_of_backdrops(&session, BackdropPart::Reset);
+        let shown = tip_over_the_panel(&mut session, reset).map(|tip| tip.area);
+        session.take_dirty();
+        session.press(reset, NO_MODIFIERS);
+        let pressed = (tip(&session), session.take_dirty());
+        session.release();
+        tip_over_the_panel(&mut session, reset);
+        session.lose_pointer();
+
+        assert_eq!((pressed.0, tip(&session)), (None, None));
+        assert!(shown.is_some_and(|area| pressed.1.contains(&area)));
+    }
+
+    #[test]
+    fn the_wheel_over_a_slider_of_the_background_changes_it_by_one() {
+        let mut session = dressed();
+        let first = Backdrop::default();
+        let slider = part_of_backdrops(&session, BackdropPart::Dial(Dial::Margin));
+        let was_taking = session.takes_the_wheel();
+        session.move_to(slider, NO_MODIFIERS);
+        let is_taking = session.takes_the_wheel();
+        [1, 1, -1, 1].into_iter().for_each(|steps| session.wheel(steps));
+        let wheeled = session.backdrop();
+        session.key(Key::Z, CONTROL);
+
+        assert_eq!((was_taking, is_taking), (false, true));
+        assert_eq!(wheeled, Some(Backdrop { margin: first.margin + 2, ..first }));
+        assert_eq!(session.backdrop(), Some(first));
+    }
+
+    #[test]
+    fn the_last_background_is_offered_again_after_it_was_taken_away() {
+        let mut session = dressed();
+        press_part(&mut session, BackdropPart::Swatch(5));
+        press_part(&mut session, BackdropPart::Nothing);
+        let is_bare = session.backdrop().is_none();
+        session.key(Key::D, NO_MODIFIERS);
+        session.key(Key::D, NO_MODIFIERS);
+
+        assert!(is_bare);
+        assert_eq!(session.backdrop().map(|backdrop| backdrop.swatch()), Some(5));
+        assert_eq!(session.choices().backdrop().swatch(), 5);
+    }
+
+    #[test]
+    fn a_drawing_wholly_on_the_background_is_kept_with_the_capture() {
+        let mut session = dressed();
+        let page = session.selection().unwrap();
+        session.key(Key::L, NO_MODIFIERS);
+        let beside = [point(-60, 100), point(-60, 300)].map(|at| session.viewport().point_on_window(at));
+        drag(&mut session, beside[0], beside[1]);
+        let kept = session.drawings_over(page);
+
+        assert_eq!((kept.shapes.len(), kept.backdrop.is_some()), (1, true));
+        assert!(kept.shapes[0].bounds().right < 0);
+    }
+
     #[test]
     fn a_picture_whose_drawings_were_cut_never_grows_its_paper() {
         let page = long_page().bounds;
         let mut session = long_page();
         let line = with_line().finished_drawings().shapes;
-        session.draw_on_the_picture(Drawings { shapes: line, grows: false });
+        session.draw_on_the_picture(Drawings { shapes: line, grows: false, backdrop: None });
         session.key(Key::L, NO_MODIFIERS);
         drag(&mut session, point(300, 300), point(900, 300));
 
@@ -5816,14 +6312,14 @@ mod tests {
         let mut session = with_a_picked_line();
         let before = colors(&session);
         click(&mut session, Button::AnyColor);
-        let square = colors_of_the_panel(&session).unwrap().square;
+        let square = colors_of_the_panel(&session).unwrap().shades.square;
         session.press(square.center(), NO_MODIFIERS);
         session.move_to(point(square.right - 1, square.top), NO_MODIFIERS);
         let pulled = colors(&session);
         session.move_to(point(square.right + 300, square.bottom + 300), NO_MODIFIERS);
         session.release();
 
-        assert_eq!(pulled, vec![colors_of_the_panel(&session).unwrap().pure]);
+        assert_eq!(pulled, vec![colors_of_the_panel(&session).unwrap().shades.pure]);
         assert_eq!(colors(&session), vec![own(0)]);
 
         session.key(Key::Z, CONTROL);
@@ -5876,7 +6372,7 @@ mod tests {
         let mut left = || {
             session.key(Key::Escape, NO_MODIFIERS);
 
-            (colors_of_the_panel(&session).map(|colors| colors.is_picking), session.tool.is_some())
+            (colors_of_the_panel(&session).map(|colors| colors.pick.is_on), session.tool.is_some())
         };
 
         assert_eq!([left(), left(), left()], [(Some(false), true), (None, true), (None, false)]);
@@ -5888,10 +6384,12 @@ mod tests {
         session.turn_off_loupe();
         click(&mut session, Button::AnyColor);
         let pick = colors_of_the_panel(&session).unwrap().pick.area.center();
+        let named = tip_over_the_panel(&mut session, pick).map(|tip| tip.text);
         let anywhere = point(AREA.left - 200, AREA.top + 30);
         drag(&mut session, pick, pick);
         session.move_to(anywhere, NO_MODIFIERS);
 
+        assert_eq!(named.as_deref(), Some(PORTUGUESE.color_from_capture));
         assert_eq!(session.loupe().map(|loupe| loupe.pixel), Some(anywhere));
         assert_eq!(session.cursor_at(anywhere, NO_MODIFIERS), Cursor::Crosshair);
 
@@ -5903,7 +6401,7 @@ mod tests {
 
         assert_eq!(colors(&session), vec![own(0x12_3456)]);
         assert!(session.picking.picked().is_some() && session.loupe().is_none());
-        assert!(!colors_of_the_panel(&session).unwrap().is_picking);
+        assert!(!colors_of_the_panel(&session).unwrap().pick.is_on);
     }
 
     #[test]

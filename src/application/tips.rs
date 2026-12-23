@@ -13,6 +13,7 @@ pub fn tip_text(button: Button, texts: &Texts) -> &'static str {
         Button::AnyColor => texts.any_color,
         Button::Size(index) => texts.sizes.get(index).copied().unwrap_or_default(),
         Button::HideData => texts.hide_one,
+        Button::Backdrop => texts.backdrop,
         Button::Delete => texts.delete,
         Button::Undo => texts.undo,
         Button::Redo => texts.redo,

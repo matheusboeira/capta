@@ -1,4 +1,4 @@
-use std::{ffi::c_void, iter, ptr, slice};
+use std::{ffi::c_void, iter, ops::Range, ptr, slice, thread};
 
 use tiny_skia::PixmapMut;
 use windows::{
@@ -28,6 +28,8 @@ const ALPHA_SHIFT: u32 = 24;
 const CHANNEL_SHIFTS: [u32; 4] = [0, 8, 16, ALPHA_SHIFT];
 const COLOR_SHIFTS: [u32; 3] = [0, 8, 16];
 const BITS_PER_PIXEL: u16 = 32;
+const MOST_THREADS: usize = 8;
+const PIXELS_PER_THREAD: usize = 50_000;
 const SCREEN_COPY_WITH_LAYERED_WINDOWS: ROP_CODE = ROP_CODE(SRCCOPY.0 | CAPTUREBLT.0);
 
 pub fn dim(pixel: u32) -> u32 {
@@ -180,28 +182,51 @@ impl Frame {
         }
     }
 
-    pub fn darken(&mut self, area: Rect, origin: Point, darkness: impl Fn(Point) -> f32) {
-        let width = self.size.width;
-        let pixels = self.pixels_mut();
-
-        for y in area.top..area.bottom {
-            for x in area.left..area.right {
-                let index = ((y - origin.y) * width + x - origin.x) as usize;
-                pixels[index] = shaded(pixels[index], 1.0 - darkness(Point { x, y }));
-            }
-        }
+    pub fn darken(&mut self, area: Rect, origin: Point, darkness: impl Fn(Point) -> f32 + Sync) {
+        self.repaint(area, origin, |at, pixel| shaded(pixel, 1.0 - darkness(at)));
     }
 
-    pub fn tone(&mut self, area: Rect, origin: Point, tone: impl Fn(Point) -> f32) {
-        let width = self.size.width;
-        let pixels = self.pixels_mut();
+    pub fn tone(&mut self, area: Rect, origin: Point, tone: impl Fn(Point) -> f32 + Sync) {
+        self.repaint(area, origin, |at, pixel| toned(pixel, tone(at)));
+    }
 
-        for y in area.top..area.bottom {
-            for x in area.left..area.right {
-                let index = ((y - origin.y) * width + x - origin.x) as usize;
-                pixels[index] = toned(pixels[index], tone(Point { x, y }));
-            }
+    pub fn repaint(&mut self, area: Rect, origin: Point, repainted: impl Fn(Point, u32) -> u32 + Sync) {
+        if area.is_empty() {
+            return;
         }
+
+        let local = area.translated(origin.opposite());
+        let columns = local.left as usize..local.right as usize;
+        let pixel_count = area.pixel_count() as usize;
+
+        self.each_row(local.top..local.bottom, pixel_count, |row, pixels| {
+            for (x, pixel) in (area.left..).zip(&mut pixels[columns.clone()]) {
+                *pixel = repainted(Point { x, y: area.top + row }, *pixel);
+            }
+        });
+    }
+
+    pub fn each_row(&mut self, rows: Range<i32>, pixel_count: usize, paint: impl Fn(i32, &mut [u32]) + Sync) {
+        let width = self.size.width as usize;
+        let share = rows.len().div_ceil(threads_for(pixel_count));
+        let pixels = &mut self.pixels_mut()[rows.start as usize * width..rows.end as usize * width];
+
+        let paint_share = |(index, share_of_rows): (usize, &mut [u32])| {
+            for (row, pixels) in (index * share..).zip(share_of_rows.chunks_mut(width)) {
+                paint(row as i32, pixels);
+            }
+        };
+
+        thread::scope(|scope| {
+            let mut shares = pixels.chunks_mut(share * width).enumerate();
+            let own = shares.next();
+
+            for other in shares {
+                scope.spawn(|| paint_share(other));
+            }
+
+            own.into_iter().for_each(paint_share);
+        });
     }
 
     pub fn cut_to(&mut self, shape: &Frame) {
@@ -363,6 +388,12 @@ impl Frame {
 
         unsafe { slice::from_raw_parts_mut(self.pixels, self.pixel_count()) }
     }
+}
+
+fn threads_for(pixel_count: usize) -> usize {
+    let busy = thread::available_parallelism().map_or(1, usize::from).min(MOST_THREADS);
+
+    pixel_count.div_ceil(PIXELS_PER_THREAD).clamp(1, busy)
 }
 
 fn over(top: u32, bottom: u32) -> u32 {

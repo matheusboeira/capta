@@ -9,6 +9,7 @@ use super::registry;
 use crate::{
     application::ports::{AreaMemory, CaptureMemory, ChoiceMemory, SettingsNotSaved, SettingsStore},
     domain::{
+        backdrop::Backdrop,
         geometry::Rect,
         recent::{self, KEPT_AREAS, KEPT_CAPTURES},
         settings::{
@@ -64,6 +65,7 @@ const LAST_CHOICES: [PCWSTR; 3] = [w!("LastLineTool"), w!("LastBoxTool"), w!("La
 const LAST_TOOL: PCWSTR = w!("LastTool");
 const TOOL_STYLES: PCWSTR = w!("ToolStyles");
 const OWN_COLOR: PCWSTR = w!("OwnColor");
+const BACKDROP: PCWSTR = w!("CaptureBackdrop");
 const STYLE_SEPARATOR: &str = ";";
 const NUMBER_SEPARATOR: char = ',';
 const LANGUAGES: [Language; 2] = [Language::Portuguese, Language::English];
@@ -299,8 +301,11 @@ impl ChoiceMemory for RegistrySettings {
 
         let choices = LastChoices::from_positions(positions).with_tool_at(tool).with_styles(styles.unwrap_or_default());
         let own_color = registry::read_number(self.key, OWN_COLOR).map(Color::from_bgra);
+        let backdrop = registry::read_text(self.key, BACKDROP).and_then(|text| Backdrop::read(&text));
 
-        choices.with_own_color(own_color.unwrap_or(choices.own_color()))
+        choices
+            .with_own_color(own_color.unwrap_or(choices.own_color()))
+            .with_backdrop(backdrop.unwrap_or(choices.backdrop()))
     }
 
     fn remember_choices(&self, choices: LastChoices) {
@@ -310,6 +315,7 @@ impl ChoiceMemory for RegistrySettings {
 
         let _ = registry::write_number(self.key, LAST_TOOL, choices.tool_position() as u32);
         let _ = registry::write_number(self.key, OWN_COLOR, choices.own_color().number());
+        let _ = registry::write_text(self.key, BACKDROP, &choices.backdrop().written());
         let _ = registry::write_text(self.key, TOOL_STYLES, &written_styles(choices.styles()));
     }
 }
@@ -528,7 +534,8 @@ mod tests {
             .with_tool_at(8)
             .styling(Tool::Text, thick_blue)
             .styling(Tool::Badge, StyleChange { color: Some(of_a_brand), ..StyleChange::default() })
-            .with_own_color(Color::from_bgra(0x12_3456));
+            .with_own_color(Color::from_bgra(0x12_3456))
+            .with_backdrop(Backdrop::default().with_swatch(4).turned());
         store.remember_choices(chosen);
         let recalled = store.recall_choices();
         clean_up(key);

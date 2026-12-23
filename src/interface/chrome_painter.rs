@@ -1,3 +1,5 @@
+mod backdrops;
+
 use std::{cell::RefCell, rc::Rc};
 
 use windows::{
@@ -17,7 +19,7 @@ use crate::{
         caption::{CaptionAction, CaptionButton, TitleBar, ZOOM},
         chrome::{Chrome, Guide, Label, Loupe, OptionsTitle, ToolbarChrome, ToolbarItem},
         code_chip::{ChipKind, CodeChip},
-        color_panel::ColorChrome,
+        color_panel::{ColorChrome, PickButton, Shades},
         copied_card::{CARD_ACTIONS, CardAction, CopiedCard},
         corner_bar::CornerButtons,
         notice::report_parts,
@@ -142,6 +144,7 @@ const TRACK_RADIUS: f32 = 7.0;
 const SEGMENT_RADIUS: f32 = 5.0;
 const CHEVRON_ICON: i32 = 12;
 const LOCK_ICON: i32 = 14;
+const PICK_ICON: i32 = 15;
 const CHEVRON_INSET: i32 = 2;
 const BADGE_ICON: Color = gray(0xC3);
 const BADGE_HOVER: Color = gray(0x39);
@@ -175,6 +178,9 @@ struct WindowPalette {
     quiet_button: Tint,
     waiting: Color,
     shadow: Tint,
+    groove: Color,
+    raised: Color,
+    dial: Color,
     desk: u32,
     column: ToolbarPalette,
 }
@@ -203,6 +209,9 @@ const DARK_WINDOW: WindowPalette = WindowPalette {
     quiet_button: Tint { color: WHITE, opacity: 0x1A },
     waiting: BY_HAND,
     shadow: Tint { color: BLACK, opacity: 0x0C },
+    groove: gray(0x14),
+    raised: Color { red: 0x3F, green: 0x43, blue: 0x49 },
+    dial: gray(0x4A),
     desk: 0xFF2B_2D31,
     column: ToolbarPalette {
         panel: gray(0x20),
@@ -252,6 +261,9 @@ const LIGHT_WINDOW: WindowPalette = WindowPalette {
     quiet_button: Tint { color: BLACK, opacity: 0x0F },
     waiting: DARK_AMBER,
     shadow: Tint { color: BLACK, opacity: 0x04 },
+    groove: gray(0xE2),
+    raised: WHITE,
+    dial: gray(0xC6),
     desk: 0xFFE3_E5E9,
     column: ToolbarPalette {
         panel: gray(0xF3),
@@ -1374,26 +1386,26 @@ impl ChromePainter {
         self.cast_shadow(canvas, panel.panel, px(COLOR_PANEL_RADIUS));
         canvas.fill_rounded(panel.panel, px(COLOR_PANEL_RADIUS), Tint::opaque(colors.panel));
         canvas.outline_rounded(panel.panel, px(COLOR_PANEL_RADIUS), Tint::opaque(colors.divider), px(HAIRLINE));
-        self.paint_shades(canvas, panel);
+        self.paint_shades(canvas, &panel.shades, BOX_RADIUS);
 
         canvas.fill_rounded(panel.sample, px(BOX_RADIUS), Tint::opaque(panel.color));
         canvas.outline_rounded(panel.sample, px(BOX_RADIUS), colors.swatch_edge, px(HAIRLINE));
         canvas.outline_rounded(panel.code.area.inflated(1), px(BOX_RADIUS), colors.swatch_edge, px(HAIRLINE));
         self.paint_field(dc, canvas, &panel.code, (Tint::opaque(colors.key), colors.icon));
-        self.paint_pick(dc, canvas, panel, colors);
+        self.paint_pick(canvas, panel.pick, colors);
 
         for line in &panel.hint {
             write_left(dc, &line.text, line.area, self.font_of(line), colorref(colors.name));
         }
     }
 
-    fn paint_shades(&self, canvas: &mut ChromeCanvas, panel: &ColorChrome) {
+    fn paint_shades(&self, canvas: &mut ChromeCanvas, shades: &Shades, radius: f32) {
         let px = |size| self.scale.exact_px(size);
-        canvas.fill_shades_of(panel.square, px(BOX_RADIUS), panel.pure);
-        canvas.fill_hues(panel.hue, CIRCLE);
+        canvas.fill_shades_of(shades.square, px(radius), shades.pure);
+        canvas.fill_hues(shades.hue, CIRCLE);
 
         let marks =
-            [(panel.square_mark, px(COLOR_MARK_SIZE), MARK_LINE), (panel.hue_mark, panel.thumb as f32, THUMB_LINE)];
+            [(shades.square_mark, px(COLOR_MARK_SIZE), MARK_LINE), (shades.hue_mark, shades.thumb as f32, THUMB_LINE)];
 
         for (at, diameter, line) in marks {
             let spot = Rect::sized(at, Size { width: 1, height: 1 });
@@ -1402,18 +1414,18 @@ impl ChromePainter {
         }
     }
 
-    fn paint_pick(&self, dc: HDC, canvas: &mut ChromeCanvas, panel: &ColorChrome, colors: &ToolbarPalette) {
+    fn paint_pick(&self, canvas: &mut ChromeCanvas, pick: PickButton, colors: &ToolbarPalette) {
         let radius = self.scale.exact_px(BOX_RADIUS);
 
-        let (fill, ink) = match (panel.is_picking, panel.is_pick_hovered) {
+        let (fill, ink) = match (pick.is_on, pick.is_hovered) {
             (true, _) => (PRIMARY, WHITE),
-            (false, true) => (colors.hover, colors.icon),
-            (false, false) => (colors.key, colors.icon),
+            (false, true) => (colors.hover, self.window.text),
+            (false, false) => (colors.key, self.window.text),
         };
 
-        canvas.fill_rounded(panel.pick.area, radius, Tint::opaque(fill));
-        canvas.outline_rounded(panel.pick.area, radius, colors.swatch_edge, self.scale.exact_px(HAIRLINE));
-        write_centered(dc, &panel.pick.text, panel.pick.area, self.font_of(&panel.pick), colorref(ink));
+        canvas.fill_rounded(pick.area, radius, Tint::opaque(fill));
+        canvas.outline_rounded(pick.area, radius, colors.swatch_edge, self.scale.exact_px(HAIRLINE));
+        canvas.icon(icons::PIPETTE, centered_square(pick.area, self.scale.px(PICK_ICON)), Tint::opaque(ink));
     }
 
     fn font_of(&self, label: &Label) -> HFONT {
@@ -1643,6 +1655,7 @@ fn icon(button: Button) -> Option<Icon> {
     match button {
         Button::Tool(tool) | Button::Variant(tool) => Some(tool_icon(tool)),
         Button::Color(_) | Button::AnyColor | Button::Size(_) | Button::HideData => None,
+        Button::Backdrop => Some(icons::BACKDROP),
         Button::Backing => Some(icons::TEXT_ON_PLATE),
         Button::Extra(extra) => Some(EXTRA_ICONS[extra as usize]),
         Button::Delete => Some(icons::TRASH),
@@ -1835,6 +1848,7 @@ mod tests {
     use super::*;
     use crate::{
         application::{
+            backdrop_panel::{BackdropLook, BackdropPanel},
             chrome::{ChromeText, ItemText},
             code_chip::ChipLook,
             color_panel::{ColorLook, ColorPanel},
@@ -1843,7 +1857,14 @@ mod tests {
             ports::TextMeasure,
             session::CaptureSession,
         },
-        domain::{code_content::CodeContent, geometry::Size, input::Modifiers, settings::Language, texts::texts},
+        domain::{
+            backdrop::{Backdrop, DIALS, OWN},
+            code_content::CodeContent,
+            geometry::Size,
+            input::Modifiers,
+            settings::Language,
+            texts::texts,
+        },
         infrastructure::{
             fonts::{CHROME_FACE, HEADING_FACE, TEXT_FACE},
             frame::{dim, tests::pixel_at},
@@ -1911,11 +1932,46 @@ mod tests {
             let code = width_of("#DDDDDD", chrome.code.text.text_height);
 
             assert!(widest.max().unwrap() <= chrome.hint[0].area.width(), "{dpi} {language:?}");
+            assert!(chrome.code.text.area.left + code < chrome.code.area.right, "{dpi} {language:?}");
+        }
+    }
+
+    #[test]
+    fn the_words_of_the_background_panel_fit_in_their_places_in_both_languages() {
+        let fonts = Fonts::new(CHROME_FACE).unwrap();
+        let widest = DIALS.into_iter().fold(Backdrop::default(), |backdrop, dial| backdrop.with_share(dial, 1.0));
+
+        for (dpi, language) in [96, 120, 144, 168, 192]
+            .into_iter()
+            .flat_map(|dpi| [Language::Portuguese, Language::English].map(|one| (dpi, one)))
+        {
+            let texts = texts(language);
+            let colors = ColorLook { scale: Scale::from_dpi(dpi), measure: &fonts, texts };
+            let look = BackdropLook { colors, card: Size { width: 3840, height: 2160 } };
+            let panel = Rect::sized(Point::default(), look.size());
+            let chrome = look.chrome(panel, &BackdropPanel::default(), Some(widest.with_swatch(OWN)));
+            let width_of = |text: &str, label: &Label| fonts.measure(text, label.text_height).width;
+            let (format, formats) = chrome.format.unwrap();
+            let items = chrome.kinds.items.iter().chain(&formats.items);
+            let said = texts.backdrop_names.as_flattened().iter().chain(&texts.backdrop_ends);
+            let said = said.chain([&texts.backdrop_picking]).copied().chain(texts.backdrop_none.lines());
+            let line = &chrome.words[0];
+            let ready = look.chrome(panel, &BackdropPanel::default(), Some(widest));
+            let beside_the_reset = &ready.words[0];
+            let mut ready_names = texts.backdrop_names.iter().flat_map(|names| &names[..OWN]);
+
             assert!(
-                width_of(&chrome.pick.text, chrome.pick.text_height) < chrome.pick.area.width(),
+                ready_names.all(|text| width_of(text, beside_the_reset) <= beside_the_reset.area.width()),
                 "{dpi} {language:?}"
             );
-            assert!(chrome.code.text.area.left + code < chrome.code.area.right, "{dpi} {language:?}");
+            assert!(items.into_iter().all(|item| width_of(&item.text.text, &item.text) + 4 <= item.text.area.width()));
+            assert!(said.into_iter().all(|text| width_of(text, line) <= line.area.width()), "{dpi} {language:?}");
+            assert!(width_of(&format.text, &format) <= format.area.width(), "{dpi} {language:?}");
+
+            for dial in &chrome.dials {
+                assert!(width_of(&dial.name.text, &dial.name) < dial.name.area.width(), "{dpi} {language:?}");
+                assert!(dial.value.area.left > dial.name.area.right, "{dpi} {language:?} {}", dial.value.text);
+            }
         }
     }
 

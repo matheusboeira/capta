@@ -5,11 +5,10 @@ use super::{
 };
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
-    spine::spine_width,
+    spine::{compact_height, spine_width},
 };
 
 const ROOM_AROUND_THE_PAGE: Size = Size { width: 40, height: 56 };
-const SHORTEST: i32 = 400;
 const WIDEST_SHARE: i32 = 94;
 const TALLEST_SHARE: i32 = 85;
 const PERCENT: i32 = 100;
@@ -38,7 +37,7 @@ impl Room for PageWindow {
     }
 
     fn smallest_window(&self) -> Size {
-        Size { width: self.narrowest(), height: self.scale.px(SHORTEST) }
+        Size { width: self.narrowest(), height: self.shortest() }
     }
 }
 
@@ -75,6 +74,10 @@ impl PageWindow {
         self.beside_the_page().max(self.narrowest_title)
     }
 
+    fn shortest(&self) -> i32 {
+        self.title_bar + compact_height(self.scale)
+    }
+
     fn beside_the_page(&self) -> i32 {
         spine_width(self.scale) + self.scale.px(ROOM_AROUND_THE_PAGE.width) + rail_width(self.scale)
     }
@@ -82,7 +85,7 @@ impl PageWindow {
     fn height_in(&self, room: i32) -> i32 {
         let wanted = self.title_bar + self.picture.height + self.scale.px(ROOM_AROUND_THE_PAGE.height);
 
-        wanted.max(self.scale.px(SHORTEST)).min(room * TALLEST_SHARE / PERCENT)
+        wanted.max(self.shortest()).min(room * TALLEST_SHARE / PERCENT)
     }
 
     fn rail(&self, window: Size) -> Rect {
@@ -125,7 +128,7 @@ mod tests {
     fn a_small_page_still_has_room_for_the_title_bar() {
         let window = page(200, 150).opened_in(WORK);
 
-        assert_eq!(window.size(), Size { width: 494, height: 400 });
+        assert_eq!(window.size(), Size { width: 494, height: 32 + 405 });
         assert_eq!(page(820, 2960).smallest_window(), window.size());
     }
 

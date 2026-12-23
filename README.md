@@ -60,6 +60,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings. For the sin
 - Spotlight, pixelate and blur
 - Pixelate outlines what looks like an e-mail, a phone, a card or a CPF number, so you can hide it with a click. It can miss some, so look before you send
 - Select several drawings to move, recolor or delete them together
+- Put a color or a gradient behind a pinned or long capture, with a margin, round corners and a shadow
 
 **Keep**
 
@@ -94,6 +95,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings. For the sin
 | N                     | Numbered steps                                          |
 | S X B                 | Spotlight, pixelate, blur                               |
 | V                     | Select drawings                                         |
+| D                     | Background of a pinned or long capture                  |
 | Shift while drawing   | Straight at 0°, 45° or 90°, square or round             |
 | Ctrl+Z / Ctrl+Y       | Undo / redo                                             |
 | U / Shift+U           | Older / newer of the last 10 areas                      |

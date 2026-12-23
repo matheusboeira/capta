@@ -19,7 +19,6 @@ const THUMB: i32 = 15;
 const ROW_TOP: i32 = 30;
 const ROW_HEIGHT: i32 = 29;
 const ROW_GAP: i32 = 7;
-const CODE_WIDTH: i32 = 76;
 const CODE_PADDING: i32 = 8;
 const CARET_WIDTH: i32 = 1;
 const CARET_INSET: i32 = 7;
@@ -39,7 +38,7 @@ pub enum ColorPart {
     Pick,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Share {
     pub across: f32,
     pub down: f32,
@@ -75,19 +74,29 @@ pub struct ColorPanel {
 pub struct ColorChrome {
     pub look: BarLook,
     pub panel: Rect,
+    pub shades: Shades,
+    pub sample: Rect,
+    pub color: Color,
+    pub code: FieldBox,
+    pub pick: PickButton,
+    pub hint: Vec<Label>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shades {
     pub square: Rect,
     pub pure: Color,
     pub square_mark: Point,
     pub hue: Rect,
     pub hue_mark: Point,
     pub thumb: i32,
-    pub sample: Rect,
-    pub color: Color,
-    pub code: FieldBox,
-    pub pick: Label,
-    pub is_picking: bool,
-    pub is_pick_hovered: bool,
-    pub hint: Vec<Label>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PickButton {
+    pub area: Rect,
+    pub is_on: bool,
+    pub is_hovered: bool,
 }
 
 pub struct ColorLook<'a> {
@@ -115,6 +124,10 @@ impl ColorPanel {
         self.is_open && self.code != Code::Shown
     }
 
+    pub fn hovered(&self) -> Option<ColorPart> {
+        self.hovered
+    }
+
     pub fn is_picking(&self) -> bool {
         self.is_open && self.picking == Picking::On
     }
@@ -133,6 +146,12 @@ impl ColorPanel {
 
     pub fn close(&mut self) -> bool {
         std::mem::take(self).is_open
+    }
+
+    pub fn follow(&mut self, color: Color) {
+        if !self.is_open || self.mix.color() != color {
+            self.open(color);
+        }
     }
 
     pub fn step_back(&mut self) {
@@ -237,39 +256,54 @@ impl ColorLook<'_> {
         places.into_iter().find(|(_, area)| area.contains(at)).map(|(part, _)| part)
     }
 
+    pub fn pick_area(&self, panel: Rect) -> Rect {
+        self.parts(panel).pick
+    }
+
     pub fn share_at(&self, panel: Rect, part: ColorPart, at: Point) -> Share {
         let parts = self.parts(panel);
-        let area = if part == ColorPart::Hue { self.hue_span(parts.hue) } else { parts.square };
-        let share = |distance: i32, length: i32| (distance as f32 / (length - 1).max(1) as f32).clamp(0.0, 1.0);
 
-        Share {
-            across: share(at.x - area.left, area.width()),
-            down: share(at.y - area.top, area.height()),
+        match part {
+            ColorPart::Hue => share_in(self.hue_span(parts.hue), at),
+            ColorPart::Square | ColorPart::Code | ColorPart::Pick => share_in(parts.square, at),
         }
     }
 
     pub fn chrome(&self, panel: Rect, colors: &ColorPanel, (look, repaints): (BarLook, bool)) -> ColorChrome {
         let parts = self.parts(panel);
-        let mix = colors.mix;
-        let hue_share = Share { across: mix.hue / FULL_TURN, down: 0.0 };
-        let hue_at = self.point_in(self.hue_span(parts.hue), hue_share);
 
         ColorChrome {
             look,
             panel,
-            square: parts.square,
-            pure: mix.pure(),
-            square_mark: self.point_in(parts.square, Share { across: mix.saturation, down: 1.0 - mix.brightness }),
-            hue: parts.hue,
-            hue_mark: Point { x: hue_at.x, y: parts.hue.center().y },
-            thumb: self.scale.px(THUMB),
+            shades: self.shades((parts.square, parts.hue), colors),
             sample: parts.sample,
-            color: mix.color(),
+            color: colors.mix.color(),
             code: self.code_box(parts.code, colors),
-            pick: self.label(self.texts.color_from_capture, parts.pick, TEXT_HEIGHT),
-            is_picking: colors.is_picking(),
-            is_pick_hovered: colors.hovered == Some(ColorPart::Pick),
+            pick: self.pick_button(parts.pick, colors),
             hint: self.hint(parts.hint, self.words(colors.picking, repaints)),
+        }
+    }
+
+    pub fn shades(&self, (square, hue): (Rect, Rect), colors: &ColorPanel) -> Shades {
+        let mix = colors.mix;
+        let hue_share = Share { across: mix.hue / FULL_TURN, down: 0.0 };
+        let hue_at = point_in(self.hue_span(hue), hue_share);
+
+        Shades {
+            square,
+            pure: mix.pure(),
+            square_mark: point_in(square, Share { across: mix.saturation, down: 1.0 - mix.brightness }),
+            hue,
+            hue_mark: Point { x: hue_at.x, y: hue.center().y },
+            thumb: self.scale.px(THUMB),
+        }
+    }
+
+    pub fn pick_button(&self, area: Rect, colors: &ColorPanel) -> PickButton {
+        PickButton {
+            area,
+            is_on: colors.is_picking(),
+            is_hovered: colors.hovered == Some(ColorPart::Pick),
         }
     }
 
@@ -282,7 +316,7 @@ impl ColorLook<'_> {
         }
     }
 
-    fn code_box(&self, area: Rect, colors: &ColorPanel) -> FieldBox {
+    pub fn code_box(&self, area: Rect, colors: &ColorPanel) -> FieldBox {
         let written = colors.written();
         let left = area.left + self.scale.px(CODE_PADDING);
         let width = self.measure.measure(&written, self.scale.px(TEXT_HEIGHT)).width;
@@ -318,7 +352,7 @@ impl ColorLook<'_> {
         words.lines().zip(0..).map(|(line, index)| self.label(line, line_at(index), HINT_HEIGHT)).collect()
     }
 
-    fn label(&self, text: &str, area: Rect, height: i32) -> Label {
+    pub fn label(&self, text: &str, area: Rect, height: i32) -> Label {
         Label {
             text: text.to_owned(),
             area,
@@ -326,22 +360,13 @@ impl ColorLook<'_> {
         }
     }
 
-    fn hue_span(&self, track: Rect) -> Rect {
+    pub fn hue_span(&self, track: Rect) -> Rect {
         let reach = self.scale.px(HUE_REACH);
 
         Rect {
             left: track.left + reach,
             right: track.right - reach,
             ..track
-        }
-    }
-
-    fn point_in(&self, area: Rect, share: Share) -> Point {
-        let along = |start: i32, length: i32, share: f32| start + (share * (length - 1) as f32).round() as i32;
-
-        Point {
-            x: along(area.left, area.width(), share.across),
-            y: along(area.top, area.height(), share.down),
         }
     }
 
@@ -359,8 +384,12 @@ impl ColorLook<'_> {
 
         let row = band(ROW_TOP, ROW_HEIGHT);
         let sample = Rect { right: row.left + row.height(), ..row };
-        let code_left = sample.right + px(ROW_GAP);
-        let code = Rect { left: code_left, right: code_left + px(CODE_WIDTH), ..row };
+        let pick = Rect { left: row.right - row.height(), ..row };
+        let code = Rect {
+            left: sample.right + px(ROW_GAP),
+            right: pick.left - px(ROW_GAP),
+            ..row
+        };
 
         Parts {
             square,
@@ -368,9 +397,27 @@ impl ColorLook<'_> {
             hue_row: Rect { bottom: row.top, ..inner }.intersection(column).unwrap_or_default(),
             sample,
             code,
-            pick: Rect { left: code.right + px(ROW_GAP), ..row },
+            pick,
             hint: Rect { top: inner.top + px(HINT_TOP), ..column },
         }
+    }
+}
+
+pub fn share_in(area: Rect, at: Point) -> Share {
+    let share = |distance: i32, length: i32| (distance as f32 / (length - 1).max(1) as f32).clamp(0.0, 1.0);
+
+    Share {
+        across: share(at.x - area.left, area.width()),
+        down: share(at.y - area.top, area.height()),
+    }
+}
+
+pub fn point_in(area: Rect, share: Share) -> Point {
+    let along = |start: i32, length: i32, share: f32| start + (share * (length - 1) as f32).round() as i32;
+
+    Point {
+        x: along(area.left, area.width(), share.across),
+        y: along(area.top, area.height(), share.down),
     }
 }
 
@@ -416,7 +463,7 @@ mod tests {
     fn every_piece_stands_inside_the_panel_without_touching_another() {
         let chrome = shown(&opened(0x00A695));
         let hint_ends = chrome.hint.iter().map(|line| line.area.bottom).max().unwrap();
-        let pieces = [chrome.square, chrome.hue, chrome.sample, chrome.code.area, chrome.pick.area];
+        let pieces = [chrome.shades.square, chrome.shades.hue, chrome.sample, chrome.code.area, chrome.pick.area];
 
         assert_eq!(chrome.panel.size(), look().size());
         assert!(pieces.iter().all(|piece| piece.intersection(PANEL.deflated(PADDING)) == Some(*piece)));
@@ -432,29 +479,29 @@ mod tests {
     #[test]
     fn the_marks_follow_the_pointer_to_the_ends_of_the_square_and_of_the_hue() {
         let mut colors = opened(0x00A695);
-        let square = shown(&colors).square;
+        let square = shown(&colors).shades.square;
         colors.press(Some(ColorPart::Square));
         let beyond = Point { x: square.right + 90, y: square.top - 90 };
         let color = colors.pull(look().share_at(PANEL, ColorPart::Square, beyond));
 
-        assert_eq!(color, shown(&colors).pure);
-        assert_eq!(shown(&colors).square_mark, Point { x: square.right - 1, y: square.top });
+        assert_eq!(color, shown(&colors).shades.pure);
+        assert_eq!(shown(&colors).shades.square_mark, Point { x: square.right - 1, y: square.top });
 
         colors.press(Some(ColorPart::Hue));
         let red = colors.pull(look().share_at(PANEL, ColorPart::Hue, Point { x: PANEL.right, y: 220 }));
 
         assert_eq!(red.hex(), "#FF0000");
-        assert_eq!(shown(&colors).square_mark, Point { x: square.right - 1, y: square.top });
+        assert_eq!(shown(&colors).shades.square_mark, Point { x: square.right - 1, y: square.top });
     }
 
     #[test]
     fn the_hue_stays_while_the_color_goes_through_black() {
         let mut colors = opened(0x00A695);
-        let pure = shown(&colors).pure;
+        let pure = shown(&colors).shades.pure;
         colors.press(Some(ColorPart::Square));
         let black = colors.pull(Share { across: 0.3, down: 1.0 });
 
-        assert_eq!((black.hex().as_str(), shown(&colors).pure), ("#000000", pure));
+        assert_eq!((black.hex().as_str(), shown(&colors).shades.pure), ("#000000", pure));
     }
 
     #[test]
@@ -502,7 +549,7 @@ mod tests {
 
         colors.press(Some(ColorPart::Pick));
 
-        assert!(colors.is_picking() && shown(&colors).is_picking);
+        assert!(colors.is_picking() && shown(&colors).pick.is_on);
         assert_eq!(hint(&colors, true), PORTUGUESE.color_picking);
 
         colors.take(Color::from_bgra(0x12_3456));

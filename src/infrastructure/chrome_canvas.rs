@@ -189,13 +189,24 @@ impl<'a> ChromeCanvas<'a> {
         self.icon_lined(icon, area, tint, line_width);
     }
 
+    pub fn icon_turned(&mut self, icon: Icon, area: Rect, tint: Tint, degrees: f32) {
+        let center = area_center(self.local(area.origin()), area);
+        let turned = self.icon_transform(area).post_rotate_at(degrees, center.x, center.y);
+        self.draw_icon(icon, tint, (icons::STROKE_WIDTH, turned));
+    }
+
     pub fn icon_lined(&mut self, icon: Icon, area: Rect, tint: Tint, line_width: f32) {
-        let (Some(path), transform) = (icon.path(), self.icon_transform(area)) else {
+        let transform = self.icon_transform(area);
+        self.draw_icon(icon, tint, (line_width / transform.sx, transform));
+    }
+
+    fn draw_icon(&mut self, icon: Icon, tint: Tint, (width, transform): (f32, Transform)) {
+        let Some(path) = icon.path() else {
             return;
         };
 
         let stroke = Stroke {
-            width: line_width / transform.sx,
+            width,
             line_cap: LineCap::Round,
             line_join: LineJoin::Round,
             ..Default::default()

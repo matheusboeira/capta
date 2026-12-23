@@ -257,6 +257,7 @@ mod tests {
     use crate::{
         application::ports::SettingsNotSaved,
         domain::{
+            backdrop::Backdrop,
             geometry::Point,
             settings::Settings,
             shapes::{Badge, PALETTE},
@@ -353,7 +354,11 @@ mod tests {
 
         let editable = Editable {
             original: Arc::new(painted(0xFF12_3456)),
-            drawings: Drawings { shapes: vec![Rc::new(badge)], grows: true },
+            drawings: Drawings {
+                shapes: vec![Rc::new(badge)],
+                grows: true,
+                backdrop: Some(Backdrop::default().with_swatch(4)),
+            },
         };
 
         Picture { image: painted(color), editable: Some(Rc::new(editable)) }
@@ -372,6 +377,7 @@ mod tests {
         let found = bench.drawings.find(&renamed).unwrap();
 
         assert_eq!(found.original.bgra_pixels, painted(0xFF12_3456).bgra_pixels);
+        assert_eq!(found.drawings.backdrop, Some(Backdrop::default().with_swatch(4)));
         assert_eq!(number_in(Some(found)), Some(7));
     }
 

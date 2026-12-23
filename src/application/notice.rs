@@ -45,8 +45,8 @@ fn areas_of(shown: [&Option<Label>; 2]) -> Vec<Rect> {
     shown.into_iter().flatten().map(|label| label.area).collect()
 }
 
-pub fn discard_notice(drawings: usize, words: [&str; 2], measure: &dyn TextMeasure, scale: Scale) -> Label {
-    let text = words[usize::from(drawings > 1)].replace(PLACEHOLDER, &drawings.to_string());
+pub fn discard_notice(drawings: usize, words: [&str; 3], measure: &dyn TextMeasure, scale: Scale) -> Label {
+    let text = words[drawings.min(words.len() - 1)].replace(PLACEHOLDER, &drawings.to_string());
 
     notice_saying(text, measure, scale)
 }

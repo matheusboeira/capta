@@ -46,6 +46,7 @@ use crate::{
         session::CaptureSession,
     },
     domain::{
+        backdrop::Scenery,
         geometry::{Point, Rect, Scale},
         input::{Key, Modifiers},
         paper::{paper_around, paper_color},
@@ -166,17 +167,21 @@ impl PinnedPicture {
     }
 
     fn drawn_with(self, fonts: &Fonts, scale: Scale) -> Result<PinnedPicture> {
-        if self.drawings.shapes.is_empty() {
+        if self.drawings.is_empty() {
             return Ok(self);
         }
 
         let (picture, shapes) = (self.original.bounds(), self.drawings.drawn());
-        let area = match self.drawings.grows {
-            true => paper_around(picture, shapes.iter().copied(), scale),
-            false => picture,
+        let scenery = self.drawings.backdrop.map(|backdrop| Scenery::new(backdrop, picture));
+
+        let area = match (&scenery, self.drawings.grows) {
+            (Some(scenery), _) => scenery.canvas(),
+            (None, true) => paper_around(picture, shapes.iter().copied(), scale),
+            (None, false) => picture,
         };
-        let color = paper_color(self.original.pixels(), picture.size()).unwrap_or(desk(system_theme()));
-        let frame = Sheet { picture: &self.original, paper_color: color }.flattened(area, &shapes, fonts)?;
+
+        let paper_color = paper_color(self.original.pixels(), picture.size()).unwrap_or(desk(system_theme()));
+        let frame = Sheet { picture: &self.original, paper_color, scenery }.flattened(area, &shapes, fonts)?;
         fonts.forget();
 
         Ok(PinnedPicture {
@@ -186,16 +191,12 @@ impl PinnedPicture {
     }
 
     fn picture(&self) -> Picture {
-        let editable = (!self.drawings.shapes.is_empty()).then(|| Editable {
+        let editable = (!self.drawings.is_empty()).then(|| Editable {
             original: Arc::new(self.original.image()),
             drawings: self.drawings.clone(),
         });
 
         Picture { image: self.shown().image(), editable: editable.map(Rc::new) }
-    }
-
-    fn taken_from(&self) -> Rect {
-        Rect::sized(self.corner, self.original.size())
     }
 
     pub fn paper(&self) -> Rect {
@@ -345,13 +346,21 @@ fn drawing_on(mut pin: Pin, kit: Rc<PinKit>, drawings: Drawings) -> Editing {
             let standing = editor_window::standing_of(window);
 
             if picture.original.size() != pin.picture() {
-                let place = pin.place_of(picture.taken_from());
-                show_over(window, kit, over_place(pin.cut_to(picture.original.size()), place), picture);
+                let paper = picture.paper();
+                let place = pin.place_of(paper.translated(picture.corner));
+                let cut = pin.cut_to(picture.original.size()).around(paper);
+                show_over(window, kit, over_the_whole_place(cut, place), picture);
                 return;
             }
 
+            let has_a_new_backdrop = picture.drawings.backdrop.is_some() && pin.viewport().paper() != viewport.paper();
             pin.go_back_to_its_place(viewport, standing.window);
             pin.come_back_from(viewport);
+
+            if has_a_new_backdrop {
+                pin = pin.within(standing.work.size());
+            }
+
             pin.window_for_viewing(standing);
             show_over(window, kit, pin, picture);
         }),
@@ -407,8 +416,12 @@ impl PinnedCapture {
         self.pin.borrow().notice().is_some()
     }
 
+    fn has_unsaved_drawings(&self) -> bool {
+        !self.picture.is_saved.get() && !self.picture.drawings.is_empty()
+    }
+
     fn warn_before_closing(&self, window: HWND) -> Option<LRESULT> {
-        if self.picture.is_saved.get() || !self.pin.borrow_mut().warn_of(self.picture.drawings.shapes.len()) {
+        if !self.has_unsaved_drawings() || !self.pin.borrow_mut().warn_of(self.picture.drawings.shapes.len()) {
             return None;
         }
 
@@ -418,7 +431,7 @@ impl PinnedCapture {
     }
 
     fn warn_before_quitting(&self, window: HWND) -> Option<LRESULT> {
-        if self.picture.is_saved.get() || self.picture.drawings.shapes.is_empty() {
+        if !self.has_unsaved_drawings() {
             return Some(editor_window::HAS_NOTHING_TO_LOSE);
         }
 
@@ -795,7 +808,7 @@ impl PinnedCapture {
         let (pin, picture) = (self.pin.borrow(), self.picture.shown());
         let from_the_corner = self.picture.paper().origin().opposite();
 
-        let under = PictureScene { viewport: pin.viewport(), backdrop: self.painter.desk() };
+        let under = PictureScene { viewport: pin.viewport(), desk: self.painter.desk() };
 
         let mut scene = under.compose(dirty, |area| part_of(picture, area.translated(from_the_corner)))?;
         self.reading.paint(&mut scene, dirty.origin(), pin.viewport());
@@ -876,6 +889,7 @@ mod tests {
     use crate::{
         application::{chrome::ChromeText, ports::TextMeasure, session::Ending},
         domain::{
+            backdrop::Backdrop,
             geometry::Size,
             image::Image,
             layers::Layer,
@@ -942,7 +956,7 @@ mod tests {
         };
         let bounds = Rect::sized(Point::default(), SCREEN);
         let mut session = CaptureSession::new(bounds, Scale::from_dpi(96), fonts.clone(), text);
-        session.draw_on_the_picture(Drawings { shapes, grows: false });
+        session.draw_on_the_picture(Drawings { shapes, grows: false, backdrop: None });
         session.preselect(AREA);
 
         session
@@ -952,7 +966,8 @@ mod tests {
         let session = session_with(shapes, fonts);
         let area = session.exported_area(Ending::Save).unwrap();
         let shown: Vec<_> = session.shapes().collect();
-        let image = Sheet { picture: screen, paper_color: 0 }.flattened(area, &shown, fonts).unwrap().image();
+        let image =
+            Sheet { picture: screen, paper_color: 0, scenery: None }.flattened(area, &shown, fonts).unwrap().image();
 
         let editable = Editable {
             original: Arc::new(screen.region(area).unwrap().image()),
@@ -978,6 +993,36 @@ mod tests {
         let pinned = PinnedPicture::of(picture).unwrap().drawn_with(fonts, Scale::from_dpi(96)).unwrap();
 
         pinned.shown().image()
+    }
+
+    #[test]
+    fn a_reopened_capture_brings_back_its_background_and_what_was_drawn_on_it() {
+        let (screen, fonts) = (screen(), Rc::new(Fonts::new(TEXT_FACE).unwrap()));
+        let backdrop = Backdrop { corner: 24, ..Backdrop::default() }.with_swatch(6);
+        let mut session = session_with(drawings(&fonts), &fonts);
+        let mut across = Stroke::Line.start(Point { x: 80, y: 70 }, Ink { color: PALETTE[3], width: 6, opacity: 255 });
+        across.extend(Point { x: 200, y: 70 });
+        let mut shapes = session.finished_drawings().shapes;
+        shapes.push(Layer::from(across));
+        session.draw_on_the_picture(Drawings { shapes, grows: false, backdrop: Some(backdrop) });
+        let shown: Vec<_> = session.shapes().collect();
+        let sheet = Sheet {
+            picture: &screen,
+            paper_color: 0,
+            scenery: Some(Scenery::new(backdrop, AREA)),
+        };
+        let saved = sheet.flattened(backdrop.canvas(AREA), &shown, &fonts).unwrap().image();
+
+        let editable = Editable {
+            original: Arc::new(screen.region(AREA).unwrap().image()),
+            drawings: Drawings::from_notes(&session.drawings_over(AREA).notes().unwrap()).unwrap(),
+        };
+
+        let picture = Picture { image: saved, editable: Some(Rc::new(editable)) };
+        let again = reopened(&picture, &fonts);
+
+        assert_eq!((again.width, again.height), (picture.image.width, picture.image.height));
+        assert!(look_alike(&again, &picture.image));
     }
 
     #[test]

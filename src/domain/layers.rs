@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use super::{
+    backdrop::Backdrop,
     geometry::{Point, Rect},
     history::History,
     shapes::Shape,
@@ -19,6 +20,7 @@ pub struct Layers {
 struct Sketch {
     shapes: Vec<Layer>,
     area: Option<Rect>,
+    backdrop: Option<Backdrop>,
 }
 
 impl Sketch {
@@ -26,6 +28,7 @@ impl Sketch {
         let shapes = self.shapes.iter().zip(&other.shapes);
 
         self.area == other.area
+            && self.backdrop == other.backdrop
             && self.shapes.len() == other.shapes.len()
             && shapes.into_iter().all(|(first, second)| Rc::ptr_eq(first, second))
     }
@@ -33,6 +36,7 @@ impl Sketch {
 
 enum Nudged {
     Area,
+    Backdrop,
     Moved(Layer),
     Thickened(Layer),
     Recolored(Layer),
@@ -41,7 +45,7 @@ enum Nudged {
 impl Nudged {
     fn is_continued_by(&self, next: &Nudged) -> bool {
         match (self, next) {
-            (Nudged::Area, Nudged::Area) => true,
+            (Nudged::Area, Nudged::Area) | (Nudged::Backdrop, Nudged::Backdrop) => true,
             (Nudged::Moved(last), Nudged::Moved(next))
             | (Nudged::Thickened(last), Nudged::Thickened(next))
             | (Nudged::Recolored(last), Nudged::Recolored(next)) => Rc::ptr_eq(last, next),
@@ -51,9 +55,9 @@ impl Nudged {
 }
 
 impl Layers {
-    pub fn starting_with(shapes: Vec<Layer>, area: Option<Rect>) -> Layers {
+    pub fn starting_with(shapes: Vec<Layer>, area: Option<Rect>, backdrop: Option<Backdrop>) -> Layers {
         Layers {
-            history: History::starting_at(Sketch { shapes, area }),
+            history: History::starting_at(Sketch { shapes, area, backdrop }),
             nudged: None,
             saved: None,
         }
@@ -75,19 +79,36 @@ impl Layers {
         self.history.current().area
     }
 
+    pub fn backdrop(&self) -> Option<Backdrop> {
+        self.history.current().backdrop
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.shapes().is_empty() && self.backdrop().is_none()
+    }
+
+    pub fn put_on(&mut self, backdrop: Option<Backdrop>) {
+        if backdrop == self.backdrop() {
+            return;
+        }
+
+        let next = Sketch { backdrop, ..self.history.current().clone() };
+        self.keep_nudge(next, Nudged::Backdrop, Nudged::Backdrop);
+    }
+
     pub fn choose(&mut self, area: Option<Rect>) {
         if area == self.area() {
             return;
         }
 
-        let shapes = self.shapes().to_vec();
+        let next = Sketch { area, ..self.history.current().clone() };
 
         if self.is_first_area() {
-            *self = Layers::starting_with(shapes, area);
+            *self = Layers::starting_with(next.shapes, area, next.backdrop);
             return;
         }
 
-        self.record(Sketch { shapes, area });
+        self.record(next);
     }
 
     pub fn nudge_area(&mut self, area: Option<Rect>) {
@@ -95,7 +116,7 @@ impl Layers {
             return;
         }
 
-        let next = Sketch { shapes: self.shapes().to_vec(), area };
+        let next = Sketch { area, ..self.history.current().clone() };
         self.keep_nudge(next, Nudged::Area, Nudged::Area);
     }
 
@@ -209,7 +230,7 @@ impl Layers {
         renumber(&mut shapes);
         let changed = changed_bounds(self.shapes(), &shapes);
 
-        (Sketch { shapes, area: self.area() }, changed)
+        (Sketch { shapes, area: self.area(), backdrop: self.backdrop() }, changed)
     }
 
     fn record(&mut self, next: Sketch) {
@@ -366,7 +387,7 @@ mod tests {
     #[test]
     fn shapes_kept_from_before_stay_when_everything_since_is_undone() {
         let kept = line(point(0, 0), point(100, 0));
-        let mut layers = Layers::starting_with(vec![Rc::clone(&kept)], None);
+        let mut layers = Layers::starting_with(vec![Rc::clone(&kept)], None, None);
         layers.add(line(point(50, -50), point(50, 50)));
         layers.undo();
         layers.undo();
@@ -420,5 +441,41 @@ mod tests {
 
         assert_eq!(numbers(&layers), vec![Some(1), None, Some(2), Some(3)]);
         assert!(is_same(layers.shapes().get(3), Some(&third)));
+    }
+
+    #[test]
+    fn a_backdrop_is_one_step_while_it_is_pulled_and_undo_takes_it_off() {
+        let mut layers = Layers::default();
+        let pulled = |margin: i32| Some(Backdrop { margin, ..Backdrop::default() });
+        layers.put_on(pulled(16));
+        layers.end_step();
+        [17, 18, 19].into_iter().for_each(|margin| layers.put_on(pulled(margin)));
+
+        assert!(layers.backdrop() == pulled(19) && !layers.is_empty());
+
+        layers.undo();
+
+        assert_eq!(layers.backdrop(), pulled(16));
+
+        layers.undo();
+
+        assert!(layers.is_empty() && !layers.can_undo());
+
+        layers.redo();
+
+        assert_eq!(layers.backdrop(), pulled(16));
+    }
+
+    #[test]
+    fn a_backdrop_changed_after_saving_is_not_saved() {
+        let mut layers = Layers::default();
+        layers.put_on(Some(Backdrop::default()));
+        layers.keep_as_saved();
+
+        assert!(layers.is_saved());
+
+        layers.put_on(None);
+
+        assert!(!layers.is_saved());
     }
 }

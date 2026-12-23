@@ -43,7 +43,7 @@ fn light_of(half: u32) -> f32 {
     }
 }
 
-fn shade_of(light: f32) -> u8 {
+pub fn shade_of(light: f32) -> u8 {
     let light = light.min(1.0);
 
     let shade = match light <= LINEAR_UP_TO {

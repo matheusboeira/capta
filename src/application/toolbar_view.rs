@@ -9,7 +9,7 @@ use crate::domain::{
     layers::Layers,
     shapes::{Backing, Color, Extras, PALETTE, Shape, Tool},
     styles::Style,
-    toolbar::{Button, LastChoices, Layout, Place, Subject, has_color},
+    toolbar::{BarLook, Button, LastChoices, Layout, Place, Subject, has_color},
 };
 
 pub struct ToolbarView<'a> {
@@ -22,6 +22,7 @@ pub struct ToolbarView<'a> {
     pub layers: &'a Layers,
     pub to_hide: usize,
     pub hovered: Option<Hovered>,
+    pub shows_backdrops: bool,
 }
 
 impl ToolbarView<'_> {
@@ -49,6 +50,7 @@ impl ToolbarView<'_> {
         match button {
             Button::Undo => self.layers.can_undo(),
             Button::Redo => self.layers.can_redo(),
+            Button::Backdrop => self.bar.look() == BarLook::Column,
             Button::Scroll | Button::Record => self.bar.offers(button) && self.layers.shapes().is_empty(),
             _ => true,
         }
@@ -98,6 +100,7 @@ impl ToolbarView<'_> {
             Button::Variant(tool) => self.subject.map(|subject| subject.tool) == Some(tool),
             Button::Color(index) => PALETTE.get(index) == Some(&self.shown_color()),
             Button::AnyColor => !PALETTE.contains(&self.shown_color()),
+            Button::Backdrop => self.shows_backdrops,
             Button::Backing => self.shown_backing() == Backing::Plate,
             Button::Extra(extra) => self.shown_extras().has(extra),
             Button::Size(index) => nearest_preset(self.style.thickness) == Some(index),
@@ -145,6 +148,7 @@ mod tests {
             layers,
             to_hide: 0,
             hovered: None,
+            shows_backdrops: false,
         }
     }
 
@@ -153,7 +157,7 @@ mod tests {
         let bar = Bar::new(Scale::from_dpi(96), &ChromeText { measure: Rc::new(NoWidth), texts: &PORTUGUESE });
         let badge = Badge::new(Point::default(), 1, PALETTE[4], 20);
         let picked: &dyn Shape = &badge;
-        let (empty, drawn) = (Layers::default(), Layers::starting_with(vec![Rc::new(badge.clone())], None));
+        let (empty, drawn) = (Layers::default(), Layers::starting_with(vec![Rc::new(badge.clone())], None, None));
 
         assert!(view(&bar, Some(picked), &drawn).is_active(Button::Color(4)));
         assert!(!view(&bar, None, &drawn).is_active(Button::Color(4)));

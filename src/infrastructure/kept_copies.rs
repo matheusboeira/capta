@@ -326,7 +326,7 @@ mod tests {
     fn the_drawings_of_a_copy_are_kept_with_it_and_go_away_with_it() {
         let bench = Bench::new("drawn");
         let badge = Badge::new(Point::default(), 4, PALETTE[0], 20);
-        let drawings = Drawings { shapes: vec![Rc::new(badge)], grows: true };
+        let drawings = Drawings { shapes: vec![Rc::new(badge)], grows: true, backdrop: None };
         let editable = Editable { original: Arc::new(pixel()), drawings };
         let picture = Picture { image: pixel(), editable: Some(Rc::new(editable)) };
         let _ = KeepingCopy::new(Rc::new(FixedClipboard(Ok(Receipt::Copied))), bench.copies.clone())

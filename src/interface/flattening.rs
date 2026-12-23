@@ -2,6 +2,7 @@ use windows::core::Result;
 
 use crate::{
     domain::{
+        backdrop::Scenery,
         geometry::{Point, Rect, Size},
         shapes::{Shape, unlit},
     },
@@ -17,6 +18,7 @@ pub type Drawn<'a> = &'a (dyn Shape + 'static);
 pub struct Sheet<'a> {
     pub picture: &'a Frame,
     pub paper_color: u32,
+    pub scenery: Option<Scenery>,
 }
 
 impl Sheet<'_> {
@@ -54,7 +56,110 @@ impl Sheet<'_> {
         }
 
         self.draw((&mut whole, area.origin()), area, shapes.iter().copied(), fonts);
+        self.dress((&mut whole, area.origin()), area, shapes, fonts)?;
 
         Ok(whole)
+    }
+
+    pub fn dress(
+        &self,
+        (frame, origin): (&mut Frame, Point),
+        area: Rect,
+        shapes: &[Drawn<'_>],
+        fonts: &Fonts,
+    ) -> Result<()> {
+        let Some(scenery) = &self.scenery else {
+            return Ok(());
+        };
+
+        for band in scenery.beside_the_card(area) {
+            let behind = self.behind_the_card(scenery, band, shapes, fonts)?;
+            frame.paste(band, origin, behind.pixels());
+        }
+
+        for corner in scenery.round_corners(area) {
+            let behind = self.behind_the_card(scenery, corner, shapes, fonts)?;
+            let hidden = behind.pixels();
+            let index = |at: Point| ((at.y - corner.top) * corner.width() + at.x - corner.left) as usize;
+            frame.repaint(corner, origin, |at, pixel| scenery.laid_over(at, hidden[index(at)], pixel));
+        }
+
+        Ok(())
+    }
+
+    fn behind_the_card(&self, scenery: &Scenery, band: Rect, shapes: &[Drawn<'_>], fonts: &Fonts) -> Result<Frame> {
+        let mut behind = Frame::blank(band.size())?;
+        behind.repaint(band, band.origin(), |at, _| scenery.pixel(at));
+        let painted = shapes.iter().copied().filter(|shape| shape.color().is_some());
+        self.draw((&mut behind, band.origin()), band, painted, fonts);
+
+        Ok(behind)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        domain::{
+            backdrop::{Backdrop, Kind},
+            shapes::{Extras, Ink, PALETTE, Stroke},
+        },
+        infrastructure::{fonts::TEXT_FACE, frame::tests::frame_of},
+    };
+
+    const CARD: Rect = Rect { left: 0, top: 0, right: 300, bottom: 200 };
+    const PICTURE: u32 = 0xFF20_3040;
+
+    fn dressed(shapes: &[Box<dyn Shape>]) -> (Frame, Scenery) {
+        let backdrop = Backdrop {
+            kind: Kind::Plain,
+            shadow: 0,
+            corner: 20,
+            ..Backdrop::default()
+        }
+        .with_swatch(3);
+        let picture = frame_of(CARD.width(), &[PICTURE; 300 * 200]);
+        let sheet = Sheet {
+            picture: &picture,
+            paper_color: 0,
+            scenery: Some(Scenery::new(backdrop, CARD)),
+        };
+        let drawn: Vec<Drawn> = shapes.iter().map(Box::as_ref).collect();
+        let canvas = backdrop.canvas(CARD);
+        let frame = sheet.flattened(canvas, &drawn, &Fonts::new(TEXT_FACE).unwrap()).unwrap();
+
+        (frame, Scenery::new(backdrop, CARD))
+    }
+
+    fn pixel_of((frame, scenery): &(Frame, Scenery), x: i32, y: i32) -> u32 {
+        frame.pixel(Point { x, y }.translated(scenery.canvas().origin().opposite())).unwrap()
+    }
+
+    fn drawn(stroke: Stroke, from: Point, to: Point) -> Box<dyn Shape> {
+        let mut shape = stroke.start(from, Ink { color: PALETTE[0], width: 6, opacity: 255 });
+        shape.extend(to);
+
+        shape.with_extras(Extras::NONE).unwrap_or(shape)
+    }
+
+    #[test]
+    fn the_card_keeps_its_pixels_and_shows_the_background_beside_it_and_through_its_corners() {
+        let picture = dressed(&[]);
+        let white = 0xFFFF_FFFF;
+
+        assert_eq!([(150, 100), (0, 100), (299, 199 - 30)].map(|(x, y)| pixel_of(&picture, x, y)), [PICTURE; 3]);
+        assert_eq!([(-1, 100), (300, 100), (0, 0), (299, 199)].map(|(x, y)| pixel_of(&picture, x, y)), [white; 4]);
+    }
+
+    #[test]
+    fn a_line_crosses_the_edge_of_the_card_whole_and_a_mosaic_stops_at_it() {
+        let line = drawn(Stroke::Line, Point { x: -10, y: 100 }, Point { x: 60, y: 100 });
+        let mosaic = drawn(Stroke::Pixelate, Point { x: -10, y: 60 }, Point { x: 60, y: 140 });
+        let picture = dressed(&[mosaic, line]);
+        let red = PALETTE[0].number() | 0xFF00_0000;
+
+        assert_eq!([(-5, 100), (-1, 100), (0, 100), (30, 100)].map(|(x, y)| pixel_of(&picture, x, y)), [red; 4]);
+        assert_eq!(pixel_of(&picture, -5, 80), 0xFFFF_FFFF);
     }
 }

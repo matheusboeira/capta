@@ -1,3 +1,4 @@
+pub mod backdrop_panel;
 pub mod bar;
 pub mod bar_hover;
 pub mod caption;
