@@ -9,6 +9,9 @@ const TOLERATED_MISMATCH_SHARE: usize = 4;
 const IGNORED_RIGHT_EDGE: usize = 40;
 const SMALLEST_BAND: usize = 16;
 const TAKING_LINE_SHARE: usize = 2;
+const BLANK_CROSSING_SHARE: usize = 2;
+const SMALL_CHANGE_SHARE: usize = 4;
+const DOUBTFUL_SHOTS_LEFT_OUT: u32 = 2;
 const SAMPLES: usize = 2;
 const OPAQUE: u32 = 0xFF00_0000;
 const CHANNEL: u32 = 0xFF;
@@ -50,6 +53,7 @@ pub struct Strip {
     spare: Vec<u32>,
     last_rows: Vec<u64>,
     shift: isize,
+    left_out: u32,
 }
 
 #[derive(Default)]
@@ -70,6 +74,12 @@ enum Place {
 struct Band {
     top: usize,
     bottom: usize,
+}
+
+impl Band {
+    fn height(&self) -> usize {
+        self.bottom - self.top
+    }
 }
 
 impl Strip {
@@ -95,6 +105,7 @@ impl Strip {
             last: first.bgra_pixels,
             spare: Vec::new(),
             shift: 0,
+            left_out: 0,
         }
     }
 
@@ -128,13 +139,21 @@ impl Strip {
 
         let shift_of = |band: &Band| {
             self.best_shift(&rows, band)
-                .or_else(|| self.best_shift(&rows, &self.with_the_blank_around(band)))
+                .or_else(|| self.shift_across_the_blank(&rows, band))
+                .or_else(|| self.is_a_small_change(band).then_some(0))
                 .or_else(|| self.found_again(&rows, band).map(|view| view - self.view))
         };
 
         let Some(shift) = band.as_ref().map_or(Some(0), shift_of) else {
             return Progress::Lost;
         };
+
+        let is_torn = band.as_ref().is_some_and(|band| self.is_torn(&rows, band, shift));
+        let changed_in_place = shift == 0 && rows != self.last_rows;
+
+        if (is_torn || changed_in_place) && self.left_out < DOUBTFUL_SHOTS_LEFT_OUT {
+            return self.leave_out(frame);
+        }
 
         let view = self.view + shift;
         let (highest, lowest) = (self.highest.min(view), self.lowest.max(view));
@@ -149,6 +168,7 @@ impl Strip {
         (self.view, self.highest, self.lowest) = (view, highest, lowest);
         self.spare = std::mem::replace(&mut self.last, frame.bgra_pixels);
         self.last_rows = rows;
+        self.left_out = 0;
 
         if shift == 0 {
             return Progress::Still;
@@ -190,6 +210,29 @@ impl Strip {
             height: self.height(),
             bgra_pixels: rows.flat_map(|row| self.row(self.place(row, ends)).iter().copied()).collect(),
         }
+    }
+
+    fn leave_out(&mut self, frame: Image) -> Progress {
+        self.left_out += 1;
+        self.spare = frame.bgra_pixels;
+
+        Progress::Still
+    }
+
+    fn is_torn(&self, rows: &[u64], band: &Band, shift: isize) -> bool {
+        let reach = shift.unsigned_abs();
+
+        let beside_the_still_part = match shift > 0 {
+            true => band.bottom.saturating_sub(reach)..band.bottom.min(self.frame_height.saturating_sub(reach)),
+            false => band.top.max(reach)..(band.top + reach).min(self.frame_height),
+        };
+
+        let goes_on_there = |row: usize| rows[row] == self.last_rows[(row as isize + shift) as usize];
+
+        let has_ink = |rows: &[u64]| rows.windows(2).any(|pair| pair[0] != pair[1]);
+
+        rows.get(beside_the_still_part.clone()).is_some_and(has_ink)
+            && beside_the_still_part.into_iter().all(goes_on_there)
     }
 
     fn ends(&self) -> (isize, isize) {
@@ -310,6 +353,17 @@ impl Strip {
         (bottom - top >= SMALLEST_BAND).then_some(Band { top, bottom })
     }
 
+    fn shift_across_the_blank(&self, rows: &[u64], band: &Band) -> Option<isize> {
+        let around = self.with_the_blank_around(band);
+        let is_mostly_blank = around.height() * BLANK_CROSSING_SHARE >= self.frame_height;
+
+        is_mostly_blank.then(|| self.best_shift(rows, &around)).flatten()
+    }
+
+    fn is_a_small_change(&self, band: &Band) -> bool {
+        band.height() * SMALL_CHANGE_SHARE <= self.frame_height
+    }
+
     fn with_the_blank_around(&self, band: &Band) -> Band {
         Band {
             top: band.top - alike_at_the_start(self.last_rows[..band.top].iter().rev()),
@@ -318,7 +372,7 @@ impl Strip {
     }
 
     fn best_shift(&self, rows: &[u64], band: &Band) -> Option<isize> {
-        let height = band.bottom - band.top;
+        let height = band.height();
         let largest = (height - height / SMALLEST_OVERLAP_SHARE).min(self.frame_height) as isize;
         let shifts = match self.way {
             Way::Down => 0..=largest,
@@ -539,6 +593,65 @@ mod tests {
         stamp_button(&mut expected, 32 + 30);
 
         assert_eq!(strip.into_image().bgra_pixels, expected);
+    }
+
+    const TALL_VIEW: usize = 200;
+    const LINE: usize = 40;
+
+    fn text_rows(from: usize, to: usize) -> Vec<u32> {
+        let is_text = |row: usize| row % LINE < 24;
+        let color = |row: usize| [WHITE, (row as u32 * 7919) & COLOR_BITS][usize::from(is_text(row))];
+
+        (from..to).flat_map(|row| vec![color(row); WIDTH as usize]).collect()
+    }
+
+    fn text_shot(pixels: Vec<u32>) -> Image {
+        Image { width: WIDTH, height: TALL_VIEW as i32, bgra_pixels: pixels }
+    }
+
+    fn rested(mut strip: Strip, top: usize) -> Vec<u32> {
+        (0..=DOUBTFUL_SHOTS_LEFT_OUT).for_each(|_| {
+            strip.add(text_shot(text_rows(top, top + TALL_VIEW)));
+        });
+
+        strip.into_image().bgra_pixels
+    }
+
+    #[test]
+    fn a_line_painted_one_shot_after_the_scroll_does_not_repeat_the_page() {
+        let blank_line = vec![WHITE; LINE * WIDTH as usize];
+        let unpainted = |top: usize| text_shot([text_rows(top, top + TALL_VIEW - LINE), blank_line.clone()].concat());
+        let painted = |top: usize| text_shot(text_rows(top, top + TALL_VIEW));
+        let mut strip = Strip::new(painted(0), NO_LIMIT, Way::Down);
+
+        for top in (LINE..=5 * LINE).step_by(LINE) {
+            assert_eq!(strip.add(unpainted(top)), Progress::Moved);
+            assert_eq!(strip.add(painted(top)), Progress::Still);
+        }
+
+        assert_eq!(rested(strip, 5 * LINE), text_rows(0, 5 * LINE + TALL_VIEW));
+    }
+
+    #[test]
+    fn a_shot_taken_while_the_window_scrolls_does_not_repeat_the_page() {
+        let whole = |top: usize| text_rows(top, top + TALL_VIEW);
+        let page = text_rows(0, 5 * LINE + TALL_VIEW);
+
+        for tear in 1..TALL_VIEW {
+            let cut = tear * WIDTH as usize;
+            let mut down = Strip::new(text_shot(whole(0)), NO_LIMIT, Way::Down);
+            let mut up = Strip::new(text_shot(whole(5 * LINE)), NO_LIMIT, Way::Up);
+
+            for top in (LINE..=5 * LINE).step_by(LINE) {
+                down.add(text_shot([&whole(top)[..cut], &whole(top - LINE)[cut..]].concat()));
+                down.add(text_shot(whole(top)));
+                up.add(text_shot([&whole(6 * LINE - top)[..cut], &whole(5 * LINE - top)[cut..]].concat()));
+                up.add(text_shot(whole(5 * LINE - top)));
+            }
+
+            assert!(rested(down, 5 * LINE) == page, "down, torn at {tear}");
+            assert!(rested(up, 0) == page, "up, torn at {tear}");
+        }
     }
 
     #[test]
