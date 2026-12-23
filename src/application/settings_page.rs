@@ -44,7 +44,7 @@ const NEWS_PADDING: i32 = 8;
 const MARK_GAP: i32 = 10;
 const HOTKEY_ROWS: i32 = 4;
 const KEY_GROUPS: i32 = 2;
-const KEY_ROWS: i32 = 9;
+const KEY_ROWS: i32 = 10;
 const HOTKEYS_HEIGHT: i32 = HOTKEY_ROWS * HOTKEY_ROW_HEIGHT
     + KEY_GROUPS * (GROUP_GAP + GROUP_LABEL_HEIGHT + GROUP_LABEL_GAP + 2 * KEY_CARD_PADDING)
     + KEY_ROWS * KEY_ROW_HEIGHT;
@@ -61,8 +61,8 @@ const KEY_GAP: i32 = 4;
 const HOTKEY_ROW_HEIGHT: i32 = 46;
 const KEY_COLUMNS: i32 = 2;
 const KEY_COLUMN_GAP: i32 = 32;
-const KEY_ROW_HEIGHT: i32 = 30;
-const KEY_CARD_PADDING: i32 = 7;
+const KEY_ROW_HEIGHT: i32 = 28;
+const KEY_CARD_PADDING: i32 = 5;
 const COPY_KEY: &str = "Enter";
 const APP_NAME: &str = "capta";
 const LAST_AREA_KEY: &str = "U";
@@ -87,7 +87,7 @@ const FULL_HD: Size = Size { width: 1920, height: 1080 };
 const BITS_PER_BYTE: u64 = 8;
 const SECONDS_PER_MINUTE: u64 = 60;
 const BYTES_PER_MEGABYTE: u64 = 1_000_000;
-const DRAWING_TOOLS: [Tool; 12] = [
+const DRAWING_TOOLS: [Tool; 13] = [
     Tool::Stroke(Stroke::Pen),
     Tool::Stroke(Stroke::Marker),
     Tool::Stroke(Stroke::Arrow),
@@ -99,6 +99,7 @@ const DRAWING_TOOLS: [Tool; 12] = [
     Tool::Stroke(Stroke::Pixelate),
     Tool::Stroke(Stroke::Blur),
     Tool::Stroke(Stroke::Spotlight),
+    Tool::Stroke(Stroke::Magnifier),
     Tool::Select,
 ];
 const EXAMPLE_COLOR: Color = Color { red: 0xF9, green: 0x73, blue: 0x16 };

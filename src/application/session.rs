@@ -43,7 +43,7 @@ use crate::domain::{
         square_around,
     },
     shapes::{
-        Backing, Badge, Color, Extra, Font, Ink, Measures, PALETTE, Shape, Stroke, Text, Thickening, Tool, unlit,
+        Backing, Badge, Color, Extra, Font, Ink, Measures, PALETTE, Shape, Stage, Stroke, Text, Thickening, Tool, unlit,
     },
     spine::Spine,
     styles::{Style, StyleChange},
@@ -88,7 +88,7 @@ const GUIDE_RUN: i32 = 48;
 const GUIDE_LABEL_OFFSET: i32 = 16;
 const GUIDE_REACH: i32 = 3;
 
-const TOOL_KEYS: [(Key, Tool); 12] = [
+const TOOL_KEYS: [(Key, Tool); 13] = [
     (Key::V, Tool::Select),
     (Key::P, Tool::Stroke(Stroke::Pen)),
     (Key::L, Tool::Stroke(Stroke::Line)),
@@ -99,6 +99,7 @@ const TOOL_KEYS: [(Key, Tool); 12] = [
     (Key::X, Tool::Stroke(Stroke::Pixelate)),
     (Key::S, Tool::Stroke(Stroke::Spotlight)),
     (Key::B, Tool::Stroke(Stroke::Blur)),
+    (Key::Z, Tool::Stroke(Stroke::Magnifier)),
     (Key::T, Tool::Text),
     (Key::N, Tool::Badge),
 ];
@@ -894,6 +895,7 @@ impl CaptureSession {
         self.refresh_paper();
         self.refresh_colors();
         self.refresh_backdrops();
+        self.refresh_lenses();
         let on_window = std::mem::take(&mut self.dirty_on_window);
         let on_picture = std::mem::take(&mut self.dirty);
 
@@ -1344,6 +1346,7 @@ impl CaptureSession {
 
     fn drag_picked(&mut self, at: Point, dragged_area: DraggedArea, is_straight: bool) {
         let (bounds, gap) = (self.room_to_draw(), self.picture_px(OUTLINE_GAP));
+        let room = self.room_in_sight();
         let text_measure = Rc::clone(&self.text_measure);
         let picked_end = PICKED_ENDS[usize::from(is_straight)];
         let picked_pointer = PICKED_POINTERS[usize::from(is_straight)];
@@ -1352,7 +1355,11 @@ impl CaptureSession {
             Grab::Frame(drag @ Drag::Resize { .. }) => {
                 reframe(layer, dragged_area(drag, at, bounds).deflated(gap), text_measure.as_ref())
             }
-            Grab::Frame(drag) => refit(layer, dragged_area(drag, at, bounds).deflated(gap), text_measure.as_ref()),
+            Grab::Frame(drag) => {
+                let whole = || refit(layer, dragged_area(drag, at, bounds).deflated(gap), text_measure.as_ref());
+
+                drag.grabbed_at().and_then(|grab| pulled_to(layer, (grab, at), room)).unwrap_or_else(whole)
+            }
             Grab::End(end) => with_end_at(layer, end, picked_end(layer.as_ref(), end, at).clamped(bounds)),
             Grab::Pointer => with_pointer_at(layer, picked_pointer(layer.as_ref(), at).clamped(bounds)),
         };
@@ -1589,10 +1596,26 @@ impl CaptureSession {
     }
 
     fn start_stroke(&mut self, stroke: Stroke, at: Point) {
-        let shape = stroke.start(at, self.ink());
-        let styled = shape.with_extras(self.style().extras);
+        let drawn = self.staged(stroke.start(at, self.ink()), self.style());
 
-        self.begin_shape(styled.unwrap_or(shape));
+        self.begin_shape(drawn);
+    }
+
+    fn staged(&self, shape: Box<dyn Shape>, style: Style) -> Box<dyn Shape> {
+        let styled = shape.with_extras(style.extras).unwrap_or(shape);
+        let stage = Stage {
+            room: self.room_in_sight(),
+            scale: self.scale,
+            zoom: drawing_sizes::zoom(style),
+        };
+
+        styled.staged(stage).unwrap_or(styled)
+    }
+
+    fn room_in_sight(&self) -> Rect {
+        let area = self.chosen_area().unwrap_or(self.bounds);
+
+        self.viewport.area_on_picture(self.viewport.stage()).intersection(area).unwrap_or(area)
     }
 
     fn start_badge(&mut self, at: Point) {
@@ -1693,7 +1716,8 @@ impl CaptureSession {
             Button::Extra(extra) => self.toggle_extra(extra),
             Button::Color(index) => self.choose_color(index),
             Button::AnyColor => self.toggle_colors(),
-            Button::Size(index) => self.choose_size(index),
+            Button::Size(index) | Button::Zoom(index) => self.choose_size(index),
+            Button::Round(is_round) => self.choose_glass(is_round),
             Button::HideData => self.hide_all(),
             Button::Backdrop => self.toggle_backdrops(),
             Button::Delete => self.delete_picked(),
@@ -1872,8 +1896,11 @@ impl CaptureSession {
             return Reaction::Continue;
         };
 
-        let ink = drawing_sizes::ink(self.choices.style_of(tool), self.scale);
-        self.change_picked(|layer| Rc::from(redrawn(stroke, layer.bounds(), ink)));
+        let style = self.choices.style_of(tool);
+        let ink = drawing_sizes::ink(style, self.scale);
+        let area = self.picking.picked().map(|layer| layer.detail().unwrap_or(layer.bounds()));
+        let turned = area.map(|area| Layer::from(redrawn(self.staged(stroke.start(area.origin(), ink), style), area)));
+        self.change_picked(|layer| turned.unwrap_or_else(|| Rc::clone(layer)));
         self.refresh_toolbar();
 
         Reaction::Continue
@@ -1895,7 +1922,8 @@ impl CaptureSession {
     }
 
     fn choose_size(&mut self, index: usize) -> Reaction {
-        self.restyle(StyleChange { thickness: preset_thickness(index), ..StyleChange::default() });
+        let thickness = preset_thickness(self.styled_tool(), index);
+        self.restyle(StyleChange { thickness, ..StyleChange::default() });
         self.resize_picked();
         let height = self.font().height;
         self.edit_text(|text| text.set_font(Font { height, ..text.font() }));
@@ -2271,6 +2299,14 @@ impl CaptureSession {
         Reaction::Continue
     }
 
+    fn choose_glass(&mut self, is_round: bool) -> Reaction {
+        if self.toolbar().is_active(Button::Round(is_round)) {
+            return Reaction::Continue;
+        }
+
+        self.toggle_extra(Extra::Round)
+    }
+
     fn toggle_extra(&mut self, extra: Extra) -> Reaction {
         let extras = self.toolbar().shown_extras().toggled(extra);
         self.restyle(StyleChange { extras: Some(extras), ..StyleChange::default() });
@@ -2310,7 +2346,12 @@ impl CaptureSession {
 
     fn nudge_picked(&mut self, by: Point) {
         let (bounds, text_measure) = (self.room_to_draw(), Rc::clone(&self.text_measure));
-        let nudge = |layer: &Layer| refit(layer, layer.bounds().nudged(by, bounds), text_measure.as_ref());
+        let nudge = |layer: &Layer| {
+            let shift = shift_between(layer.outlined(), layer.outlined().nudged(by, bounds));
+
+            refit(layer, layer.bounds().translated(shift), text_measure.as_ref())
+        };
+
         self.alter_picked(nudge, Layers::nudge);
     }
 
@@ -2814,6 +2855,13 @@ impl CaptureSession {
         self.dirty.extend(veiled);
     }
 
+    fn refresh_lenses(&mut self) {
+        let is_changed = |detail: &Rect| self.dirty.iter().any(|area| area.intersection(*detail).is_some());
+        let shows_a_change = |shape: &&(dyn Shape + 'static)| shape.detail().as_ref().is_some_and(is_changed);
+        let lenses: Vec<Rect> = self.shapes().filter(shows_a_change).map(Shape::bounds).collect();
+        self.dirty.extend(lenses);
+    }
+
     fn refresh_paper(&mut self) {
         let (before, paper) = (self.viewport, self.paper());
 
@@ -3063,12 +3111,19 @@ impl CaptureSession {
     }
 }
 
-fn redrawn(stroke: Stroke, area: Rect, ink: Ink) -> Box<dyn Shape> {
-    let [from, _, to, _] = area.corners();
-    let mut shape = stroke.start(from, ink);
+fn redrawn(mut shape: Box<dyn Shape>, area: Rect) -> Box<dyn Shape> {
+    let [_, _, to, _] = area.corners();
     shape.extend(to);
 
     shape
+}
+
+fn pulled_to(layer: &Layer, (grab, to): (Point, Point), room: Rect) -> Option<Layer> {
+    if grab == to {
+        return layer.detail().map(|_| Rc::clone(layer));
+    }
+
+    layer.pulled(grab, to, room).map(Rc::from)
 }
 
 fn changed_band(before: Rect, after: Rect, reach: i32) -> Vec<Rect> {
@@ -6068,6 +6123,147 @@ mod tests {
         session.key(Key::Z, CONTROL);
 
         assert_eq!(tools(&session), [Tool::Stroke(Stroke::Blur)]);
+    }
+
+    const LENS: Button = Button::Tool(Tool::Stroke(Stroke::Magnifier));
+
+    fn magnifying(from: Point, to: Point) -> CaptureSession {
+        let mut session = selected();
+        session.key(Key::Z, NO_MODIFIERS);
+        drag(&mut session, from, to);
+
+        session
+    }
+
+    fn lens_of(session: &CaptureSession) -> [Rect; 2] {
+        let lens = session.shapes().find_map(|shape| match drawing_of(shape)[..] {
+            [Drawn::Magnified(lens)] => Some(lens),
+            _ => None,
+        });
+
+        lens.map(|lens| [lens.detail.area(), lens.glass.area()]).unwrap()
+    }
+
+    #[test]
+    fn z_takes_the_magnifier_and_control_z_still_undoes() {
+        let mut session = magnifying(point(500, 200), point(580, 230));
+
+        assert!(is_active(&session, LENS));
+        assert_eq!(lens_of(&session)[0], Rect { left: 500, top: 200, right: 580, bottom: 230 });
+        assert_eq!(lens_of(&session)[1].size(), Size { width: 240, height: 90 });
+
+        session.key(Key::Z, CONTROL);
+
+        assert_eq!(session.shapes().count(), 0);
+        assert!(is_active(&session, LENS));
+    }
+
+    #[test]
+    fn the_glass_stays_inside_the_chosen_area_wherever_the_detail_is() {
+        for from in [point(410, 110), point(910, 110), point(410, 460), point(915, 465)] {
+            let session = magnifying(from, from.translated(point(80, 30)));
+            let [detail, glass] = lens_of(&session);
+
+            assert_eq!(glass.intersection(AREA), Some(glass));
+            assert_eq!(glass.intersection(detail), None);
+        }
+    }
+
+    #[test]
+    fn dragging_the_glass_leaves_the_detail_and_one_undo_puts_it_back() {
+        let mut session = magnifying(point(500, 200), point(580, 230));
+        let [detail, glass] = lens_of(&session);
+        session.key(Key::Escape, NO_MODIFIERS);
+        drag(&mut session, glass.center(), glass.center().translated(point(20, 40)));
+
+        assert_eq!(lens_of(&session), [detail, glass.translated(point(20, 40))]);
+
+        drag(&mut session, detail.center(), detail.center().translated(point(-30, 10)));
+
+        assert_eq!(lens_of(&session), [detail.translated(point(-30, 10)), glass.translated(point(20, 40))]);
+
+        session.key(Key::Z, CONTROL);
+        session.key(Key::Z, CONTROL);
+
+        assert_eq!(lens_of(&session), [detail, glass]);
+    }
+
+    #[test]
+    fn a_click_on_a_lens_picks_it_without_changing_it() {
+        let mut session = magnifying(point(500, 200), point(580, 230));
+        let before = lens_of(&session);
+        session.key(Key::Escape, NO_MODIFIERS);
+        drag(&mut session, before[1].center(), before[1].center());
+
+        assert!(session.picking.picked().is_some());
+        assert_eq!(lens_of(&session), before);
+        assert!(is_active(&session, Button::Zoom(1)) && is_active(&session, Button::Round(false)));
+    }
+
+    #[test]
+    fn a_picked_lens_takes_another_zoom_and_shape_and_the_next_one_starts_with_them() {
+        let mut session = magnifying(point(500, 200), point(580, 230));
+        session.key(Key::Escape, NO_MODIFIERS);
+        let middle = lens_of(&session)[1].center();
+        drag(&mut session, middle, middle);
+        click(&mut session, Button::Zoom(0));
+
+        assert_eq!(lens_of(&session)[1].size(), Size { width: 160, height: 60 });
+
+        click(&mut session, Button::Round(true));
+
+        assert_eq!(lens_of(&session)[1].size(), Size { width: 160, height: 160 });
+        assert!(is_active(&session, Button::Zoom(0)) && is_active(&session, Button::Round(true)));
+
+        click(&mut session, Button::Round(true));
+
+        assert_eq!(lens_of(&session)[1].size(), Size { width: 160, height: 160 });
+
+        session.key(Key::Delete, NO_MODIFIERS);
+        session.key(Key::Z, NO_MODIFIERS);
+        drag(&mut session, point(600, 300), point(640, 340));
+
+        assert_eq!(lens_of(&session)[1].size(), Size { width: 80, height: 80 });
+    }
+
+    #[test]
+    fn a_picked_mosaic_turns_into_a_lens_over_the_same_detail_and_back() {
+        let area = Rect { left: 700, top: 300, right: 780, bottom: 330 };
+        let mut session = selected();
+        session.key(Key::X, NO_MODIFIERS);
+        drag(&mut session, area.origin(), point(area.right, area.bottom));
+        session.key(Key::Escape, NO_MODIFIERS);
+        drag(&mut session, area.center(), area.center());
+        click(&mut session, Button::Variant(Tool::Stroke(Stroke::Magnifier)));
+
+        assert_eq!(lens_of(&session)[0], area);
+
+        click(&mut session, Button::Variant(Tool::Stroke(Stroke::Pixelate)));
+
+        assert_eq!(shape_bounds(&session), [area]);
+    }
+
+    #[test]
+    fn nudging_a_lens_by_the_edge_of_the_area_moves_it_by_one_pixel_and_not_by_its_shadow() {
+        let mut session = magnifying(point(410, 110), point(490, 140));
+        let before = lens_of(&session);
+        session.key(Key::Escape, NO_MODIFIERS);
+        drag(&mut session, before[1].center(), before[1].center());
+        session.key(Key::Right, NO_MODIFIERS);
+
+        assert_eq!(lens_of(&session), before.map(|area| area.translated(point(1, 0))));
+    }
+
+    #[test]
+    fn hiding_what_a_lens_shows_repaints_the_lens() {
+        let mut session = magnifying(point(500, 200), point(580, 230));
+        let glass = lens_of(&session)[1];
+        session.key(Key::X, NO_MODIFIERS);
+        session.take_dirty();
+        drag(&mut session, point(490, 190), point(560, 240));
+
+        assert_eq!(session.shapes().count(), 2);
+        assert!(session.take_dirty().iter().any(|area| area.intersection(glass) == Some(glass)));
     }
 
     #[test]

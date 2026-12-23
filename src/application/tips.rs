@@ -12,6 +12,8 @@ pub fn tip_text(button: Button, texts: &Texts) -> &'static str {
         Button::Color(index) => texts.colors.get(index).copied().unwrap_or_default(),
         Button::AnyColor => texts.any_color,
         Button::Size(index) => texts.sizes.get(index).copied().unwrap_or_default(),
+        Button::Zoom(index) => texts.zooms.get(index).copied().unwrap_or_default(),
+        Button::Round(is_round) => texts.glasses[usize::from(is_round)],
         Button::HideData => texts.hide_one,
         Button::Backdrop => texts.backdrop,
         Button::Delete => texts.delete,
@@ -49,6 +51,7 @@ pub fn tool_tip(tool: Tool, texts: &Texts) -> &'static str {
         Tool::Stroke(Stroke::Pixelate) => texts.pixelate,
         Tool::Stroke(Stroke::Spotlight) => texts.spotlight,
         Tool::Stroke(Stroke::Blur) => texts.blur,
+        Tool::Stroke(Stroke::Magnifier) => texts.magnifier,
         Tool::Text => texts.text,
         Tool::Badge => texts.badge,
         Tool::Measure => texts.measures,
@@ -67,7 +70,7 @@ pub fn with_shift_hint(tip: &str, button: Button, texts: &Texts) -> String {
 fn shift_hint(tool: Tool, texts: &Texts) -> Option<&'static str> {
     match tool {
         Tool::Stroke(Stroke::Pen | Stroke::Line | Stroke::Arrow | Stroke::Marker) => Some(texts.shift_straight),
-        Tool::Stroke(Stroke::Rectangle | Stroke::Pixelate | Stroke::Spotlight | Stroke::Blur) => {
+        Tool::Stroke(Stroke::Rectangle | Stroke::Pixelate | Stroke::Spotlight | Stroke::Blur | Stroke::Magnifier) => {
             Some(texts.shift_square)
         }
         Tool::Stroke(Stroke::Ellipse) => Some(texts.shift_circle),

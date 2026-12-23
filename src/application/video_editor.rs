@@ -472,7 +472,7 @@ impl VideoEditor {
     }
 
     fn size_of(&self, tool: Tool) -> usize {
-        nearest_preset(self.style_of(tool).thickness).unwrap_or_default()
+        nearest_preset(tool, self.style_of(tool).thickness).unwrap_or_default()
     }
 
     pub fn dividers(&self) -> Vec<Rect> {
@@ -834,7 +834,7 @@ impl VideoEditor {
     }
 
     fn choose_size(&mut self, size: usize) {
-        let Some(thickness) = preset_thickness(size) else {
+        let Some(thickness) = self.styled_tool().and_then(|tool| preset_thickness(tool, size)) else {
             return;
         };
 

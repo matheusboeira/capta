@@ -1,15 +1,21 @@
 use super::{
     geometry::Scale,
-    shapes::{FULL_OPACITY, Font, Ink, Shape, Sizes, Thickening, Tool},
+    shapes::{FULL_OPACITY, Font, Ink, LEAST_ZOOM, MOST_ZOOM, ONCE, Shape, Sizes, Stroke, Thickening, Tool},
     styles::{MAXIMUM_THICKNESS, MINIMUM_THICKNESS, Style},
 };
 
+pub const LENS: Tool = Tool::Stroke(Stroke::Magnifier);
+
 const SIZE_PRESETS: [i32; 3] = [2, 4, 8];
+const ZOOM_PRESETS: [i32; 3] = [2, 3, 4];
 const THICKNESS_STEP: i32 = 1;
 const STEPS_PAST_ANY_SIZE: i32 = 1 << 20;
 const STROKE_GROWTH: Growth = Growth { base: 0, per_thickness: 1 };
 const TEXT_GROWTH: Growth = Growth { base: 10, per_thickness: 3 };
 const BADGE_GROWTH: Growth = Growth { base: 14, per_thickness: 3 };
+const ZOOM_GROWTH: Growth = Growth { base: 0, per_thickness: ONCE };
+const ZOOMS: Sizes = Sizes { step: ONCE / 2, least: LEAST_ZOOM, most: MOST_ZOOM };
+const NOT_SCALED: Scale = Scale::from_dpi(96);
 
 #[derive(Clone, Copy)]
 struct Growth {
@@ -58,12 +64,17 @@ pub fn badge_diameter(style: Style, scale: Scale) -> i32 {
     scale.px(BADGE_GROWTH.size(style.thickness))
 }
 
+pub fn zoom(style: Style) -> i32 {
+    ZOOM_GROWTH.size(style.thickness).clamp(LEAST_ZOOM, MOST_ZOOM)
+}
+
 pub fn thickening(steps: i32, scale: Scale) -> Thickening {
     Thickening {
         steps,
         stroke: STROKE_GROWTH.sizes(scale),
         text: TEXT_GROWTH.sizes(scale),
         badge: BADGE_GROWTH.sizes(scale),
+        zoom: ZOOMS,
     }
 }
 
@@ -73,6 +84,7 @@ pub fn exactly(thickness: i32, scale: Scale) -> [Thickening; 2] {
         stroke: STROKE_GROWTH.only(thickness, scale),
         text: TEXT_GROWTH.only(thickness, scale),
         badge: BADGE_GROWTH.only(thickness, scale),
+        zoom: ZOOM_GROWTH.only(thickness, NOT_SCALED),
     })
 }
 
@@ -80,24 +92,31 @@ pub fn wheeled_thickness(thickness: i32, steps: i32) -> i32 {
     (thickness + steps * THICKNESS_STEP).clamp(MINIMUM_THICKNESS, MAXIMUM_THICKNESS)
 }
 
-pub fn preset_thickness(index: usize) -> Option<i32> {
-    SIZE_PRESETS.get(index).copied()
+pub fn preset_thickness(tool: Tool, index: usize) -> Option<i32> {
+    presets(tool).get(index).copied()
 }
 
-pub fn nearest_preset(thickness: i32) -> Option<usize> {
-    nearest(SIZE_PRESETS, thickness)
+pub fn nearest_preset(tool: Tool, thickness: i32) -> Option<usize> {
+    nearest(presets(tool), thickness)
 }
 
 pub fn preset_of(shape: &dyn Shape, scale: Scale) -> Option<usize> {
-    let growth = growth_of(shape.tool());
+    let tool = shape.tool();
+    let growth = growth_of(tool);
+    let scale = [scale, NOT_SCALED][usize::from(tool == LENS)];
 
-    nearest(SIZE_PRESETS.map(|preset| scale.px(growth.size(preset))), shape.thickness()?)
+    nearest(presets(tool).map(|preset| scale.px(growth.size(preset))), shape.thickness()?)
+}
+
+fn presets(tool: Tool) -> [i32; 3] {
+    [SIZE_PRESETS, ZOOM_PRESETS][usize::from(tool == LENS)]
 }
 
 fn growth_of(tool: Tool) -> Growth {
     match tool {
         Tool::Text => TEXT_GROWTH,
         Tool::Badge => BADGE_GROWTH,
+        LENS => ZOOM_GROWTH,
         Tool::Stroke(_) | Tool::Measure | Tool::Select => STROKE_GROWTH,
     }
 }
@@ -112,8 +131,8 @@ fn nearest(sizes: [i32; 3], wanted: i32) -> Option<usize> {
 mod tests {
     use super::*;
     use crate::domain::{
-        geometry::{Point, Size},
-        shapes::{Backing, Badge, Extras, PALETTE, Stroke, Text},
+        geometry::{Point, Rect, Size},
+        shapes::{Backing, Badge, Extras, PALETTE, Stage, Stroke, Text},
     };
 
     const STYLE: Style = Style {
@@ -136,8 +155,19 @@ mod tests {
     fn the_wheel_stays_within_the_thinnest_and_thickest_and_lands_on_the_nearest_preset() {
         assert_eq!(wheeled_thickness(MAXIMUM_THICKNESS, 3), MAXIMUM_THICKNESS);
         assert_eq!(wheeled_thickness(MINIMUM_THICKNESS, -3), MINIMUM_THICKNESS);
-        assert_eq!([3, 7, 20].map(nearest_preset), [Some(0), Some(2), Some(2)]);
-        assert_eq!(preset_thickness(3), None);
+        let nearest_of = |tool: Tool| [3, 7, 20].map(|thickness| nearest_preset(tool, thickness));
+
+        assert_eq!(nearest_of(Tool::Text), [Some(0), Some(2), Some(2)]);
+        assert_eq!(nearest_of(LENS), [Some(1), Some(2), Some(2)]);
+        assert_eq!([Tool::Text, LENS].map(|tool| preset_thickness(tool, 2)), [Some(8), Some(4)]);
+        assert_eq!(preset_thickness(Tool::Text, 3), None);
+    }
+
+    fn lens_at(preset: usize, scale: Scale) -> Box<dyn Shape> {
+        let room = Rect { left: 0, top: 0, right: 4000, bottom: 4000 };
+        let zoom = zoom(Style { thickness: ZOOM_PRESETS[preset], ..STYLE });
+
+        Stroke::Magnifier.start(Point::default(), ink(STYLE, scale)).staged(Stage { room, scale, zoom }).unwrap()
     }
 
     fn drawn_at(preset: usize, scale: Scale) -> Vec<Box<dyn Shape>> {
@@ -156,6 +186,7 @@ mod tests {
             strokes.map(|stroke| stroke.start(Point::default(), ink(style, scale))).into();
         shapes.push(Box::new(Text::new(Point::default(), font(style, scale))));
         shapes.push(Box::new(Badge::new(Point::default(), 1, style.color, badge_diameter(style, scale))));
+        shapes.push(lens_at(preset, scale));
 
         shapes
     }
@@ -167,7 +198,7 @@ mod tests {
         for scale in [96, 120, 144, 168, 192, 240].map(Scale::from_dpi) {
             for (from, to) in [(0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)] {
                 for (shape, wanted) in drawn_at(from, scale).iter().zip(drawn_at(to, scale)) {
-                    let [up, down] = exactly(SIZE_PRESETS[to], scale);
+                    let [up, down] = exactly(presets(shape.tool())[to], scale);
                     let resized = shape.thickened(up, &measure).thickened(down, &measure);
 
                     assert_eq!(preset_of(shape.as_ref(), scale), Some(from), "{:?} {scale:?}", shape.tool());

@@ -2,15 +2,16 @@ use std::str::SplitWhitespace;
 
 use super::{
     Backing, Badge, Color, Extras, Font, Ink, Shape, Span, Stroke, Text, arrow::Arrow, blur::Blur, ellipse::Ellipse,
-    freehand::Freehand, line::Line, pixelation::Pixelation, rectangle::Rectangle, spotlight::Spotlight,
+    freehand::Freehand, line::Line, magnifier::Magnifier, pixelation::Pixelation, rectangle::Rectangle,
+    spotlight::Spotlight,
 };
-use crate::domain::geometry::{Point, Size};
+use crate::domain::geometry::{Point, Scale, Size};
 
 pub type Words<'a> = SplitWhitespace<'a>;
 
 type Reader = fn(&mut Words<'_>) -> Option<Box<dyn Shape>>;
 
-const READERS: [(&str, Reader); 11] = [
+const READERS: [(&str, Reader); 12] = [
     ("pen", |words| Freehand::read(Stroke::Pen, words)),
     ("marker", |words| Freehand::read(Stroke::Marker, words)),
     ("line", Line::read),
@@ -20,6 +21,7 @@ const READERS: [(&str, Reader); 11] = [
     ("pixelate", Pixelation::read),
     ("blur", Blur::read),
     ("spotlight", Spotlight::read),
+    ("magnifier", Magnifier::read),
     ("text", Text::read),
     ("badge", Badge::read),
 ];
@@ -156,6 +158,16 @@ impl Notation for Size {
     }
 }
 
+impl Notation for Scale {
+    fn write(&self, words: &mut Vec<String>) {
+        self.dpi().write(words);
+    }
+
+    fn read(words: &mut Words<'_>) -> Option<Scale> {
+        i32::read(words).map(Scale::from_dpi)
+    }
+}
+
 impl Notation for Span {
     fn write(&self, words: &mut Vec<String>) {
         self.ends().iter().for_each(|end| end.write(words));
@@ -237,7 +249,7 @@ mod tests {
     use crate::domain::shapes::{EXTRAS, PALETTE, tests::drawing_of};
 
     const AT: Point = Point { x: -12, y: 40 };
-    const STROKES: [Stroke; 9] = [
+    const STROKES: [Stroke; 10] = [
         Stroke::Pen,
         Stroke::Line,
         Stroke::Arrow,
@@ -247,6 +259,7 @@ mod tests {
         Stroke::Pixelate,
         Stroke::Spotlight,
         Stroke::Blur,
+        Stroke::Magnifier,
     ];
 
     fn strokes() -> Vec<Box<dyn Shape>> {

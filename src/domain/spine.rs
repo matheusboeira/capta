@@ -1,6 +1,8 @@
 use super::{
     geometry::{Point, Rect, Scale, Size},
-    toolbar::{Anchor, BarLook, Button, Contents, EFFECTS, Layout, Metrics, Options, OptionsEnd, Place, Placement},
+    toolbar::{
+        Anchor, BarLook, Button, Contents, EFFECTS, Layout, Metrics, Options, OptionsEnd, Place, Placement, WORD_HEIGHT,
+    },
 };
 
 const WIDTH: i32 = 56;
@@ -16,10 +18,10 @@ const CHOICES: Grid = Grid { columns: 2, cell: Size { width: 26, height: 28 }, g
 const TOOL_COUNT: usize = 9;
 const COLOR_COUNT: usize = 8;
 const SIZE_COUNT: usize = 3;
-const MOST_CHOICES: usize = EFFECTS.len() + 1;
+const MOST_CHOICES: usize = 4;
 const HISTORY_COUNT: usize = 2;
 const NOTICE_LIFT: i32 = 3;
-const WORD_HEIGHT: i32 = 10;
+const HIDING_HEIGHT: i32 = 10;
 
 const ROOMY: Stack = Stack {
     tools: Grid { columns: 1, cell: Size { width: 38, height: 38 }, gap: 2 },
@@ -115,6 +117,10 @@ impl Stack {
         self.divider() + DIVIDER.cell.height + AFTER_THE_DIVIDER
     }
 
+    fn hiding(self) -> i32 {
+        self.colors() + CHOICES.height(EFFECTS.len())
+    }
+
     fn sizes(self) -> i32 {
         self.colors() + COLORS.height(COLOR_COUNT) + divider_room()
     }
@@ -177,14 +183,18 @@ impl Spine {
     fn option_parts(&self, options: &Options, stack: Stack, panel: Rect) -> Vec<OptionPart> {
         let offered = options.slots.concat();
         let is_a_color = |one: &Button| matches!(one, Button::Color(_) | Button::AnyColor);
+        let is_an_effect = |one: &Button| matches!(one, Button::Variant(tool) if EFFECTS.contains(tool));
+        let is_a_size = |one: &Button| matches!(one, Button::Size(_) | Button::Zoom(_));
         let (colors, others): (Vec<_>, Vec<_>) = offered.into_iter().partition(is_a_color);
-        let (sizes, choices): (Vec<_>, Vec<_>) = others.into_iter().partition(|one| matches!(one, Button::Size(_)));
+        let (effects, others): (Vec<_>, Vec<_>) = others.into_iter().partition(is_an_effect);
+        let (sizes, choices): (Vec<_>, Vec<_>) = others.into_iter().partition(is_a_size);
         let hiding = (options.at_the_end == OptionsEnd::HideData).then_some(Button::HideData);
         let down = |top: i32| self.down(panel, top);
 
         vec![
             (colors, COLORS, down(stack.colors())),
-            (hiding.into_iter().collect(), HIDE_DATA, down(stack.colors())),
+            (effects, CHOICES, down(stack.colors())),
+            (hiding.into_iter().collect(), HIDE_DATA, down(stack.hiding())),
             (sizes, stack.sizes, down(stack.sizes())),
             (choices, CHOICES, down(stack.choices())),
         ]
@@ -193,8 +203,8 @@ impl Spine {
     fn dividers(&self, parts: &[OptionPart], stack: Stack, panel: Rect) -> Vec<Rect> {
         let shown = [
             !parts.is_empty(),
-            has_buttons(parts.get(0..2)) && has_buttons(parts.get(2..3)),
             has_buttons(parts.get(0..3)) && has_buttons(parts.get(3..4)),
+            has_buttons(parts.get(0..4)) && has_buttons(parts.get(4..5)),
         ];
 
         let tops = shown.into_iter().zip(stack.divider_tops()).filter(|(is_shown, _)| *is_shown);
@@ -265,11 +275,15 @@ impl Placement for Spine {
     }
 
     fn phrased(&self, button: Button, words: String) -> Option<String> {
-        (button == Button::HideData).then(|| words.replacen(' ', "\n", 1))
+        match button {
+            Button::HideData => Some(words.replacen(' ', "\n", 1)),
+            Button::Zoom(_) => Some(words),
+            _ => None,
+        }
     }
 
-    fn word_height(&self) -> i32 {
-        WORD_HEIGHT
+    fn word_height(&self, button: Button) -> i32 {
+        if button == Button::HideData { HIDING_HEIGHT } else { WORD_HEIGHT }
     }
 }
 
@@ -277,6 +291,7 @@ impl Placement for Spine {
 mod tests {
     use super::*;
     use crate::domain::{
+        drawing_sizes::LENS,
         shapes::{Stroke, Tool},
         styles::TOOL_ORDER,
         toolbar::{LastChoices, Options, Subject, option_slots, tests::METRICS, tool_groups},
@@ -341,11 +356,16 @@ mod tests {
     }
 
     #[test]
-    fn no_line_stands_alone_where_a_tool_has_no_colors() {
-        let pixelate = spine(760, in_hand(PIXELATE));
+    fn the_effects_stand_where_the_colors_go_and_a_lens_has_its_zooms_and_shapes_after_them() {
+        let [pixelate, lens] = [PIXELATE, LENS].map(|tool| spine(760, in_hand(tool)));
         let rectangle = spine(760, in_hand(Tool::Stroke(Stroke::Rectangle)));
+        let top = |button: Button| area_of(&lens, button).top;
 
-        assert_eq!(pixelate.dividers, [rectangle.dividers[0], rectangle.dividers[2]]);
+        assert_eq!(pixelate.dividers, rectangle.dividers[..2]);
+        assert_eq!(lens.dividers, rectangle.dividers);
+        assert_eq!(top(Button::Variant(PIXELATE)), area_of(&rectangle, Button::Color(0)).top);
+        assert_eq!(top(Button::Zoom(0)), area_of(&rectangle, Button::Size(0)).top);
+        assert!(top(Button::Zoom(2)) < lens.dividers[2].top && lens.dividers[2].top < top(Button::Round(false)));
     }
 
     #[test]
@@ -394,14 +414,14 @@ mod tests {
     }
 
     #[test]
-    fn hiding_the_data_takes_the_place_of_the_colors_in_two_lines() {
+    fn hiding_the_data_stands_under_the_effects_in_two_lines() {
         let spine = Spine::new(Scale::from_dpi(96));
         let room = Rect { bottom: 760, ..STAGE };
         let layout = spine_at(Scale::from_dpi(96), room, &contents(in_hand(PIXELATE), OptionsEnd::HideData));
         let words = spine.phrased(Button::HideData, "Esconder os 3 dados".into());
 
-        assert_eq!(area_of(&layout, Button::HideData), Rect { left: 0, top: 417, right: 56, bottom: 457 });
-        assert!(area_of(&layout, Button::Size(0)).top > 457);
+        assert_eq!(area_of(&layout, Button::HideData), Rect { left: 0, top: 473, right: 56, bottom: 513 });
+        assert!(area_of(&layout, Button::Size(0)).top > 513);
         assert_eq!(words.as_deref(), Some("Esconder\nos 3 dados"));
         assert_eq!(spine.phrased(Button::Variant(PIXELATE), "Pixelar".into()), None);
     }

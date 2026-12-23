@@ -60,6 +60,10 @@ impl Shape for Pixelation {
         None
     }
 
+    fn hides(&self) -> bool {
+        true
+    }
+
     fn tool(&self) -> Tool {
         Tool::Stroke(Stroke::Pixelate)
     }

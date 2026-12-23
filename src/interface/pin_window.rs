@@ -893,7 +893,7 @@ mod tests {
             geometry::Size,
             image::Image,
             layers::Layer,
-            shapes::{Badge, Extra, Extras, Font, Ink, PALETTE, Stroke, Text},
+            shapes::{Badge, Extra, Extras, Font, Ink, PALETTE, Stage, Stroke, Text},
             texts::PORTUGUESE,
         },
         infrastructure::{
@@ -906,7 +906,7 @@ mod tests {
     const AREA: Rect = Rect { left: 100, top: 60, right: 560, bottom: 380 };
     const CURVE_ROUNDING: u8 = 10;
     const PIXELS_OFF: usize = 3;
-    const STROKES: [Stroke; 9] = [
+    const STROKES: [Stroke; 10] = [
         Stroke::Spotlight,
         Stroke::Pen,
         Stroke::Line,
@@ -916,6 +916,7 @@ mod tests {
         Stroke::Marker,
         Stroke::Pixelate,
         Stroke::Blur,
+        Stroke::Magnifier,
     ];
 
     fn screen() -> Frame {
@@ -931,7 +932,9 @@ mod tests {
             x: 120 + 140 * (index as i32 % 3),
             y: 80 + 90 * (index as i32 / 3),
         };
-        let mut shape = stroke.start(at, Ink { color, width: 6, opacity: 255 });
+        let stage = Stage { room: AREA, scale: Scale::from_dpi(96), zoom: 300 };
+        let started = stroke.start(at, Ink { color, width: 6, opacity: 255 });
+        let mut shape = started.staged(stage).unwrap_or(started);
         shape.extend(at.translated(Point { x: 60, y: 20 }));
         shape.extend(at.translated(Point { x: 110, y: 60 }));
         let styled = shape.with_extras(Extras::NONE.toggled(Extra::Rounded));

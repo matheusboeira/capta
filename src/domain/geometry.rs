@@ -338,6 +338,10 @@ impl Scale {
         Scale { dpi }
     }
 
+    pub fn dpi(self) -> i32 {
+        self.dpi
+    }
+
     pub fn px(self, logical: i32) -> i32 {
         logical * self.dpi / BASE_DPI
     }

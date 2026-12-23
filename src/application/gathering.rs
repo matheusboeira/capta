@@ -115,11 +115,11 @@ impl Gathering {
     }
 
     pub fn bounds(&self) -> Option<Rect> {
-        self.current().iter().map(|layer| layer.bounds()).reduce(Rect::union)
+        self.current().iter().map(|layer| layer.outlined()).reduce(Rect::union)
     }
 
     pub fn each(&self) -> Vec<Rect> {
-        self.current().iter().map(|layer| layer.bounds()).collect()
+        self.current().iter().map(|layer| layer.outlined()).collect()
     }
 
     pub fn each_at_rest(&self) -> Vec<Rect> {
@@ -131,11 +131,11 @@ impl Gathering {
     }
 
     pub fn start(&self) -> Option<Rect> {
-        self.group.iter().map(|layer| layer.bounds()).reduce(Rect::union)
+        self.group.iter().map(|layer| layer.outlined()).reduce(Rect::union)
     }
 
     fn outlines(&self) -> Vec<Rect> {
-        self.each().into_iter().chain(self.bounds()).collect()
+        self.current().iter().map(|layer| layer.bounds()).chain(self.bounds()).collect()
     }
 
     fn has_moved(&self) -> bool {
@@ -160,7 +160,7 @@ pub fn toggled(chosen: &[Layer], layer: Layer) -> Vec<Layer> {
 }
 
 pub fn touched_by(area: Rect, layers: &[Layer]) -> Vec<Layer> {
-    let is_touched = |layer: &&Layer| area.intersection(layer.bounds()).is_some();
+    let is_touched = |layer: &&Layer| area.intersection(layer.outlined()).is_some();
 
     layers.iter().filter(is_touched).cloned().collect()
 }

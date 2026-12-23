@@ -15,7 +15,7 @@ struct Cast {
     strength: f32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Card {
     area: Rect,
     radius: f32,
@@ -44,7 +44,19 @@ impl Card {
         (HALF_A_PIXEL - self.distance(at, 0.0)).clamp(0.0, 1.0)
     }
 
-    fn distance(self, at: Point, fall: f32) -> f32 {
+    pub fn area(self) -> Rect {
+        self.area
+    }
+
+    pub fn gap(self, at: Point) -> f32 {
+        self.distance(at, 0.0).max(0.0)
+    }
+
+    pub fn shadow(self, at: Point, fall: f32, spread: f32) -> f32 {
+        softened(self.distance(at, fall), spread)
+    }
+
+    pub fn distance(self, at: Point, fall: f32) -> f32 {
         let past = |place: i32, start: i32, length: i32, moved: f32| {
             let half = length as f32 / 2.0;
 
@@ -82,18 +94,18 @@ impl Shade {
         let soft = self.columns[(at.x - self.origin.x) as usize] * self.rows[(at.y - self.origin.y) as usize];
         let kept = |cast: Cast, share: f32| 1.0 - cast.strength * self.force * share;
 
-        kept(SOFT, soft) * kept(TIGHT, self.tight(at))
+        kept(SOFT, soft) * kept(TIGHT, self.card.shadow(at, TIGHT.fall, TIGHT.spread))
+    }
+}
+
+pub fn softened(distance: f32, spread: f32) -> f32 {
+    let spreads = distance / spread;
+
+    if spreads > FARTHEST_SPREADS {
+        return 0.0;
     }
 
-    fn tight(&self, at: Point) -> f32 {
-        let spreads = self.card.distance(at, TIGHT.fall) / TIGHT.spread;
-
-        if spreads > FARTHEST_SPREADS {
-            return 0.0;
-        }
-
-        share_below(-spreads)
-    }
+    share_below(-spreads)
 }
 
 fn share_below(spreads: f32) -> f32 {

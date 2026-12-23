@@ -25,6 +25,8 @@ pub const MARKER: Icon = Icon(marker);
 pub const PIXELATE: Icon = Icon(pixelate);
 pub const SPOTLIGHT: Icon = Icon(spotlight);
 pub const BLUR: Icon = Icon(blur);
+pub const MAGNIFIER: Icon = Icon(magnifier);
+pub const ROUND: Icon = Icon(round);
 pub const TEXT: Icon = Icon(text);
 pub const TEXT_ON_PLATE: Icon = Icon(text_on_plate);
 pub const BADGE: Icon = Icon(badge);
@@ -195,6 +197,17 @@ fn blur(path: &mut PathBuilder) {
     path.line_to(12.0, 3.5);
     path.close();
     arc(path, center, 3.0, 100.0, 170.0);
+}
+
+fn magnifier(path: &mut PathBuilder) {
+    path.push_circle(10.5, 10.5, 6.5);
+    lines(path, &[at(15.2, 15.2), at(20.5, 20.5)]);
+    lines(path, &[at(8.0, 10.5), at(13.0, 10.5)]);
+    lines(path, &[at(10.5, 8.0), at(10.5, 13.0)]);
+}
+
+fn round(path: &mut PathBuilder) {
+    path.push_circle(12.0, 12.0, 8.0);
 }
 
 fn text(path: &mut PathBuilder) {
@@ -627,7 +640,7 @@ fn handle(center: Vector, radius: f32, degrees: f32, reach: f32) -> Vector {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 58] = [
+    const ALL: [Icon; 60] = [
         SPEAKER,
         SPEAKER_OFF,
         MICROPHONE,
@@ -656,6 +669,8 @@ mod tests {
         PIXELATE,
         SPOTLIGHT,
         BLUR,
+        MAGNIFIER,
+        ROUND,
         TEXT,
         BADGE,
         BACKDROP,

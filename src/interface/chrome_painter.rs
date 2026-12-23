@@ -102,7 +102,9 @@ const COUNTDOWN_RING: f32 = 26.0;
 const COUNTDOWN_WIDTH: f32 = 2.0;
 const SMALL_ICON: i32 = 8;
 const CARD_ICONS: [Icon; 4] = [icons::PEN, icons::PIN, icons::SAVE, icons::CLOSE];
-const EXTRA_ICONS: [Icon; EXTRAS.len()] = [icons::TWO_HEADS, icons::FILLED, icons::ROUNDED, icons::SQUARE_ENDS];
+const EXTRA_ICONS: [Icon; EXTRAS.len()] =
+    [icons::TWO_HEADS, icons::FILLED, icons::ROUNDED, icons::SQUARE_ENDS, icons::ROUND];
+const GLASS_ICONS: [Icon; 2] = [icons::RECTANGLE, icons::ROUND];
 const RAINBOW_INSET: f32 = 5.5;
 const RAINBOW_GROWTH: f32 = 1.5;
 const RAINBOW_GAP: f32 = 1.25;
@@ -1527,6 +1529,8 @@ impl BarPainter<'_> {
             | Button::Color(_)
             | Button::AnyColor
             | Button::Size(_)
+            | Button::Zoom(_)
+            | Button::Round(_)
             | Button::HideData
             | Button::Delete => self.shape.option_inset,
             _ => self.shape.button_inset,
@@ -1661,7 +1665,8 @@ fn distance(one: Color, other: Color) -> u32 {
 fn icon(button: Button) -> Option<Icon> {
     match button {
         Button::Tool(tool) | Button::Variant(tool) => Some(tool_icon(tool)),
-        Button::Color(_) | Button::AnyColor | Button::Size(_) | Button::HideData => None,
+        Button::Color(_) | Button::AnyColor | Button::Size(_) | Button::Zoom(_) | Button::HideData => None,
+        Button::Round(is_round) => Some(GLASS_ICONS[usize::from(is_round)]),
         Button::Backdrop => Some(icons::BACKDROP),
         Button::Backing => Some(icons::TEXT_ON_PLATE),
         Button::Extra(extra) => Some(EXTRA_ICONS[extra as usize]),
@@ -1691,6 +1696,7 @@ fn tool_icon(tool: Tool) -> Icon {
         Tool::Stroke(Stroke::Pixelate) => icons::PIXELATE,
         Tool::Stroke(Stroke::Spotlight) => icons::SPOTLIGHT,
         Tool::Stroke(Stroke::Blur) => icons::BLUR,
+        Tool::Stroke(Stroke::Magnifier) => icons::MAGNIFIER,
         Tool::Text => icons::TEXT,
         Tool::Badge => icons::BADGE,
         Tool::Measure => icons::LINE,

@@ -7,6 +7,7 @@ use super::{
     tips::{name_and_key, tip_text},
 };
 use crate::domain::{
+    drawing_sizes::{LENS, preset_thickness},
     geometry::{Point, Rect, Scale, Size},
     styles::TOOL_ORDER,
     texts::Texts,
@@ -153,15 +154,17 @@ impl Bar {
     }
 
     pub fn text_on(&self, button: Button) -> Option<ItemText> {
-        let has_words = matches!(button, Button::Variant(tool) if EFFECTS.contains(&tool));
+        let words = match button {
+            Button::Variant(tool) if EFFECTS.contains(&tool) => name_and_key(tip_text(button, self.texts)).0.into(),
+            Button::Zoom(index) => format!("{}×", preset_thickness(LENS, index)?),
+            _ => return None,
+        };
 
-        let name = has_words.then(|| name_and_key(tip_text(button, self.texts)).0);
-
-        name.and_then(|name| self.written_on(button, name.into()))
+        self.written_on(button, words)
     }
 
     fn written_on(&self, button: Button, words: String) -> Option<ItemText> {
-        let height = self.scale.px(self.placement.word_height());
+        let height = self.scale.px(self.placement.word_height(button));
 
         self.placement.phrased(button, words).map(|words| ItemText { words, height })
     }

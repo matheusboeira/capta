@@ -123,7 +123,7 @@ impl Picking {
     pub fn hovered_bounds(&self) -> Option<Rect> {
         let hovered = self.hovered.as_ref().filter(|layer| !is_same(self.picked.as_ref(), Some(layer)));
 
-        hovered.map(|layer| layer.bounds())
+        hovered.map(|layer| layer.outlined())
     }
 }
 

@@ -2,6 +2,7 @@ use std::slice;
 
 use super::{
     backdrop::Backdrop,
+    drawing_sizes::LENS,
     geometry::{Point, Rect, Size},
     shapes::{Color, Extra, PALETTE, Stroke, Tool},
     styles::{FIRST_OWN_COLOR, Style, StyleChange, TOOL_ORDER, ToolStyles},
@@ -16,6 +17,8 @@ pub enum Button {
     Color(usize),
     AnyColor,
     Size(usize),
+    Zoom(usize),
+    Round(bool),
     HideData,
     Backdrop,
     Delete,
@@ -36,11 +39,13 @@ impl Button {
     pub fn restyles(self) -> bool {
         let is_a_color = matches!(self, Button::Color(_) | Button::AnyColor);
 
-        is_a_color || matches!(self, Button::Backing | Button::Extra(_) | Button::Size(_))
+        let is_a_size = matches!(self, Button::Size(_) | Button::Zoom(_));
+
+        is_a_color || is_a_size || matches!(self, Button::Backing | Button::Extra(_) | Button::Round(_))
     }
 }
 
-pub const EFFECTS: [Tool; 3] = [PIXELATE, SPOTLIGHT, BLUR];
+pub const EFFECTS: [Tool; 4] = [PIXELATE, SPOTLIGHT, BLUR, LENS];
 
 const PEN: Tool = Tool::Stroke(Stroke::Pen);
 const MARKER: Tool = Tool::Stroke(Stroke::Marker);
@@ -70,6 +75,8 @@ const COLORS: [Button; PALETTE.len() + 1] = [
 ];
 
 const SIZES: [Button; 3] = [Button::Size(0), Button::Size(1), Button::Size(2)];
+const ZOOMS: [Button; 3] = [Button::Zoom(0), Button::Zoom(1), Button::Zoom(2)];
+const GLASSES: [Button; 2] = [Button::Round(false), Button::Round(true)];
 const HISTORY: [Button; 2] = [Button::Undo, Button::Redo];
 const SCREEN_ENDINGS: &[&[Button]] =
     &[&[Button::Record, Button::Scroll], &[Button::CopyText, Button::Pin, Button::Save, Button::Copy, Button::Close]];
@@ -107,8 +114,8 @@ impl Metrics {
         match button {
             Button::Variant(tool) => self.variant_width(tool),
             Button::Color(_) | Button::AnyColor => self.color,
-            Button::Size(_) => self.size,
-            Button::Backing | Button::Extra(_) | Button::Delete => self.option,
+            Button::Size(_) | Button::Zoom(_) => self.size,
+            Button::Backing | Button::Extra(_) | Button::Round(_) | Button::Delete => self.option,
             _ => self.button,
         }
     }
@@ -191,10 +198,10 @@ pub trait Placement {
     fn tip_origin(&self, anchor: Anchor, tip: Size, gap: i32, bounds: Rect) -> Point;
     fn notice_origin(&self, beside: Rect, notice: Size, gap: i32, bounds: Rect) -> Point;
     fn phrased(&self, button: Button, words: String) -> Option<String>;
-    fn word_height(&self) -> i32;
+    fn word_height(&self, button: Button) -> i32;
 }
 
-const WORD_HEIGHT: i32 = 12;
+pub const WORD_HEIGHT: i32 = 12;
 
 pub struct Floating;
 
@@ -374,7 +381,7 @@ impl Placement for Floating {
         Some(words)
     }
 
-    fn word_height(&self) -> i32 {
+    fn word_height(&self, _button: Button) -> i32 {
         WORD_HEIGHT
     }
 }
@@ -453,21 +460,33 @@ pub fn option_slots(subject: Subject) -> Slots {
     let variants: Vec<Button> =
         family.into_iter().flat_map(|family| family.iter().map(|variant| Button::Variant(*variant))).collect();
     let backing: Vec<Button> = [Button::Backing].into_iter().filter(|_| tool == Tool::Text).collect();
-    let extras = [backing, extras_of(tool).iter().map(|extra| Button::Extra(*extra)).collect()].concat();
-    let sizes = SIZES.into_iter().filter(|_| tool != SPOTLIGHT).collect();
+    let extras = [backing, extras_of(tool)].concat();
+    let sizes = sizes_of(tool);
 
     match (EFFECTS.contains(&tool), is_picked) {
         (false, false) => [COLORS.to_vec(), sizes, [variants, extras].concat()],
         (false, true) => [COLORS.to_vec(), sizes, [extras, vec![Button::Delete]].concat()],
-        (true, false) => [variants, sizes, Vec::new()],
-        (true, true) => [variants, sizes, vec![Button::Delete]],
+        (true, false) => [variants, sizes, extras],
+        (true, true) => [variants, sizes, [extras, vec![Button::Delete]].concat()],
     }
 }
 
-pub fn extras_of(tool: Tool) -> &'static [Extra] {
+fn sizes_of(tool: Tool) -> Vec<Button> {
+    match tool {
+        SPOTLIGHT => Vec::new(),
+        LENS => ZOOMS.to_vec(),
+        _ => SIZES.to_vec(),
+    }
+}
+
+fn extras_of(tool: Tool) -> Vec<Button> {
+    if tool == LENS {
+        return GLASSES.to_vec();
+    }
+
     let found = TOOL_EXTRAS.iter().find(|(owner, _)| *owner == tool);
 
-    found.map_or(&[], |(_, extras)| extras)
+    found.into_iter().flat_map(|(_, extras)| extras.iter().map(|extra| Button::Extra(*extra))).collect()
 }
 
 fn group_options(is_picked: bool) -> Slots {
@@ -615,7 +634,7 @@ pub mod tests {
         option: 28,
         color: 26,
         size: 25,
-        effects: [60, 70, 50],
+        effects: [60, 70, 50, 40],
         group_gap: 9,
         option_gap: 15,
         title_gap: 8,
@@ -730,7 +749,8 @@ pub mod tests {
 
         assert_eq!(count(PEN), 8 + 3);
         assert_eq!(count(ARROW), 2 + 8 + 3 + 1);
-        assert_eq!(count(PIXELATE), 3 + 3);
+        assert_eq!(count(PIXELATE), 4 + 3);
+        assert_eq!(offered(LENS), [EFFECTS.map(Button::Variant).to_vec(), ZOOMS.to_vec(), GLASSES.to_vec()].concat());
         assert_eq!(offered(SPOTLIGHT), EFFECTS.map(Button::Variant));
     }
 
@@ -811,6 +831,25 @@ pub mod tests {
     }
 
     #[test]
+    fn dividers_part_the_effects_from_the_zooms_and_the_zooms_from_the_shapes_of_a_lens() {
+        for is_picked in [false, true] {
+            let layout = floating(SELECTION, Some(Subject { tool: LENS, is_picked }));
+            let between = |left: Button, right: Button| {
+                let gap = area_of(&layout, left).right..area_of(&layout, right).left;
+
+                let row = area_of(&layout, left);
+                let beside = layout.dividers.iter().filter(|divider| divider.top >= row.top);
+
+                beside.filter(|divider| gap.contains(&divider.left)).count()
+            };
+
+            assert_eq!(between(Button::Variant(LENS), Button::Zoom(0)), 1);
+            assert_eq!(between(Button::Zoom(2), Button::Round(false)), 1);
+            assert_eq!(between(Button::Zoom(0), Button::Zoom(2)), 0);
+        }
+    }
+
+    #[test]
     fn a_picked_drawing_offers_the_bin_and_no_other_kind_of_drawing() {
         let buttons = option_slots(Subject { tool: ARROW, is_picked: true }).concat();
 
@@ -825,7 +864,7 @@ pub mod tests {
         assert_eq!(LastChoices::default().tool(), PEN);
         assert_eq!(choices.tool(), Tool::Badge);
         assert_eq!(LastChoices::default().with_tool_at(choices.tool_position()).tool(), Tool::Badge);
-        assert_eq!(LastChoices::default().with_tool_at(99).tool(), BLUR);
+        assert_eq!(LastChoices::default().with_tool_at(99).tool(), LENS);
     }
 
     #[test]
@@ -841,8 +880,8 @@ pub mod tests {
     fn stored_choices_past_the_last_variant_fall_back_to_it() {
         let choices = LastChoices::from_positions([5, 1, 9]);
 
-        assert_eq!(choices.positions(), [1, 1, 2]);
-        assert!([LINE, ELLIPSE, BLUR].iter().all(|tool| choices.faces().contains(&Button::Tool(*tool))));
+        assert_eq!(choices.positions(), [1, 1, 3]);
+        assert!([LINE, ELLIPSE, LENS].iter().all(|tool| choices.faces().contains(&Button::Tool(*tool))));
     }
 
     #[test]

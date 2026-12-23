@@ -4,6 +4,7 @@ pub enum Extra {
     Filled,
     Rounded,
     SquareEnds,
+    Round,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -29,7 +30,7 @@ impl Extras {
     }
 }
 
-pub const EXTRAS: [Extra; 4] = [Extra::TwoHeads, Extra::Filled, Extra::Rounded, Extra::SquareEnds];
+pub const EXTRAS: [Extra; 5] = [Extra::TwoHeads, Extra::Filled, Extra::Rounded, Extra::SquareEnds, Extra::Round];
 
 const ALL_BITS: u8 = (1 << EXTRAS.len()) - 1;
 

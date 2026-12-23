@@ -151,6 +151,13 @@ impl Drag {
         !matches!(self, Drag::Move { .. })
     }
 
+    pub fn grabbed_at(self) -> Option<Point> {
+        match self {
+            Drag::Move { grab, .. } => Some(grab),
+            Drag::Draw { .. } | Drag::Resize { .. } => None,
+        }
+    }
+
     pub fn begin(selection: Option<Rect>, at: Point, reach: i32) -> Drag {
         let target = selection.and_then(|area| Some((area, handle_at(area, at, reach)?)));
 

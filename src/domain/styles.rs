@@ -13,8 +13,9 @@ const FIRST_STYLE: Style = Style {
     extras: Extras::NONE,
 };
 const FIRST_MARKER_STYLE: Style = Style { color: PALETTE[1], ..FIRST_STYLE };
+const FIRST_LENS_STYLE: Style = Style { thickness: 3, ..FIRST_STYLE };
 
-pub const TOOL_ORDER: [Tool; 11] = [
+pub const TOOL_ORDER: [Tool; 12] = [
     Tool::Stroke(Stroke::Pen),
     Tool::Stroke(Stroke::Line),
     Tool::Stroke(Stroke::Arrow),
@@ -26,6 +27,7 @@ pub const TOOL_ORDER: [Tool; 11] = [
     Tool::Text,
     Tool::Badge,
     Tool::Stroke(Stroke::Blur),
+    Tool::Stroke(Stroke::Magnifier),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,7 +70,9 @@ impl Style {
 
 impl Default for ToolStyles {
     fn default() -> ToolStyles {
-        ToolStyles([FIRST_STYLE; TOOL_ORDER.len()]).with(Tool::Stroke(Stroke::Marker), FIRST_MARKER_STYLE)
+        ToolStyles([FIRST_STYLE; TOOL_ORDER.len()])
+            .with(Tool::Stroke(Stroke::Marker), FIRST_MARKER_STYLE)
+            .with(Tool::Stroke(Stroke::Magnifier), FIRST_LENS_STYLE)
     }
 }
 
@@ -144,7 +148,7 @@ mod tests {
         let others = TOOL_ORDER.into_iter().filter(|tool| *tool != MARKER);
 
         assert_eq!(styles.of(MARKER).color, PALETTE[1]);
-        assert!(others.into_iter().all(|tool| styles.of(tool) == FIRST_STYLE));
+        assert!(others.into_iter().all(|tool| styles.of(tool).color == PALETTE[0]));
     }
 
     #[test]

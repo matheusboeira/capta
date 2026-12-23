@@ -28,6 +28,7 @@ pub mod keys;
 pub mod last_update;
 pub mod library;
 pub mod logical_size;
+pub mod magnifying;
 pub mod nv12;
 pub mod other_copies;
 pub mod popup_menu;

@@ -5,6 +5,7 @@ mod ellipse;
 mod extras;
 mod freehand;
 mod line;
+mod magnifier;
 mod measures;
 mod notation;
 mod pixelation;
@@ -15,6 +16,7 @@ mod text;
 
 pub use badge::Badge;
 pub use extras::{EXTRAS, Extra, Extras};
+pub use magnifier::{LEAST_ZOOM, Lens, MOST_ZOOM, ONCE, Stage};
 pub use measures::Measures;
 pub use notation::shape_from;
 pub use span::Span;
@@ -22,8 +24,8 @@ pub use spotlight::unlit;
 pub use text::{Backing, Text};
 
 use self::{
-    arrow::Arrow, blur::Blur, ellipse::Ellipse, freehand::Freehand, line::Line, pixelation::Pixelation,
-    rectangle::Rectangle, spotlight::Spotlight,
+    arrow::Arrow, blur::Blur, ellipse::Ellipse, freehand::Freehand, line::Line, magnifier::Magnifier,
+    pixelation::Pixelation, rectangle::Rectangle, spotlight::Spotlight,
 };
 use super::geometry::{Point, Rect, Size, Vector};
 
@@ -162,6 +164,7 @@ pub struct Thickening {
     pub stroke: Sizes,
     pub text: Sizes,
     pub badge: Sizes,
+    pub zoom: Sizes,
 }
 
 pub trait Canvas {
@@ -180,6 +183,7 @@ pub trait Canvas {
     fn write_centered(&mut self, area: Rect, text: &str, font: Font);
     fn pixelate(&mut self, area: Rect, block: i32);
     fn blur(&mut self, area: Rect, radius: i32);
+    fn magnify(&mut self, lens: &Lens);
 }
 
 pub type Measure<'a> = &'a dyn Fn(&str, i32) -> Size;
@@ -202,6 +206,26 @@ pub trait Shape: Send + Sync {
 
     fn constrained(&self, to: Point) -> Point {
         to
+    }
+
+    fn staged(&self, _stage: Stage) -> Option<Box<dyn Shape>> {
+        None
+    }
+
+    fn outlined(&self) -> Rect {
+        self.bounds()
+    }
+
+    fn detail(&self) -> Option<Rect> {
+        None
+    }
+
+    fn hides(&self) -> bool {
+        false
+    }
+
+    fn pulled(&self, _grab: Point, _to: Point, _room: Rect) -> Option<Box<dyn Shape>> {
+        None
     }
 
     fn frame(&self) -> Rect {
@@ -300,6 +324,7 @@ pub enum Stroke {
     Pixelate,
     Spotlight,
     Blur,
+    Magnifier,
 }
 
 impl Stroke {
@@ -314,6 +339,7 @@ impl Stroke {
             Stroke::Pixelate => Box::new(Pixelation::new(at, ink)),
             Stroke::Spotlight => Box::new(Spotlight::new(at)),
             Stroke::Blur => Box::new(Blur::new(at, ink)),
+            Stroke::Magnifier => Box::new(Magnifier::new(at)),
         }
     }
 }
@@ -406,6 +432,7 @@ pub mod tests {
         CenteredText(Rect, String, Font),
         Pixelated(Rect, i32),
         Blurred(Rect, i32),
+        Magnified(Lens),
     }
 
     #[derive(Default)]
@@ -473,6 +500,10 @@ pub mod tests {
         fn blur(&mut self, area: Rect, radius: i32) {
             self.drawn.push(Drawn::Blurred(area, radius));
         }
+
+        fn magnify(&mut self, lens: &Lens) {
+            self.drawn.push(Drawn::Magnified(*lens));
+        }
     }
 
     pub fn ink(width: i32) -> Ink {
@@ -497,7 +528,7 @@ pub mod tests {
             | Drawn::TintedBox(_, _, color, _)
             | Drawn::TintedOval(_, color, _) => Some(color),
             Drawn::Text(_, _, font) | Drawn::CenteredText(_, _, font) => Some(font.color),
-            Drawn::Pixelated(_, _) | Drawn::Blurred(_, _) => None,
+            Drawn::Pixelated(_, _) | Drawn::Blurred(_, _) | Drawn::Magnified(_) => None,
         });
 
         colors.collect()
@@ -568,6 +599,7 @@ pub mod tests {
             Stroke::Marker,
             Stroke::Pixelate,
             Stroke::Blur,
+            Stroke::Magnifier,
         ];
 
         for tool in tools {

@@ -4,12 +4,13 @@ use super::{
     blurring::{Blurring, Source, blurred},
     fonts::Fonts,
     frame::Frame,
+    magnifying::Magnifying,
 };
 use crate::{
     application::ports::TextMeasure,
     domain::{
         geometry::{Point, Rect, Vector},
-        shapes::{Canvas, Color, FULL_OPACITY, Font, Ink, runs_touching},
+        shapes::{Canvas, Color, FULL_OPACITY, Font, Ink, Lens, Shape, runs_touching},
     },
 };
 
@@ -49,11 +50,28 @@ pub struct FrameCanvas<'a> {
     origin: Point,
     screen: &'a Frame,
     fonts: &'a Fonts,
+    hiding: &'a [&'a (dyn Shape + 'static)],
 }
 
 impl<'a> FrameCanvas<'a> {
     pub fn new(frame: &'a mut Frame, origin: Point, screen: &'a Frame, fonts: &'a Fonts) -> FrameCanvas<'a> {
-        FrameCanvas { frame, origin, screen, fonts }
+        FrameCanvas { frame, origin, screen, fonts, hiding: &[] }
+    }
+
+    pub fn hiding(self, hiding: &'a [&'a (dyn Shape + 'static)]) -> FrameCanvas<'a> {
+        FrameCanvas { hiding, ..self }
+    }
+
+    fn screen_without_what_is_hidden(&self, area: Rect) -> Option<Frame> {
+        let mut part = Frame::blank(area.size()).ok()?;
+        part.copy_area(self.screen, area, area.origin(), std::convert::identity);
+        let mut canvas = FrameCanvas::new(&mut part, area.origin(), self.screen, self.fonts);
+
+        for shape in self.hiding.iter().filter(|shape| shape.bounds().intersection(area).is_some()) {
+            shape.draw(&mut canvas);
+        }
+
+        Some(part)
     }
 
     fn transform(&self) -> Transform {
@@ -240,6 +258,21 @@ impl Canvas for FrameCanvas<'_> {
         };
         let pixels = blurred(source, Blurring { area: sampled, radius }, shown);
         self.frame.paste(shown, self.origin, &pixels);
+    }
+
+    fn magnify(&mut self, lens: &Lens) {
+        let around = lens.detail.area().union(lens.glass.area());
+        let magnifying = Magnifying::new(lens, is_light(self.screen.average(around)));
+
+        let Some(source) = magnifying.source_in(self.screen.bounds()) else {
+            return;
+        };
+
+        let Some(detail) = self.screen_without_what_is_hidden(source) else {
+            return;
+        };
+
+        magnifying.paint(self.frame, self.origin, (&detail, source.origin()));
     }
 }
 

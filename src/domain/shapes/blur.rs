@@ -60,6 +60,10 @@ impl Shape for Blur {
         None
     }
 
+    fn hides(&self) -> bool {
+        true
+    }
+
     fn tool(&self) -> Tool {
         Tool::Stroke(Stroke::Blur)
     }
@@ -121,6 +125,7 @@ mod tests {
             stroke: STROKE_SIZES,
             text: STROKE_SIZES,
             badge: STROKE_SIZES,
+            zoom: STROKE_SIZES,
         };
         let thicker = blur.thickened(thickening, &no_measure);
 

@@ -40,9 +40,11 @@ impl Sheet<'_> {
         shapes: impl Iterator<Item = Drawn<'s>>,
         fonts: &Fonts,
     ) {
-        let mut canvas = FrameCanvas::new(frame, origin, self.picture, fonts);
+        let shapes: Vec<Drawn<'s>> = shapes.collect();
+        let hiding: Vec<Drawn<'s>> = shapes.iter().copied().filter(|shape| shape.hides()).collect();
+        let mut canvas = FrameCanvas::new(frame, origin, self.picture, fonts).hiding(&hiding);
 
-        for shape in shapes.filter(|shape| shape.bounds().intersection(area).is_some()) {
+        for shape in shapes.iter().filter(|shape| shape.bounds().intersection(area).is_some()) {
             shape.draw(&mut canvas);
         }
     }
@@ -150,6 +152,44 @@ mod tests {
 
         assert_eq!([(150, 100), (0, 100), (299, 199 - 30)].map(|(x, y)| pixel_of(&picture, x, y)), [PICTURE; 3]);
         assert_eq!([(-1, 100), (300, 100), (0, 0), (299, 199)].map(|(x, y)| pixel_of(&picture, x, y)), [white; 4]);
+    }
+
+    fn brightness_in_the_glass(shapes: Vec<Box<dyn Shape>>) -> std::ops::RangeInclusive<u32> {
+        let striped: Vec<u32> =
+            (0..300 * 200).map(|at| if at % 300 % 2 == 0 { 0xFF00_0000 } else { 0xFFFF_FFFF }).collect();
+        let picture = frame_of(CARD.width(), &striped);
+        let sheet = Sheet { picture: &picture, paper_color: 0, scenery: None };
+        let drawn: Vec<Drawn> = shapes.iter().map(Box::as_ref).collect();
+        let frame = sheet.flattened(CARD, &drawn, &Fonts::new(TEXT_FACE).unwrap()).unwrap();
+        let lens = drawn.iter().find(|shape| shape.detail().is_some()).unwrap();
+        let ends = lens.ends().unwrap();
+        let inside = Rect::spanning(ends[4], ends[6]).deflated(10);
+        let rows = inside.top..inside.bottom;
+        let seen: Vec<u32> = rows
+            .flat_map(|y| (inside.left..inside.right).map(move |x| Point { x, y }))
+            .map(|at| frame.pixel(at).unwrap() & 0xFF)
+            .collect();
+
+        *seen.iter().min().unwrap()..=*seen.iter().max().unwrap()
+    }
+
+    #[test]
+    fn what_is_pixelated_or_blurred_stays_hidden_inside_a_lens_drawn_before_or_after_it() {
+        let lens = || drawn(Stroke::Magnifier, Point { x: 40, y: 80 }, Point { x: 80, y: 100 });
+        let grays = 64..=192;
+        let open = brightness_in_the_glass(vec![lens()]);
+
+        assert!(open.start() < &16 && open.end() > &239, "{open:?}");
+
+        for stroke in [Stroke::Pixelate, Stroke::Blur] {
+            let hiding = || drawn(stroke, Point { x: 30, y: 70 }, Point { x: 90, y: 110 });
+
+            for shapes in [vec![lens(), hiding()], vec![hiding(), lens()]] {
+                let seen = brightness_in_the_glass(shapes);
+
+                assert!(grays.contains(seen.start()) && grays.contains(seen.end()), "{stroke:?} {seen:?}");
+            }
+        }
     }
 
     #[test]

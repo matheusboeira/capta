@@ -345,7 +345,7 @@ mod tests {
     fn the_wheel_grows_the_badge_and_renumbering_keeps_the_rest() {
         let sizes = Sizes { step: 3, least: 17, most: 74 };
         let stroke = Sizes { step: 1, least: 1, most: 20 };
-        let by = Thickening { steps: 2, stroke, text: stroke, badge: sizes };
+        let by = Thickening { steps: 2, stroke, text: stroke, badge: sizes, zoom: stroke };
         let grown = badge(1, RED).thickened(by, &no_measure);
         let renumbered = badge(4, RED).with_number(2);
 

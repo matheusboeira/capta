@@ -7,7 +7,7 @@ use crate::domain::{
     drawing_sizes::{nearest_preset, preset_of},
     geometry::{Rect, Scale},
     layers::Layers,
-    shapes::{Backing, Color, Extras, PALETTE, Shape, Tool},
+    shapes::{Backing, Color, Extra, Extras, PALETTE, Shape, Tool},
     styles::Style,
     toolbar::{BarLook, Button, LastChoices, Layout, Place, Subject, has_color},
 };
@@ -104,7 +104,8 @@ impl ToolbarView<'_> {
             Button::Backdrop => self.shows_backdrops,
             Button::Backing => self.shown_backing() == Backing::Plate,
             Button::Extra(extra) => self.shown_extras().has(extra),
-            Button::Size(index) => self.shown_size() == Some(index),
+            Button::Round(is_round) => self.shown_extras().has(Extra::Round) == is_round,
+            Button::Size(index) | Button::Zoom(index) => self.shown_size() == Some(index),
             _ => false,
         }
     }
@@ -116,7 +117,7 @@ impl ToolbarView<'_> {
     fn shown_size(&self) -> Option<usize> {
         let own = self.restyled.and_then(|shape| preset_of(shape, self.scale));
 
-        own.or_else(|| nearest_preset(self.style.thickness))
+        own.or_else(|| nearest_preset(self.subject?.tool, self.style.thickness))
     }
 }
 

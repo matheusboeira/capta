@@ -71,6 +71,10 @@ impl Span {
         (up.atan2(across).to_degrees().round() as i32).rem_euclid(HALF_TURN_DEGREES) as u32
     }
 
+    pub fn translated(self, by: Point) -> Span {
+        Span { from: self.from.translated(by), to: self.to.translated(by) }
+    }
+
     pub fn stretched(self, by: i32) -> Span {
         let (across, down) = ((self.to.x - self.from.x) as f32, (self.to.y - self.from.y) as f32);
         let length = across.hypot(down);
