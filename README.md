@@ -34,7 +34,7 @@ Prefer a single file? [`capta.exe`](https://github.com/matheusboeira/capta/relea
 
 capta waits in the tray. Ctrl+Shift+S or a click on its icon starts a capture, and a right click opens the menu and settings.
 
-To remove it, uninstall it from Installed apps in Windows' Settings. For the single file, turn off "Start with Windows", quit from the tray and delete `capta.exe`. Its settings stay in `HKEY_CURRENT_USER\Software\capta` until you delete that key.
+To remove it, uninstall it from Installed apps in Windows' Settings. For the single file, turn off "Start with Windows", quit from the tray and delete `capta.exe`. Then delete the folder `%LOCALAPPDATA%\capta`, which holds the kept copies and the captures without their drawings. The settings stay in `HKEY_CURRENT_USER\Software\capta` until you delete that key.
 
 ## What it does
 

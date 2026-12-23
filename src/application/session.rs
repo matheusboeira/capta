@@ -636,7 +636,7 @@ impl CaptureSession {
             (Key::U, false, true) => self.recall_newer_area(),
             (Key::C, false, false) if self.loupe().is_some() => Reaction::Finish(Ending::CopyColor),
             (Key::F, false, false) => self.push(Button::Pin),
-            (Key::G, false, false) if !self.is_on_a_pin => self.push(Button::Record),
+            (Key::G, false, false) => self.push(Button::Record),
             (_, false, false) => self.choose_tool_by_key(key),
             _ => Reaction::Continue,
         }
@@ -4427,6 +4427,14 @@ mod tests {
     fn g_records_nothing_on_a_pin() {
         let mut session = selected();
         session.draw_on_a_pin();
+
+        assert_eq!(session.key(Key::G, NO_MODIFIERS), Reaction::Continue);
+    }
+
+    #[test]
+    fn g_records_nothing_on_a_long_capture() {
+        let mut session = long_page();
+        session.draw_on_a_page();
 
         assert_eq!(session.key(Key::G, NO_MODIFIERS), Reaction::Continue);
     }

@@ -104,6 +104,10 @@ impl Bar {
         contents.chain([hiding]).map(|contents| toolbar::width_of(&contents, &self.metrics)).max().unwrap_or_default()
     }
 
+    pub fn offers(&self, button: Button) -> bool {
+        self.placement.endings().concat().contains(&button)
+    }
+
     pub fn look(&self) -> BarLook {
         self.placement.look()
     }

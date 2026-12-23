@@ -58,6 +58,9 @@ Filename: "{app}\capta.exe"; Description: "{cm:LaunchProgram,capta}"; Flags: now
 Type: files; Name: "{app}\capta.exe.new"
 Type: files; Name: "{app}\capta.exe.old"
 Type: filesandordirs; Name: "{localappdata}\capta\copies"
+Type: filesandordirs; Name: "{localappdata}\capta\drawings"
+Type: filesandordirs; Name: "{localappdata}\capta\edits"
+Type: dirifempty; Name: "{localappdata}\capta"
 
 [Code]
 procedure RemoveStartupEntry;

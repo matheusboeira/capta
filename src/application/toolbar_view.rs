@@ -49,7 +49,7 @@ impl ToolbarView<'_> {
         match button {
             Button::Undo => self.layers.can_undo(),
             Button::Redo => self.layers.can_redo(),
-            Button::Scroll | Button::Record => self.layers.shapes().is_empty(),
+            Button::Scroll | Button::Record => self.bar.offers(button) && self.layers.shapes().is_empty(),
             _ => true,
         }
     }
