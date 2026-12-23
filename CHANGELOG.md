@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.15.0 — 2026-12-23
+
+### App
+
+- **Updates install by themselves.** "Download and install updates automatically" is on by default now, and this version turns it on also where it was off. It waits until no capta window is open and checks the signature first. Turn it off in the About tab of the settings and it stays off.
+- **Make a GIF of a recording.** The card shown after a recording and the video editor have a GIF button, for up to 1 minute. The GIF has 15 frames a second, is up to 960 px wide and has no sound. It keeps the cut and the drawings of the edit, and the file is copied, ready to paste.
+- **Read a QR code on the screen.** Pick an area with a code in it and a line under the code shows what it holds: a link to open or copy, a Pix with its payee and value, or plain text. A link that looks like another site gets a warning. capta looks nothing up, so a link with no warning can still be a bad one.
+- **Put a background behind a pinned or long capture.** D opens a panel with colors, gradients and your own colors, plus the margin, round corners, shadow and format (16:9, 1:1 or 4:5).
+- **Draw in any color.** The eighth circle beside the seven colors opens a panel to mix one, type its code or take it from the capture with an eyedropper. Each tool keeps its own.
+
+### Fixes
+
+- **HDR screens come out in the right colors.** A window drawing in HDR came out washed out in a capture, and a recording fell to 30 frames a second. The long capture still washes out such a window.
+- **The toolbar follows the monitor of the area**, in its size and place. It used to take the size of the main monitor, and it vanished when the whole of a shorter screen was captured.
+- **A long capture no longer repeats lines** when a shot is taken while the page is still moving.
+- **A drawing made at the end of the cut shows in the edited video.** It used to start where the video stops, so the saved file never had it.
+- **A pointer made larger in Windows shows at that size** in captures and recordings.
+- **Uninstalling also deletes the captures kept without their drawings**, where what pixelate hides can still be read, and the edits of videos.
+- **G in the editor of a long capture does nothing now.** It used to start a recording and drop the capture.
+- **capta.exe no longer needs VCRUNTIME140.dll**, which some computers do not have.
+
 ## 0.14.0 — 2026-12-22
 
 ### App
