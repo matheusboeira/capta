@@ -1118,6 +1118,8 @@ mod tests {
     #[test]
     #[ignore]
     fn the_card_gives_sixty_steady_frames_a_second() {
+        let _ = crate::infrastructure::process::use_physical_pixels_and_com();
+
         for (right, bottom) in [(1280, 720), (1920, 1080)] {
             let shots = shots_of_a_recording_of(Rect { left: 0, top: 0, right, bottom });
             let mut gaps: Vec<Duration> = shots.windows(2).map(|pair| pair[1].0 - pair[0].0).collect();

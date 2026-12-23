@@ -69,6 +69,7 @@ use crate::{
         cursor,
         fonts::Fonts,
         frame::{Frame, dim},
+        frozen_screen,
         gdi::{from_win_rect, update_areas, win_rect},
         process, screen_areas,
         text_reader::TextCopy,
@@ -122,7 +123,7 @@ pub fn open(app_window: HWND, kit: Rc<CaptureKit>, preset: Option<Rect>) -> Resu
         return Ok(());
     }
 
-    let (mut screen, origin) = Frame::capture_screen()?;
+    let (mut screen, origin) = frozen_screen::freeze()?;
 
     if kit.settings.load().captures_cursor {
         cursor::draw_pointer(&mut screen, origin);

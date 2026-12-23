@@ -48,6 +48,10 @@ pub fn work_area_shift(window: HWND) -> Point {
     work.origin().translated(whole.origin().opposite())
 }
 
+pub fn area_of(monitor: HMONITOR) -> Option<Rect> {
+    monitor_info(monitor).map(|info| from_win_rect(info.rcMonitor))
+}
+
 fn monitor_info_under_cursor() -> Option<MONITORINFO> {
     let mut cursor = POINT::default();
     unsafe { GetCursorPos(&mut cursor) }.ok()?;
