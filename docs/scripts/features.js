@@ -99,10 +99,17 @@ const EXTRAS = [
     },
   },
   {
-    name: { pt: "Lupa", en: "Magnifier" },
+    name: { pt: "Lupa (Z)", en: "Magnifier (Z)" },
     about: {
-      pt: "mostra o pixel sob o ponteiro, e C copia a cor em HEX, RGB ou HSL",
-      en: "shows the pixel under the pointer, and C copies its color as HEX, RGB or HSL",
+      pt: "mostra um detalhe 2, 3 ou 4 vezes maior ao lado dele",
+      en: "shows a detail 2, 3 or 4 times larger beside it",
+    },
+  },
+  {
+    name: { pt: "Pixel sob o ponteiro", en: "Pixel under the pointer" },
+    about: {
+      pt: "aparece ampliado, e C copia a cor em HEX, RGB ou HSL",
+      en: "shows enlarged, and C copies its color as HEX, RGB or HSL",
     },
   },
   {

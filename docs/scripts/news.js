@@ -11,6 +11,54 @@ const CATEGORIES = {
 
 const RELEASES = [
   {
+    version: "0.15.1",
+    date: { pt: "23 de dezembro de 2026", en: "December 23, 2026" },
+    changes: [
+      {
+        category: "draw",
+        text: {
+          pt: "<b>Texto que se corrige no meio</b>: clique onde faltou uma letra, marque, copie e cole. Ctrl+Z volta uma palavra por vez.",
+          en: "<b>Text you can fix in the middle</b>: click where a letter is missing, mark, copy and paste. Ctrl+Z takes back a word at a time.",
+        },
+      },
+      {
+        category: "draw",
+        text: {
+          pt: "<b>Frase longa quebra sozinha</b> antes da borda da área, e o texto muda de lugar pela borda tracejada, ainda aberto.",
+          en: "<b>A long text wraps by itself</b> before the edge of the area, and its dashed border moves it while you type.",
+        },
+      },
+      {
+        category: "draw",
+        text: {
+          pt: "<b>Contorno nas letras</b>, para ler o texto em cima de uma foto sem tampar a foto.",
+          en: "<b>Outlined letters</b>, to read a text over a photo without covering it.",
+        },
+      },
+      {
+        category: "draw",
+        text: {
+          pt: "<b>Emoji coloridos</b> no texto. Tom de pele, famílias e bandeiras ainda não.",
+          en: "<b>Emoji in color</b> in a text. Skin tones, families and flags not yet.",
+        },
+      },
+      {
+        category: "draw",
+        text: {
+          pt: "<b>Lupa</b> com Z: amplia um detalhe 2, 3 ou 4 vezes ao lado dele. O que foi pixelado continua pixelado nela.",
+          en: "<b>Magnifier</b> with Z: shows a detail 2, 3 or 4 times larger beside it. What was pixelated stays pixelated in it.",
+        },
+      },
+      {
+        category: "draw",
+        text: {
+          pt: "<b>A barra mostra a espessura</b> do desenho escolhido, e não a última usada.",
+          en: "<b>The bar shows the thickness</b> of the drawing you pick, not the one used last.",
+        },
+      },
+    ],
+  },
+  {
     version: "0.15.0",
     date: { pt: "23 de dezembro de 2026", en: "December 23, 2026" },
     changes: [
@@ -109,47 +157,6 @@ const RELEASES = [
         text: {
           pt: "<b>Mudar os desenhos depois</b>: uma captura salva ou copiada abre de novo com cada desenho separado.",
           en: "<b>Change the drawings later</b>: a saved or copied capture opens again with each drawing separate.",
-        },
-      },
-    ],
-  },
-  {
-    version: "0.13.0",
-    date: { pt: "21 de dezembro de 2026", en: "December 21, 2026" },
-    changes: [
-      {
-        category: "draw",
-        text: {
-          pt: "<b>Shift desenha reto</b>: a caneta e o marca-texto seguem em 0°, 45° ou 90°, com uma guia e o ângulo ao lado.",
-          en: "<b>Shift draws straight</b>: the pen and the highlighter keep to 0°, 45° or 90°, with a guide and the angle beside it.",
-        },
-      },
-      {
-        category: "draw",
-        text: {
-          pt: "<b>Setas curvam</b> pela alça do meio e podem ter ponta nos dois lados.",
-          en: "<b>Arrows bend</b> by the handle in the middle and can have a head at both ends.",
-        },
-      },
-      {
-        category: "draw",
-        text: {
-          pt: "<b>Retângulos e elipses com fundo</b> da mesma cor, e retângulos com cantos arredondados.",
-          en: "<b>Rectangles and ellipses take a fill</b> in their own color, and rectangles can have round corners.",
-        },
-      },
-      {
-        category: "draw",
-        text: {
-          pt: "<b>Um passo numerado pode apontar</b>: arraste ao colocar, ou puxe o ponto laranja na borda.",
-          en: "<b>A numbered step can point</b>: drag while placing it, or pull the orange dot on its edge.",
-        },
-      },
-      {
-        category: "draw",
-        text: {
-          pt: "<b>O marca-texto aparece em telas escuras</b> e deixa o texto legível nos dois casos.",
-          en: "<b>The highlighter shows on dark screens</b> and keeps the text readable either way.",
         },
       },
     ],

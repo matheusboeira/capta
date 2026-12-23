@@ -53,11 +53,13 @@ To remove it, uninstall it from Installed apps in Windows' Settings. For the sin
 **Draw**
 
 - Pen, line, arrow, rectangle, ellipse, highlighter, text and numbered steps
+- Edit a text anywhere, paste into it and write emoji. A long one wraps before the edge of the area, and the letters can have an outline
 - Arrows with a head at one or both ends, and a handle in the middle to bend them
 - Rectangles and ellipses with an optional fill in their own color, and rectangles with round corners
 - Drag a numbered step to give it a pointer
 - 7 colors, any other you mix, type or take from the capture, and 3 sizes per tool, kept for the next capture
 - Spotlight, pixelate and blur
+- Magnify a detail 2, 3 or 4 times beside it. What was pixelated or blurred stays hidden in the glass
 - Pixelate outlines what looks like an e-mail, a phone, a card or a CPF number, so you can hide it with a click. It can miss some, so look before you send
 - Select several drawings to move, recolor or delete them together
 - Put a color or a gradient behind a pinned or long capture, with a margin, round corners and a shadow
@@ -94,6 +96,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings. For the sin
 | P L A R E M T         | Pen, line, arrow, rectangle, ellipse, highlighter, text |
 | N                     | Numbered steps                                          |
 | S X B                 | Spotlight, pixelate, blur                               |
+| Z                     | Magnify a detail                                        |
 | V                     | Select drawings                                         |
 | D                     | Background of a pinned or long capture                  |
 | Shift while drawing   | Straight at 0°, 45° or 90°, square or round             |

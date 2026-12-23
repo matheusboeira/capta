@@ -68,6 +68,7 @@ const SHORTCUTS = [
   { keys: "X", action: { pt: "Pixelar", en: "Pixelate" } },
   { keys: "S", action: { pt: "Destacar", en: "Spotlight" } },
   { keys: "B", action: { pt: "Desfocar", en: "Blur" } },
+  { keys: "Z", action: { pt: "Ampliar um detalhe", en: "Magnify a detail" } },
   {
     keys: { pt: "Shift ao desenhar", en: "Shift while drawing" },
     action: {
