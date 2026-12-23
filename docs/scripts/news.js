@@ -6,9 +6,58 @@ const CATEGORIES = {
   draw: { pt: "Desenho", en: "Drawing" },
   keep: { pt: "Fixar e copiar", en: "Pin and copy" },
   record: { pt: "Gravação", en: "Recording" },
+  app: { pt: "O app", en: "The app" },
 };
 
 const RELEASES = [
+  {
+    version: "0.15.0",
+    date: { pt: "23 de dezembro de 2026", en: "December 23, 2026" },
+    changes: [
+      {
+        category: "app",
+        text: {
+          pt: "<b>As atualizações se instalam sozinhas</b> quando nenhuma janela do capta está aberta. A opção liga também para quem a tinha desligada, e pode ser desligada na aba Sobre.",
+          en: "<b>Updates install by themselves</b> while no capta window is open. This turns on also where it was off, and can be turned off in the About tab.",
+        },
+      },
+      {
+        category: "record",
+        text: {
+          pt: "<b>GIF da gravação</b> de até 1 minuto, no cartão da gravação e no editor, com o corte e os desenhos. Vai sem som.",
+          en: "<b>GIF of a recording</b> up to 1 minute long, from its card and from the editor, with the cut and the drawings. It has no sound.",
+        },
+      },
+      {
+        category: "capture",
+        text: {
+          pt: "<b>QR code na área</b>: o capta mostra para onde vai o link, ou quem recebe o Pix e o valor, antes de você abrir ou copiar.",
+          en: "<b>QR code in the area</b>: capta shows where the link goes, or the payee and value of a Pix, before you open or copy it.",
+        },
+      },
+      {
+        category: "draw",
+        text: {
+          pt: "<b>Fundo da captura</b> com D, num pin ou numa captura com rolagem: cor ou degradê, margem, cantos, sombra e formato.",
+          en: "<b>Capture background</b> with D, on a pin or a scrolling capture: a color or a gradient, margin, corners, shadow and format.",
+        },
+      },
+      {
+        category: "draw",
+        text: {
+          pt: "<b>Qualquer cor nos desenhos</b>: misture, digite o código ou pegue da captura com o conta-gotas.",
+          en: "<b>Draw in any color</b>: mix it, type its code or take it from the capture with the eyedropper.",
+        },
+      },
+      {
+        category: "capture",
+        text: {
+          pt: "<b>Telas com HDR</b> saem com as cores certas na captura e na gravação.",
+          en: "<b>HDR screens</b> come out in the right colors, captured or recorded.",
+        },
+      },
+    ],
+  },
   {
     version: "0.14.0",
     date: { pt: "22 de dezembro de 2026", en: "December 22, 2026" },
@@ -101,68 +150,6 @@ const RELEASES = [
         text: {
           pt: "<b>O marca-texto aparece em telas escuras</b> e deixa o texto legível nos dois casos.",
           en: "<b>The highlighter shows on dark screens</b> and keeps the text readable either way.",
-        },
-      },
-    ],
-  },
-  {
-    version: "0.12.0",
-    date: { pt: "20 de dezembro de 2026", en: "December 20, 2026" },
-    changes: [
-      {
-        category: "record",
-        text: {
-          pt: "<b>Gravar a área em MP4</b> com G: painel com pausa, cadeado e cronômetro, que se apaga a 35% longe do ponteiro.",
-          en: "<b>Record the area as MP4</b> with G: a panel with pause, lock and a clock, which fades to 35% away from the pointer.",
-        },
-      },
-      {
-        category: "record",
-        text: {
-          pt: "<b>Comprimir para enviar</b>: uma cópia menor ao lado do original, de 10% a 90% do tamanho, com progresso e Cancelar.",
-          en: "<b>Shrink to send</b>: a smaller copy beside the original, 10% to 90% of its size, with progress and Cancel.",
-        },
-      },
-      {
-        category: "capture",
-        text: {
-          pt: "<b>Rolagem Automática e Manual</b>, para cima ou para baixo, com miniatura de 104 px ao lado da área.",
-          en: "<b>Automatic and Manual scrolling</b>, up or down, with a 104 px thumbnail beside the area.",
-        },
-      },
-      {
-        category: "capture",
-        text: {
-          pt: "<b>Tamanho exato e proporção</b> pelo ▾ ao lado do tamanho, e um <b>cadeado</b> que segura a área.",
-          en: "<b>Exact size and ratio</b> from the ▾ beside the size, and a <b>lock</b> that holds the area.",
-        },
-      },
-      {
-        category: "capture",
-        text: {
-          pt: "<b>Ímã com Ctrl</b>: os lados da área grudam em bordas de caixas e janelas a até 6 px.",
-          en: "<b>Magnet with Ctrl</b>: the area's sides stick to box and window edges within 6 px.",
-        },
-      },
-      {
-        category: "keep",
-        text: {
-          pt: "<b>Fixar uma imagem copiada</b> ou um arquivo do disco, pela bandeja. Ctrl+V num pin fixa outra.",
-          en: "<b>Pin a copied image</b> or a file from disk, from the tray. Ctrl+V on a pin pins another.",
-        },
-      },
-      {
-        category: "keep",
-        text: {
-          pt: "<b>Copiar com moldura</b>: 48 px de margem transparente, cantos de 12 px e sombra suave.",
-          en: "<b>Copy with a frame</b>: 48 clear pixels around it, 12 px corners and a soft shadow.",
-        },
-      },
-      {
-        category: "draw",
-        text: {
-          pt: "<b>Arrastar um grupo de desenhos ficou liso</b>: o contorno de cada um some enquanto o grupo anda.",
-          en: "<b>Dragging a group of drawings stays smooth</b>: each drawing's outline hides while the group moves.",
         },
       },
     ],

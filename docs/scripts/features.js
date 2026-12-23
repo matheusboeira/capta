@@ -14,8 +14,8 @@ const FEATURES = [
     illustration: "draw",
     title: { pt: "Uma barra, sem menus", en: "One bar, no menus" },
     about: {
-      pt: "Cada ferramenta tem 7 cores e 3 espessuras e lembra a sua escolha na próxima captura. Os passos numerados se renumeram sozinhos.",
-      en: "Each tool has 7 colors and 3 sizes, and keeps your choice for the next capture. Numbered steps renumber themselves.",
+      pt: "Cada ferramenta tem 7 cores prontas, qualquer outra que você misturar e 3 espessuras, e lembra a sua escolha na próxima captura. Os passos numerados se renumeram sozinhos.",
+      en: "Each tool has 7 ready colors, any other you mix and 3 sizes, and keeps your choice for the next capture. Numbered steps renumber themselves.",
     },
   },
   {
@@ -77,6 +77,27 @@ const FEATURES = [
 ];
 
 const EXTRAS = [
+  {
+    name: { pt: "QR code", en: "QR code" },
+    about: {
+      pt: "mostra o link, o Pix ou o texto do código que está na área",
+      en: "shows the link, Pix or text of a code in the area",
+    },
+  },
+  {
+    name: { pt: "GIF", en: "GIF" },
+    about: {
+      pt: "de uma gravação de até 1 minuto, sem som",
+      en: "of a recording up to 1 minute long, with no sound",
+    },
+  },
+  {
+    name: { pt: "Fundo (D)", en: "Background (D)" },
+    about: {
+      pt: "cor ou degradê, margem, cantos e sombra em volta de um pin",
+      en: "a color or gradient, margin, corners and shadow around a pin",
+    },
+  },
   {
     name: { pt: "Lupa", en: "Magnifier" },
     about: {
@@ -160,7 +181,7 @@ const EXTRAS = [
   },
   {
     name: { pt: "Atualiza sozinho", en: "Updates itself" },
-    about: { pt: "e confere a assinatura de cada download antes", en: "and checks each download's signature first" },
+    about: { pt: "quando está parado, e confere a assinatura antes", en: "while idle, and checks the signature first" },
   },
 ];
 

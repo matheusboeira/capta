@@ -77,6 +77,10 @@ const SHORTCUTS = [
     presses: ["Shift"],
   },
   {
+    keys: "D",
+    action: { pt: "Fundo de um pin ou captura com rolagem", en: "Background of a pin or scrolling capture" },
+  },
+  {
     keys: "V",
     action: { pt: "Selecionar desenhos: caixa ou Shift+clique", en: "Select drawings: a box or Shift+click" },
   },

@@ -74,9 +74,9 @@ To remove it, uninstall it from Installed apps in Windows' Settings. For the sin
 
 **The app**
 
-- One `capta.exe` of about 2 MB, using about 2 MB of memory while it waits
+- One `capta.exe` of about 3 MB, using about 2 MB of memory while it waits
 - Light and dark, in English and Brazilian Portuguese
-- Updates itself and checks each download's signature first
+- Updates itself while no window of it is open, and checks each download's signature first. You can turn it off in the settings
 
 ## Shortcuts
 
