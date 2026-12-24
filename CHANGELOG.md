@@ -4,7 +4,8 @@
 
 ### App
 
-- **A better reading for Copy the text, to download in the settings.** The new Text tab brings it in 9 MB. It reads on this computer, in English, Portuguese and the other languages with the same alphabet. Chinese and Japanese, Korean, Russian, Greek, Thai, Hindi and Arabic are packs of 4 to 10 MB each. Without the download, Windows goes on reading as before.
+- **Copy the text makes far fewer mistakes.** capta downloads a reader of its own the first time it opens (9 MB) and reads with it on this computer, in English, Portuguese and the other languages with the same alphabet. Chinese and Japanese, Korean, Russian, Greek, Thai and Arabic are packs of 4 to 10 MB each, in the new Text tab of the settings. Until the reader is there, or without internet, Windows goes on reading as before.
+- **capta no longer stops while it reads the text of an area.** The capture closes at once and the text is copied when it is ready.
 - **Code comes out closer to what is on the screen**: quotes, backticks and capital letters that Windows mistook are told by their shape.
 
 ## 0.15.2 — 2026-12-24

@@ -41,6 +41,7 @@ use crate::{
         hotkey_recording::taken_warning,
         page::Tab,
         ports::{DeliveryFailure, Receipt},
+        reader_page,
         update::{Lookup, UpdateFailure, Updates},
     },
     domain::{
@@ -84,7 +85,7 @@ pub enum MakingWay {
     NotAsked,
 }
 
-pub const CHECKS_UPDATES_IN_THIS_BUILD: bool = !cfg!(debug_assertions);
+pub const GOES_ONLINE_BY_ITSELF: bool = !cfg!(debug_assertions);
 
 const CLASS_NAME: PCWSTR = w!("capta.app");
 const TITLE: PCWSTR = w!("capta");
@@ -104,6 +105,9 @@ const INSTALL_RETRY_TIMER: usize = 4;
 const INSTALL_RETRY_MS: u32 = 5 * 60 * 1000;
 const READING_TIMER: usize = 5;
 const READING_STEP_MS: u32 = 15;
+const READER_TIMER: usize = 6;
+const FIRST_READER_TRY_MS: u32 = 3 * 1000;
+const READER_RETRIES_MS: [u32; 3] = [5 * 60 * 1000, 60 * 60 * 1000, 24 * 60 * 60 * 1000];
 
 type Delivery = std::result::Result<Receipt, DeliveryFailure>;
 
@@ -142,17 +146,20 @@ struct App {
     last_check: Cell<Option<Moment>>,
     is_installing: Cell<bool>,
     reading: RefCell<Option<ReadingText>>,
+    reader_tries: Cell<usize>,
     open_menu: RefCell<Weak<Menu>>,
 }
 
-pub fn create() -> Result<HWND> {
-    let instance = unsafe { GetModuleHandleW(None)?.into() };
-
+pub fn register_class() -> Result<()> {
     window_state::register_class(WNDCLASSEXW {
         lpfnWndProc: Some(app_proc),
         lpszClassName: CLASS_NAME,
         ..Default::default()
-    })?;
+    })
+}
+
+pub fn create() -> Result<HWND> {
+    let instance = unsafe { GetModuleHandleW(None)?.into() };
 
     unsafe {
         CreateWindowExW(
@@ -188,8 +195,9 @@ pub fn start(window: HWND, kit: CaptureKit, updates: Updates, is_just_updated: b
         tray::announce_updated(window, texts);
     }
 
-    if CHECKS_UPDATES_IN_THIS_BUILD {
+    if GOES_ONLINE_BY_ITSELF {
         unsafe { SetTimer(Some(window), UPDATE_TIMER, FIRST_UPDATE_CHECK_MS, None) };
+        unsafe { SetTimer(Some(window), READER_TIMER, FIRST_READER_TRY_MS, None) };
     }
 
     app.warn_of_taken_hotkeys(window);
@@ -434,6 +442,7 @@ impl App {
             last_check: Cell::new(None),
             is_installing: Cell::new(false),
             reading: RefCell::default(),
+            reader_tries: Cell::new(0),
             open_menu: RefCell::default(),
         }
     }
@@ -460,6 +469,7 @@ impl App {
             WM_TIMER if wparam.0 == UPDATE_TIMER => self.check_for_update(window),
             WM_TIMER if wparam.0 == INSTALL_RETRY_TIMER => self.install_by_itself(window),
             WM_TIMER if wparam.0 == READING_TIMER => self.copy_what_was_read(window),
+            WM_TIMER if wparam.0 == READER_TIMER => self.bring_the_reader(window),
             UPDATE_EVENT => self.receive_update_events(window),
             RECORDING_STARTED => self.show_recording(window),
             RECORDING_ENDED => self.stop_showing_recording(window),
@@ -750,6 +760,19 @@ impl App {
         self.in_background(window, |updates| UpdateEvent::Found(updates.check(), Asker::Schedule));
     }
 
+    fn bring_the_reader(&self, window: HWND) {
+        if !reader_page::bring_the_reader(self.kit.reader.as_ref()) {
+            let _ = unsafe { KillTimer(Some(window), READER_TIMER) };
+            return;
+        }
+
+        let tries = self.reader_tries.get();
+        let wait = READER_RETRIES_MS[tries.min(READER_RETRIES_MS.len() - 1)];
+        self.reader_tries.set(tries + 1);
+        unsafe { SetTimer(Some(window), READER_TIMER, wait, None) };
+        settings_window::refresh();
+    }
+
     fn ask_for_update(&self, window: HWND, asker: Asker) {
         if self.update_status.get() == UpdateStatus::Checking {
             return;
@@ -943,15 +966,22 @@ fn quit(window: HWND) {
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+
     use super::*;
     use crate::{
-        domain::geometry::Rect,
-        infrastructure::{executable_swap::RunningExecutable, last_update::LastUpdate, signature::PublishedKey},
-        interface::{floating_window::create_layered_window, settings_window::tests::kit},
+        domain::{geometry::Rect, reader_parts::PartStatus},
+        infrastructure::{
+            executable_swap::RunningExecutable, last_update::LastUpdate, signature::PublishedKey,
+            text_reader::tests::keep_the_windows_reader_loaded,
+        },
+        interface::{
+            floating_window::create_layered_window,
+            settings_window::tests::{OnePart, kit},
+        },
     };
 
-    #[test]
-    fn the_text_of_an_area_is_read_behind_and_told_when_it_is_ready() {
+    fn hidden_app(kit: CaptureKit) -> HWND {
         let version = Version::of_this_build();
         let updates = Updates::new(
             Box::new(LastUpdate),
@@ -960,8 +990,40 @@ mod tests {
             Box::new(LastUpdate),
             version,
         );
+        let _ = register_class();
         let window = create().unwrap();
-        window_state::attach(window, App::new(kit(), updates));
+        window_state::attach(window, App::new(kit, updates));
+
+        window
+    }
+
+    #[test]
+    fn a_missing_reader_is_tried_again_until_it_is_there() {
+        let reader = Rc::new(OnePart::default());
+        let window = hidden_app(CaptureKit { reader: reader.clone(), ..kit() });
+
+        let after_a_try = |status: Option<PartStatus>| {
+            reader.status.set(status);
+            unsafe { SendMessageW(window, WM_TIMER, Some(WPARAM(READER_TIMER)), None) };
+            let will_try_again = unsafe { KillTimer(Some(window), READER_TIMER) }.is_ok();
+
+            (reader.status.get(), will_try_again)
+        };
+
+        let coming = Some(PartStatus::Downloading(43));
+        let tries = [None, Some(PartStatus::NotDownloaded), coming, Some(PartStatus::NotDownloaded), None];
+        let tried = tries.map(after_a_try);
+        let there = after_a_try(Some(PartStatus::Installed));
+        unsafe { DestroyWindow(window) }.unwrap();
+
+        assert_eq!(tried, [(coming, true); 5]);
+        assert_eq!(there, (Some(PartStatus::Installed), false));
+    }
+
+    #[test]
+    fn the_text_of_an_area_is_read_behind_and_told_when_it_is_ready() {
+        keep_the_windows_reader_loaded();
+        let window = hidden_app(kit());
         let app = window_state::state_of::<App>(window).unwrap();
         let is_reading = || app.reading.borrow().is_some();
         let too_wide = Image { width: 100_000, height: 1, bgra_pixels: vec![0; 100_000] };

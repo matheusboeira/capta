@@ -27,7 +27,7 @@ It stops without publishing if the tag does not match `Cargo.toml` or if the key
 
 ## The reader
 
-The better text reading and its extra languages are files of a release of their own, `reader-1`, which capta downloads from the Text tab of its settings. It takes only a file with the size and the SHA-256 written in `src/domain/reader_parts.rs`, so publish the very files those numbers came from: another build of the same code has other bytes.
+The better text reading and its extra languages are files of a release of their own, `reader-1`, which capta downloads: the reader by itself when it opens without it, the languages from the Text tab of its settings. It takes only a file with the size and the SHA-256 written in `src/domain/reader_parts.rs`, so publish the very files those numbers came from: another build of the same code has other bytes.
 
 1. Build it with `cargo build --release --locked -p capta-reader`, copy `target/release/capta-reader.exe` to `capta-reader-<number>.exe` and write its size and SHA-256 in the table.
 2. Publish it before the version of capta that has that table:

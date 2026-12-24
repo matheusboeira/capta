@@ -33,10 +33,21 @@ impl PartRow {
         match self.status {
             PartStatus::Missing => (resting[0], TextStyle::Hint),
             PartStatus::Installed => (resting[1], TextStyle::Hint),
+            PartStatus::Downloading(_) if self.index == READER => (resting[0], TextStyle::Hint),
             PartStatus::Downloading(_) => (texts.cancels, TextStyle::Hint),
             PartStatus::NotDownloaded => (texts.not_downloaded, TextStyle::Warning),
             PartStatus::NotRemoved => (texts.not_removed, TextStyle::Warning),
         }
+    }
+
+    fn state_without_a_button(&self, texts: &ReaderTexts) -> Option<String> {
+        let is_offered = matches!(self.status, PartStatus::Missing | PartStatus::NotDownloaded);
+
+        if self.index != READER || is_offered {
+            return None;
+        }
+
+        Some(if self.status.is_installed() { texts.ready.into() } else { self.button(texts) })
     }
 
     fn button(&self, texts: &ReaderTexts) -> String {
@@ -65,9 +76,16 @@ pub fn press(installer: &dyn ReaderInstaller, part: usize) {
 
     match status {
         PartStatus::Missing | PartStatus::NotDownloaded => installer.download(part),
+        _ if part == READER => {}
         PartStatus::Downloading(_) => installer.cancel(),
         PartStatus::Installed | PartStatus::NotRemoved => installer.remove(part),
     }
+}
+
+pub fn bring_the_reader(installer: &dyn ReaderInstaller) -> bool {
+    press(installer, READER);
+
+    installer.statuses().get(READER).is_some_and(|status| !status.is_installed())
 }
 
 fn rows_of(statuses: &[PartStatus]) -> Vec<PartRow> {
@@ -123,6 +141,11 @@ impl Page<'_> {
 
     fn part_row(&mut self, row: Rect, part: &PartRow, resting: [&'static str; 2], texts: &ReaderTexts) -> Rect {
         let title = part.part.name(self.settings.language);
+        let lines = [(title, TextStyle::Title), part.hint(resting, texts)];
+
+        if let Some(state) = part.state_without_a_button(texts) {
+            return self.row_with_state(row, lines, &state);
+        }
 
         let button = RowButton {
             glyph: None,
@@ -130,7 +153,6 @@ impl Page<'_> {
             control: (part.access == Access::Free).then_some(Control::ReaderPart(part.index)),
         };
 
-        let lines = [(title, TextStyle::Title), part.hint(resting, texts)];
         let button_area = self.row_with_button(row, lines, &button);
 
         if let Some(veiled) = part.veiled(row, button_area) {
@@ -240,11 +262,11 @@ mod tests {
     }
 
     #[test]
-    fn once_the_reader_is_there_every_part_can_be_removed_or_downloaded() {
+    fn once_the_reader_is_there_it_stays_and_every_extra_can_be_downloaded() {
         let page = page_with(&every_part_but(READER, PartStatus::Installed, PartStatus::Missing));
 
-        assert_eq!(part_controls(&page), (0..READER_PARTS.len()).collect::<Vec<_>>());
-        assert_eq!(label_of(&page, READER), &Look::Button("Remover".into()));
+        assert_eq!(part_controls(&page), (FIRST_EXTRA..READER_PARTS.len()).collect::<Vec<_>>());
+        assert_eq!(texts_in(&page, PORTUGUESE.reader.ready, TextStyle::Hint).len(), 1);
         assert!(matches!(label_of(&page, FIRST_EXTRA), Look::Button(label) if label.starts_with("Baixar (")));
         assert!(veils(&page).is_empty());
     }
@@ -256,7 +278,18 @@ mod tests {
         assert_eq!(part_controls(&page), [FIRST_EXTRA]);
         assert_eq!(label_of(&page, FIRST_EXTRA), &Look::Button("Baixando 43%".into()));
         assert_eq!(texts_in(&page, PORTUGUESE.reader.cancels, TextStyle::Hint).len(), 1);
-        assert_eq!(veils(&page).len(), READER_PARTS.len() - 1);
+        assert_eq!(veils(&page).len(), READER_PARTS.len() - 2);
+    }
+
+    #[test]
+    fn the_download_of_the_reader_shows_how_far_it_is_and_cannot_be_stopped() {
+        let page = page_with(&every_part_but(READER, PartStatus::Downloading(43), PartStatus::Missing));
+        let progress = texts_in(&page, "Baixando 43%", TextStyle::Hint)[0];
+        let card = page.iter().find(|piece| piece.look == Look::Card).unwrap().area;
+
+        assert!(part_controls(&page).is_empty());
+        assert!(texts_in(&page, PORTUGUESE.reader.cancels, TextStyle::Hint).is_empty());
+        assert!(progress.right < card.right && progress.top > card.top && progress.bottom < card.bottom);
     }
 
     #[test]
@@ -295,13 +328,13 @@ mod tests {
     }
 
     struct Pressed {
-        status: PartStatus,
+        statuses: [PartStatus; 2],
         asked: RefCell<Vec<&'static str>>,
     }
 
     impl ReaderInstaller for Pressed {
         fn statuses(&self) -> Vec<PartStatus> {
-            vec![self.status]
+            self.statuses.to_vec()
         }
 
         fn download(&self, _part: usize) {
@@ -320,17 +353,39 @@ mod tests {
     #[test]
     fn a_press_does_what_the_button_says() {
         let asked = |status: PartStatus, part: usize| {
-            let installer = Pressed { status, asked: RefCell::default() };
+            let installer = Pressed {
+                statuses: [PartStatus::Installed, status],
+                asked: RefCell::default(),
+            };
             press(&installer, part);
 
             installer.asked.into_inner()
         };
 
-        assert_eq!(asked(PartStatus::Missing, READER), ["download"]);
-        assert_eq!(asked(PartStatus::NotDownloaded, READER), ["download"]);
-        assert_eq!(asked(PartStatus::Downloading(43), READER), ["cancel"]);
-        assert_eq!(asked(PartStatus::Installed, READER), ["remove"]);
-        assert_eq!(asked(PartStatus::NotRemoved, READER), ["remove"]);
-        assert!(asked(PartStatus::Missing, FIRST_EXTRA).is_empty());
+        assert_eq!(asked(PartStatus::Missing, FIRST_EXTRA), ["download"]);
+        assert_eq!(asked(PartStatus::NotDownloaded, FIRST_EXTRA), ["download"]);
+        assert_eq!(asked(PartStatus::Downloading(43), FIRST_EXTRA), ["cancel"]);
+        assert_eq!(asked(PartStatus::Installed, FIRST_EXTRA), ["remove"]);
+        assert_eq!(asked(PartStatus::NotRemoved, FIRST_EXTRA), ["remove"]);
+        assert!(asked(PartStatus::Missing, FIRST_EXTRA + 1).is_empty());
+    }
+
+    #[test]
+    fn the_reader_is_brought_only_while_it_is_not_there_and_never_stopped_or_removed() {
+        let brought = |status: PartStatus| {
+            let installer = Pressed {
+                statuses: [status, PartStatus::Missing],
+                asked: RefCell::default(),
+            };
+            let is_coming = bring_the_reader(&installer);
+
+            (is_coming, installer.asked.into_inner())
+        };
+
+        assert_eq!(brought(PartStatus::Missing), (true, vec!["download"]));
+        assert_eq!(brought(PartStatus::NotDownloaded), (true, vec!["download"]));
+        assert_eq!(brought(PartStatus::Downloading(43)), (true, vec![]));
+        assert_eq!(brought(PartStatus::Installed), (false, vec![]));
+        assert_eq!(brought(PartStatus::NotRemoved), (false, vec![]));
     }
 }

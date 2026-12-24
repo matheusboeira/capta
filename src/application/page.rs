@@ -345,13 +345,7 @@ impl Page<'_> {
         let glyph_width = button.glyph.map_or(0, |_| self.px(GLYPH_SIZE + GLYPH_GAP));
         let width = self.button_width(button.label) + glyph_width;
         let area = self.trailing(row, Size { width, height: self.px(BUTTON_HEIGHT) });
-        let places = [(TITLE_TOP, TITLE_HEIGHT), (HINT_TOP, HINT_HEIGHT)];
-
-        for ((top, height), (text, style)) in places.into_iter().zip(lines) {
-            let line = self.card_line(row, top, height);
-            self.text(Rect { right: area.left - self.px(TRAILING_GAP), ..line }, text, style);
-        }
-
+        self.lines_beside(area, row, lines);
         let label = button.label.to_string();
 
         let look = match button.glyph {
@@ -362,6 +356,27 @@ impl Page<'_> {
         self.add(area, look, button.control);
 
         area
+    }
+
+    pub(super) fn row_with_state(&mut self, row: Rect, lines: [(&str, TextStyle); 2], state: &str) -> Rect {
+        let size = Size {
+            width: self.width_of(state, SMALL_TEXT),
+            height: self.px(HINT_HEIGHT),
+        };
+        let area = self.trailing(row, size);
+        self.lines_beside(area, row, lines);
+        self.text(area, state, TextStyle::Hint);
+
+        area
+    }
+
+    fn lines_beside(&mut self, trailing: Rect, row: Rect, lines: [(&str, TextStyle); 2]) {
+        let places = [(TITLE_TOP, TITLE_HEIGHT), (HINT_TOP, HINT_HEIGHT)];
+
+        for ((top, height), (text, style)) in places.into_iter().zip(lines) {
+            let line = self.card_line(row, top, height);
+            self.text(Rect { right: trailing.left - self.px(TRAILING_GAP), ..line }, text, style);
+        }
     }
 
     pub(super) fn button_width(&self, label: &str) -> i32 {

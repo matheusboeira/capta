@@ -160,9 +160,7 @@ impl ReaderInstaller for ReaderParts {
             return;
         };
 
-        let removed = delete_files(&self.folder, |file| unwanted.is_version_of_it(file))
-            .and_then(|()| delete_files(&self.folder, |_| part == READER));
-
+        let removed = delete_files(&self.folder, |file| unwanted.is_version_of_it(file));
         self.failure.set(removed.err().map(|_| (part, PartStatus::NotRemoved)));
     }
 }
@@ -489,25 +487,20 @@ mod tests {
     }
 
     #[test]
-    fn removing_an_extra_keeps_the_reader_and_removing_the_reader_takes_the_extras() {
+    fn removing_an_extra_keeps_the_reader() {
         let bench = Bench::sending("remove", READER_BYTES);
         bench.keep("capta-reader-2.exe", READER_BYTES);
         bench.keep("reader-greek-2.pack", EXTRA_BYTES);
         let both = bench.reader.installed_extras();
         bench.reader.remove(EXTRA);
-        let without_extra = bench.reader.statuses();
-        bench.keep("reader-greek-2.pack", EXTRA_BYTES);
-        bench.keep("reader-no-longer-offered-1.pack", EXTRA_BYTES);
-        bench.reader.remove(READER);
 
         assert_eq!(both, [bench.folder.join("reader-greek-2.pack")]);
-        assert_eq!(without_extra, [PartStatus::Installed, PartStatus::Missing]);
-        assert_eq!(bench.reader.statuses(), [PartStatus::Missing, PartStatus::Missing]);
-        assert!(bench.files().is_empty());
+        assert_eq!(bench.reader.statuses(), [PartStatus::Installed, PartStatus::Missing]);
+        assert_eq!(bench.files(), ["capta-reader-2.exe"]);
     }
 
     #[test]
-    fn a_reader_in_use_stays_with_its_extras_and_says_so_until_the_next_try() {
+    fn an_extra_in_use_stays_and_says_so_until_the_next_try() {
         use std::os::windows::fs::OpenOptionsExt;
 
         const SHARED_ONLY_TO_READ: u32 = 1;
@@ -516,14 +509,14 @@ mod tests {
         bench.keep("capta-reader-2.exe", READER_BYTES);
         bench.keep("reader-greek-2.pack", EXTRA_BYTES);
         let mut options = File::options();
-        let held = options.read(true).share_mode(SHARED_ONLY_TO_READ).open(bench.folder.join("capta-reader-2.exe"));
-        bench.reader.remove(READER);
+        let held = options.read(true).share_mode(SHARED_ONLY_TO_READ).open(bench.folder.join("reader-greek-2.pack"));
+        bench.reader.remove(EXTRA);
         let refused = bench.reader.statuses();
         drop(held.unwrap());
-        bench.reader.remove(READER);
+        bench.reader.remove(EXTRA);
 
-        assert_eq!(refused, [PartStatus::NotRemoved, PartStatus::Installed]);
-        assert_eq!(bench.reader.statuses(), [PartStatus::Missing, PartStatus::Missing]);
+        assert_eq!(refused, [PartStatus::Installed, PartStatus::NotRemoved]);
+        assert_eq!(bench.reader.statuses(), [PartStatus::Installed, PartStatus::Missing]);
     }
 
     #[test]

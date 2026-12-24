@@ -134,9 +134,12 @@ fn readable_text(image: &Image, language: Language) -> std::result::Result<Strin
 fn told_by_codes(image: &Image, language: Language) -> Option<String> {
     let codes = Some(read_codes(image)).filter(|codes| !codes.is_empty())?;
     let beside = read_as_on_screen(&without(image, &codes), language).unwrap_or_default();
-    let texts: Vec<&str> = codes.iter().map(|code| code.text.as_str()).collect();
 
-    beside.is_empty().then(|| texts.join(LINE_BREAK))
+    if !beside.is_empty() {
+        return Some(beside);
+    }
+
+    Some(codes.iter().map(|code| code.text.as_str()).collect::<Vec<_>>().join(LINE_BREAK))
 }
 
 fn without(image: &Image, codes: &[QrCode]) -> Image {
@@ -447,7 +450,9 @@ fn bitmap(image: &Image) -> Result<SoftwareBitmap> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
+    use windows::Win32::System::Com::CoIncrementMTAUsage;
+
     use super::*;
     use crate::{
         application::ports::SettingsNotSaved,
@@ -468,7 +473,12 @@ mod tests {
     const BLACK_INK: usize = PALETTE.len() - 1;
     const WHITE_INK: usize = PALETTE.len() - 2;
 
+    pub fn keep_the_windows_reader_loaded() {
+        let _ = unsafe { CoIncrementMTAUsage() };
+    }
+
     fn written(lines: &[&str], height: i32) -> Image {
+        keep_the_windows_reader_loaded();
         let size = Size { width: 40 * height, height: 3 * height * lines.len() as i32 };
         let mut frame = paper(size, WHITE_PAPER);
         let screen = Frame::blank(size).unwrap();
@@ -556,6 +566,7 @@ mod tests {
 
     #[test]
     fn a_reading_started_in_the_background_arrives_later_with_its_failure() {
+        keep_the_windows_reader_loaded();
         let largest = largest_side().unwrap();
         let too_wide = Image {
             width: largest + 1,

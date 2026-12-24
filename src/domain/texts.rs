@@ -319,6 +319,7 @@ pub struct Texts {
     pub this_copy: &'static str,
     pub welcome: &'static str,
     pub press_to_capture: [&'static str; 2],
+    pub downloads_reader: [&'static str; 2],
     pub uses_print_screen: &'static str,
     pub uses_print_screen_hint: [&'static str; 2],
     pub print_screen_taken: [&'static str; 2],
@@ -490,12 +491,12 @@ pub const PORTUGUESE: Texts = Texts {
     backdrop_formats: ["Livre", "16:9", "1:1", "4:5"],
     reader: ReaderTexts {
         hint: [
-            "Lê neste computador, com muito menos erros que o Windows.",
-            "Inglês, português, espanhol, francês, italiano, alemão e outros",
-            "idiomas com o mesmo alfabeto. Muda só o botão Copiar o texto.",
+            "Usada ao copiar o texto, com muito menos erros que o Windows.",
+            "Tudo neste computador. Inglês, português, espanhol, francês,",
+            "italiano, alemão e outros idiomas com o mesmo alfabeto.",
         ],
         extras_group: "Outros idiomas",
-        needs_reader: "Baixe antes a leitura melhor",
+        needs_reader: "Disponível assim que a leitura melhor chegar",
         missing: "Não baixado",
         ready: "Pronto para usar",
         cancels: "Clique no botão para cancelar",
@@ -741,6 +742,10 @@ pub const PORTUGUESE: Texts = Texts {
         "Aperte as três teclas para congelar a tela e escolher uma área.",
         "Aperte a tecla para congelar a tela e escolher uma área.",
     ],
+    downloads_reader: [
+        "Para copiar textos, o capta baixa sozinho uma leitura melhor ({} MB).",
+        "Até ela chegar, o Windows lê.",
+    ],
     uses_print_screen: "Usar a tecla PrtSc",
     uses_print_screen_hint: [
         "O Windows a entrega à Ferramenta de Captura.",
@@ -912,12 +917,12 @@ pub const ENGLISH: Texts = Texts {
     backdrop_formats: ["Free", "16:9", "1:1", "4:5"],
     reader: ReaderTexts {
         hint: [
-            "Reads on this computer, with far fewer mistakes than Windows.",
-            "English, Portuguese, Spanish, French, Italian, German and other",
-            "languages with the same alphabet. Changes only Copy the text.",
+            "Used to copy the text, with far fewer mistakes than Windows.",
+            "All on this computer. English, Portuguese, Spanish, French,",
+            "Italian, German and other languages with the same alphabet.",
         ],
         extras_group: "Other languages",
-        needs_reader: "Download the better reading first",
+        needs_reader: "Available once the better reading is here",
         missing: "Not downloaded",
         ready: "Ready to use",
         cancels: "Click the button to cancel",
@@ -1159,6 +1164,10 @@ pub const ENGLISH: Texts = Texts {
     press_to_capture: [
         "Press the three keys to freeze the screen and pick an area.",
         "Press the key to freeze the screen and pick an area.",
+    ],
+    downloads_reader: [
+        "To copy text, capta downloads a better reading by itself ({} MB).",
+        "Until it is here, Windows reads.",
     ],
     uses_print_screen: "Use the PrtSc key",
     uses_print_screen_hint: [

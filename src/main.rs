@@ -89,7 +89,7 @@ fn record(order: RecordingOrder) -> Result<()> {
 fn run() -> Result<()> {
     let has_just_been_replaced = executable_swap::finish_replacing();
 
-    if app_window::CHECKS_UPDATES_IN_THIS_BUILD && !has_just_been_replaced && updates_from(LastUpdate).catch_up() {
+    if app_window::GOES_ONLINE_BY_ITSELF && !has_just_been_replaced && updates_from(LastUpdate).catch_up() {
         return Ok(());
     }
 
@@ -109,6 +109,7 @@ fn run() -> Result<()> {
     settings_window::register_class()?;
     welcome_window::register_class()?;
     captures_window::register_class()?;
+    app_window::register_class()?;
     let window = app_window::create()?;
     let is_first_run = RegistrySettings::new().is_first_run();
     app_window::start(window, capture_kit(window)?, updates_from(PublishedReleases), has_just_been_replaced);

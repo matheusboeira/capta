@@ -40,12 +40,6 @@ pub const READER_PARTS: &[ReaderPart] = &[
         names: ["Tailandês", "Thai"],
     },
     ReaderPart {
-        file: "reader-hindi-1.pack",
-        bytes: 4_027_305,
-        sha256: "afe5518ade1171c82c5ff0841b08fda66f9650bf251b4edc9639bc46219b027d",
-        names: ["Hindi", "Hindi"],
-    },
-    ReaderPart {
         file: "reader-arabic-1.pack",
         bytes: 4_067_453,
         sha256: "ed78b4b301dab1a716917e7e2272fa1185b8120f0796f9228c26e216dcf70784",

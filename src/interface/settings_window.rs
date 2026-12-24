@@ -7,15 +7,15 @@ use std::{
 
 use windows::{
     Win32::{
-        Foundation::{HWND, LRESULT, WPARAM},
+        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
         Graphics::Gdi::HDC,
         UI::{
             Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus, VIRTUAL_KEY, VK_ESCAPE},
             WindowsAndMessaging::{
-                FindWindowW, KillTimer, MB_ICONERROR, MSG, MessageBoxW, SendMessageW, SetTimer, SetWindowTextW,
-                WA_INACTIVE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED,
-                WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETTINGCHANGE,
-                WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
+                FindWindowW, KillTimer, MB_ICONERROR, MSG, MessageBoxW, PostMessageW, SendMessageW, SetTimer,
+                SetWindowTextW, WA_INACTIVE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY,
+                WM_DPICHANGED, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+                WM_SETTINGCHANGE, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
             },
         },
     },
@@ -98,7 +98,7 @@ pub fn open(app_window: HWND, kit: Rc<CaptureKit>, tab: Tab) -> Result<()> {
 
 pub fn refresh() {
     if let Ok(window) = unsafe { FindWindowW(CLASS_NAME, PCWSTR::null()) } {
-        dialog::invalidate(window);
+        let _ = unsafe { PostMessageW(Some(window), WM_TIMER, WPARAM(READER_TIMER), LPARAM(0)) };
     }
 }
 
@@ -603,7 +603,7 @@ pub mod tests {
             Input::KeyboardAndMouse::{VK_LEFT, VK_RETURN, VK_RIGHT, VK_TAB},
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_WNDPROC, PM_REMOVE,
-                PeekMessageW, PostMessageW, SetWindowLongPtrW, WINDOW_EX_STYLE, WS_POPUP,
+                PeekMessageW, SetWindowLongPtrW, WINDOW_EX_STYLE, WS_POPUP,
             },
         },
     };
@@ -910,8 +910,8 @@ pub mod tests {
     }
 
     #[derive(Default)]
-    struct OnePart {
-        status: Cell<Option<PartStatus>>,
+    pub struct OnePart {
+        pub status: Cell<Option<PartStatus>>,
         times_asked: Cell<usize>,
     }
 
@@ -940,7 +940,11 @@ pub mod tests {
         let reader = Rc::new(OnePart::default());
         let kit = Rc::new(CaptureKit { reader: reader.clone(), ..kit() });
         let bench = Bench::with(HWND::default(), kit, Rc::default(), Tab::General);
-        let button = || bench.pieces().into_iter().find(|piece| piece.control == Some(Control::ReaderPart(READER)));
+        let shows = |state: &str| {
+            let look = Look::Text(state.into(), TextStyle::Hint);
+
+            bench.pieces().iter().any(|piece| piece.look == look)
+        };
         let tick = || unsafe { SendMessageW(bench.window, WM_TIMER, Some(WPARAM(READER_TIMER)), None) };
         let is_following = || unsafe { KillTimer(Some(bench.window), READER_TIMER) }.is_ok();
         bench.pieces();
@@ -948,13 +952,13 @@ pub mod tests {
         bench.content.activate(bench.window, Control::Tab(Tab::Text));
         let at_rest = is_following();
         bench.content.activate(bench.window, Control::ReaderPart(READER));
-        let downloading = (button().unwrap().look, is_following());
+        let downloading = (shows("Baixando 43%"), is_following());
         reader.status.set(Some(PartStatus::Installed));
         tick();
 
         assert_eq!((asked_before, at_rest), (0, false));
-        assert_eq!(downloading, (Look::Button("Baixando 43%".into()), true));
-        assert_eq!((button().unwrap().look, is_following()), (Look::Button("Remover".into()), false));
+        assert_eq!(downloading, (true, true));
+        assert_eq!((shows("Pronto para usar"), is_following()), (true, false));
     }
 
     #[test]

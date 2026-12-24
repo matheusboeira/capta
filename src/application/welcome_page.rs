@@ -7,8 +7,9 @@ use super::{
 };
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
+    reader_parts::{READER, READER_PARTS},
     settings::{PRINT_SCREEN_HOTKEYS, Settings},
-    texts::Texts,
+    texts::{PLACEHOLDER, Texts},
 };
 
 pub const BIG_KEY_TEXT: i32 = 21;
@@ -69,8 +70,18 @@ impl Page<'_> {
         self.text(lead, press, TextStyle::Lead);
         let keys_top = lead.bottom + self.px(GAP);
         self.big_keys(keys_top, state.keycaps);
-        self.choices(keys_top + self.px(KEY_HEIGHT + GAP), state, texts);
+        let choices = self.choices(keys_top + self.px(KEY_HEIGHT + GAP), state, texts);
+        self.reader_on_its_way(choices.bottom + self.px(GAP), texts);
         self.ways_out(texts);
+    }
+
+    fn reader_on_its_way(&mut self, top: i32, texts: &Texts) {
+        let megabytes = READER_PARTS[READER].megabytes().to_string();
+
+        for (index, line) in (0..).zip(texts.downloads_reader) {
+            let area = self.full_line(top + index * self.px(HINT_HEIGHT), HINT_HEIGHT);
+            self.text(area, &line.replace(PLACEHOLDER, &megabytes), TextStyle::Hint);
+        }
     }
 
     fn full_line(&self, top: i32, height: i32) -> Rect {
@@ -88,7 +99,7 @@ impl Page<'_> {
         }
     }
 
-    fn choices(&mut self, top: i32, state: &WelcomeState, texts: &Texts) {
+    fn choices(&mut self, top: i32, state: &WelcomeState, texts: &Texts) -> Rect {
         let tall = self.px(ROW_HEIGHT + HINT_HEIGHT);
         let card = self.card(top, tall + 2 * self.px(ROW_HEIGHT));
         let print_screen = Rect { bottom: card.top + tall, ..card };
@@ -105,6 +116,8 @@ impl Page<'_> {
         self.divider_above(language);
         self.row_text(language, texts.language, texts.language_hint);
         self.languages(language, state.settings.language);
+
+        card
     }
 
     fn print_screen_row(&mut self, row: Rect, state: &WelcomeState, texts: &Texts) {
@@ -236,5 +249,20 @@ mod tests {
 
         assert!(page.iter().all(|piece| piece.area.right <= window.width && piece.area.bottom <= window.height));
         assert!(capture.top > card.bottom && capture.right == card.right);
+    }
+
+    #[test]
+    fn the_download_of_the_reader_is_told_between_the_choices_and_the_buttons() {
+        let page = page(&Settings::default(), &["Ctrl", "Shift", "S"], false);
+        let card = page.iter().find(|piece| piece.look == Look::Card).unwrap().area;
+        let capture = area_of(&page, Control::CaptureNow).unwrap();
+        let megabytes = READER_PARTS[READER].megabytes().to_string();
+
+        for line in PORTUGUESE.downloads_reader {
+            let look = Look::Text(line.replace(PLACEHOLDER, &megabytes), TextStyle::Hint);
+            let told = page.iter().find(|piece| piece.look == look).unwrap().area;
+
+            assert!(told.top > card.bottom && told.bottom < capture.top, "{line}");
+        }
     }
 }
