@@ -140,7 +140,7 @@ mod tests {
                 pixels: vec![GRAY; (SIZE.width * SIZE.height) as usize],
                 at: Duration::from_millis(frame * 1_000 / 30),
             };
-            foundation.write_frame(&tape, shot, 333_333).unwrap();
+            foundation.write_frame(&tape, &shot, 333_333).unwrap();
         }
 
         assert!(foundation.finish(&tape));

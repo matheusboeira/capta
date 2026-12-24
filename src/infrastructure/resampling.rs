@@ -6,6 +6,8 @@ const ALL_SHARES: u32 = (WHOLE * WHOLE) as u32;
 const OPAQUE: u32 = 0xFF00_0000;
 const CHANNEL_SHIFTS: [u32; 3] = [16, 8, 0];
 const CHANNEL: u32 = 0xFF;
+const LANE_SHIFTS: [u32; 3] = [42, 21, 0];
+const LANE: u64 = 0x1F_FFFF;
 
 #[derive(Clone, Copy)]
 pub struct Zooming {
@@ -33,11 +35,12 @@ pub fn resample(scene: &mut Frame, part: &Frame, zooming: Zooming) {
     let columns = shares((to.left - corner.x)..(to.right - corner.x), zoom, from.x, size.width);
     let source = Source { pixels: part.pixels(), width: size.width as usize, columns };
     let across = (to.left - origin.x) as usize..(to.right - origin.x) as usize;
-    let top = to.top - corner.y;
+    let to_picture = origin.y - corner.y;
     let read_or_written = to.pixel_count().max(part.bounds().pixel_count()) as usize;
 
     scene.each_row(to.top - origin.y..to.bottom - origin.y, read_or_written, |row, pixels| {
-        let sources = shares(top + row..top + row + 1, zoom, from.y, size.height);
+        let target = to_picture + row;
+        let sources = shares(target..target + 1, zoom, from.y, size.height);
         source.blend_row(&sources, &mut pixels[across.clone()]);
     });
 }
@@ -50,7 +53,7 @@ struct Source<'a> {
 
 impl Source<'_> {
     fn blend_row(&self, rows: &[Share], blended: &mut [u32]) {
-        let mut sums = vec![[0_u32; 3]; self.width];
+        let mut sums = vec![0_u64; self.width];
         let mut totals = vec![[0_u32; 3]; blended.len()];
 
         for row in rows {
@@ -60,17 +63,23 @@ impl Source<'_> {
 
         for Share { target, source, weight } in &self.columns {
             let (total, sum) = (&mut totals[*target], sums[*source]);
-            *total = std::array::from_fn(|channel| total[channel] + sum[channel] * weight);
+            *total = std::array::from_fn(|lane| total[lane] + (sum >> LANE_SHIFTS[lane] & LANE) as u32 * weight);
         }
 
         blended.iter_mut().zip(&totals).for_each(|(pixel, total)| *pixel = averaged(*total));
     }
 }
 
-fn add_row(sums: &mut [[u32; 3]], pixels: &[u32], weight: u32) {
+fn add_row(sums: &mut [u64], pixels: &[u32], weight: u32) {
     for (sum, pixel) in sums.iter_mut().zip(pixels) {
-        *sum = std::array::from_fn(|channel| sum[channel] + (pixel >> CHANNEL_SHIFTS[channel] & CHANNEL) * weight);
+        *sum += in_lanes(*pixel) * u64::from(weight);
     }
+}
+
+fn in_lanes(pixel: u32) -> u64 {
+    let channel = |lane: usize| u64::from(pixel >> CHANNEL_SHIFTS[lane] & CHANNEL) << LANE_SHIFTS[lane];
+
+    channel(0) | channel(1) | channel(2)
 }
 
 fn averaged(total: [u32; 3]) -> u32 {
@@ -125,6 +134,21 @@ mod tests {
         }
 
         scene.pixels().to_vec()
+    }
+
+    #[test]
+    fn half_the_size_is_the_rounded_average_of_each_four_pixels() {
+        let (source, side) = (noise(), SIDE as usize);
+        let half = zoomed(500, &[Rect { left: 0, top: 0, right: SIDE / 2, bottom: SIDE / 2 }]);
+
+        for (index, pixel) in half.into_iter().enumerate() {
+            let start = index / (side / 2) * 2 * side + index % (side / 2) * 2;
+            let four = [start, start + 1, start + side, start + side + 1].map(|at| source.pixels()[at]);
+            let sum = |shift: u32| four.iter().map(|one| one >> shift & CHANNEL).sum::<u32>();
+            let expected = CHANNEL_SHIFTS.map(|shift| ((sum(shift) + 2) / 4) << shift);
+
+            assert_eq!(pixel, OPAQUE | expected[0] | expected[1] | expected[2]);
+        }
     }
 
     #[test]

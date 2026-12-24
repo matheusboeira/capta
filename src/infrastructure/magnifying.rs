@@ -1,4 +1,4 @@
-use std::f32::consts::FRAC_PI_2;
+use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
 
 use tiny_skia::{FillRule, GradientStop, LinearGradient, Paint, Path, SpreadMode, Transform};
 
@@ -7,7 +7,7 @@ use super::{
     renderer::{in_bgra_order, push_rounded, traced},
 };
 use crate::domain::{
-    backdrop::{Card, softened},
+    backdrop::{Card, FARTHEST_SPREADS, softened},
     geometry::{Point, Rect, Vector},
     shapes::{Color, Lens},
 };
@@ -19,6 +19,7 @@ const WHITE: Light = [255.0; 4];
 const CHANNEL: u32 = 0xFF;
 const CHANNEL_SHIFTS: [u32; 4] = [0, 8, 16, 24];
 const HALF_A_PIXEL: f32 = 0.5;
+const HALF_A_SHADE: f32 = 0.5;
 const RIM: f32 = 3.0;
 const HAIRLINE: f32 = 1.0;
 const HAIRLINE_STRENGTH: f32 = 0.1;
@@ -40,6 +41,7 @@ const BEAMS: [Beam; 2] = [
 ];
 const STEPS_ON_A_CORNER: usize = 12;
 const TAPS: usize = 4;
+const COST_OF_A_SHADE: usize = 8;
 
 type Light = [f32; CHANNEL_SHIFTS.len()];
 
@@ -90,12 +92,18 @@ impl Magnifying<'_> {
             return;
         };
 
-        let Some(mut pixmap) = frame.pixmap() else {
+        let around = self.lens.detail.area().union(self.lens.glass.area());
+
+        let Some(shown) = Rect::sized(origin, frame.size()).intersection(around) else {
             return;
         };
 
-        let transform = Transform::from_translate(-origin.x as f32, -origin.y as f32);
-        pixmap.fill_path(&path, &paint, FillRule::EvenOdd, transform, None);
+        let rows = shown.top - origin.y..shown.bottom - origin.y;
+
+        frame.each_strip(rows, shown.pixel_count() as usize, |top, pixmap| {
+            let transform = Transform::from_translate(-origin.x as f32, (-origin.y - top) as f32);
+            pixmap.fill_path(&path, &paint, FillRule::EvenOdd, transform, None);
+        });
     }
 
     fn beam_path(&self) -> Option<Path> {
@@ -132,8 +140,9 @@ impl Magnifying<'_> {
         let width = scale.exact_px(OUTLINE);
         let (fall, spread) = (scale.exact_px(OUTLINE_SHADOW.fall), scale.exact_px(OUTLINE_SHADOW.spread));
         let around = detail.area().inflated(scale.px(OUTLINE_REACH));
+        let untouched = middle_of(detail, width + fall + FARTHEST_SPREADS * spread);
 
-        repaint(frame, origin, around, |at, pixel| {
+        repaint(frame, origin, (around, untouched), |at, pixel| {
             let (edge, fallen) = (detail.distance(at, 0.0), detail.distance(at, fall));
             let shadow = softened(fallen - width, spread) - softened(fallen, spread);
             let shaded = mixed(pixel, BLACK, shadow * OUTLINE_SHADOW.strength);
@@ -145,8 +154,9 @@ impl Magnifying<'_> {
     fn paint_glass(&self, frame: &mut Frame, origin: Point) {
         let Lens { glass, scale, .. } = *self.lens;
         let (rim, hairline) = (scale.exact_px(RIM), scale.exact_px(HAIRLINE));
+        let around = glass.area().inflated(scale.px(GLASS_REACH));
 
-        repaint(frame, origin, glass.area().inflated(scale.px(GLASS_REACH)), |at, pixel| {
+        repaint(frame, origin, (around, middle_of(glass, rim)), |at, pixel| {
             let edge = glass.distance(at, 0.0);
 
             if covered(edge + rim) == 1.0 {
@@ -171,7 +181,7 @@ impl Magnifying<'_> {
             return;
         };
 
-        let size = source.size();
+        let (size, colors) = (source.size(), source.pixels());
         let across = Stretch {
             to: (area.left, area.width()),
             from: (detail.left - from.x, detail.width()),
@@ -181,20 +191,20 @@ impl Magnifying<'_> {
             from: (detail.top - from.y, detail.height()),
         };
         let columns: Vec<Blend> = (shown.left..shown.right).map(|x| across.blend(x, size.width)).collect();
-        let lines: Vec<Vec<Light>> = source
-            .pixels()
-            .chunks(size.width as usize)
-            .map(|line| columns.iter().map(|blend| blend.of(|tap| light_of(line[tap]))).collect())
-            .collect();
         let left = (shown.left - origin.x) as usize;
+        let solid = middle_of(glass, rim);
 
         frame.each_row(shown.top - origin.y..shown.bottom - origin.y, shown.pixel_count() as usize, |row, pixels| {
-            let y = shown.top + row;
-            let blend = down.blend(y, size.height);
+            let y = origin.y + row;
+            let line = down.blend(y, size.height).line_of(colors, size.width as usize);
 
-            for (column, pixel) in pixels[left..left + columns.len()].iter_mut().enumerate() {
-                let inside = covered(glass.distance(Point { x: shown.left + column as i32, y }, 0.0) + rim);
-                *pixel = mixed(*pixel, blend.of(|tap| lines[tap][column]), inside);
+            for ((x, blend), pixel) in (shown.left..).zip(&columns).zip(&mut pixels[left..]) {
+                let (at, light) = (Point { x, y }, blend.of(|tap| line[tap]));
+
+                *pixel = match solid.contains(at) {
+                    true => pixel_of(light),
+                    false => mixed(*pixel, light, covered(glass.distance(at, 0.0) + rim)),
+                };
             }
         });
     }
@@ -224,9 +234,21 @@ impl Blend {
         }
     }
 
-    fn of(&self, light: impl Fn(usize) -> Light) -> Light {
-        let taps = self.sources.map(light);
+    fn line_of(&self, colors: &[u32], width: usize) -> Vec<Light> {
+        let [first, second, third, fourth] = self.sources.map(|row| &colors[row * width..][..width]);
+        let taps = first.iter().zip(second).zip(third).zip(fourth);
 
+        taps.map(|(((first, second), third), fourth)| {
+            self.sum_of([first, second, third, fourth].map(|pixel| light_of(*pixel)))
+        })
+        .collect()
+    }
+
+    fn of(&self, light: impl Fn(usize) -> Light) -> Light {
+        self.sum_of(self.sources.map(light))
+    }
+
+    fn sum_of(&self, taps: [Light; TAPS]) -> Light {
         std::array::from_fn(|channel| (0..TAPS).map(|tap| taps[tap][channel] * self.shares[tap]).sum())
     }
 }
@@ -238,7 +260,9 @@ fn light_of(pixel: u32) -> Light {
 fn pixel_of(light: Light) -> u32 {
     let channels = light.into_iter().zip(CHANNEL_SHIFTS);
 
-    channels.fold(OPAQUE, |pixel, (level, shift)| pixel | (level.round().clamp(0.0, CHANNEL as f32) as u32) << shift)
+    channels.fold(OPAQUE, |pixel, (level, shift)| {
+        pixel | ((level.clamp(0.0, CHANNEL as f32) + HALF_A_SHADE) as u32) << shift
+    })
 }
 
 fn mixed(from: u32, to: Light, share: f32) -> u32 {
@@ -251,10 +275,29 @@ fn covered(distance: f32) -> f32 {
     (HALF_A_PIXEL - distance).clamp(0.0, 1.0)
 }
 
-fn repaint(frame: &mut Frame, origin: Point, area: Rect, repainted: impl Fn(Point, u32) -> u32 + Sync) {
-    if let Some(shown) = Rect::sized(origin, frame.size()).intersection(area) {
-        frame.repaint(shown, origin, repainted);
+fn repaint(
+    frame: &mut Frame,
+    origin: Point,
+    (area, untouched): (Rect, Rect),
+    repainted: impl Fn(Point, u32) -> u32 + Sync,
+) {
+    let whole = Rect::sized(origin, frame.size());
+
+    for band in area.without(&[untouched]).into_iter().filter_map(|band| band.intersection(whole)) {
+        let (left, rows) = ((band.left - origin.x) as usize, band.top - origin.y..band.bottom - origin.y);
+
+        frame.each_row(rows, COST_OF_A_SHADE * band.pixel_count() as usize, |row, pixels| {
+            for (x, pixel) in (band.left..band.right).zip(&mut pixels[left..]) {
+                *pixel = repainted(Point { x, y: origin.y + row }, *pixel);
+            }
+        });
     }
+}
+
+fn middle_of(card: Card, edge: f32) -> Rect {
+    let inset = card.radius() as f32 * (1.0 - FRAC_1_SQRT_2) + edge + HALF_A_PIXEL;
+
+    card.area().deflated(inset.ceil() as i32 + 1)
 }
 
 fn rim_of(card: Card) -> Vec<Vector> {

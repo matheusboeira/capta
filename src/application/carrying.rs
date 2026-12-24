@@ -95,10 +95,16 @@ impl RemoveButton {
 }
 
 impl JoinedChrome {
-    pub fn areas(&self, reach: i32) -> impl Iterator<Item = Rect> {
-        let lines = [self.outlined, self.hole, self.line, self.carried];
+    pub fn changed_since(&self, before: &JoinedChrome, reach: i32) -> Vec<Rect> {
+        let areas = |chrome: &JoinedChrome| [chrome.outlined, chrome.hole, chrome.line, chrome.carried];
+        let buttons = [before.remove, self.remove].map(|button| button.map(|button| button.area));
+        let is_new_button = before.remove != self.remove;
 
-        lines.into_iter().flatten().chain(self.remove.map(|button| button.area)).map(move |area| area.inflated(reach))
+        let moved = areas(before).into_iter().zip(areas(self)).filter(|(before, now)| before != now);
+        let changed = moved.flat_map(|(before, now)| [before, now]);
+        let all = changed.chain(buttons.into_iter().filter(|_| is_new_button));
+
+        all.flatten().map(|area| area.inflated(reach)).collect()
     }
 }
 

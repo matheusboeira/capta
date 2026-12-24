@@ -352,9 +352,8 @@ impl CaptureSession {
         }
 
         if joined != self.shown_joined {
-            let reach = self.scale.px(FORM_SHADOW);
-            let changed = [&self.shown_joined, &joined].into_iter().flatten().flat_map(|chrome| chrome.areas(reach));
-            self.dirty_on_window.extend(changed);
+            let (before, now) = (self.shown_joined.clone().unwrap_or_default(), joined.clone().unwrap_or_default());
+            self.dirty_on_window.extend(now.changed_since(&before, self.scale.px(FORM_SHADOW)));
         }
 
         (self.shown_join, self.shown_joined) = (panel, joined);

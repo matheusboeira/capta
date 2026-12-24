@@ -553,9 +553,11 @@ impl ChromePainter {
 
     fn cast_shadow(&self, canvas: &mut ChromeCanvas, area: Rect, radius: f32) {
         let below = area.translated(Point { x: 0, y: self.scale.px(SHADOW_DROP) });
+        let covered = area.deflated(radius.min(area.width().max(area.height()) as f32).ceil() as i32 + 1);
+        let hidden = covered.intersection(below).unwrap_or_default();
 
         for step in 1..=self.scale.px(SHADOW_STEPS) {
-            canvas.fill_rounded(below.inflated(step), radius + step as f32, SHADOW_STEP);
+            canvas.fill_around(below.inflated(step), radius + step as f32, SHADOW_STEP, hidden);
         }
     }
 
@@ -1915,6 +1917,7 @@ mod tests {
         interface::settings_painter::tests::{READABLE_CONTRAST, contrast},
     };
 
+    const DESK: u32 = 0xFF8A_B0C4;
     const OFF_SCENE: Rect = Rect { left: 50, top: 60, right: 60, bottom: 70 };
     const ANTIALIASING_SLACK: i32 = 24;
     const BLUE_CHANNEL: u32 = 0xFF;
@@ -1941,6 +1944,30 @@ mod tests {
         let rings = [RecordPhase::Ready, RecordPhase::Starting, RecordPhase::Recording].map(record_ring);
 
         assert_eq!(rings, [colorref(ACCENT), colorref(STARTING), colorref(ROLLING)]);
+    }
+
+    #[test]
+    fn a_shadow_looks_the_same_with_its_hidden_middle_left_out() {
+        let size = Size { width: 300, height: 240 };
+        let area = Rect { left: 60, top: 50, right: 240, bottom: 190 };
+        let painter = painter();
+        let steps = 1..=painter.scale.px(SHADOW_STEPS);
+
+        for radius in [0.0, 3.0, 12.0, CIRCLE] {
+            let mut frames = [Frame::blank(size).unwrap(), Frame::blank(size).unwrap()];
+            frames.iter_mut().for_each(|frame| frame.fill(Rect::sized(Point::default(), size), Point::default(), DESK));
+            let [mut whole, mut hollow] = frames.each_mut().map(|frame| ChromeCanvas::new(frame, Point::default()));
+            let below = area.translated(Point { x: 0, y: painter.scale.px(SHADOW_DROP) });
+
+            for step in steps.clone() {
+                whole.fill_rounded(below.inflated(step), radius + step as f32, SHADOW_STEP);
+            }
+
+            painter.cast_shadow(&mut hollow, area, radius);
+            [whole, hollow].iter_mut().for_each(|canvas| canvas.fill_rounded(area, radius, Tint::opaque(WHITE)));
+
+            assert!(frames[0].pixels() == frames[1].pixels(), "{radius}");
+        }
     }
 
     #[test]

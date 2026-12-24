@@ -60,6 +60,7 @@ const RECORDINGS_FOLDER: &str = "Screen Recordings";
 const EXTENSION: &str = "mp4";
 const GIF_EXTENSION: &str = "gif";
 const QUEUED_FRAMES: usize = 8;
+const SPARE_FRAMES: usize = 1;
 const INTERRUPTED_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 const BYTES_PER_PIXEL: usize = 4;
 const HUNDRED_NANOSECONDS_PER_SECOND: i64 = 10_000_000;
@@ -217,6 +218,7 @@ struct Mp4Take {
     opened: Receiver<bool>,
     is_open: bool,
     frames: Option<SyncSender<Shot>>,
+    spare: Receiver<Vec<u32>>,
     writer: Option<JoinHandle<bool>>,
     unfinished: PathBuf,
     path: PathBuf,
@@ -226,10 +228,16 @@ impl Mp4Take {
     fn start(plan: VideoPlan, path: PathBuf, sounds: [bool; 2]) -> Mp4Take {
         let unfinished = screenshots::unfinished_copy_of(&path);
         let (frames, arriving) = mpsc::sync_channel(QUEUED_FRAMES);
+        let (encoded, spare) = mpsc::sync_channel(SPARE_FRAMES);
         let (is_ready, opened) = mpsc::channel();
         let target = unfinished.clone();
         let (sound, heard) = sounds.contains(&true).then(|| SoundCapture::start(sounds)).unzip();
-        let reel = Reel { arriving, is_ready, soundtrack: heard.map(Soundtrack::new) };
+        let reel = Reel {
+            arriving,
+            encoded,
+            is_ready,
+            soundtrack: heard.map(Soundtrack::new),
+        };
         let writer = thread::spawn(move || write_video(plan, &target, reel));
 
         Mp4Take {
@@ -239,6 +247,7 @@ impl Mp4Take {
             opened,
             is_open: false,
             frames: Some(frames),
+            spare,
             writer: Some(writer),
             unfinished,
             path,
@@ -275,6 +284,10 @@ impl VideoTake for Mp4Take {
 
     fn frames_per_second(&self) -> u64 {
         self.frames_per_second
+    }
+
+    fn film(&mut self) -> Vec<u32> {
+        self.spare.try_recv().unwrap_or_default()
     }
 
     fn add(&mut self, frame: Image, at: Duration) -> bool {
@@ -431,6 +444,7 @@ struct Decoded {
 
 struct Reel {
     arriving: Receiver<Shot>,
+    encoded: SyncSender<Vec<u32>>,
     is_ready: Sender<bool>,
     soundtrack: Option<Soundtrack>,
 }
@@ -544,7 +558,10 @@ impl MediaFoundation {
             let heard = reel.soundtrack.as_mut().map(|soundtrack| soundtrack.follow(at));
             end = at + duration;
 
-            self.write_shot(&tape, plan, shot).and_then(|_| self.write_sound(&tape, heard)).is_ok()
+            let is_written = self.write_shot(&tape, plan, &shot).and_then(|_| self.write_sound(&tape, heard)).is_ok();
+            let _ = reel.encoded.try_send(shot.pixels);
+
+            is_written
         });
 
         let rest = reel.soundtrack.as_mut().map(|soundtrack| soundtrack.end(end));
@@ -591,7 +608,7 @@ impl MediaFoundation {
             };
             let duration = [decoded.duration, usual][usize::from(decoded.duration <= 0)];
 
-            if self.write_frame(&tape, shot, duration).is_err() {
+            if self.write_frame(&tape, &shot, duration).is_err() {
                 return false;
             }
 
@@ -613,13 +630,13 @@ impl MediaFoundation {
         }
     }
 
-    fn write_shot(&self, tape: &Tape, plan: VideoPlan, shot: Shot) -> Result<()> {
+    fn write_shot(&self, tape: &Tape, plan: VideoPlan, shot: &Shot) -> Result<()> {
         let duration = frame_duration(plan.frames_per_second);
 
         match plan.is_doubled {
             true => {
                 let pixels = nv12::doubled(&shot.pixels, plan.size);
-                self.write_frame(tape, Shot { pixels, at: shot.at }, duration)
+                self.write_frame(tape, &Shot { pixels, at: shot.at }, duration)
             }
             false => self.write_frame(tape, shot, duration),
         }
@@ -791,7 +808,7 @@ impl MediaFoundation {
         Ok(kind)
     }
 
-    pub fn write_frame<T: Copy>(&self, tape: &Tape, shot: Shot<T>, duration: i64) -> Result<()> {
+    pub fn write_frame<T: Copy>(&self, tape: &Tape, shot: &Shot<T>, duration: i64) -> Result<()> {
         let sample = self.sample(&shot.pixels, in_hundred_nanoseconds(shot.at), duration)?;
 
         unsafe { tape.writer.WriteSample(tape.video, &sample) }
@@ -1140,7 +1157,13 @@ pub mod tests {
         let (frames, arriving) = mpsc::sync_channel(QUEUED_FRAMES);
         let (is_ready, _opened) = mpsc::channel();
         let (sounds, heard) = mpsc::channel();
-        let reel = Reel { arriving, is_ready, soundtrack: Some(Soundtrack::new(heard)) };
+        let encoded = mpsc::sync_channel(SPARE_FRAMES).0;
+        let reel = Reel {
+            arriving,
+            encoded,
+            is_ready,
+            soundtrack: Some(Soundtrack::new(heard)),
+        };
         let (plan, target) = (Settings::default().recording_plan(SMALL), path.to_path_buf());
         let writer = thread::spawn(move || write_video(plan, &target, reel));
 
@@ -1231,7 +1254,18 @@ pub mod tests {
         let (frames, arriving) = mpsc::sync_channel(QUEUED_FRAMES);
         let (is_ready, _opened) = mpsc::channel();
         let target = video.clone();
-        let writer = thread::spawn(move || write_video(plan, &target, Reel { arriving, is_ready, soundtrack: None }));
+        let writer = thread::spawn(move || {
+            write_video(
+                plan,
+                &target,
+                Reel {
+                    arriving,
+                    encoded: mpsc::sync_channel(SPARE_FRAMES).0,
+                    is_ready,
+                    soundtrack: None,
+                },
+            )
+        });
 
         for frame in 0..60 {
             frames

@@ -210,6 +210,7 @@ pub trait VideoTake {
     fn readiness(&mut self) -> Readiness;
     fn size(&self) -> Size;
     fn frames_per_second(&self) -> u64;
+    fn film(&mut self) -> Vec<u32>;
     fn add(&mut self, frame: Image, at: Duration) -> bool;
     fn pause(&mut self);
     fn resume(&mut self);

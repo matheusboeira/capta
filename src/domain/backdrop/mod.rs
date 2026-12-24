@@ -5,7 +5,7 @@ mod wash;
 
 pub use oklab::main_hue;
 pub use scenery::Scenery;
-pub use shade::{Card, softened};
+pub use shade::{Card, FARTHEST_SPREADS, softened};
 pub use wash::Wash;
 
 use self::oklab::tone;

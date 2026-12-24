@@ -118,7 +118,7 @@ impl Export<'_> {
             at: Duration::from_nanos(at as u64 * NANOSECONDS_PER_UNIT),
         };
 
-        self.foundation.write_frame(&self.tape, shot, duration).ok()
+        self.foundation.write_frame(&self.tape, &shot, duration).ok()
     }
 
     fn picture_at(&self, at: Millis) -> Option<Vec<u8>> {
@@ -198,7 +198,7 @@ mod tests {
                 pixels: split_screen(),
                 at: Duration::from_millis(frame * 1_000 / 30),
             };
-            foundation.write_frame(&tape, shot, 333_333).unwrap();
+            foundation.write_frame(&tape, &shot, 333_333).unwrap();
         }
 
         assert!(foundation.finish(&tape));
@@ -291,7 +291,7 @@ mod tests {
         for spell in starts.windows(2) {
             let shot = Shot { pixels: picture.clone(), at: Duration::from_millis(spell[0]) };
             let duration = (spell[1] - spell[0]) as i64 * UNITS_PER_MILLISECOND;
-            foundation.write_frame(&tape, shot, duration).unwrap();
+            foundation.write_frame(&tape, &shot, duration).unwrap();
         }
 
         assert!(foundation.finish(&tape));

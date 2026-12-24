@@ -2,10 +2,11 @@ use std::f32::consts::SQRT_2;
 
 use crate::domain::geometry::{Point, Rect};
 
+pub const FARTHEST_SPREADS: f32 = 3.5;
+
 const HALF_A_PIXEL: f32 = 0.5;
 const TIGHT: Cast = Cast { fall: 3.0, spread: 4.0, strength: 0.22 };
 const SOFT: Cast = Cast { fall: 24.0, spread: 30.0, strength: 0.5 };
-const FARTHEST_SPREADS: f32 = 3.5;
 const TAIL_SLOPE: f32 = 0.470_47;
 const TAIL: [f32; 3] = [0.348_024_2, -0.095_879_8, 0.747_855_6];
 

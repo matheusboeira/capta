@@ -128,7 +128,7 @@ impl ScreenRecording {
             return Tick::Continue;
         };
 
-        let Some(frame) = self.camera.shoot(self.area, Vec::new()) else {
+        let Some(frame) = self.camera.shoot(self.area, take.film()) else {
             return Tick::Finish;
         };
 
@@ -325,6 +325,10 @@ pub mod tests {
 
         fn frames_per_second(&self) -> u64 {
             [30, 15][usize::from(self.0.is_light)]
+        }
+
+        fn film(&mut self) -> Vec<u32> {
+            Vec::new()
         }
 
         fn add(&mut self, frame: Image, at: Duration) -> bool {

@@ -1,4 +1,4 @@
-use std::{ffi::c_void, iter, ops::Range, ptr, slice, thread};
+use std::{array, ffi::c_void, iter, ops::Range, ptr, slice, thread};
 
 use tiny_skia::PixmapMut;
 use windows::{
@@ -201,31 +201,34 @@ impl Frame {
 
         self.each_row(local.top..local.bottom, pixel_count, |row, pixels| {
             for (x, pixel) in (area.left..).zip(&mut pixels[columns.clone()]) {
-                *pixel = repainted(Point { x, y: area.top + row }, *pixel);
+                *pixel = repainted(Point { x, y: origin.y + row }, *pixel);
             }
         });
     }
 
-    pub fn each_row(&mut self, rows: Range<i32>, pixel_count: usize, paint: impl Fn(i32, &mut [u32]) + Sync) {
+    pub fn each_strip(&mut self, rows: Range<i32>, pixel_count: usize, paint: impl Fn(i32, &mut PixmapMut<'_>) + Sync) {
+        let (width, start) = (self.size.width as usize, rows.start);
+
+        each_band(self.rows_mut(rows), width, pixel_count, |first, band| {
+            if let Some(mut pixmap) = pixmap_over(band, width) {
+                paint(start + first, &mut pixmap);
+            }
+        });
+    }
+
+    fn rows_mut(&mut self, rows: Range<i32>) -> &mut [u32] {
         let width = self.size.width as usize;
-        let share = rows.len().div_ceil(threads_for(pixel_count));
-        let pixels = &mut self.pixels_mut()[rows.start as usize * width..rows.end as usize * width];
 
-        let paint_share = |(index, share_of_rows): (usize, &mut [u32])| {
-            for (row, pixels) in (index * share..).zip(share_of_rows.chunks_mut(width)) {
-                paint(row as i32, pixels);
+        &mut self.pixels_mut()[rows.start as usize * width..rows.end as usize * width]
+    }
+
+    pub fn each_row(&mut self, rows: Range<i32>, pixel_count: usize, paint: impl Fn(i32, &mut [u32]) + Sync) {
+        let (width, start) = (self.size.width as usize, rows.start);
+
+        each_band(self.rows_mut(rows), width, pixel_count, |first, band| {
+            for (row, pixels) in (start + first..).zip(band.chunks_mut(width)) {
+                paint(row, pixels);
             }
-        };
-
-        thread::scope(|scope| {
-            let mut shares = pixels.chunks_mut(share * width).enumerate();
-            let own = shares.next();
-
-            for other in shares {
-                scope.spawn(|| paint_share(other));
-            }
-
-            own.into_iter().for_each(paint_share);
         });
     }
 
@@ -311,10 +314,11 @@ impl Frame {
         let width = self.size.width;
         let pixels = self.pixels();
         let rows = (inside.top..inside.bottom).map(|row| (row * width + inside.left) as usize);
-        let values = rows.flat_map(|start| &pixels[start..start + inside.width() as usize]);
-        let (sums, count) = values.fold(([0u64; 3], 0u64), |(sums, count), pixel| (added(sums, *pixel), count + 1));
+        let lines = rows.map(|start| &pixels[start..start + inside.width() as usize]);
+        let sums = lines.fold([0u64; 3], |sums, line| added(sums, sum_of(line)));
+        let count = inside.pixel_count() as u64;
 
-        OPAQUE | sums.iter().enumerate().map(|(channel, sum)| ((sum / count) as u32) << (8 * channel)).sum::<u32>()
+        OPAQUE | sums.iter().zip(COLOR_SHIFTS).map(|(sum, shift)| ((sum / count) as u32) << shift).sum::<u32>()
     }
 
     pub fn fill(&mut self, area: Rect, origin: Point, pixel: u32) {
@@ -362,11 +366,9 @@ impl Frame {
     }
 
     pub fn pixmap(&mut self) -> Option<PixmapMut<'_>> {
-        let (width, height) = (self.size.width as u32, self.size.height as u32);
-        let pixels = self.pixels_mut();
-        let bytes = unsafe { slice::from_raw_parts_mut(pixels.as_mut_ptr().cast::<u8>(), size_of_val(pixels)) };
+        let width = self.size.width as usize;
 
-        PixmapMut::from_bytes(bytes, width, height)
+        pixmap_over(self.pixels_mut(), width)
     }
 
     pub fn dc(&self) -> HDC {
@@ -388,6 +390,33 @@ impl Frame {
 
         unsafe { slice::from_raw_parts_mut(self.pixels, self.pixel_count()) }
     }
+}
+
+pub fn each_band(pixels: &mut [u32], width: usize, pixel_count: usize, paint: impl Fn(i32, &mut [u32]) + Sync) {
+    if pixels.is_empty() {
+        return;
+    }
+
+    let share = (pixels.len() / width).div_ceil(threads_for(pixel_count));
+
+    thread::scope(|scope| {
+        let mut bands = (0..).step_by(share).zip(pixels.chunks_mut(share * width));
+        let own = bands.next();
+
+        for (first, band) in bands {
+            let paint = &paint;
+            scope.spawn(move || paint(first, band));
+        }
+
+        own.into_iter().for_each(|(first, band)| paint(first, band));
+    });
+}
+
+fn pixmap_over(pixels: &mut [u32], width: usize) -> Option<PixmapMut<'_>> {
+    let height = pixels.len().checked_div(width)?;
+    let bytes = unsafe { slice::from_raw_parts_mut(pixels.as_mut_ptr().cast::<u8>(), size_of_val(pixels)) };
+
+    PixmapMut::from_bytes(bytes, width as u32, height as u32)
 }
 
 fn threads_for(pixel_count: usize) -> usize {
@@ -419,10 +448,12 @@ fn toned(pixel: u32, tone: f32) -> u32 {
     (pixel & OPAQUE) | COLOR_SHIFTS.iter().map(channel).sum::<u32>()
 }
 
-fn added(sums: [u64; 3], pixel: u32) -> [u64; 3] {
-    let channel = |index: usize| u64::from((pixel >> (8 * index)) & 0xFF);
+fn sum_of(line: &[u32]) -> [u32; 3] {
+    COLOR_SHIFTS.map(|shift| line.iter().map(|pixel| pixel >> shift & CHANNEL).sum())
+}
 
-    [sums[0] + channel(0), sums[1] + channel(1), sums[2] + channel(2)]
+fn added(sums: [u64; 3], line: [u32; 3]) -> [u64; 3] {
+    array::from_fn(|channel| sums[channel] + u64::from(line[channel]))
 }
 
 impl Drop for Frame {

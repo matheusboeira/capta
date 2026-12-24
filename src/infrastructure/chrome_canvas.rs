@@ -67,6 +67,23 @@ impl<'a> ChromeCanvas<'a> {
         self.fill(&path, tint);
     }
 
+    pub fn fill_around(&mut self, area: Rect, radius: f32, tint: Tint, hidden: Rect) {
+        let hole = self.rounded(hidden, 0.0, 0.0).filter(|_| !hidden.is_empty());
+
+        let (Some(path), Some(hole)) = (self.rounded(area, radius, 0.0), hole) else {
+            self.fill_rounded(area, radius, tint);
+            return;
+        };
+
+        let mut both = PathBuilder::new();
+        both.push_path(&path);
+        both.push_path(&hole);
+
+        if let Some(path) = both.finish() {
+            self.fill_by(&path, tint, FillRule::EvenOdd);
+        }
+    }
+
     pub fn outline_dashed(&mut self, area: Rect, radius: f32, tint: Tint, dashes: Dashes) {
         let Some(path) = self.rounded(area, radius, dashes.width / 2.0) else {
             return;
@@ -305,11 +322,15 @@ impl<'a> ChromeCanvas<'a> {
     }
 
     fn fill(&mut self, path: &Path, tint: Tint) {
+        self.fill_by(path, tint, FillRule::Winding);
+    }
+
+    fn fill_by(&mut self, path: &Path, tint: Tint, rule: FillRule) {
         let Some(mut pixmap) = self.pixmap_touching(path.bounds(), 0.0) else {
             return;
         };
 
-        pixmap.fill_path(path, &paint_of(tint.color, tint.opacity), FillRule::Winding, Transform::identity(), None);
+        pixmap.fill_path(path, &paint_of(tint.color, tint.opacity), rule, Transform::identity(), None);
     }
 
     fn stroke(&mut self, path: &Path, stroke: &Stroke, tint: Tint, transform: Transform) {
