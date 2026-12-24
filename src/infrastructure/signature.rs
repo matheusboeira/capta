@@ -1,12 +1,14 @@
 use windows::Win32::Security::Cryptography::{
-    BCRYPT_ECCPUBLIC_BLOB, BCRYPT_ECDSA_P256_ALG_HANDLE, BCRYPT_FLAGS, BCRYPT_KEY_HANDLE, BCRYPT_SHA256_ALG_HANDLE,
-    BCryptDestroyKey, BCryptHash, BCryptImportKeyPair, BCryptVerifySignature,
+    BCRYPT_ECCPUBLIC_BLOB, BCRYPT_ECDSA_P256_ALG_HANDLE, BCRYPT_FLAGS, BCRYPT_HASH_HANDLE, BCRYPT_KEY_HANDLE,
+    BCRYPT_SHA256_ALG_HANDLE, BCryptCreateHash, BCryptDestroyHash, BCryptDestroyKey, BCryptFinishHash, BCryptHash,
+    BCryptHashData, BCryptImportKeyPair, BCryptVerifySignature,
 };
 
 use crate::application::ports::SignatureCheck;
 
+pub const SHA256_BYTES: usize = 32;
+
 const PUBLIC_KEY: &[u8] = include_bytes!("../../assets/update-key.pub");
-const SHA256_BYTES: usize = 32;
 
 pub struct PublishedKey;
 
@@ -32,6 +34,33 @@ impl SignatureCheck for PublishedKey {
     }
 }
 
+pub struct Sha256(BCRYPT_HASH_HANDLE);
+
+impl Sha256 {
+    pub fn new() -> Option<Sha256> {
+        let mut hash = BCRYPT_HASH_HANDLE::default();
+        let created = unsafe { BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &mut hash, None, None, 0) };
+
+        created.is_ok().then_some(Sha256(hash))
+    }
+
+    pub fn add(&mut self, content: &[u8]) -> Option<()> {
+        unsafe { BCryptHashData(self.0, content, 0) }.is_ok().then_some(())
+    }
+
+    pub fn finish(self) -> Option<[u8; SHA256_BYTES]> {
+        let mut digest = [0; SHA256_BYTES];
+
+        unsafe { BCryptFinishHash(self.0, &mut digest, 0) }.is_ok().then_some(digest)
+    }
+}
+
+impl Drop for Sha256 {
+    fn drop(&mut self) {
+        let _ = unsafe { BCryptDestroyHash(self.0) };
+    }
+}
+
 fn sha256(content: &[u8]) -> Option<[u8; SHA256_BYTES]> {
     let mut digest = [0; SHA256_BYTES];
 
@@ -52,6 +81,14 @@ mod tests {
     #[test]
     fn content_signed_with_the_private_key_is_authentic() {
         assert!(PublishedKey.is_authentic(SIGNED, &signature()));
+    }
+
+    #[test]
+    fn content_added_in_pieces_has_the_digest_of_the_whole() {
+        let mut pieces = Sha256::new().unwrap();
+        SIGNED.chunks(5).for_each(|piece| pieces.add(piece).unwrap());
+
+        assert_eq!(pieces.finish(), sha256(SIGNED));
     }
 
     #[test]

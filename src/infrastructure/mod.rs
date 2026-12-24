@@ -35,6 +35,8 @@ pub mod nv12;
 pub mod other_copies;
 pub mod popup_menu;
 pub mod process;
+pub mod reader_parts;
+pub mod reader_process;
 pub mod recorder;
 pub mod recording_camera;
 pub mod registry;

@@ -140,8 +140,8 @@ const LIGHT: Palette = Palette {
 };
 
 const PALETTES: [Palette; 2] = [DARK, LIGHT];
-const TAB_ICONS: [Icon; 6] =
-    [icons::SLIDERS, icons::VIEWFINDER, icons::RECORD, icons::KEYBOARD, icons::SAVE, icons::INFO];
+const TAB_ICONS: [Icon; 7] =
+    [icons::SLIDERS, icons::VIEWFINDER, icons::RECORD, icons::COPY_TEXT, icons::KEYBOARD, icons::SAVE, icons::INFO];
 const GLYPHS: [Icon; 5] = [icons::REFRESH, icons::FOLDER, icons::CHECK, icons::VIEWFINDER, icons::TRASH];
 const ACTION_ICONS: [Icon; 5] = [icons::COPY, icons::PEN, icons::PIN, icons::FOLDER, icons::TRASH];
 const ACTION_ICON_SIZE: i32 = 15;
@@ -638,6 +638,7 @@ pub mod tests {
             taken: Default::default(),
             update: UpdateStatus::Unknown,
             about: &About::default(),
+            reader: &[],
         };
 
         pieces(&state, &PORTUGUESE, scale, fonts)

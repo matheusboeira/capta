@@ -26,6 +26,7 @@ pub mod paper;
 pub mod picture;
 pub mod private_data;
 pub mod qr;
+pub mod reader_parts;
 pub mod recent;
 pub mod regions;
 pub mod release;

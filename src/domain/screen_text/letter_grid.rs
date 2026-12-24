@@ -1,17 +1,20 @@
-use std::f32::consts::TAU;
+use std::{collections::BTreeMap, f32::consts::TAU, ops::RangeInclusive};
 
-use super::ink::Ink;
+use super::{common_font::mean_letter_width, ink::Ink};
 use crate::domain::geometry::Rect;
 
+const LAST_LATIN_LETTER: char = '\u{24F}';
 const NARROWEST_LETTER: f32 = 3.0;
 const SHORTEST_MEASURED: usize = 4;
 const FEWEST_MEASURED: usize = 3;
-const WIDEST_SPREAD: f32 = 0.07;
+const WIDEST_SPREAD: f32 = 0.1;
+const MOST_OF_THE_SPREAD_AS_COMMON_TEXT: f32 = 0.75;
 const LEAST_AGREEMENT: f32 = 0.65;
 const SIDE_BEARINGS: f32 = 0.15;
 const EDGE_SLACK: f32 = 0.15;
-const WIDTH_SEARCH: i32 = 80;
+const WIDTH_SEARCH: RangeInclusive<i32> = -80..=160;
 const WIDTH_STEP: f32 = 0.0005;
+const STEP_COST: f32 = 0.0005;
 const PHASES: usize = 24;
 const PHASE_WEIGHTS: [(usize, u32); 5] = [(PHASES - 2, 1), (PHASES - 1, 2), (0, 3), (1, 2), (2, 1)];
 const ASCENT: f32 = 1.75;
@@ -39,6 +42,10 @@ impl PlacedText {
     pub fn has_letters(&self) -> bool {
         self.text.contains(char::is_alphanumeric)
     }
+
+    fn is_foreign(&self) -> bool {
+        self.text.contains(|letter: char| letter.is_alphabetic() && letter > LAST_LATIN_LETTER)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -51,13 +58,12 @@ pub struct LetterGrid {
 impl LetterGrid {
     pub fn fitted(words: &[PlacedText]) -> Option<LetterGrid> {
         let rough = letter_width(words).filter(|width| *width >= NARROWEST_LETTER)?;
-        let starts: Vec<f32> =
-            words.iter().filter(|word| word.text.starts_with(char::is_alphanumeric)).map(|word| word.left).collect();
-        let widths = (-WIDTH_SEARCH..=WIDTH_SEARCH).map(|step| rough * (1.0 + step as f32 * WIDTH_STEP));
-        let (agreement, width) =
-            widths.map(|width| (agreement(&starts, width), width)).max_by(|one, other| one.0.total_cmp(&other.0))?;
+        let starts = starts_alike(words);
+        let width_at = |step: i32| rough * (1.0 + step as f32 * WIDTH_STEP);
+        let likelihood = |step: &i32| agreement(&starts, width_at(*step)) - step.abs() as f32 * STEP_COST;
+        let width = width_at(WIDTH_SEARCH.max_by(|one, other| likelihood(one).total_cmp(&likelihood(other)))?);
 
-        (agreement >= LEAST_AGREEMENT).then_some(LetterGrid { width, origin: 0.0, pitch: 0.0 })
+        (agreement(&starts, width) >= LEAST_AGREEMENT).then_some(LetterGrid { width, origin: 0.0, pitch: 0.0 })
     }
 
     pub fn aligned_to(self, ink: &Ink, left: f32) -> LetterGrid {
@@ -113,14 +119,26 @@ impl LetterGrid {
 }
 
 pub fn has_one_letter_width(words: &[PlacedText]) -> bool {
+    let foreign = words.iter().filter(|word| word.is_foreign()).count();
+
+    2 * foreign <= words.len() && are_equally_wide(words)
+}
+
+fn are_equally_wide(words: &[PlacedText]) -> bool {
     let widths = measured_widths(words);
+    let as_common_text: Vec<f32> =
+        measured(words).map(|word| letter_width_in(word) / mean_letter_width(&word.text)).collect();
+    let limit = WIDEST_SPREAD.min(MOST_OF_THE_SPREAD_AS_COMMON_TEXT * spread(&as_common_text));
 
-    median(&widths).is_some_and(|middle| {
-        let mean = widths.iter().sum::<f32>() / widths.len() as f32;
-        let variance = widths.iter().map(|width| (width - mean).powi(2)).sum::<f32>() / widths.len() as f32;
+    widths.len() >= FEWEST_MEASURED && spread(&widths) < limit
+}
 
-        widths.len() >= FEWEST_MEASURED && variance.sqrt() <= WIDEST_SPREAD * middle
-    })
+fn spread(values: &[f32]) -> f32 {
+    let count = values.len() as f32;
+    let mean = values.iter().sum::<f32>() / count;
+    let variance = values.iter().map(|value| (value - mean).powi(2)).sum::<f32>() / count;
+
+    variance.sqrt() / mean
 }
 
 pub fn letter_width(words: &[PlacedText]) -> Option<f32> {
@@ -135,27 +153,71 @@ pub fn median(values: &[f32]) -> Option<f32> {
 }
 
 fn measured_widths(words: &[PlacedText]) -> Vec<f32> {
-    let measured = words.iter().map(|word| (word, word.text.chars().count()));
-
-    measured
-        .filter(|(_, letters)| *letters >= SHORTEST_MEASURED)
-        .map(|(word, letters)| (word.right - word.left) / (letters as f32 - SIDE_BEARINGS))
-        .collect()
+    measured(words).map(letter_width_in).collect()
 }
 
-fn agreement(starts: &[f32], width: f32) -> f32 {
+fn measured(words: &[PlacedText]) -> impl Iterator<Item = &PlacedText> {
+    words.iter().filter(|word| word.text.chars().count() >= SHORTEST_MEASURED)
+}
+
+fn letter_width_in(word: &PlacedText) -> f32 {
+    (word.right - word.left) / (word.text.chars().count() as f32 - SIDE_BEARINGS)
+}
+
+fn starts_alike(words: &[PlacedText]) -> Vec<Vec<f32>> {
+    let mut starts: BTreeMap<Option<char>, Vec<f32>> = BTreeMap::new();
+
+    for word in words {
+        let symbol = word.text.chars().next().filter(|letter| !letter.is_alphanumeric());
+        starts.entry(symbol).or_default().push(word.left);
+    }
+
+    starts.into_iter().filter(|(symbol, lefts)| symbol.is_none() || lefts.len() > 1).map(|(_, lefts)| lefts).collect()
+}
+
+fn agreement(starts: &[Vec<f32>], width: f32) -> f32 {
+    let agreeing: f32 = starts.iter().map(|alike| agreeing(alike, width)).sum();
+
+    agreeing / starts.iter().map(Vec::len).sum::<usize>().max(1) as f32
+}
+
+fn agreeing(starts: &[f32], width: f32) -> f32 {
     let (across, up) = starts.iter().fold((0.0, 0.0), |(across, up), start| {
         let angle = TAU * start / width;
 
         (across + angle.cos(), up + angle.sin())
     });
 
-    across.hypot(up) / starts.len().max(1) as f32
+    across.hypot(up)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words_that_open_with_a_quote_help_to_fit_the_grid() {
+        let read = words(&[
+            ("\"name\":", 36.0, 70.0),
+            ("\"capture-tool\",", 124.0, 157.0),
+            ("\"version\":", 36.0, 103.0),
+            ("\"0.9.2\",", 157.0, 80.0),
+            ("'private\":", 37.0, 102.0),
+            ("true,", 155.0, 49.0),
+            ("'scripts\":", 39.0, 100.0),
+            ("\"build\":", 58.0, 81.0),
+            ("\"vite", 157.0, 50.0),
+            ("build\",", 222.0, 70.0),
+            ("\"test\":", 58.0, 70.0),
+            ("\"vitest", 146.0, 72.0),
+            ("run", 233.0, 29.0),
+            ("--coverage\"", 277.0, 116.0),
+            ("\"react\":", 58.0, 81.0),
+        ]);
+        let width = LetterGrid::fitted(&read).unwrap().width;
+
+        assert!((width - 11.0).abs() < 0.05, "{width}");
+    }
 
     fn words(widths: &[(&str, f32, f32)]) -> Vec<PlacedText> {
         let place = |(text, left, width): &(&str, f32, f32)| PlacedText {
@@ -184,6 +246,24 @@ mod tests {
 
         assert!(!has_one_letter_width(&text));
         assert!(LetterGrid::fitted(&text).is_none());
+    }
+
+    #[test]
+    fn common_text_whose_words_happen_to_be_alike_has_no_grid() {
+        let links = [("Contato", 12.0, 43.0), ("Equipe", 80.0, 39.0), ("Preços", 140.0, 38.0), ("Sobre", 200.0, 33.0)];
+        let code = [("Contato", 12.0, 69.0), ("Equipe", 92.0, 59.0), ("Preços", 162.0, 59.0), ("Sobre", 232.0, 49.0)];
+
+        assert!(!has_one_letter_width(&words(&links)));
+        assert!(has_one_letter_width(&words(&code)));
+    }
+
+    #[test]
+    fn text_in_another_alphabet_is_not_code_but_code_with_a_comment_in_it_is() {
+        let russian = [("настройки", 40.0, 89.0), ("текста", 140.0, 59.0), ("экран", 210.0, 49.0)];
+        let code = [("return", 40.0, 59.0), ("false;", 110.0, 59.0), ("//", 180.0, 19.0), ("экран", 210.0, 49.0)];
+
+        assert!(!has_one_letter_width(&words(&russian)));
+        assert!(has_one_letter_width(&words(&code)));
     }
 
     #[test]

@@ -15,6 +15,9 @@ const DOT_BOTTOM: Range<f32> = -0.45..0.15;
 const BELOW_THE_LINE: f32 = -0.05;
 const ON_THE_LINE: f32 = 0.15;
 const HALFWAY_UP: Range<f32> = 0.25..0.95;
+const LOWEST_BACKTICK: f32 = 0.6;
+const TALLEST_BACKTICK: f32 = 0.37;
+const WIDEST_BACKTICK: f32 = 0.56;
 
 pub struct Glyphs<'a> {
     pub ink: &'a Ink,
@@ -59,8 +62,18 @@ impl Glyphs<'_> {
             [upper, lower] if are_thin && upper.length.min(lower.length) >= 0.55 && is_between(&outline) => Some('='),
             [_] if is_dot(&outline) => Some(if outline.below < -ON_THE_LINE / 2.0 { ',' } else { '.' }),
             [upper, lower] if upper.is_dot() && lower.is_dot() && is_colon(&outline) => Some(':'),
+            [_] if is_backtick(&outline) => Some('`'),
             _ => None,
         }
+    }
+
+    pub fn is_slanted_backtick(&self, cell: i32) -> bool {
+        self.outline(cell, 1).filter(is_backtick).is_some_and(|Outline { area, .. }| {
+            let middle = |y: i32| self.ink.outline_in(Rect { top: y, bottom: y + 1, ..area }).map(Rect::center);
+            let ends = middle(area.top).zip(middle(area.bottom - 1));
+
+            ends.is_some_and(|(top, bottom)| bottom.x > top.x)
+        })
     }
 
     pub fn is_arrow(&self, cell: i32) -> bool {
@@ -92,6 +105,12 @@ impl Glyphs<'_> {
 
     pub fn top(&self, cell: i32) -> Option<f32> {
         self.outline(cell, 1).map(|outline| outline.above)
+    }
+
+    pub fn top_away_from_the_neighbors(&self, cell: i32) -> Option<f32> {
+        let core = self.ink.outline_in(self.grid.core_of(cell, self.baseline))?;
+
+        Some(self.above(core.top))
     }
 
     fn upright(&self, outline: &Outline) -> Option<char> {
@@ -164,6 +183,12 @@ fn is_colon(outline: &Outline) -> bool {
     outline.width <= WIDEST_DOT && outline.above < 1.15 && outline.below.abs() <= ON_THE_LINE
 }
 
+fn is_backtick(outline: &Outline) -> bool {
+    let height = outline.above - outline.below;
+
+    outline.below >= LOWEST_BACKTICK && height <= TALLEST_BACKTICK && outline.width <= WIDEST_BACKTICK
+}
+
 fn is_between(outline: &Outline) -> bool {
     outline.above < 1.15 && outline.below > ON_THE_LINE
 }
@@ -207,6 +232,18 @@ mod tests {
         assert_eq!(symbol(&[(3, 12, 5, 14)]), Some('.'));
         assert_eq!(symbol(&[(3, 12, 5, 17)]), Some(','));
         assert_eq!(symbol(&[(3, 6, 5, 8), (3, 12, 5, 14)]), Some(':'));
+    }
+
+    #[test]
+    fn a_short_mark_high_in_the_cell_is_a_backtick_and_a_taller_one_is_not() {
+        assert_eq!(symbol(&[(3, 5, 5, 7)]), Some('`'));
+        assert_eq!(symbol(&[(3, 4, 4, 9)]), None);
+    }
+
+    #[test]
+    fn only_a_mark_that_leans_is_a_backtick_read_as_a_quote() {
+        assert!(glyphs(&inked(&[(3, 5, 4, 6), (4, 6, 6, 7)])).is_slanted_backtick(0));
+        assert!(!glyphs(&inked(&[(3, 5, 5, 7)])).is_slanted_backtick(0));
     }
 
     #[test]

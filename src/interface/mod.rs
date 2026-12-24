@@ -40,7 +40,8 @@ use crate::{
     application::{
         delivery::Destinations,
         ports::{
-            AreaMemory, CaptureMemory, ChoiceMemory, CodeReader, Destination, ElementFinder, SettingsStore, WordReader,
+            AreaMemory, CaptureMemory, ChoiceMemory, CodeReader, Destination, ElementFinder, ReaderInstaller,
+            SettingsStore, WordReader,
         },
     },
     domain::{
@@ -53,6 +54,7 @@ use crate::{
         kept_drawings::KeptDrawings,
         keys,
         saved_captures::{self, SavedCapture},
+        text_reader::TextCopy,
     },
 };
 
@@ -71,6 +73,8 @@ pub struct CaptureKit {
     pub elements: Rc<dyn ElementFinder>,
     pub words: Rc<dyn WordReader>,
     pub codes: Rc<dyn CodeReader>,
+    pub reader: Rc<dyn ReaderInstaller>,
+    pub text: Rc<TextCopy>,
     pub destinations: Destinations,
     pub clipboard_as_is: Rc<dyn Destination>,
     pub previews: Rc<dyn Destination>,

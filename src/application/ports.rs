@@ -12,6 +12,7 @@ use crate::domain::{
     picture::Picture,
     private_data::Word,
     qr::QrCode,
+    reader_parts::PartStatus,
     release::Release,
     settings::{FrameRate, Settings},
     toolbar::LastChoices,
@@ -240,6 +241,13 @@ pub trait SignatureCheck: Send + Sync {
 
 pub trait ExecutableSwap: Send + Sync {
     fn replace_and_restart(&self, executable: &[u8]) -> bool;
+}
+
+pub trait ReaderInstaller {
+    fn statuses(&self) -> Vec<PartStatus>;
+    fn download(&self, part: usize);
+    fn cancel(&self);
+    fn remove(&self, part: usize);
 }
 
 pub trait UpdateMemory: Send + Sync {

@@ -27,6 +27,7 @@ pub mod pin;
 pub mod ports;
 pub mod press;
 pub mod private_spots;
+pub mod reader_page;
 pub mod reading_shimmer;
 pub mod recent_areas;
 pub mod recording;

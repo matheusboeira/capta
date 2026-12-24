@@ -12,10 +12,10 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus, VIRTUAL_KEY, VK_ESCAPE},
             WindowsAndMessaging::{
-                FindWindowW, MB_ICONERROR, MSG, MessageBoxW, SendMessageW, SetWindowTextW, WA_INACTIVE, WM_ACTIVATE,
-                WM_CAPTURECHANGED, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_KEYDOWN, WM_KEYUP,
-                WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETTINGCHANGE, WM_SYSKEYDOWN,
-                WM_SYSKEYUP,
+                FindWindowW, KillTimer, MB_ICONERROR, MSG, MessageBoxW, SendMessageW, SetTimer, SetWindowTextW,
+                WA_INACTIVE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED,
+                WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETTINGCHANGE,
+                WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
             },
         },
     },
@@ -35,11 +35,13 @@ use crate::{
         hotkey_recording::{HotkeyChange, HotkeyRecording, Keystroke, Recorded},
         page::{Control, Piece, Tab, area_of},
         ports::TextMeasure,
+        reader_page,
         settings_page::{About, PageState, client_size, pieces, value_at},
         update::UpdateFailure,
     },
     domain::{
         geometry::{Point, Rect, Scale, Size},
+        reader_parts::PartStatus,
         settings::{DEFAULT_FILE_NAME, DEFAULT_HOTKEYS, Field, Moment, Settings, Slider, Switch, file_name},
         texts::{Texts, texts},
     },
@@ -56,6 +58,8 @@ const CLASS_NAME: PCWSTR = w!("capta.settings");
 const FILE_NAME_LIMIT: usize = 120;
 const EDIT_INSET: i32 = 10;
 const HANDLED: Option<LRESULT> = Some(LRESULT(0));
+const READER_TIMER: usize = 1;
+const READER_REFRESH_MS: u32 = 100;
 
 struct SettingsWindow {
     app_window: HWND,
@@ -145,6 +149,7 @@ impl Content for SettingsWindow {
             taken: taken.map(|hotkey| hotkey.map(keys::label)),
             update: app_window::update_status(self.app_window),
             about: &about,
+            reader: &self.reader_statuses(view.tab),
         };
 
         pieces(&state, view.texts, scale, measure)
@@ -200,6 +205,10 @@ impl Content for SettingsWindow {
                 let _ = explorer::select_in_folder(Path::new(&this_copy));
             }
             Control::UpdateOlderCopy => self.update_older_copy(window),
+            Control::ReaderPart(part) => {
+                reader_page::press(self.kit.reader.as_ref(), part);
+                self.follow_the_reader(window);
+            }
             Control::PrintScreen
             | Control::CloseWindow
             | Control::CaptureNow
@@ -230,6 +239,7 @@ impl Content for SettingsWindow {
             WM_COMMAND if wparam.0 >> 16 == TEXT_CHANGED => self.file_name_changed(window),
             WM_COMMAND if [FOCUS_TAKEN, FOCUS_LOST].contains(&(wparam.0 >> 16)) => dialog::invalidate(window),
             WM_CTLCOLOREDIT => return Some(text_field::color_for(HDC(wparam.0 as _), theme::system_theme())),
+            WM_TIMER if wparam.0 == READER_TIMER => self.follow_the_reader(window),
             WM_DPICHANGED => self.place_the_field(Scale::from_dpi(low_word(wparam.0) as i32)),
             WM_SETTINGCHANGE if is_theme_change(lparam) => self.with_field(TextField::repaint),
             _ => {}
@@ -435,6 +445,26 @@ impl SettingsWindow {
         }
 
         self.place_the_field(dialog::scale_of(window));
+        self.follow_the_reader(window);
+    }
+
+    fn reader_statuses(&self, tab: Tab) -> Vec<PartStatus> {
+        if tab != Tab::Text {
+            return Vec::new();
+        }
+
+        self.kit.reader.statuses()
+    }
+
+    fn follow_the_reader(&self, window: HWND) {
+        let tab = self.view.borrow().tab;
+
+        if self.reader_statuses(tab).iter().any(|status| status.is_downloading()) {
+            unsafe { SetTimer(Some(window), READER_TIMER, READER_REFRESH_MS, None) };
+        } else {
+            let _ = unsafe { KillTimer(Some(window), READER_TIMER) };
+        }
+
         dialog::invalidate(window);
     }
 
@@ -562,6 +592,7 @@ fn slider_control(slider: Slider) -> Control {
 #[cfg(test)]
 pub mod tests {
     use std::{
+        cell::Cell,
         path::{Path, PathBuf},
         sync::mpsc::{self, Receiver},
     };
@@ -584,13 +615,15 @@ pub mod tests {
             page::{Look, TextStyle, controls},
             ports::{
                 AreaMemory, CaptureMemory, ChoiceMemory, CodeOutlet, CodeReader, DeliveryFailure, Destination,
-                ElementFinder, FoundElement, Lines, Receipt, SettingsNotSaved, SettingsStore, WordReader,
+                ElementFinder, FoundElement, Lines, ReaderInstaller, Receipt, SettingsNotSaved, SettingsStore,
+                WordReader,
             },
         },
         domain::{
             image::Image,
             picture::Picture,
             qr::QrCode,
+            reader_parts::READER,
             settings::{ImageFormat, PRINT_SCREEN_HOTKEYS},
             toolbar::LastChoices,
         },
@@ -598,6 +631,7 @@ pub mod tests {
             fonts::{CHROME_FACE, Fonts},
             kept_copies::KeptCopies,
             kept_drawings::KeptDrawings,
+            text_reader::TextCopy,
         },
         interface::{video_editor_window::tests::kit_keeping_edits_in, window_state::Procedure},
     };
@@ -667,6 +701,20 @@ pub mod tests {
         }
     }
 
+    struct NoReader;
+
+    impl ReaderInstaller for NoReader {
+        fn statuses(&self) -> Vec<PartStatus> {
+            Vec::new()
+        }
+
+        fn download(&self, _part: usize) {}
+
+        fn cancel(&self) {}
+
+        fn remove(&self, _part: usize) {}
+    }
+
     struct NoWords;
 
     impl WordReader for NoWords {
@@ -707,6 +755,8 @@ pub mod tests {
             elements: Rc::new(NoElements),
             words: Rc::new(NoWords),
             codes: Rc::new(NoCodes),
+            reader: Rc::new(NoReader),
+            text: Rc::new(TextCopy::new(HWND::default(), Rc::new(DefaultSettings))),
             destinations: Destinations {
                 clipboard: Rc::new(Nowhere),
                 text: Rc::new(Nowhere),
@@ -740,6 +790,7 @@ pub mod tests {
         dispatched
     }
 
+    #[derive(Default)]
     pub struct SharedSettings(pub RefCell<Settings>);
 
     impl SettingsStore for SharedSettings {
@@ -766,9 +817,14 @@ pub mod tests {
         }
 
         fn over(app_window: HWND, settings: Settings, tab: Tab) -> Bench {
-            let _ = register_class();
             let store = Rc::new(SharedSettings(RefCell::new(settings)));
             let kit = Rc::new(CaptureKit { settings: store.clone(), ..kit() });
+
+            Bench::with(app_window, kit, store, tab)
+        }
+
+        fn with(app_window: HWND, kit: Rc<CaptureKit>, store: Rc<SharedSettings>, tab: Tab) -> Bench {
+            let _ = register_class();
             let fonts = Rc::clone(&kit.chrome_fonts);
             let content = SettingsWindow::new(app_window, kit, tab);
             let window = dialog::create(CLASS_NAME, "capta", content, fonts).unwrap();
@@ -851,6 +907,54 @@ pub mod tests {
         send(WM_LBUTTONUP);
 
         assert_eq!([after_the_release, bench.content.view.borrow().tab], [Tab::General, Tab::Saving]);
+    }
+
+    #[derive(Default)]
+    struct OnePart {
+        status: Cell<Option<PartStatus>>,
+        times_asked: Cell<usize>,
+    }
+
+    impl ReaderInstaller for OnePart {
+        fn statuses(&self) -> Vec<PartStatus> {
+            self.times_asked.set(self.times_asked.get() + 1);
+
+            vec![self.status.get().unwrap_or(PartStatus::Missing)]
+        }
+
+        fn download(&self, _part: usize) {
+            self.status.set(Some(PartStatus::Downloading(43)));
+        }
+
+        fn cancel(&self) {
+            self.status.set(None);
+        }
+
+        fn remove(&self, _part: usize) {
+            self.status.set(None);
+        }
+    }
+
+    #[test]
+    fn the_text_tab_follows_a_download_until_it_ends_and_the_others_never_ask() {
+        let reader = Rc::new(OnePart::default());
+        let kit = Rc::new(CaptureKit { reader: reader.clone(), ..kit() });
+        let bench = Bench::with(HWND::default(), kit, Rc::default(), Tab::General);
+        let button = || bench.pieces().into_iter().find(|piece| piece.control == Some(Control::ReaderPart(READER)));
+        let tick = || unsafe { SendMessageW(bench.window, WM_TIMER, Some(WPARAM(READER_TIMER)), None) };
+        let is_following = || unsafe { KillTimer(Some(bench.window), READER_TIMER) }.is_ok();
+        bench.pieces();
+        let asked_before = reader.times_asked.get();
+        bench.content.activate(bench.window, Control::Tab(Tab::Text));
+        let at_rest = is_following();
+        bench.content.activate(bench.window, Control::ReaderPart(READER));
+        let downloading = (button().unwrap().look, is_following());
+        reader.status.set(Some(PartStatus::Installed));
+        tick();
+
+        assert_eq!((asked_before, at_rest), (0, false));
+        assert_eq!(downloading, (Look::Button("Baixando 43%".into()), true));
+        assert_eq!((button().unwrap().look, is_following()), (Look::Button("Remover".into()), false));
     }
 
     #[test]

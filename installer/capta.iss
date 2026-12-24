@@ -68,6 +68,7 @@ Type: files; Name: "{app}\capta.exe.old"
 Type: filesandordirs; Name: "{localappdata}\capta\copies"
 Type: filesandordirs; Name: "{localappdata}\capta\drawings"
 Type: filesandordirs; Name: "{localappdata}\capta\edits"
+Type: filesandordirs; Name: "{localappdata}\capta\reader"
 Type: dirifempty; Name: "{localappdata}\capta"
 
 [Code]

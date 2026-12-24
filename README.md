@@ -69,7 +69,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings. For the sin
 **Keep**
 
 - Copy it, or save a PNG or JPEG to `Pictures\Screenshots`
-- Copy the text in the area, read by Windows' own text recognition
+- Copy the text in the area, read by Windows' own text recognition or by capta's better reader, a 9 MB download in the settings that makes far fewer mistakes, mostly in code. Chinese, Japanese, Korean, Russian, Greek, Thai, Hindi and Arabic are extra downloads. Nothing you capture leaves the computer
 - Pin it on top of every window, then zoom up to 400% or draw on it there
 - Pin an image from the clipboard or from a file
 - Drag the thumbnail that stays in the corner for 5 seconds into a chat or a folder

@@ -32,6 +32,7 @@ use infrastructure::{
     logical_size::LogicalSize,
     other_copies,
     process::{self, SingleInstance},
+    reader_parts::ReaderParts,
     recorder::{RecorderProcess, RecordingOrder},
     recording_camera::RecordingCamera,
     release_feed::PublishedReleases,
@@ -244,7 +245,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
 
     let destinations = Destinations {
         clipboard,
-        text,
+        text: text.clone(),
         file,
         color: Rc::new(ColorClipboard::new(window, settings.clone())),
         pins,
@@ -264,6 +265,8 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         elements: Rc::new(Blueprint::default()),
         words: Rc::new(ScreenWords::new(settings.clone())),
         codes: Rc::new(ScreenCodes),
+        reader: Rc::new(ReaderParts::new()),
+        text,
         settings,
         destinations,
         clipboard_as_is,

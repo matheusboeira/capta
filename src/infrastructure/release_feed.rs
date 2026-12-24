@@ -1,4 +1,7 @@
-use std::ffi::c_void;
+use std::{
+    ffi::c_void,
+    io::{self, Read},
+};
 
 use windows::{
     Win32::Networking::WinHttp::{
@@ -16,8 +19,7 @@ const MANIFEST_URL: &str = "https://github.com/matheusboeira/capta/releases/late
 const USER_AGENT: PCWSTR = w!("capta");
 const AUTOMATIC_PROXY: WINHTTP_ACCESS_TYPE = WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY;
 const STATUS_OK: u32 = 200;
-const CHUNK_BYTES: usize = 64 * 1024;
-const LARGEST_DOWNLOAD_BYTES: usize = 64 * 1024 * 1024;
+const LARGEST_DOWNLOAD_BYTES: u64 = 64 * 1024 * 1024;
 const WHOLE_FIELD: u32 = u32::MAX;
 
 pub struct PublishedReleases;
@@ -52,15 +54,40 @@ struct Address {
     path: HSTRING,
 }
 
-fn get(url: &str) -> Option<Vec<u8>> {
-    let address = secure_address(url)?;
-    let session = Internet::open(unsafe { WinHttpOpen(USER_AGENT, AUTOMATIC_PROXY, None, None, 0) })?;
-    let connection = Internet::open(unsafe { WinHttpConnect(session.0, &address.host, address.port, 0) })?;
-    let request = open_request(&connection, &address.path)?;
-    unsafe { WinHttpSendRequest(request.0, None, None, 0, 0, 0) }.ok()?;
-    unsafe { WinHttpReceiveResponse(request.0, std::ptr::null_mut()) }.ok()?;
+pub struct Download {
+    request: Internet,
+    _connection: Internet,
+    _session: Internet,
+}
 
-    (status_of(&request)? == STATUS_OK).then(|| body_of(&request))?
+impl Download {
+    pub fn open(url: &str) -> Option<Download> {
+        let address = secure_address(url)?;
+        let session = Internet::open(unsafe { WinHttpOpen(USER_AGENT, AUTOMATIC_PROXY, None, None, 0) })?;
+        let connection = Internet::open(unsafe { WinHttpConnect(session.0, &address.host, address.port, 0) })?;
+        let request = open_request(&connection, &address.path)?;
+        unsafe { WinHttpSendRequest(request.0, None, None, 0, 0, 0) }.ok()?;
+        unsafe { WinHttpReceiveResponse(request.0, std::ptr::null_mut()) }.ok()?;
+
+        (status_of(&request)? == STATUS_OK).then_some(Download { request, _connection: connection, _session: session })
+    }
+}
+
+impl Read for Download {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let mut read = 0;
+        let room = u32::try_from(buffer.len()).unwrap_or(u32::MAX);
+        unsafe { WinHttpReadData(self.request.0, buffer.as_mut_ptr().cast(), room, &mut read) }?;
+
+        Ok(read as usize)
+    }
+}
+
+fn get(url: &str) -> Option<Vec<u8>> {
+    let mut body = Vec::new();
+    let read = Download::open(url)?.take(LARGEST_DOWNLOAD_BYTES + 1).read_to_end(&mut body).ok()?;
+
+    (read as u64 <= LARGEST_DOWNLOAD_BYTES).then_some(body)
 }
 
 fn open_request(connection: &Internet, path: &HSTRING) -> Option<Internet> {
@@ -105,26 +132,6 @@ fn status_of(request: &Internet) -> Option<u32> {
     unsafe { WinHttpQueryHeaders(request.0, level, PCWSTR::null(), buffer, &mut size, std::ptr::null_mut()) }.ok()?;
 
     Some(status)
-}
-
-fn body_of(request: &Internet) -> Option<Vec<u8>> {
-    let mut body = Vec::new();
-    let mut chunk = vec![0_u8; CHUNK_BYTES];
-
-    loop {
-        let mut read = 0;
-        unsafe { WinHttpReadData(request.0, chunk.as_mut_ptr().cast(), CHUNK_BYTES as u32, &mut read) }.ok()?;
-
-        if read == 0 {
-            return Some(body);
-        }
-
-        body.extend_from_slice(&chunk[..read as usize]);
-
-        if body.len() > LARGEST_DOWNLOAD_BYTES {
-            return None;
-        }
-    }
 }
 
 #[cfg(test)]

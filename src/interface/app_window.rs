@@ -60,7 +60,9 @@ use crate::{
             EDITOR_NOT_OPENED, MICROPHONE_MISSING, RECORDING_ENDED, RECORDING_FAILED, RECORDING_STARTED, video_told_in,
         },
         saved_captures::{self, SavedCapture},
-        screen_areas, screenshots, theme, tray, video_file,
+        screen_areas, screenshots,
+        text_reader::ReadingText,
+        theme, tray, video_file,
     },
 };
 
@@ -100,6 +102,8 @@ const FIRST_UPDATE_CHECK_MS: u32 = 60 * 1000;
 const UPDATE_CHECK_INTERVAL_MS: u32 = 24 * 60 * 60 * 1000;
 const INSTALL_RETRY_TIMER: usize = 4;
 const INSTALL_RETRY_MS: u32 = 5 * 60 * 1000;
+const READING_TIMER: usize = 5;
+const READING_STEP_MS: u32 = 15;
 
 type Delivery = std::result::Result<Receipt, DeliveryFailure>;
 
@@ -137,6 +141,7 @@ struct App {
     update_status: Cell<UpdateStatus>,
     last_check: Cell<Option<Moment>>,
     is_installing: Cell<bool>,
+    reading: RefCell<Option<ReadingText>>,
     open_menu: RefCell<Weak<Menu>>,
 }
 
@@ -168,30 +173,12 @@ pub fn create() -> Result<HWND> {
 }
 
 pub fn start(window: HWND, kit: CaptureKit, updates: Updates, is_just_updated: bool) {
-    let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     let settings = kit.settings.load();
     let texts = kit.texts();
-    let (update_events, update_inbox) = mpsc::channel();
     let failures = register_hotkeys(window, &settings.hotkeys);
-
-    let app = App {
-        taskbar_created,
-        kit: Rc::new(kit),
-        tray_icon: RefCell::new(AppIcon::for_window(window).ok()),
-        countdown: Cell::new(0),
-        count_icon: RefCell::new(None),
-        recording_icon: RefCell::new(None),
-        announced: RefCell::new(None),
-        taken_hotkeys: RefCell::new(taken_warning(failures, &settings.hotkeys, keys::compact_label, texts)),
-        updates: Arc::new(updates),
-        update_events,
-        update_inbox,
-        available: RefCell::new(None),
-        update_status: Cell::new(UpdateStatus::Unknown),
-        last_check: Cell::new(None),
-        is_installing: Cell::new(false),
-        open_menu: RefCell::default(),
-    };
+    let app = App::new(kit, updates);
+    app.tray_icon.replace(AppIcon::for_window(window).ok());
+    app.taken_hotkeys.replace(taken_warning(failures, &settings.hotkeys, keys::compact_label, texts));
 
     if app.show_tray_icon(window).is_err() {
         unsafe { SetTimer(Some(window), TRAY_RETRY_TIMER, TRAY_RETRY_MS, None) };
@@ -294,6 +281,20 @@ pub fn announce(window: HWND, delivery: &std::result::Result<Receipt, DeliveryFa
     app.announced.replace(receipt.and_then(Receipt::shown_file).map(|file| Announced::File(file.to_path_buf())));
 }
 
+pub fn read_text(window: HWND, picture: Result<Picture>) {
+    let Some(app) = window_state::state_of::<App>(window) else {
+        return;
+    };
+
+    let Ok(Picture { image, .. }) = picture else {
+        announce_failure(window, app.kit.texts().capture_failed, app.kit.texts());
+        return;
+    };
+
+    app.reading.replace(Some(app.kit.text.start_reading(image)));
+    unsafe { SetTimer(Some(window), READING_TIMER, READING_STEP_MS, None) };
+}
+
 pub fn remember(window: HWND, receipt: &Receipt) {
     let app = window_state::state_of::<App>(window);
     let file = receipt.file();
@@ -382,7 +383,7 @@ pub fn pump_messages() {
     pump_messages_while(|| true);
 }
 
-pub fn pump_messages_while(goes_on: fn() -> bool) {
+pub fn pump_messages_while(goes_on: impl Fn() -> bool) {
     let mut message = MSG::default();
 
     while goes_on() && unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
@@ -413,6 +414,30 @@ unsafe extern "system" fn app_proc(window: HWND, id: u32, wparam: WPARAM, lparam
 }
 
 impl App {
+    fn new(kit: CaptureKit, updates: Updates) -> App {
+        let (update_events, update_inbox) = mpsc::channel();
+
+        App {
+            taskbar_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
+            kit: Rc::new(kit),
+            tray_icon: RefCell::default(),
+            countdown: Cell::new(0),
+            count_icon: RefCell::default(),
+            recording_icon: RefCell::default(),
+            announced: RefCell::default(),
+            taken_hotkeys: RefCell::default(),
+            updates: Arc::new(updates),
+            update_events,
+            update_inbox,
+            available: RefCell::default(),
+            update_status: Cell::new(UpdateStatus::Unknown),
+            last_check: Cell::new(None),
+            is_installing: Cell::new(false),
+            reading: RefCell::default(),
+            open_menu: RefCell::default(),
+        }
+    }
+
     fn handle(&self, window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         match message {
             WM_HOTKEY if wparam.0 as i32 == RECORD_HOTKEY_ID => self.record(window),
@@ -434,6 +459,7 @@ impl App {
             WM_TIMER if wparam.0 == COUNTDOWN_TIMER => self.count_down(window),
             WM_TIMER if wparam.0 == UPDATE_TIMER => self.check_for_update(window),
             WM_TIMER if wparam.0 == INSTALL_RETRY_TIMER => self.install_by_itself(window),
+            WM_TIMER if wparam.0 == READING_TIMER => self.copy_what_was_read(window),
             UPDATE_EVENT => self.receive_update_events(window),
             RECORDING_STARTED => self.show_recording(window),
             RECORDING_ENDED => self.stop_showing_recording(window),
@@ -677,6 +703,16 @@ impl App {
         self.count_icon.replace(Some(icon));
     }
 
+    fn copy_what_was_read(&self, window: HWND) {
+        let Some(read) = self.reading.borrow().as_ref().and_then(ReadingText::read) else {
+            return;
+        };
+
+        let _ = unsafe { KillTimer(Some(window), READING_TIMER) };
+        self.reading.replace(None);
+        announce(window, &self.kit.text.copy(read), self.kit.texts());
+    }
+
     fn stop_countdown(&self, window: HWND) {
         if self.countdown.replace(0) == 0 {
             return;
@@ -908,7 +944,35 @@ fn quit(window: HWND) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{domain::geometry::Rect, interface::floating_window::create_layered_window};
+    use crate::{
+        domain::geometry::Rect,
+        infrastructure::{executable_swap::RunningExecutable, last_update::LastUpdate, signature::PublishedKey},
+        interface::{floating_window::create_layered_window, settings_window::tests::kit},
+    };
+
+    #[test]
+    fn the_text_of_an_area_is_read_behind_and_told_when_it_is_ready() {
+        let version = Version::of_this_build();
+        let updates = Updates::new(
+            Box::new(LastUpdate),
+            Box::new(PublishedKey),
+            Box::new(RunningExecutable),
+            Box::new(LastUpdate),
+            version,
+        );
+        let window = create().unwrap();
+        window_state::attach(window, App::new(kit(), updates));
+        let app = window_state::state_of::<App>(window).unwrap();
+        let is_reading = || app.reading.borrow().is_some();
+        let too_wide = Image { width: 100_000, height: 1, bgra_pixels: vec![0; 100_000] };
+        read_text(window, Ok(Picture::from(too_wide)));
+        let was_reading = is_reading();
+        pump_messages_while(is_reading);
+        let is_still_asking = unsafe { KillTimer(Some(window), READING_TIMER) }.is_ok();
+        unsafe { DestroyWindow(window) }.unwrap();
+
+        assert_eq!((was_reading, is_still_asking), (true, false));
+    }
 
     #[test]
     fn the_installer_asks_capta_to_leave_the_way_a_newer_copy_does() {

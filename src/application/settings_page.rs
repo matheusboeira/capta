@@ -9,6 +9,7 @@ use super::{
 };
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
+    reader_parts::PartStatus,
     recent::moment_label,
     release::{BUILD_NAME, OlderCopy, UpdateStatus, Version},
     settings::{
@@ -117,6 +118,7 @@ pub struct PageState<'a> {
     pub taken: [Option<String>; 4],
     pub update: UpdateStatus,
     pub about: &'a About,
+    pub reader: &'a [PartStatus],
 }
 
 #[derive(Clone, Debug, Default)]
@@ -153,6 +155,7 @@ pub fn pieces(state: &PageState, texts: &Texts, scale: Scale, measure: &dyn Text
         Tab::Hotkeys => page.hotkeys(state, texts),
         Tab::Saving => page.saving(state, texts),
         Tab::Recording => page.recording(state, texts),
+        Tab::Text => page.reader(scale.px(PANEL_TOP), state.reader, &texts.reader),
         Tab::About => page.about(state, texts),
     }
 
@@ -825,6 +828,7 @@ mod tests {
     use super::*;
     use crate::application::page::{area_of, control_at, controls};
     use crate::domain::{
+        reader_parts::READER_PARTS,
         settings::{DEFAULT_HOTKEYS, DEFAULT_JPEG_QUALITY, JPEG_QUALITIES, Language, Token},
         styles::TOOL_ORDER,
         texts::PORTUGUESE,
@@ -902,6 +906,7 @@ mod tests {
             taken: bench.taken,
             update: bench.update,
             about: &bench.about,
+            reader: &vec![PartStatus::Missing; READER_PARTS.len()],
         };
 
         pieces(&state, &PORTUGUESE, scale(), &TenPixelsPerCharacter)
@@ -1007,6 +1012,7 @@ mod tests {
             taken: Taken::default(),
             update: UpdateStatus::Unknown,
             about: &About::default(),
+            reader: &[],
         };
 
         let page = pieces(&state, &PORTUGUESE, scale(), &TenPixelsPerCharacter);

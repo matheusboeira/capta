@@ -16,7 +16,9 @@ use windows::{
     core::{HSTRING, Result},
 };
 
-use super::{clipboard::copy_text, enlarging::twice_as_large, process::release_free_heap_memory};
+use super::{
+    clipboard::copy_text, enlarging::twice_as_large, process::release_free_heap_memory, reader_process::ReaderProcess,
+};
 use crate::{
     application::ports::{DeliveryFailure, Destination, Receipt, SettingsStore},
     domain::{
@@ -41,6 +43,8 @@ const SHORTEST_BAND: i32 = 120;
 const TALLEST_BAND: i32 = 300;
 const MOST_STRAY_LETTERS: usize = 12;
 const BESIDE_A_CODE: i32 = 2;
+const TALLEST_READ_APART: i32 = 1_100;
+const BETWEEN_WORDS: &str = " ";
 
 struct Line {
     text: String,
@@ -152,6 +156,49 @@ fn without(image: &Image, codes: &[QrCode]) -> Image {
 }
 
 fn read_as_on_screen(image: &Image, language: Language) -> Result<String> {
+    let reader = ReaderProcess::installed();
+
+    match reader.and_then(|mut reader| read_by(&mut reader, image)) {
+        Some(text) => Ok(text),
+        None => read_by_windows(image, language),
+    }
+}
+
+fn read_by(reader: &mut ReaderProcess, image: &Image) -> Option<String> {
+    let rows = rows_read_by(reader, image)?;
+    let words = rows.concat();
+    let as_on_screen = has_one_letter_width(&words).then(|| ScreenText::new(image, words)).flatten();
+    release_free_heap_memory();
+
+    let Some(mut text) = as_on_screen else {
+        return Some(rows.iter().map(|row| in_one_line(row)).collect::<Vec<_>>().join(LINE_BREAK));
+    };
+
+    if let Some(sheet) = text.sheet(image) {
+        text.fill_from_sheet(&sheet, &rows_read_by(reader, &sheet.image)?.concat());
+    }
+
+    Some(text.finished())
+}
+
+fn rows_read_by(reader: &mut ReaderProcess, image: &Image) -> Option<Vec<Vec<PlacedText>>> {
+    let mut rows = Vec::new();
+    let mut top = 0;
+
+    for band in bands(image, TALLEST_READ_APART) {
+        let read = reader.rows_in(&band).ok()?;
+        rows.extend(read.into_iter().map(|row| row.into_iter().map(|word| word.lowered(top as f32)).collect()));
+        top += band.height;
+    }
+
+    Some(rows)
+}
+
+fn in_one_line(row: &[PlacedText]) -> String {
+    row.iter().map(|word| word.text.as_str()).collect::<Vec<_>>().join(BETWEEN_WORDS)
+}
+
+fn read_by_windows(image: &Image, language: Language) -> Result<String> {
     let (read, readings) = mpsc::channel();
     let picture = Arc::new(rows_of(image, 0, image.height));
 

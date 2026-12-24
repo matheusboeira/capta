@@ -52,6 +52,20 @@ pub struct CodeTexts {
     pub not_opened: &'static str,
 }
 
+pub struct ReaderTexts {
+    pub hint: [&'static str; 3],
+    pub extras_group: &'static str,
+    pub needs_reader: &'static str,
+    pub missing: &'static str,
+    pub ready: &'static str,
+    pub cancels: &'static str,
+    pub download: &'static str,
+    pub downloading: &'static str,
+    pub remove: &'static str,
+    pub not_downloaded: &'static str,
+    pub not_removed: &'static str,
+}
+
 pub struct StripTexts {
     pub tool: &'static str,
     pub take: &'static str,
@@ -115,6 +129,7 @@ pub struct Texts {
     pub backdrop_dials: [&'static str; DIALS.len()],
     pub backdrop_format: &'static str,
     pub backdrop_formats: [&'static str; FORMATS.len()],
+    pub reader: ReaderTexts,
     pub strip: StripTexts,
     pub join: JoinTexts,
     pub backing: &'static str,
@@ -263,7 +278,7 @@ pub struct Texts {
     pub change_taken_hotkeys: &'static str,
     pub free_print_screen: &'static str,
     pub settings_title: &'static str,
-    pub tabs: [&'static str; 6],
+    pub tabs: [&'static str; 7],
     pub keeps_copies: &'static str,
     pub keeps_copies_hint: &'static str,
     pub keeps_drawings: &'static str,
@@ -473,6 +488,23 @@ pub const PORTUGUESE: Texts = Texts {
     backdrop_dials: ["Margem", "Cantos", "Sombra"],
     backdrop_format: "Formato",
     backdrop_formats: ["Livre", "16:9", "1:1", "4:5"],
+    reader: ReaderTexts {
+        hint: [
+            "Lê neste computador, com muito menos erros que o Windows.",
+            "Inglês, português, espanhol, francês, italiano, alemão e outros",
+            "idiomas com o mesmo alfabeto. Muda só o botão Copiar o texto.",
+        ],
+        extras_group: "Outros idiomas",
+        needs_reader: "Baixe antes a leitura melhor",
+        missing: "Não baixado",
+        ready: "Pronto para usar",
+        cancels: "Clique no botão para cancelar",
+        download: "Baixar ({} MB)",
+        downloading: "Baixando {}%",
+        remove: "Remover",
+        not_downloaded: "Não foi possível baixar. Tente de novo.",
+        not_removed: "Não foi possível remover. Tente de novo.",
+    },
     strip: StripTexts {
         tool: "Tirar uma faixa (K)",
         take: "Tirar",
@@ -661,7 +693,7 @@ pub const PORTUGUESE: Texts = Texts {
     change_taken_hotkeys: "Clique para trocar.",
     free_print_screen: "Libere o Print Screen no Windows, em Acessibilidade > Teclado, e abra o capta de novo. Ou clique para trocar.",
     settings_title: "capta: Configurações",
-    tabs: ["Geral", "Captura", "Gravação", "Atalhos", "Salvar", "Sobre"],
+    tabs: ["Geral", "Captura", "Gravação", "Texto", "Atalhos", "Salvar", "Sobre"],
     keeps_copies: "Guardar as cópias",
     keeps_copies_hint: "As capturas copiadas também ficam na janela Capturas",
     keeps_drawings: "Guardar os desenhos",
@@ -878,6 +910,23 @@ pub const ENGLISH: Texts = Texts {
     backdrop_dials: ["Margin", "Corners", "Shadow"],
     backdrop_format: "Format",
     backdrop_formats: ["Free", "16:9", "1:1", "4:5"],
+    reader: ReaderTexts {
+        hint: [
+            "Reads on this computer, with far fewer mistakes than Windows.",
+            "English, Portuguese, Spanish, French, Italian, German and other",
+            "languages with the same alphabet. Changes only Copy the text.",
+        ],
+        extras_group: "Other languages",
+        needs_reader: "Download the better reading first",
+        missing: "Not downloaded",
+        ready: "Ready to use",
+        cancels: "Click the button to cancel",
+        download: "Download ({} MB)",
+        downloading: "Downloading {}%",
+        remove: "Remove",
+        not_downloaded: "Could not download. Try again.",
+        not_removed: "Could not remove. Try again.",
+    },
     strip: StripTexts {
         tool: "Take out a strip (K)",
         take: "Take out",
@@ -1063,7 +1112,7 @@ pub const ENGLISH: Texts = Texts {
     change_taken_hotkeys: "Click to change.",
     free_print_screen: "Free Print Screen in Windows, under Accessibility > Keyboard, and open capta again. Or click to change.",
     settings_title: "capta: Settings",
-    tabs: ["General", "Capture", "Recording", "Hotkeys", "Saving", "About"],
+    tabs: ["General", "Capture", "Recording", "Text", "Hotkeys", "Saving", "About"],
     keeps_copies: "Keep copies",
     keeps_copies_hint: "Copied captures stay in the Captures window too",
     keeps_drawings: "Keep the drawings",
@@ -1199,7 +1248,13 @@ mod tests {
 
     #[test]
     fn each_language_has_its_own_texts() {
-        assert_eq!(texts(Language::Portuguese).tabs, ["Geral", "Captura", "Gravação", "Atalhos", "Salvar", "Sobre"]);
-        assert_eq!(texts(Language::English).tabs, ["General", "Capture", "Recording", "Hotkeys", "Saving", "About"]);
+        assert_eq!(
+            texts(Language::Portuguese).tabs,
+            ["Geral", "Captura", "Gravação", "Texto", "Atalhos", "Salvar", "Sobre"]
+        );
+        assert_eq!(
+            texts(Language::English).tabs,
+            ["General", "Capture", "Recording", "Text", "Hotkeys", "Saving", "About"]
+        );
     }
 }

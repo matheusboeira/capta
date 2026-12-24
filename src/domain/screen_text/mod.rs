@@ -1,4 +1,5 @@
 pub mod baselines;
+pub mod common_font;
 pub mod indents;
 pub mod ink;
 pub mod letter_grid;
@@ -33,7 +34,13 @@ const TALL_LETTERS: [&str; 4] = ["d", "b", "h", "k"];
 const SHORTER_THAN_L: [&str; 2] = ["t", "1"];
 const SHORTER: f32 = 0.06;
 const FEWEST_SHORTER_PERCENT: usize = 30;
-const DOUBTFUL: &str = "Il1!|—–-=•*+_~>C(tJ ";
+const SMALL_LIKE_THEIR_CAPITALS: &str = "cosuvwxz";
+const SHORTEST_CAPITAL: f32 = 0.82;
+const QUOTE: &str = "'";
+const BACKTICK: &str = "`";
+const LONGEST_DOUBTED_ALONE: usize = 2;
+const MOST_SYMBOLS_LEFT_OUT: usize = 2;
+const DOUBTFUL: &str = "Il1!|—–-=•*+_~>C(tJ^ ";
 const ROUND_LETTERS: &str = "C(";
 const DASHES: [char; 4] = ['-', '—', '–', '='];
 const CLOSERS: &str = "}]);,";
@@ -45,6 +52,7 @@ pub struct ScreenText {
     numbers_edge: f32,
     rows: Vec<Row>,
     guide: Option<PlacedText>,
+    doubted: Vec<PlacedText>,
 }
 
 struct Row {
@@ -91,6 +99,7 @@ impl ScreenText {
             numbers_edge,
             rows: baselines.into_iter().map(Row::at).collect(),
             guide,
+            doubted: Vec::new(),
         };
 
         for number in numbers {
@@ -98,7 +107,10 @@ impl ScreenText {
             text.rows[row].margin.number = number.text;
         }
 
-        words.iter().for_each(|word| text.place(word));
+        let doubted = text.doubted_alone(&words);
+        words.iter().zip(&doubted).filter(|(_, is_doubted)| !**is_doubted).for_each(|(word, _)| text.place(word));
+        text.doubted =
+            words.into_iter().zip(doubted).filter(|(_, is_doubted)| *is_doubted).map(|(word, _)| word).collect();
         text.draw_symbols();
 
         Some(text)
@@ -153,8 +165,10 @@ impl ScreenText {
     }
 
     pub fn finished(mut self) -> String {
+        mem::take(&mut self.doubted).iter().for_each(|word| self.place(word));
         self.rows.iter_mut().for_each(Row::settle_misfits);
         self.draw_symbols();
+        self.restore_capitals();
         SHORTER_THAN_L.iter().for_each(|letter| self.restore_l_read_as(letter));
 
         let lines: Vec<Line> = self.rows.iter().map(Row::line).collect();
@@ -188,6 +202,15 @@ impl ScreenText {
         let nearest = self.rows.iter().enumerate().min_by(|one, other| distance(one.1).total_cmp(&distance(other.1)));
 
         nearest.map_or(0, |(index, _)| index)
+    }
+
+    fn doubted_alone(&self, words: &[PlacedText]) -> Vec<bool> {
+        let rows: Vec<usize> = words.iter().map(|word| self.row_of(word)).collect();
+        let is_alone = |row: &usize| rows.iter().filter(|other| *other == row).count() == 1;
+        let is_short = |word: &PlacedText| word.text.chars().count() <= LONGEST_DOUBTED_ALONE;
+        let is_closing = |word: &PlacedText| word.text.chars().all(|letter| CLOSERS.contains(letter));
+
+        words.iter().zip(&rows).map(|(word, row)| is_short(word) && !is_closing(word) && is_alone(row)).collect()
     }
 
     fn place(&mut self, word: &PlacedText) {
@@ -236,6 +259,7 @@ impl ScreenText {
         for row in &mut self.rows {
             let glyphs = Glyphs { ink: &self.ink, grid: self.grid, baseline: row.baseline };
             row.draw_symbols(&glyphs, last);
+            row.fit_around_symbols();
         }
     }
 
@@ -254,20 +278,42 @@ impl ScreenText {
     }
 
     fn heights_in(&self, index: usize, letter: &str) -> Vec<(usize, i32, bool)> {
-        let row = &self.rows[index];
-        let glyphs = Glyphs { ink: &self.ink, grid: self.grid, baseline: row.baseline };
-        let tops_of = |is_wanted: &dyn Fn(&str) -> bool| -> Vec<(i32, f32)> {
-            let cells = row.cells.iter().filter(|(_, read)| is_wanted(read));
-
-            cells.filter_map(|(cell, _)| glyphs.top(*cell).map(|top| (*cell, top))).collect()
-        };
-        let tall: Vec<f32> = tops_of(&|read| TALL_LETTERS.contains(&read)).into_iter().map(|(_, top)| top).collect();
-
-        let Some(tall) = median(&tall) else {
+        let Some(tall) = self.tall_in(index) else {
             return Vec::new();
         };
+        let tops = self.tops_in(index, |read| read == letter);
 
-        tops_of(&|read| read == letter).into_iter().map(|(cell, top)| (index, cell, top > tall - SHORTER)).collect()
+        tops.into_iter().map(|(cell, top)| (index, cell, top > tall - SHORTER)).collect()
+    }
+
+    fn restore_capitals(&mut self) {
+        for index in 0..self.rows.len() {
+            let shortest = self.tall_in(index).map_or(f32::MAX, |tall| tall * SHORTEST_CAPITAL);
+            let row = &self.rows[index];
+            let glyphs = Glyphs { ink: &self.ink, grid: self.grid, baseline: row.baseline };
+            let is_doubted = |letter: &str| !letter.is_empty() && SMALL_LIKE_THEIR_CAPITALS.contains(letter);
+            let is_tall = |cell: i32| glyphs.top_away_from_the_neighbors(cell).is_some_and(|top| top > shortest);
+            let doubted = row.cells.iter().filter(|(_, letter)| is_doubted(letter)).map(|(cell, _)| *cell);
+            let capitals: Vec<i32> = doubted.filter(|cell| is_tall(*cell)).collect();
+
+            for cell in capitals {
+                self.rows[index].cells.entry(cell).and_modify(|letter| *letter = letter.to_uppercase());
+            }
+        }
+    }
+
+    fn tall_in(&self, index: usize) -> Option<f32> {
+        let tops = self.tops_in(index, |read| TALL_LETTERS.contains(&read));
+
+        median(&tops.into_iter().map(|(_, top)| top).collect::<Vec<_>>())
+    }
+
+    fn tops_in(&self, index: usize, is_wanted: impl Fn(&str) -> bool) -> Vec<(i32, f32)> {
+        let row = &self.rows[index];
+        let glyphs = Glyphs { ink: &self.ink, grid: self.grid, baseline: row.baseline };
+        let cells = row.cells.iter().filter(|(_, read)| is_wanted(read));
+
+        cells.filter_map(|(cell, _)| glyphs.top(*cell).map(|top| (*cell, top))).collect()
     }
 
     fn cut(&self, cell: i32, cells: i32, baseline: f32, height: i32) -> Rect {
@@ -308,6 +354,25 @@ impl Row {
         }
     }
 
+    fn fit_around_symbols(&mut self) {
+        for piece in mem::take(&mut self.misfits) {
+            let range = piece.start..piece.start + piece.cells;
+            let free: Vec<i32> = range.clone().filter(|cell| !self.cells.contains_key(cell)).collect();
+            let drawn: String = range.filter_map(|cell| self.cells.get(&cell)).map(String::as_str).collect();
+            let is_left_out = |symbol: char| !piece.letters.contains(&symbol);
+
+            if free.len() != piece.letters.len()
+                || drawn.len() > MOST_SYMBOLS_LEFT_OUT
+                || !drawn.chars().all(is_left_out)
+            {
+                self.misfits.push(piece);
+                continue;
+            }
+
+            self.cells.extend(free.into_iter().zip(piece.letters.iter().map(char::to_string)));
+        }
+    }
+
     fn settle_misfits(&mut self) {
         for Piece { start, cells, letters } in mem::take(&mut self.misfits) {
             let range = start..start + cells;
@@ -335,6 +400,10 @@ impl Row {
     }
 
     fn draw_symbol(&mut self, glyphs: &Glyphs, cell: i32) -> i32 {
+        if self.cells.get(&cell).is_some_and(|letter| letter == QUOTE) && glyphs.is_slanted_backtick(cell) {
+            self.cells.insert(cell, BACKTICK.to_owned());
+        }
+
         if !self.is_doubtful(glyphs, cell) {
             return 1;
         }
@@ -345,7 +414,10 @@ impl Row {
             return 2;
         }
 
-        if let Some(symbol) = glyphs.symbol(cell).or_else(|| self.opening(glyphs, cell)) {
+        let is_beside_text = self.cells.contains_key(&(cell - 1)) || glyphs.is_written(cell + 1);
+        let symbol = glyphs.symbol(cell).filter(|symbol| *symbol != '`' || is_beside_text);
+
+        if let Some(symbol) = symbol.or_else(|| self.opening(glyphs, cell)) {
             self.cells.insert(cell, symbol.to_string());
         }
 
@@ -448,6 +520,7 @@ mod tests {
     const WIDTH: i32 = 10;
     const PITCH: i32 = 24;
     const LETTER: (i32, i32) = (8, 8);
+    const SMALL_LETTER: i32 = 6;
 
     fn left_of(cell: usize) -> i32 {
         WIDTH * (cell as i32 + 1) + 1
@@ -467,10 +540,17 @@ mod tests {
         };
 
         for (row, text) in rows.iter().enumerate() {
-            for (cell, _) in text.char_indices().filter(|(_, letter)| *letter != ' ') {
-                for y in baseline_of(row) - LETTER.1..baseline_of(row) {
+            for (cell, letter) in text.char_indices().filter(|(_, letter)| *letter != ' ') {
+                let (above, below, wide) = match letter {
+                    '`' => (12, 9, 3),
+                    ',' => (2, -3, 3),
+                    'a' | 'c' | 'e' | 'i' | 'm'..='o' | 'r' | 's' | 'u'..='x' | 'z' => (SMALL_LETTER, 0, LETTER.0),
+                    _ => (LETTER.1, 0, LETTER.0),
+                };
+
+                for y in baseline_of(row) - above..baseline_of(row) - below {
                     let start = (y * width + left_of(cell)) as usize;
-                    image.bgra_pixels[start..start + LETTER.0 as usize].fill(0xFF00_0000);
+                    image.bgra_pixels[start..start + wide as usize].fill(0xFF00_0000);
                 }
             }
         }
@@ -551,6 +631,59 @@ mod tests {
         text.fill_from_sheet(&sheet, &[line(&format!("{}}};", sheet.guide))]);
 
         assert_eq!(text.finished(), COPIED.join(LINE_BREAK));
+    }
+
+    #[test]
+    fn a_lone_sign_that_closes_nothing_is_read_again_and_kept_when_that_shows_nothing() {
+        let image = drawn(&CODE);
+        let mut read = words(&CODE);
+        read.iter_mut().filter(|word| word.text == "};").for_each(|word| word.text = "}i".to_owned());
+        let kept = ScreenText::new(&image, read.clone()).unwrap().finished();
+        let mut text = ScreenText::new(&image, read).unwrap();
+        let sheet = text.sheet(&image).unwrap();
+        let line = PlacedText {
+            text: format!("{}}};", sheet.guide),
+            left: 0.0,
+            top: WIDTH as f32,
+            right: 90.0,
+            bottom: WIDTH as f32,
+        };
+        text.fill_from_sheet(&sheet, &[line]);
+
+        assert_eq!(sheet.gaps.len(), 1);
+        assert!(kept.contains("61\t\t\t}i"), "{kept}");
+        assert_eq!(text.finished(), COPIED.join(LINE_BREAK));
+    }
+
+    #[test]
+    fn a_small_letter_as_tall_as_a_capital_is_one() {
+        let rows = ["57    def loads(JSON, own):", CODE[1], CODE[2], CODE[3]];
+        let mut read = words(&rows);
+        read.iter_mut().for_each(|word| word.text = word.text.replace("JSON", "JSoN"));
+        let text = ScreenText::new(&drawn(&rows), read).unwrap().finished();
+
+        assert!(text.starts_with("57\tdef loads(JSON, own):"), "{text}");
+    }
+
+    #[test]
+    fn a_backtick_left_out_of_a_word_is_drawn_and_the_letters_go_around_it() {
+        let rows = ["57    let path = join(`/api/users/9`);", CODE[1], CODE[2], CODE[3]];
+        let missing = |text: &str| text.replace('`', "");
+        let mut read = words(&rows);
+        read.iter_mut().for_each(|word| word.text = missing(&word.text));
+        let text = ScreenText::new(&drawn(&rows), read).unwrap();
+
+        assert_eq!(text.rows[0].line().text, rows[0][6..]);
+    }
+
+    #[test]
+    fn a_word_short_of_another_letter_does_not_slide_over_the_symbol_drawn_in_it() {
+        let rows = ["57    use path, join;", CODE[1], CODE[2], CODE[3]];
+        let mut read = words(&rows);
+        read.iter_mut().filter(|word| word.text == "path,").for_each(|word| word.text = "ath,".to_owned());
+        let text = ScreenText::new(&drawn(&rows), read).unwrap();
+
+        assert_eq!((text.rows[0].misfits.len(), text.rows[0].cells[&8].as_str()), (1, ","));
     }
 
     #[test]

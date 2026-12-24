@@ -443,6 +443,12 @@ fn end_capture(window: HWND, ending: Ending) {
     }
 
     close(window);
+
+    if ending == Ending::CopyText {
+        app_window::read_text(handover.app_window, handover.picture);
+        return;
+    }
+
     let delivery = handover.deliver();
     let is_a_copy = ending == Ending::Copy && delivery == Some(Ok(Receipt::Copied));
     handover.announce(delivery);

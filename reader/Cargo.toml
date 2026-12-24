@@ -1,0 +1,13 @@
+[package]
+name = "capta-reader"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+rten = { version = "0.28", default-features = false, features = ["onnx_format"] }
+rten-tensor = "0.28"
+
+[lints.clippy]
+all = "warn"

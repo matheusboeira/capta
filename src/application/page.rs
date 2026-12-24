@@ -37,12 +37,14 @@ pub enum Tab {
     General,
     Capturing,
     Recording,
+    Text,
     Hotkeys,
     Saving,
     About,
 }
 
-pub const TABS: [Tab; 6] = [Tab::General, Tab::Capturing, Tab::Recording, Tab::Hotkeys, Tab::Saving, Tab::About];
+pub const TABS: [Tab; 7] =
+    [Tab::General, Tab::Capturing, Tab::Recording, Tab::Text, Tab::Hotkeys, Tab::Saving, Tab::About];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureAction {
@@ -94,6 +96,7 @@ pub enum Control {
     ResetStartup,
     ShowThisCopy,
     UpdateOlderCopy,
+    ReaderPart(usize),
     PrintScreen,
     CloseWindow,
     CaptureNow,
@@ -338,7 +341,7 @@ impl Page<'_> {
         Rect::sized(corner, size)
     }
 
-    pub(super) fn row_with_button(&mut self, row: Rect, lines: [(&str, TextStyle); 2], button: &RowButton) {
+    pub(super) fn row_with_button(&mut self, row: Rect, lines: [(&str, TextStyle); 2], button: &RowButton) -> Rect {
         let glyph_width = button.glyph.map_or(0, |_| self.px(GLYPH_SIZE + GLYPH_GAP));
         let width = self.button_width(button.label) + glyph_width;
         let area = self.trailing(row, Size { width, height: self.px(BUTTON_HEIGHT) });
@@ -357,6 +360,8 @@ impl Page<'_> {
         };
 
         self.add(area, look, button.control);
+
+        area
     }
 
     pub(super) fn button_width(&self, label: &str) -> i32 {
