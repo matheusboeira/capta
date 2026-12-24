@@ -306,6 +306,10 @@ struct PinnedCapture {
 unsafe extern "system" fn pin_proc(window: HWND, id: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let message = Message { window, id, wparam, lparam };
 
+    if matches!(id, PENCIL_PRESSED | WM_CLOSE) && waits_for_the_menu(message) {
+        return LRESULT(0);
+    }
+
     if id == PENCIL_PRESSED {
         start_drawing(window);
         return LRESULT(0);
@@ -313,6 +317,18 @@ unsafe extern "system" fn pin_proc(window: HWND, id: u32, wparam: WPARAM, lparam
 
     editor_window::handle_frame(message)
         .unwrap_or_else(|| window_state::dispatch::<PinnedCapture>(message, |pinned| pinned.handle(message)))
+}
+
+fn waits_for_the_menu(message: Message) -> bool {
+    let pinned = window_state::state_of::<PinnedCapture>(message.window);
+    let has_a_menu = pinned.is_some_and(|pinned| pinned.open_menu.borrow().upgrade().is_some());
+
+    if has_a_menu {
+        popup_menu::dismiss();
+        let _ = unsafe { PostMessageW(Some(message.window), message.id, message.wparam, message.lparam) };
+    }
+
+    has_a_menu
 }
 
 fn start_drawing(window: HWND) {
@@ -889,6 +905,8 @@ fn close(window: HWND) -> Option<LRESULT> {
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, IsWindow, MSG, SendMessageW};
+
     use super::*;
     use crate::{
         application::{chrome::ChromeText, ports::TextMeasure, session::Ending},
@@ -904,6 +922,7 @@ mod tests {
             fonts::{CHROME_FACE, TEXT_FACE},
             frame::tests::frame_of,
         },
+        interface::settings_window,
     };
 
     const SCREEN: Size = Size { width: 640, height: 420 };
@@ -1067,5 +1086,44 @@ mod tests {
         assert!(editable.original.bgra_pixels == screen.region(AREA).unwrap().pixels());
         assert_eq!(editable.drawings.notes(), picture.editable.unwrap().drawings.notes());
         assert!(PinnedPicture::without_drawings(screen).picture().editable.is_none());
+    }
+
+    #[test]
+    #[ignore]
+    fn a_pin_told_to_close_while_its_menu_is_open_closes_the_menu_first() {
+        let _ = editor_window::register_class();
+        let kit = settings_window::tests::kit();
+        let settings = kit.settings;
+        let nowhere = kit.clipboard_as_is;
+        let new_file = nowhere.clone();
+        let fonts = kit.chrome_fonts;
+        let kit = Rc::new(PinKit {
+            app_window: HWND::default(),
+            settings: settings.clone(),
+            clipboard: nowhere.clone(),
+            framed_clipboard: nowhere.clone(),
+            text: Rc::new(TextCopy::new(HWND::default(), settings)),
+            file: nowhere,
+            new_file: Rc::new(move || new_file.clone()),
+            fonts: fonts.clone(),
+            text_fonts: fonts,
+        });
+        let window = editor_window::create(AREA, "pin").unwrap();
+        let look = kit.look_of(PinKind::Capture);
+        let pin = Pin::new(SCREEN, look, editor_window::scale_of(window), kit.fonts.clone());
+        show_in(window, kit, pin, PinnedPicture::without_drawings(screen()));
+        let is_open = || unsafe { IsWindow(Some(window)) }.as_bool();
+        close(window);
+        unsafe { SendMessageW(window, WM_RBUTTONUP, None, None) };
+
+        assert!(is_open());
+
+        let mut message = MSG::default();
+
+        while is_open() && unsafe { GetMessageW(&mut message, Some(window), 0, 0) }.0 > 0 {
+            unsafe { DispatchMessageW(&message) };
+        }
+
+        assert!(!is_open());
     }
 }
