@@ -1,5 +1,6 @@
 use std::{
     ffi::c_void,
+    fs::DirEntry,
     path::{Path, PathBuf},
     ptr,
     rc::Rc,
@@ -59,6 +60,7 @@ const RECORDINGS_FOLDER: &str = "Screen Recordings";
 const EXTENSION: &str = "mp4";
 const GIF_EXTENSION: &str = "gif";
 const QUEUED_FRAMES: usize = 8;
+const INTERRUPTED_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 const BYTES_PER_PIXEL: usize = 4;
 const HUNDRED_NANOSECONDS_PER_SECOND: i64 = 10_000_000;
 const NANOSECONDS_PER_UNIT: u128 = 100;
@@ -107,6 +109,7 @@ impl VideoRecorder for VideoFiles {
         let chosen = self.settings.load();
         let settings = Settings { video_rate: chosen.video_rate.min(fastest), ..chosen };
         let folder = recordings_folder(settings.video_folder.clone()).ok()?;
+        forget_interrupted_recordings(&folder);
         let stem = file_name(&settings.file_name, screenshots::now());
         let path = screenshots::free_path_ending_in(&folder, &stem, EXTENSION, |_| false);
 
@@ -171,6 +174,27 @@ fn recordings_folder(chosen: Option<PathBuf>) -> Result<PathBuf> {
     std::fs::create_dir_all(&folder).map_err(|_| Error::empty())?;
 
     Ok(folder)
+}
+
+fn forget_interrupted_recordings(folder: &Path) {
+    let is_unfinished = |path: &Path| {
+        let video = path.with_extension("");
+
+        video.extension().is_some_and(|extension| extension == EXTENSION)
+            && screenshots::unfinished_copy_of(&video) == path
+    };
+
+    let is_old = |file: &DirEntry| {
+        let modified = file.metadata().and_then(|facts| facts.modified());
+
+        modified.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > INTERRUPTED_AFTER))
+    };
+
+    for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        if is_unfinished(&file.path()) && is_old(&file) {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
 }
 
 pub struct Shot<T = u32> {
@@ -1081,6 +1105,24 @@ pub mod tests {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
 
         act(&MediaFoundation::load().unwrap())
+    }
+
+    #[test]
+    fn a_new_recording_deletes_only_the_unfinished_ones_older_than_a_day() {
+        let folder = std::env::temp_dir().join(format!("capta-interrupted-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let names = ["old.mp4.capta-tmp", "new.mp4.capta-tmp", "old.mp4", "old.png.capta-tmp"];
+
+        for (name, days) in names.into_iter().zip([2, 0, 2, 2]) {
+            let file = std::fs::File::create(folder.join(name)).unwrap();
+            file.set_modified(std::time::SystemTime::now() - days * INTERRUPTED_AFTER).unwrap();
+        }
+
+        forget_interrupted_recordings(&folder);
+        let left = names.map(|name| folder.join(name).exists());
+        std::fs::remove_dir_all(&folder).unwrap();
+
+        assert_eq!(left, [false, true, true, true]);
     }
 
     fn tone_after_the_cue(at: u64) -> Heard {
