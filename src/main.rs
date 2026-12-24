@@ -24,6 +24,7 @@ use infrastructure::{
     file_drag::{self, FileDrag},
     fonts::{CHROME_FACE, Fonts, HEADING_FACE, TEXT_FACE},
     framing::Framed,
+    installed_app,
     kept_copies::{KeepingCopy, KeptCopies},
     kept_drawings::{KeepingDrawings, KeptDrawings},
     kept_edits::KeptEdits,
@@ -96,6 +97,7 @@ fn run() -> Result<()> {
     };
 
     other_copies::remember_this_copy();
+    installed_app::show_this_version();
     file_drag::forget_dragged_files();
     process::use_physical_pixels_and_com()?;
     theme::use_for_menus(theme::system_theme());

@@ -80,7 +80,7 @@ fn known_folder(id: &GUID) -> Option<PathBuf> {
     folder.map(PathBuf::from)
 }
 
-fn is_same_file(one: &Path, other: &Path) -> bool {
+pub fn is_same_file(one: &Path, other: &Path) -> bool {
     matches!((one.canonicalize(), other.canonicalize()), (Ok(one), Ok(other)) if one == other)
 }
 

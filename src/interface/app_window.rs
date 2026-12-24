@@ -911,6 +911,16 @@ mod tests {
     use crate::{domain::geometry::Rect, interface::floating_window::create_layered_window};
 
     #[test]
+    fn the_installer_asks_capta_to_leave_the_way_a_newer_copy_does() {
+        let installer = include_str!("../../installer/capta.iss");
+        let class = unsafe { CLASS_NAME.to_string() }.unwrap();
+
+        assert!(installer.contains(&format!("#define AppWindow \"{class}\"")));
+        assert!(installer.contains(&format!("#define MakeWay {MAKE_WAY}")));
+        assert!(installer.contains(&format!("#define MadeWay {}", MADE_WAY.0)));
+    }
+
+    #[test]
     fn a_recording_panel_keeps_a_newer_capta_from_taking_over() {
         let _ = record_window::register_classes();
         let place = Rect { left: 0, top: 0, right: 10, bottom: 10 };

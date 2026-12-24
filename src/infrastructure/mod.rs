@@ -22,6 +22,7 @@ pub mod frozen_screen;
 pub mod gdi;
 pub mod gif;
 pub mod icons;
+pub mod installed_app;
 pub mod kept_copies;
 pub mod kept_drawings;
 pub mod kept_edits;
