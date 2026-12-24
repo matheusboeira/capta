@@ -1460,7 +1460,7 @@ impl CaptureSession {
 
     fn alter_gathered(&mut self, change: impl Fn(&Layer) -> Layer, keep: fn(&mut Layers, Vec<(Layer, Layer)>)) {
         let group = self.gathering.group().to_vec();
-        let changed: Vec<Layer> = group.iter().map(&change).collect();
+        let changed: Vec<Layer> = group.iter().map(|layer| unless_alike(layer, change(layer))).collect();
         let pairs = group.into_iter().zip(changed.iter().cloned());
         let replaced: Vec<(Layer, Layer)> = pairs.filter(|(before, after)| !Rc::ptr_eq(before, after)).collect();
 
@@ -2626,7 +2626,12 @@ impl CaptureSession {
             return;
         };
 
-        let changed = change(&layer);
+        let changed = unless_alike(&layer, change(&layer));
+
+        if Rc::ptr_eq(&layer, &changed) {
+            return;
+        }
+
         keep(&mut self.layers, &layer, Rc::clone(&changed));
         let bounds = self.picking.pick(changed);
         self.extend_outlines(bounds);
@@ -3409,6 +3414,14 @@ fn changed_band(before: Rect, after: Rect, reach: i32) -> Vec<Rect> {
 
 fn shift_between(from: Rect, to: Rect) -> Point {
     to.origin().translated(from.origin().opposite())
+}
+
+fn unless_alike(layer: &Layer, changed: Layer) -> Layer {
+    if changed.noted() == layer.noted() {
+        return Rc::clone(layer);
+    }
+
+    changed
 }
 
 fn refit(layer: &Layer, bounds: Rect, text_measure: &dyn TextMeasure) -> Layer {
@@ -7048,6 +7061,46 @@ mod tests {
 
         session.key(Key::Z, CONTROL);
         assert_eq!(shape_bounds(&session), drawn);
+    }
+
+    #[test]
+    fn a_choice_that_changes_nothing_on_the_picked_shapes_leaves_no_step_to_undo() {
+        let picked: fn(&mut CaptureSession) = |session| {
+            session.press(point(600, 200), NO_MODIFIERS);
+            session.release();
+        };
+        let gathered: fn(&mut CaptureSession) = |session| {
+            click(session, Button::Tool(Tool::Select));
+            session.key(Key::A, CONTROL);
+        };
+
+        for choose in [picked, gathered] {
+            let steps_after = |times: usize| {
+                let mut session = with_line();
+                drag(&mut session, point(500, 300), point(700, 300));
+                choose(&mut session);
+                let mut steps = 0;
+
+                for _ in 0..times {
+                    click(&mut session, Button::Color(3));
+                    click(&mut session, Button::Size(0));
+                }
+
+                for _ in 0..times {
+                    session.wheel(-100);
+                    session.layers.end_step();
+                }
+
+                while session.layers.can_undo() {
+                    session.key(Key::Z, CONTROL);
+                    steps += 1;
+                }
+
+                steps
+            };
+
+            assert_eq!(steps_after(3), steps_after(1));
+        }
     }
 
     #[test]

@@ -95,7 +95,11 @@ impl Montage {
     }
 
     pub fn is_same_as(&self, other: &Montage) -> bool {
-        let is_same = |(one, other): (&Clip, &Clip)| one.stay == other.stay && Arc::ptr_eq(&one.shape, &other.shape);
+        let is_alike = |one: &Drawing, other: &Drawing| Arc::ptr_eq(one, other) || one.noted() == other.noted();
+
+        let is_same = |(one, other): (&Clip, &Clip)| {
+            one.stay == other.stay && one.size == other.size && is_alike(&one.shape, &other.shape)
+        };
 
         self.cut == other.cut
             && self.clips.len() == other.clips.len()

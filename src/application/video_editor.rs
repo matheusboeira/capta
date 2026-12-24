@@ -802,6 +802,10 @@ impl VideoEditor {
     }
 
     fn change_while_dragging(&mut self, next: Montage) {
+        if !self.has_recorded && next.is_same_as(self.montage()) {
+            return;
+        }
+
         match self.has_recorded {
             true => self.history.amend(next),
             false => self.history.record(next),
@@ -820,7 +824,11 @@ impl VideoEditor {
             return;
         };
 
-        self.change(self.montage().changing(index, change));
+        let next = self.montage().changing(index, change);
+
+        if !next.is_same_as(self.montage()) {
+            self.change(next);
+        }
     }
 
     fn choose_color(&mut self, color: usize) {
@@ -1975,6 +1983,36 @@ pub mod tests {
 
         press(&mut editor, Control::Delete);
         assert!(editor.montage().clips.is_empty() && editor.picked().is_none());
+    }
+
+    #[test]
+    fn what_changes_nothing_on_a_drawing_or_on_the_cut_leaves_no_step_to_undo() {
+        let steps_after = |times: usize| {
+            let mut editor = with_an_arrow();
+            press(&mut editor, Control::Bar(0));
+
+            for _ in 0..times {
+                press(&mut editor, Control::Color(3));
+                press(&mut editor, Control::Size(2));
+                press(&mut editor, Control::Whole);
+            }
+
+            for _ in 1..times {
+                let start = center(&editor, Control::CutStart);
+                drag(&mut editor, start, sideways(start, -2_000));
+            }
+
+            let mut steps = 0;
+
+            while editor.history.can_undo() {
+                editor.key(Key::Z, CONTROL);
+                steps += 1;
+            }
+
+            steps
+        };
+
+        assert_eq!([steps_after(1), steps_after(3)], [4, 4]);
     }
 
     #[test]
