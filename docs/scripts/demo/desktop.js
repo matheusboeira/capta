@@ -40,7 +40,7 @@ const NOTES = [
   { pt: "Reunião às 14h", en: "Meeting at 2 pm" },
   { pt: "Mandar o print do bug", en: "Send the bug screenshot" },
   { pt: "para o Rafa até 16h", en: "to Rafa by 4 pm" },
-  { pt: "Build 0.15.1 ok", en: "Build 0.15.1 ok" },
+  { pt: "Build 0.15.2 ok", en: "Build 0.15.2 ok" },
   { pt: "Rafa: (11) 5555-0142", en: "Rafa: (11) 5555-0142" },
 ];
 

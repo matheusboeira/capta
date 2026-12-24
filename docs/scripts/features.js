@@ -99,6 +99,20 @@ const EXTRAS = [
     },
   },
   {
+    name: { pt: "Juntar (J)", en: "Join (J)" },
+    about: {
+      pt: "várias capturas numa imagem só, lado a lado ou em grade",
+      en: "several captures in one picture, side by side or in a grid",
+    },
+  },
+  {
+    name: { pt: "Tirar uma faixa (K)", en: "Take out a strip (K)" },
+    about: {
+      pt: "do meio da captura, e o resto se junta",
+      en: "from the middle of a capture, and the rest closes up",
+    },
+  },
+  {
     name: { pt: "Lupa (Z)", en: "Magnifier (Z)" },
     about: {
       pt: "mostra um detalhe 2, 3 ou 4 vezes maior ao lado dele",

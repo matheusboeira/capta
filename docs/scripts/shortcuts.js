@@ -82,6 +82,14 @@ const SHORTCUTS = [
     action: { pt: "Fundo de um pin ou captura com rolagem", en: "Background of a pin or scrolling capture" },
   },
   {
+    keys: "J",
+    action: { pt: "Juntar capturas num pin ou captura com rolagem", en: "Join captures on a pin or scrolling capture" },
+  },
+  {
+    keys: "K",
+    action: { pt: "Tirar uma faixa de um pin ou captura com rolagem", en: "Take a strip out of a pin or scrolling capture" },
+  },
+  {
     keys: "V",
     action: { pt: "Selecionar desenhos: caixa ou Shift+clique", en: "Select drawings: a box or Shift+click" },
   },

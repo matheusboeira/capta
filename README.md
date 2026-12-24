@@ -63,6 +63,8 @@ To remove it, uninstall it from Installed apps in Windows' Settings. For the sin
 - Pixelate outlines what looks like an e-mail, a phone, a card or a CPF number, so you can hide it with a click. It can miss some, so look before you send
 - Select several drawings to move, recolor or delete them together
 - Put a color or a gradient behind a pinned or long capture, with a margin, round corners and a shadow
+- Join captures in a pinned or long one, side by side, one below the other or in a grid
+- Take a strip out of the middle of a pinned or long capture, and the rest closes up
 
 **Keep**
 
@@ -99,6 +101,8 @@ To remove it, uninstall it from Installed apps in Windows' Settings. For the sin
 | Z                     | Magnify a detail                                        |
 | V                     | Select drawings                                         |
 | D                     | Background of a pinned or long capture                  |
+| J                     | Join captures in a pinned or long one                   |
+| K                     | Take a strip out of a pinned or long capture            |
 | Shift while drawing   | Straight at 0°, 45° or 90°, square or round             |
 | Ctrl+Z / Ctrl+Y       | Undo / redo                                             |
 | U / Shift+U           | Older / newer of the last 10 areas                      |

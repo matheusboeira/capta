@@ -11,6 +11,54 @@ const CATEGORIES = {
 
 const RELEASES = [
   {
+    version: "0.15.2",
+    date: { pt: "24 de dezembro de 2026", en: "December 24, 2026" },
+    changes: [
+      {
+        category: "draw",
+        text: {
+          pt: "<b>Juntar capturas</b> com J, num pin ou numa captura com rolagem: lado a lado, uma embaixo da outra ou em grade, com o espaço que você quiser.",
+          en: "<b>Join captures</b> with J, on a pin or a scrolling capture: side by side, one below the other or in a grid, with the space you choose.",
+        },
+      },
+      {
+        category: "draw",
+        text: {
+          pt: "<b>Tirar uma faixa</b> com K: some um pedaço do meio da captura e o resto se junta, com a emenda limpa, rasgada ou tracejada.",
+          en: "<b>Take out a strip</b> with K: a piece of the middle goes and the rest closes up, with a clean, torn or dashed seam.",
+        },
+      },
+      {
+        category: "draw",
+        text: {
+          pt: "<b>Desfoque e lupa mais leves</b>: numa captura em full HD, cada movimento de um desfoque grande leva 12 ms, antes 50.",
+          en: "<b>Lighter blur and magnifier</b>: on a full HD capture, each move of a large blur takes 12 ms, down from 50.",
+        },
+      },
+      {
+        category: "app",
+        text: {
+          pt: "<b>Aviso de todos os atalhos já em uso</b> quando o capta abre. Um clique leva aos Atalhos, para trocar.",
+          en: "<b>Every hotkey already in use is named</b> when capta starts. A click opens the Hotkeys tab to change it.",
+        },
+      },
+      {
+        category: "app",
+        text: {
+          pt: "<b>O instalador espera por você</b>: com desenhos não salvos, ele pede para o capta sair em vez de fechar.",
+          en: "<b>The installer waits for you</b>: with unsaved drawings, it asks capta to leave instead of closing it.",
+        },
+      },
+      {
+        category: "keep",
+        text: {
+          pt: "<b>Fechar um pin com o menu aberto</b> não derruba mais o capta.",
+          en: "<b>Closing a pin with its menu open</b> no longer crashes capta.",
+        },
+      },
+    ],
+  },
+  {
     version: "0.15.1",
     date: { pt: "23 de dezembro de 2026", en: "December 23, 2026" },
     changes: [
@@ -102,61 +150,6 @@ const RELEASES = [
         text: {
           pt: "<b>Telas com HDR</b> saem com as cores certas na captura e na gravação.",
           en: "<b>HDR screens</b> come out in the right colors, captured or recorded.",
-        },
-      },
-    ],
-  },
-  {
-    version: "0.14.0",
-    date: { pt: "22 de dezembro de 2026", en: "December 22, 2026" },
-    changes: [
-      {
-        category: "record",
-        text: {
-          pt: "<b>Editor de vídeo</b>: corte o início e o fim, desenhe por cima e escolha quando cada desenho aparece. A gravação original não muda.",
-          en: "<b>Video editor</b>: cut the start and the end, draw on top and choose when each drawing shows. The original recording never changes.",
-        },
-      },
-      {
-        category: "record",
-        text: {
-          pt: '<b>Continuar uma edição</b>: "Editar vídeo…" na bandeja reabre um vídeo editado com o corte e os desenhos, enquanto a gravação original estiver no lugar.',
-          en: '<b>Go on with an edit</b>: "Edit a video…" in the tray reopens an edited video with its cut and drawings, as long as the original recording is still in place.',
-        },
-      },
-      {
-        category: "record",
-        text: {
-          pt: "<b>Gravação com som</b> do computador e, se você ligar, do microfone.",
-          en: "<b>Recordings have sound</b> from the computer and, if you turn it on, the microphone.",
-        },
-      },
-      {
-        category: "record",
-        text: {
-          pt: "<b>15, 30 ou 60 quadros por segundo</b>, escolhidos no painel com a qualidade. Os 60 se mantêm em Full HD.",
-          en: "<b>15, 30 or 60 frames a second</b>, chosen on the panel with the quality. 60 holds in full HD.",
-        },
-      },
-      {
-        category: "record",
-        text: {
-          pt: "<b>Ctrl+Shift+G grava de qualquer lugar</b>, começa depois de 3 segundos e para quando apertado de novo.",
-          en: "<b>Ctrl+Shift+G records from anywhere</b>, starts after 3 seconds and stops when pressed again.",
-        },
-      },
-      {
-        category: "record",
-        text: {
-          pt: "<b>O painel não sai do lugar</b>: Gravar, a contagem e Parar ficam no mesmo ponto, e apagar pede confirmação.",
-          en: "<b>The panel holds still</b>: Record, the count and Stop share one spot, and deleting asks first.",
-        },
-      },
-      {
-        category: "draw",
-        text: {
-          pt: "<b>Mudar os desenhos depois</b>: uma captura salva ou copiada abre de novo com cada desenho separado.",
-          en: "<b>Change the drawings later</b>: a saved or copied capture opens again with each drawing separate.",
         },
       },
     ],
