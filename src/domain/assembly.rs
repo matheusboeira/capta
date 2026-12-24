@@ -58,6 +58,12 @@ impl Strip {
         self.bottom - self.top
     }
 
+    pub fn moved_inside(self, by: i32, page: i32) -> Strip {
+        let top = (self.top + by).min(page - self.height()).max(0);
+
+        Strip { top, bottom: top + self.height() }
+    }
+
     pub fn contains(self, row: i32) -> bool {
         (self.top..self.bottom).contains(&row)
     }

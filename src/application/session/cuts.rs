@@ -68,8 +68,9 @@ impl CaptureSession {
                 self.cutting.unmark();
             }
             Some(CutPart::Return(index)) => self.bring_back(index),
-            Some(end @ (CutPart::Top | CutPart::Bottom)) => self.cutting.grab(end),
-            Some(CutPart::Pill) => {}
+            Some(part @ (CutPart::Top | CutPart::Bottom | CutPart::Whole)) => {
+                self.cutting.grab(part, self.on_picture(at).y);
+            }
             None => self.press_on_the_page(at),
         }
     }
@@ -91,6 +92,7 @@ impl CaptureSession {
             slop: self.picture_px(SWEEP_SLOP),
             stick: self.picture_px(STICK_REACH),
             least: LEAST_STRIP,
+            page: self.bounds.height(),
         };
         let row = self.on_picture(at).y.clamp(self.bounds.top, self.bounds.bottom);
         self.cutting.pull(row, reach);
@@ -173,8 +175,8 @@ impl CaptureSession {
     }
 
     pub(super) fn cursor_on_cuts(&self, at: Point) -> Option<Cursor> {
-        if self.cutting.holds_an_end() {
-            return Some(Cursor::ResizeVertical);
+        if let Some(cursor) = self.cutting.cursor_of_the_hold() {
+            return Some(cursor);
         }
 
         if !self.is_cutting() || !self.stage().contains(at) {
@@ -247,6 +249,7 @@ mod tests {
     };
 
     const PICTURE: Size = Size { width: 600, height: 400 };
+    const BESIDE_THE_PILL: i32 = 40;
 
     fn cutting() -> CaptureSession {
         let mut session = pin_being_drawn_on(PICTURE);
@@ -299,6 +302,54 @@ mod tests {
         drag(&mut session, chip, chip);
 
         assert_eq!((without, heights(&session)), ((300, 1), (400, 0)));
+    }
+
+    fn marked(session: &CaptureSession) -> Option<(i32, i32)> {
+        session.marked_strip().map(|strip| (strip.top, strip.bottom))
+    }
+
+    #[test]
+    fn a_drag_inside_the_strip_moves_it_whole_and_stops_at_the_ends_of_the_page() {
+        let mut session = cutting();
+        mark(&mut session, 100, 160);
+        let cursor = session.cursor_at(shown(&session, BESIDE_THE_PILL, 130), NO_MODIFIERS);
+        let places = [(130, 230), (230, 390), (390, 5)].map(|(from, to)| {
+            let (from, to) = (shown(&session, BESIDE_THE_PILL, from), shown(&session, BESIDE_THE_PILL, to));
+            drag(&mut session, from, to);
+            marked(&session)
+        });
+
+        assert_eq!(cursor, Cursor::Move);
+        assert_eq!(places, [Some((200, 260)), Some((340, 400)), Some((0, 60))]);
+        session.key(Key::Enter, NO_MODIFIERS);
+        assert_eq!(heights(&session), (340, 1));
+    }
+
+    #[test]
+    fn the_words_on_the_strip_also_move_it_and_a_click_inside_leaves_it() {
+        let mut session = cutting();
+        mark(&mut session, 100, 120);
+        let words = session.cut_chrome().unwrap().strip.unwrap().height.area.center();
+        drag(&mut session, words, Point { y: words.y + 50, ..words });
+        let moved = marked(&session);
+        mark(&mut session, 160, 162);
+
+        assert_eq!((moved, marked(&session)), (Some((150, 170)), Some((150, 170))));
+    }
+
+    #[test]
+    fn either_end_of_a_moved_strip_sticks_to_the_blocks_of_the_page() {
+        let mut session = cutting();
+        let color = |row: i32| [0xFF_FF_FF_FF_u32, 0xFF_20_40_80][usize::from((100..200).contains(&row))];
+        let pixels: Vec<u32> = (0..PICTURE.height).flat_map(|row| vec![color(row); PICTURE.width as usize]).collect();
+        session.receive_bands(Bands::of(&pixels, PICTURE, Scale::from_dpi(96)));
+        mark(&mut session, 250, 290);
+        mark(&mut session, 270, 224);
+        let by_the_top = marked(&session);
+        mark(&mut session, 220, 175);
+        let by_the_bottom = marked(&session);
+
+        assert_eq!((by_the_top, by_the_bottom), (Some((200, 240)), Some((160, 200))));
     }
 
     #[test]

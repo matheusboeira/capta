@@ -311,6 +311,16 @@ mod tests {
         }
 
         bench.change(|session| assert_eq!(session.release(), Reaction::Continue));
+        let inside = |by: i32| Point { x: middle.x - 120, y: middle.y + by };
+        bench.change(|session| assert_eq!(session.press(inside(-20), NO_MODIFIERS), Reaction::Continue));
+
+        for by in [10, 60, -50] {
+            bench.repaints_all_that_changes(&format!("moving by {by}"), |session| {
+                session.move_to(inside(by), NO_MODIFIERS);
+            });
+        }
+
+        bench.change(|session| assert_eq!(session.release(), Reaction::Continue));
 
         bench.repaints_all_that_changes("taking it out", |session| {
             assert_eq!(session.key(Key::Enter, NO_MODIFIERS), Reaction::Continue);

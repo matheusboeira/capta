@@ -40,7 +40,7 @@ const BETWEEN_CHIPS: i32 = 4;
 pub enum CutPart {
     Take,
     GiveUp,
-    Pill,
+    Whole,
     Top,
     Bottom,
     Return(usize),
@@ -50,7 +50,8 @@ impl CutPart {
     pub fn cursor(self) -> Cursor {
         match self {
             CutPart::Top | CutPart::Bottom => Cursor::ResizeVertical,
-            CutPart::Take | CutPart::GiveUp | CutPart::Pill | CutPart::Return(_) => Cursor::Arrow,
+            CutPart::Whole => Cursor::Move,
+            CutPart::Take | CutPart::GiveUp | CutPart::Return(_) => Cursor::Arrow,
         }
     }
 }
@@ -61,6 +62,7 @@ enum Held {
     Sweep(i32),
     Top(i32),
     Bottom(i32),
+    Whole(i32, Strip),
 }
 
 #[derive(Clone, Copy)]
@@ -68,6 +70,7 @@ pub struct Reach {
     pub slop: i32,
     pub stick: i32,
     pub least: i32,
+    pub page: i32,
 }
 
 #[derive(Default)]
@@ -170,8 +173,12 @@ impl Cutting {
         self.held.is_some()
     }
 
-    pub fn holds_an_end(&self) -> bool {
-        matches!(self.held, Some(Held::Top(_) | Held::Bottom(_)))
+    pub fn cursor_of_the_hold(&self) -> Option<Cursor> {
+        match self.held? {
+            Held::Top(_) | Held::Bottom(_) => Some(Cursor::ResizeVertical),
+            Held::Whole(..) => Some(Cursor::Move),
+            Held::Page(_) | Held::Sweep(_) => None,
+        }
     }
 
     pub fn hovered(&self) -> Option<CutPart> {
@@ -195,10 +202,11 @@ impl Cutting {
         self.lit = row.filter(|_| part.is_none()).and_then(|row| self.bands.as_ref()?.block_at(row));
     }
 
-    pub fn grab(&mut self, part: CutPart) {
+    pub fn grab(&mut self, part: CutPart, row: i32) {
         self.held = self.marked.and_then(|marked| match part {
             CutPart::Top => Some(Held::Top(marked.bottom)),
             CutPart::Bottom => Some(Held::Bottom(marked.top)),
+            CutPart::Whole => Some(Held::Whole(row, marked)),
             _ => None,
         });
     }
@@ -216,6 +224,13 @@ impl Cutting {
             }
             Some(Held::Bottom(top)) => {
                 self.marked = Some(Strip { top, bottom: settled(row).max(top + reach.least) });
+            }
+            Some(Held::Whole(from, strip)) if (row - from).abs() < reach.slop => self.marked = Some(strip),
+            Some(Held::Whole(from, strip)) => {
+                let moved = strip.moved_inside(row - from, reach.page);
+                let stuck = [moved.top, moved.bottom].map(|end| settled(end) - end);
+                let nearest = stuck.into_iter().filter(|by| *by != 0).min_by_key(|by| by.abs());
+                self.marked = Some(moved.moved_inside(nearest.unwrap_or_default(), reach.page));
             }
             Some(Held::Page(from)) if (row - from).abs() < reach.slop => {}
             Some(Held::Page(from) | Held::Sweep(from)) => {
@@ -263,14 +278,16 @@ impl StripChrome {
             let parts = [(is_on_the_button, CutPart::Take), (self.give_up.contains(at), CutPart::GiveUp)];
             let part = parts.into_iter().find(|(is_there, _)| *is_there).map(|(_, part)| part);
 
-            return part.or(Some(CutPart::Pill));
+            return part.or(Some(CutPart::Whole));
         }
 
         let ends = [(self.shade.top, CutPart::Top), (self.shade.bottom, CutPart::Bottom)];
         let is_across = (self.shade.left..self.shade.right).contains(&at.x);
         let near = ends.into_iter().filter(|(row, _)| is_across && (at.y - row).abs() <= reach);
 
-        near.min_by_key(|(row, _)| (at.y - row).abs()).map(|(_, part)| part)
+        let end = near.min_by_key(|(row, _)| (at.y - row).abs()).map(|(_, part)| part);
+
+        end.or_else(|| self.shade.contains(at).then_some(CutPart::Whole))
     }
 }
 
