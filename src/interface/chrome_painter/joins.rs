@@ -83,6 +83,7 @@ impl ChromePainter {
         self.paint_paste(dc, canvas, &chrome.paste);
         self.paint_dial(dc, canvas, &chrome.gap);
         self.paint_even(dc, canvas, &chrome.even);
+        self.paint_reset(canvas, chrome.reset);
     }
 
     fn paint_capture_tile(&self, dc: HDC, canvas: &mut ChromeCanvas, tile: &CaptureTile, thumbnail: &Image) {

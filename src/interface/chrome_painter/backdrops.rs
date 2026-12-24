@@ -77,8 +77,7 @@ impl ChromePainter {
         }
 
         if let Some(reset) = chrome.reset {
-            let ink = self.paint_icon_button(canvas, reset);
-            canvas.icon(icons::UNDO, centered_square(reset.area, self.scale.px(BUTTON_ICON)), ink);
+            self.paint_reset(canvas, reset);
         }
 
         chrome.dials.iter().for_each(|dial| self.paint_dial(dc, canvas, dial));
@@ -186,6 +185,11 @@ impl ChromePainter {
         canvas.fill_circle(stop, diameter + 2.0 * reach, ring);
         canvas.fill_circle(stop, diameter, line);
         canvas.fill_circle(stop, diameter - 2.0 * self.scale.exact_px(MARK_LINE), Tint::opaque(color));
+    }
+
+    pub(super) fn paint_reset(&self, canvas: &mut ChromeCanvas, reset: IconButton) {
+        let ink = self.paint_icon_button(canvas, reset);
+        canvas.icon(icons::UNDO, centered_square(reset.area, self.scale.px(BUTTON_ICON)), ink);
     }
 
     fn paint_icon_button(&self, canvas: &mut ChromeCanvas, button: IconButton) -> Tint {

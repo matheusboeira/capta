@@ -143,6 +143,10 @@ impl CaptureSession {
         self.side_area().filter(|_| self.is_joining())
     }
 
+    pub(super) fn hovered_join_button(&self) -> Option<(&'static str, Rect)> {
+        self.join_look().hovered_button(self.join_area()?, &self.join_panel)
+    }
+
     pub fn join_chrome(&self) -> Option<JoinChrome> {
         let area = self.join_area()?;
 
@@ -163,6 +167,9 @@ impl CaptureSession {
             }
             Some(JoinPart::Even) => {
                 self.change_joint(|joint| joint.evened(!joint.is_even()), Layers::rearrange);
+            }
+            Some(JoinPart::Reset) => {
+                self.change_joint(Joint::reset, Layers::rearrange);
             }
             Some(JoinPart::Tile(tile)) => self.press_a_tile(tile),
             Some(JoinPart::Paste) if self.can_paste() => self.paste_a_capture(),
@@ -498,6 +505,43 @@ mod tests {
 
         assert_eq!((widest, undone), (300 + 80 + 100, 300 + 16 + 100));
         assert_eq!(session.bounds.size(), Size { width: 300, height: 200 + 16 + 200 });
+    }
+
+    #[test]
+    fn the_reset_brings_the_way_the_space_and_the_sizes_back_in_one_undo_step() {
+        let mut session = with_two();
+        let chrome = |session: &CaptureSession| session.join_chrome().unwrap();
+        let looks = |session: &CaptureSession| {
+            let joint = session.assembly().joint();
+            (joint.arrangement(), joint.gap(), joint.is_even())
+        };
+        let first = looks(&session);
+        let below = chrome(&session).ways.items[Arrangement::Column as usize].area.center();
+        press(&mut session, below);
+        let widest = chrome(&session).gap.track;
+        press(&mut session, point(widest.right - 1, widest.center().y));
+        let even = chrome(&session).even.area.center();
+        press(&mut session, even);
+        let changed = looks(&session);
+        let reset = chrome(&session).reset;
+        press(&mut session, reset.area.center());
+
+        assert_eq!((reset.is_enabled, changed), (true, (Arrangement::Column, 80, true)));
+        assert_eq!((looks(&session), chrome(&session).reset.is_enabled), (first, false));
+        assert_eq!(sources(&session), [0, 1]);
+        press(&mut session, reset.area.center());
+        session.key(Key::Z, CONTROL);
+        assert_eq!(looks(&session), changed);
+    }
+
+    #[test]
+    fn the_reset_of_the_panel_has_a_tip() {
+        let mut session = joining();
+        let reset = session.join_chrome().unwrap().reset.area.center();
+        session.move_to(reset, NO_MODIFIERS);
+        session.show_tip();
+
+        assert_eq!(session.chrome().unwrap().tip.map(|tip| tip.text), Some(session.texts.back_to_default.to_owned()));
     }
 
     #[test]

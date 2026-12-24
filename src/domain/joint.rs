@@ -66,7 +66,7 @@ impl Joint {
     pub fn of(piece: Piece) -> Joint {
         Joint {
             rows: vec![vec![piece]],
-            last: Arrangement::Row,
+            last: Arrangement::default(),
             gap: FIRST_GAP,
             is_even: false,
         }
@@ -119,6 +119,14 @@ impl Joint {
 
     pub fn evened(&self, is_even: bool) -> Joint {
         Joint { is_even, ..self.clone() }
+    }
+
+    pub fn reset(&self) -> Joint {
+        if (self.arrangement(), self.gap, self.is_even) == (Arrangement::default(), FIRST_GAP, false) {
+            return self.clone();
+        }
+
+        self.arranged(Arrangement::default()).spaced(FIRST_GAP).evened(false)
     }
 
     pub fn with(&self, piece: Piece) -> Joint {
@@ -399,6 +407,17 @@ mod tests {
         assert_eq!(sources(&joint.arranged(Arrangement::Grid)), [vec![0, 1], vec![2]]);
         assert_eq!(joint.arranged(Arrangement::Grid).arrangement(), Arrangement::Grid);
         assert_eq!(joint.arranged(Arrangement::Column).laid().size, Size { width: 300, height: 382 });
+    }
+
+    #[test]
+    fn a_reset_keeps_the_captures_in_their_order_and_changes_nothing_the_second_time() {
+        let grid = Joint::of(piece(2, 300, 200)).arranged(Arrangement::Grid).with(piece(0, 100, 100));
+        let reset = grid.with(piece(1, 50, 50)).spaced(40).evened(true).reset();
+        let row_left_by_a_grid = Joint { last: Arrangement::Grid, ..reset.clone() };
+
+        assert_eq!(sources(&reset), [[2, 0, 1]]);
+        assert_eq!((reset.arrangement(), reset.gap(), reset.is_even()), (Arrangement::Row, FIRST_GAP, false));
+        assert_eq!(row_left_by_a_grid.reset(), row_left_by_a_grid);
     }
 
     #[test]

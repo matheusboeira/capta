@@ -220,7 +220,8 @@ impl Spine {
         let (colors, others): (Vec<_>, Vec<_>) = offered.into_iter().partition(is_a_color);
         let (effects, others): (Vec<_>, Vec<_>) = others.into_iter().partition(is_an_effect);
         let (sizes, others): (Vec<_>, Vec<_>) = others.into_iter().partition(is_a_size);
-        let (seams, choices): (Vec<_>, Vec<_>) = others.into_iter().partition(|one| matches!(one, Button::Seam(_)));
+        let is_a_seam = |one: &Button| matches!(one, Button::Seam(_) | Button::DefaultSeam);
+        let (seams, choices): (Vec<_>, Vec<_>) = others.into_iter().partition(is_a_seam);
         let hiding = (options.at_the_end == OptionsEnd::HideData).then_some(Button::HideData);
         let down = |top: i32| self.down(panel, top);
 
@@ -464,6 +465,7 @@ mod tests {
         let seams = [Seam::Bare, Seam::Torn, Seam::Dashed].map(|seam| area_of(&layout, Button::Seam(seam)));
 
         assert_eq!(seams.map(|seam| seam.top), [470, 498, 526]);
+        assert_eq!(area_of(&layout, Button::DefaultSeam).top, 554);
         assert!(seams.iter().all(|seam| seam.center().x == 28));
         assert_eq!(layout.dividers.len(), 2);
     }

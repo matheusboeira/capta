@@ -2,8 +2,8 @@ use super::{
     chrome::Label,
     color_panel::{ColorLook, share_in},
     panel_parts::{
-        DIAL_HEIGHT, DialChrome, LINE_HEIGHT, PADDING_Y, PANEL_WIDTH, PART_GAP, SEGMENTS_HEIGHT, Segment, Segments,
-        TEXT_HEIGHT, centered,
+        DIAL_HEIGHT, DialChrome, IconButton, LINE_HEIGHT, PADDING_Y, PANEL_WIDTH, PART_GAP, SEGMENTS_HEIGHT,
+        SMALL_BUTTON, Segment, Segments, TEXT_HEIGHT, centered,
     },
 };
 use crate::domain::{
@@ -48,6 +48,8 @@ const HEIGHT: i32 = 2 * PADDING_Y
     + DIAL_HEIGHT
     + DIAL_GAP
     + SWITCH_ROW
+    + PART_GAP
+    + SMALL_BUTTON
     + 3 * GAP;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +59,7 @@ pub enum JoinPart {
     Paste,
     Gap,
     Even,
+    Reset,
 }
 
 #[derive(Default)]
@@ -81,6 +84,7 @@ pub struct JoinChrome {
     pub divider: Rect,
     pub gap: DialChrome,
     pub even: Switch,
+    pub reset: IconButton,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -118,6 +122,7 @@ struct Places {
     divider: Rect,
     gap: Rect,
     even: Rect,
+    reset: Rect,
 }
 
 impl JoinPanel {
@@ -189,13 +194,15 @@ impl JoinPanel {
 
 impl JoinChrome {
     pub fn changed_since(&self, before: &JoinChrome) -> Vec<Rect> {
-        let same_but_for_the_gap = JoinChrome { gap: self.gap.clone(), ..before.clone() };
+        let same_but_for_the_gap = JoinChrome { gap: self.gap.clone(), reset: self.reset, ..before.clone() };
 
         if *self != same_but_for_the_gap {
             return vec![before.panel, self.panel];
         }
 
-        vec![self.gap.area().union(before.gap.area()).inflated(PAINTED_PAST_THE_EDGE)]
+        let changed = [self.gap.area().union(before.gap.area()), self.reset.area];
+
+        changed.map(|area| area.inflated(PAINTED_PAST_THE_EDGE)).to_vec()
     }
 }
 
@@ -223,6 +230,7 @@ impl JoinLook<'_> {
             (JoinPart::Paste, places.paste),
             (JoinPart::Gap, self.colors.dial_track(places.gap)),
             (JoinPart::Even, places.even),
+            (JoinPart::Reset, places.reset),
         ];
 
         ways.chain(tiles).chain(others).find(|(_, area)| area.contains(at)).map(|(part, _)| part)
@@ -236,6 +244,12 @@ impl JoinLook<'_> {
         let thumb = self.colors.thumb(self.places(panel).gap, share_of(joint.gap()));
 
         [0, thumb.center().x - at.x][usize::from(thumb.contains(at))]
+    }
+
+    pub fn hovered_button(&self, panel: Rect, state: &JoinPanel) -> Option<(&'static str, Rect)> {
+        let is_over = state.hovered == Some(JoinPart::Reset);
+
+        is_over.then(|| (self.colors.texts.back_to_default, self.places(panel).reset))
     }
 
     pub fn chrome(&self, panel: Rect, state: &JoinPanel, joint: &Joint) -> JoinChrome {
@@ -265,6 +279,11 @@ impl JoinLook<'_> {
             divider: places.divider,
             gap: self.colors.dial((texts.gap, format!("{} px", joint.gap())), places.gap, state.share(joint)),
             even: self.switch(places.even, joint.is_even()),
+            reset: IconButton {
+                area: places.reset,
+                is_enabled: *joint != joint.reset(),
+                is_hovered: state.hovered == Some(JoinPart::Reset),
+            },
         }
     }
 
@@ -354,6 +373,8 @@ impl JoinLook<'_> {
         stack.skip(AFTER_THE_DIVIDER);
         let gap = stack.take(DIAL_HEIGHT);
         stack.skip(DIAL_GAP);
+        let even = stack.take(SWITCH_ROW);
+        stack.skip(PART_GAP);
 
         Places {
             ways,
@@ -362,7 +383,8 @@ impl JoinLook<'_> {
             paste,
             divider,
             gap,
-            even: stack.take(SWITCH_ROW),
+            even,
+            reset: self.colors.end_of_the_line(stack.take(SMALL_BUTTON)),
         }
     }
 
@@ -443,7 +465,8 @@ mod tests {
             assert_eq!(part(chrome.paste.area), Some(JoinPart::Paste));
             assert_eq!(part(chrome.gap.track), Some(JoinPart::Gap));
             assert_eq!(part(chrome.even.area), Some(JoinPart::Even));
-            assert!(panel.bottom - chrome.even.area.bottom >= Scale::from_dpi(dpi).px(PADDING_Y));
+            assert_eq!(part(chrome.reset.area), Some(JoinPart::Reset));
+            assert!(panel.bottom - chrome.reset.area.bottom >= Scale::from_dpi(dpi).px(PADDING_Y));
         }
     }
 

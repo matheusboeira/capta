@@ -24,6 +24,7 @@ pub enum Button {
     Backdrop,
     Join,
     Seam(Seam),
+    DefaultSeam,
     Delete,
     Undo,
     Redo,
@@ -85,7 +86,8 @@ const COLORS: [Button; PALETTE.len() + 1] = [
 const SIZES: [Button; 3] = [Button::Size(0), Button::Size(1), Button::Size(2)];
 const ZOOMS: [Button; 3] = [Button::Zoom(0), Button::Zoom(1), Button::Zoom(2)];
 const GLASSES: [Button; 2] = [Button::Round(false), Button::Round(true)];
-const SEAMS: [Button; 3] = [Button::Seam(Seam::Bare), Button::Seam(Seam::Torn), Button::Seam(Seam::Dashed)];
+const SEAMS: [Button; 4] =
+    [Button::Seam(Seam::Bare), Button::Seam(Seam::Torn), Button::Seam(Seam::Dashed), Button::DefaultSeam];
 const HISTORY: [Button; 2] = [Button::Undo, Button::Redo];
 const SCREEN_ENDINGS: &[&[Button]] =
     &[&[Button::Record, Button::Scroll], &[Button::CopyText, Button::Pin, Button::Save, Button::Copy, Button::Close]];

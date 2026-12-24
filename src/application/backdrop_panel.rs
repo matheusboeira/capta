@@ -29,7 +29,6 @@ const SQUARE_HEIGHT: i32 = 62;
 const HUE_ROW: i32 = 18;
 const HUE_TRACK: i32 = 11;
 const FIELD_HEIGHT: i32 = 27;
-const SMALL_BUTTON: i32 = 22;
 const DIAL_GAP: i32 = 2;
 const NAME_WIDTH: i32 = 50;
 const FORMAT_GAP: i32 = 8;
@@ -316,7 +315,7 @@ impl BackdropLook<'_> {
 
         let name = match hovered {
             BackdropPart::Turn => self.colors.texts.backdrop_turn,
-            BackdropPart::Reset => self.colors.texts.backdrop_reset,
+            BackdropPart::Reset => self.colors.texts.back_to_default,
             BackdropPart::Color(ColorPart::Pick) => self.colors.texts.color_from_capture,
             _ => return None,
         };
@@ -547,7 +546,8 @@ impl BackdropLook<'_> {
         backdrop: Backdrop,
     ) -> ChoicePlaces {
         let editor = backdrop.is_own().then(|| self.editor_places(stack, backdrop.kind));
-        let reset = editor.as_ref().map_or(self.end_of_the_line(words), |editor| self.beside_the_pick(editor.pick));
+        let reset =
+            editor.as_ref().map_or(self.colors.end_of_the_line(words), |editor| self.beside_the_pick(editor.pick));
 
         let dials = DIALS.map(|_| {
             let row = stack.take(DIAL_HEIGHT);
@@ -565,12 +565,6 @@ impl BackdropLook<'_> {
             dials,
             format: stack.take(FIELD_HEIGHT),
         }
-    }
-
-    fn end_of_the_line(&self, line: Rect) -> Rect {
-        let side = self.px(SMALL_BUTTON);
-
-        centered(Size { width: side, height: side }, Rect { left: line.right - side, ..line })
     }
 
     fn beside_the_pick(&self, pick: Rect) -> Rect {

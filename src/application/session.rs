@@ -33,7 +33,7 @@ use super::{
     window_targets::WindowTargets,
 };
 use crate::domain::{
-    assembly::{Assembly, Reassembled},
+    assembly::{Assembly, Reassembled, Seam},
     backdrop::{Backdrop, Dial},
     code_content::CodeContent,
     drawing_sizes::{self, badge_diameter, preset_thickness, wheeled_thickness},
@@ -1969,6 +1969,7 @@ impl CaptureSession {
             Button::Backdrop => self.toggle_backdrops(),
             Button::Join => self.toggle_joining(),
             Button::Seam(seam) => self.choose_seam(seam),
+            Button::DefaultSeam => self.choose_seam(Seam::default()),
             Button::Delete => self.delete_picked(),
             Button::Undo => self.undo(),
             Button::Redo => self.redo(),
@@ -2789,6 +2790,7 @@ impl CaptureSession {
         pick.or_else(|| {
             self.backdrop_look().hovered_button(self.backdrop_area()?, &self.backdrop_panel, self.layers.backdrop())
         })
+        .or_else(|| self.hovered_join_button())
     }
 
     fn set_hover(&mut self, hovered: Option<Hovered>) {
@@ -5568,7 +5570,7 @@ mod tests {
         let mut session = dressed();
         press_part(&mut session, BackdropPart::Swatch(OWN));
         let buttons = [BackdropPart::Turn, BackdropPart::Color(ColorPart::Pick), BackdropPart::Reset];
-        let names = [PORTUGUESE.backdrop_turn, PORTUGUESE.color_from_capture, PORTUGUESE.backdrop_reset];
+        let names = [PORTUGUESE.backdrop_turn, PORTUGUESE.color_from_capture, PORTUGUESE.back_to_default];
 
         for (button, name) in buttons.into_iter().zip(names) {
             let at = part_of_backdrops(&session, button);

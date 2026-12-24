@@ -57,6 +57,7 @@ impl ToolbarView<'_> {
             Button::Undo => self.layers.can_undo() || self.writing.is_some_and(Writing::can_undo),
             Button::Redo => self.writing.map_or(self.layers.can_redo(), Writing::can_redo),
             Button::Backdrop | Button::Join | Button::Tool(Tool::Strip) => self.bar.look() == BarLook::Column,
+            Button::DefaultSeam => self.seam != Seam::default(),
             Button::Scroll | Button::Record => self.bar.offers(button) && self.layers.shapes().is_empty(),
             _ => true,
         }

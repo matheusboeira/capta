@@ -1654,6 +1654,7 @@ impl BarPainter<'_> {
         let [resting, hovered] = match (item.button, item.is_active && !is_dot) {
             (Button::Copy, _) => COPY_FILLS.map(Some),
             (Button::HideData, _) => [PRIMARY, ACCENT].map(Some),
+            (Button::DefaultSeam, _) => [self.colors.key, self.colors.hover].map(Some),
             (_, true) => [self.colors.chosen, self.colors.chosen_hover].map(Some),
             (_, false) => [None, Some(self.colors.hover)],
         };
@@ -1697,7 +1698,7 @@ fn icon(button: Button) -> Option<Icon> {
         Button::Backing(_) => Some(icons::TEXT_ON_PLATE),
         Button::Extra(extra) => Some(EXTRA_ICONS[extra as usize]),
         Button::Delete => Some(icons::TRASH),
-        Button::Undo => Some(icons::UNDO),
+        Button::Undo | Button::DefaultSeam => Some(icons::UNDO),
         Button::Redo => Some(icons::REDO),
         Button::Copy => Some(icons::COPY),
         Button::CopyText => Some(icons::COPY_TEXT),

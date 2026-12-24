@@ -13,6 +13,7 @@ pub const SEGMENT_INSET: i32 = 2;
 pub const LINE_HEIGHT: i32 = 16;
 pub const DIAL_HEIGHT: i32 = LINE_HEIGHT + DIAL_ROW;
 pub const TEXT_HEIGHT: i32 = 12;
+pub const SMALL_BUTTON: i32 = 22;
 
 const DIAL_ROW: i32 = 18;
 const DIAL_TRACK: i32 = 3;
@@ -83,6 +84,12 @@ impl ColorLook<'_> {
             top: panel.top + self.scale.px(PADDING_Y),
             scale: self.scale,
         }
+    }
+
+    pub fn end_of_the_line(&self, line: Rect) -> Rect {
+        let side = self.scale.px(SMALL_BUTTON);
+
+        centered(Size { width: side, height: side }, Rect { left: line.right - side, ..line })
     }
 
     pub fn split(&self, track: Rect, count: usize) -> Vec<Rect> {

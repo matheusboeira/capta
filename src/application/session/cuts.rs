@@ -371,6 +371,23 @@ mod tests {
     }
 
     #[test]
+    fn the_reset_takes_the_mark_off_the_seam_and_does_nothing_without_one() {
+        let mut session = cutting();
+        mark(&mut session, 100, 160);
+        session.key(Key::Enter, NO_MODIFIERS);
+        session.push(Button::DefaultSeam);
+        session.push(Button::Seam(Seam::Torn));
+        session.push(Button::DefaultSeam);
+        let reset = session.assembly().seam();
+        session.key(Key::Z, CONTROL);
+        let undone = session.assembly().seam();
+        session.key(Key::Z, CONTROL);
+        session.key(Key::Z, CONTROL);
+
+        assert_eq!((reset, undone, heights(&session)), (Seam::Bare, Seam::Torn, (400, 0)));
+    }
+
+    #[test]
     fn the_mark_of_the_seam_changes_what_was_cut_and_the_whole_page_never_comes_out() {
         let mut session = cutting();
         mark(&mut session, 100, 160);

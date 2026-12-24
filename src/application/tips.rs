@@ -19,6 +19,7 @@ pub fn tip_text(button: Button, texts: &Texts) -> &'static str {
         Button::Backdrop => texts.backdrop,
         Button::Join => texts.join.tool,
         Button::Seam(seam) => texts.strip.seams[seam as usize],
+        Button::DefaultSeam => texts.back_to_default,
         Button::Delete => texts.delete,
         Button::Undo => texts.undo,
         Button::Redo => texts.redo,

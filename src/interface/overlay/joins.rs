@@ -340,6 +340,15 @@ mod tests {
         });
 
         bench.change(|session| assert_eq!(session.release(), Reaction::Continue));
+        let reset = bench.overlay.session.borrow().join_chrome().unwrap().reset.area.center();
+
+        bench.repaints_all_that_changes("the reset", |session| {
+            assert_eq!(session.press(reset, NO_MODIFIERS), Reaction::Continue);
+        });
+
+        bench.change(|session| assert_eq!(session.release(), Reaction::Continue));
+        bench.change(|session| assert_eq!(session.press(below, NO_MODIFIERS), Reaction::Continue));
+        bench.change(|session| assert_eq!(session.release(), Reaction::Continue));
         let copied = bench.overlay.picture(Ending::Copy).unwrap();
         let editable = copied.editable.unwrap();
 
