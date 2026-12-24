@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.15.2 — 2026-12-24
+
+### App
+
+- **Join captures into one image.** J in a pinned or long capture opens a panel with the last ones, to put side by side, one below the other or in a grid, with the space you choose between them. Ctrl+V adds a copied picture, and each capture can still be moved or taken out.
+- **Take a strip out of a capture.** K marks a strip across the whole picture, which sticks to the blocks of the page, and closes the gap once it is out. Drag the mark to move it, and leave the seam clean, torn or dashed. Undo brings the strip back, but only until the editor closes.
+- **Every hotkey already in use is named when capta starts**, not only the one that captures an area. A click on the notification opens the Hotkeys tab, which marks each one until it is free again.
+
+### Speed
+
+- **Blurs and magnifiers follow the mouse more closely.** On a full HD capture, each move of a large blur takes 12 ms instead of 50, and of a magnifier 28 instead of 78.
+
+### Fixes
+
+- **The installer no longer closes capta over unsaved drawings.** It asks capta to leave and waits for it, and so does the uninstaller.
+- **Installing over a copy no longer turns "Start with Windows" back on**, and Installed apps shows the version capta updated itself to.
+- **Closing a pin while its menu is open no longer risks a crash**, nor does pressing its pencil.
+- **Ctrl+Z no longer stops on a choice that changed nothing**, like picking again the color a drawing already has. The same goes for the video editor.
+- **A recording cut short by a crash no longer leaves its unfinished file forever.** The next recording deletes the ones older than a day in its folder.
+
 ## 0.15.1 — 2026-12-23
 
 ### App
