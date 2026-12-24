@@ -8,7 +8,10 @@ use crate::{
         picture_map::{Mark, PictureMap},
         viewport::Viewport,
     },
-    domain::geometry::{Point, Rect, Size},
+    domain::{
+        assembly::Strip,
+        geometry::{Point, Rect, Size},
+    },
     infrastructure::frame::Frame,
 };
 
@@ -17,6 +20,7 @@ pub struct MapRail {
     largest: Frame,
     thumbnail: Frame,
     marks: RefCell<Vec<Mark>>,
+    strip: Cell<Option<Strip>>,
     is_held: Cell<bool>,
 }
 
@@ -29,6 +33,7 @@ impl MapRail {
             thumbnail: shrunk(&largest, map.thumbnail().size())?,
             largest,
             marks: RefCell::new(Vec::new()),
+            strip: Cell::new(None),
             is_held: Cell::new(false),
         })
     }
@@ -39,6 +44,10 @@ impl MapRail {
             thumbnail: shrunk(&self.largest, map.thumbnail().size())?,
             ..self
         })
+    }
+
+    pub fn area(&self) -> Rect {
+        self.map.rail()
     }
 
     pub fn contains(&self, at: Point) -> bool {
@@ -66,6 +75,10 @@ impl MapRail {
         has_changed.then(|| self.map.rail())
     }
 
+    pub fn mark_strip(&self, strip: Option<Strip>) -> Option<Rect> {
+        (self.strip.replace(strip) != strip).then(|| self.map.rail())
+    }
+
     pub fn paint(&self, painter: &ChromePainter, scene: &mut Frame, dirty: Rect, viewport: Viewport) {
         if self.map.rail().intersection(dirty).is_none() {
             return;
@@ -82,12 +95,23 @@ impl MapRail {
 
         painter.paint_map_page(scene, dirty.origin(), thumbnail);
 
+        if let Some(strip) = self.strip.get() {
+            painter.paint_strip_on_the_map(scene, dirty.origin(), self.map.place_of(strip));
+        }
+
         let shown = viewport.shown_picture().map(|shown| self.map.frame_around(shown));
         painter.paint_shown_part(scene, dirty.origin(), shown);
 
         for mark in self.marks.borrow().iter() {
             painter.paint_mark(scene, dirty.origin(), self.map.dot_at(mark.row), mark.color);
         }
+    }
+}
+
+#[cfg(test)]
+impl MapRail {
+    pub fn thumbnail_size(&self) -> Size {
+        self.thumbnail.size()
     }
 }
 

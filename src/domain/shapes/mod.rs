@@ -313,6 +313,7 @@ pub enum Tool {
     Badge,
     Measure,
     Select,
+    Strip,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

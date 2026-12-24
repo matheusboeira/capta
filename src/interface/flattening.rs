@@ -74,13 +74,13 @@ impl Sheet<'_> {
             return Ok(());
         };
 
-        for band in scenery.beside_the_card(area) {
-            let behind = self.behind_the_card(scenery, band, shapes, fonts)?;
+        for band in scenery.beside_the_cards(area) {
+            let behind = self.behind_the_cards(scenery, band, shapes, fonts)?;
             frame.paste(band, origin, behind.pixels());
         }
 
         for corner in scenery.round_corners(area) {
-            let behind = self.behind_the_card(scenery, corner, shapes, fonts)?;
+            let behind = self.behind_the_cards(scenery, corner, shapes, fonts)?;
             let hidden = behind.pixels();
             let index = |at: Point| ((at.y - corner.top) * corner.width() + at.x - corner.left) as usize;
             frame.repaint(corner, origin, |at, pixel| scenery.laid_over(at, hidden[index(at)], pixel));
@@ -89,7 +89,7 @@ impl Sheet<'_> {
         Ok(())
     }
 
-    fn behind_the_card(&self, scenery: &Scenery, band: Rect, shapes: &[Drawn<'_>], fonts: &Fonts) -> Result<Frame> {
+    fn behind_the_cards(&self, scenery: &Scenery, band: Rect, shapes: &[Drawn<'_>], fonts: &Fonts) -> Result<Frame> {
         let mut behind = Frame::blank(band.size())?;
         behind.repaint(band, band.origin(), |at, _| scenery.pixel(at));
         let painted = shapes.iter().copied().filter(|shape| shape.color().is_some());
@@ -125,13 +125,13 @@ mod tests {
         let sheet = Sheet {
             picture: &picture,
             paper_color: 0,
-            scenery: Some(Scenery::new(backdrop, CARD)),
+            scenery: Some(Scenery::new(backdrop, CARD, &[CARD])),
         };
         let drawn: Vec<Drawn> = shapes.iter().map(Box::as_ref).collect();
         let canvas = backdrop.canvas(CARD);
         let frame = sheet.flattened(canvas, &drawn, &Fonts::new(TEXT_FACE).unwrap()).unwrap();
 
-        (frame, Scenery::new(backdrop, CARD))
+        (frame, Scenery::new(backdrop, CARD, &[CARD]))
     }
 
     fn pixel_of((frame, scenery): &(Frame, Scenery), x: i32, y: i32) -> u32 {

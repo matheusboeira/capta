@@ -52,6 +52,27 @@ pub struct CodeTexts {
     pub not_opened: &'static str,
 }
 
+pub struct StripTexts {
+    pub tool: &'static str,
+    pub take: &'static str,
+    pub key: &'static str,
+    pub nothing_left: &'static str,
+    pub seams: [&'static str; 3],
+    pub discards: [&'static str; 2],
+}
+
+pub struct JoinTexts {
+    pub tool: &'static str,
+    pub ways: [&'static str; 3],
+    pub latest: &'static str,
+    pub in_the_picture: &'static str,
+    pub paste: &'static str,
+    pub gap: &'static str,
+    pub even: &'static str,
+    pub not_read: &'static str,
+    pub too_large: &'static str,
+}
+
 pub struct Texts {
     pub video_editor: VideoEditorTexts,
     pub pen: &'static str,
@@ -94,6 +115,8 @@ pub struct Texts {
     pub backdrop_dials: [&'static str; DIALS.len()],
     pub backdrop_format: &'static str,
     pub backdrop_formats: [&'static str; FORMATS.len()],
+    pub strip: StripTexts,
+    pub join: JoinTexts,
     pub backing: &'static str,
     pub outline: &'static str,
     pub extras: [&'static str; EXTRAS.len()],
@@ -450,6 +473,25 @@ pub const PORTUGUESE: Texts = Texts {
     backdrop_dials: ["Margem", "Cantos", "Sombra"],
     backdrop_format: "Formato",
     backdrop_formats: ["Livre", "16:9", "1:1", "4:5"],
+    strip: StripTexts {
+        tool: "Tirar uma faixa (K)",
+        take: "Tirar",
+        key: "Enter",
+        nothing_left: "Deixe pelo menos um pedaço da imagem",
+        seams: ["Emenda sem marca", "Rasgo", "Linha tracejada"],
+        discards: ["Feche de novo (Esc) para descartar o que mudou", "Fechar de novo descarta o que mudou"],
+    },
+    join: JoinTexts {
+        tool: "Juntar capturas (J)",
+        ways: ["Ao lado", "Abaixo", "Grade"],
+        latest: "Últimas capturas",
+        in_the_picture: "na imagem",
+        paste: "Colar a que está copiada",
+        gap: "Espaço",
+        even: "Igualar os tamanhos",
+        not_read: "Não foi possível abrir a captura",
+        too_large: "Não foi possível juntar: a imagem ficaria grande demais",
+    },
     backing: "Fundo no texto",
     outline: "Contorno nas letras",
     extras: ["Ponta nos dois lados", "Fundo da mesma cor", "Cantos arredondados", "Pontas retas", "Redonda"],
@@ -836,6 +878,25 @@ pub const ENGLISH: Texts = Texts {
     backdrop_dials: ["Margin", "Corners", "Shadow"],
     backdrop_format: "Format",
     backdrop_formats: ["Free", "16:9", "1:1", "4:5"],
+    strip: StripTexts {
+        tool: "Take out a strip (K)",
+        take: "Take out",
+        key: "Enter",
+        nothing_left: "Leave at least a piece of the picture",
+        seams: ["Seam with no mark", "Tear", "Dashed line"],
+        discards: ["Close again (Esc) to discard what changed", "Close again to discard what changed"],
+    },
+    join: JoinTexts {
+        tool: "Join captures (J)",
+        ways: ["Beside", "Below", "Grid"],
+        latest: "Latest captures",
+        in_the_picture: "joined",
+        paste: "Paste the copied one",
+        gap: "Space",
+        even: "Match the sizes",
+        not_read: "Could not open the capture",
+        too_large: "Could not join: the picture would be too large",
+    },
     backing: "Text background",
     outline: "Outline on the letters",
     extras: ["Head at both ends", "Fill in the same color", "Round corners", "Square ends", "Round"],

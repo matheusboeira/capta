@@ -1,3 +1,5 @@
+mod joins;
+
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -28,11 +30,15 @@ use windows::{
     core::{Error, PCWSTR, Result, w},
 };
 
+use joins::{ShownPanel, ShownPieces};
+
 use super::{
     CaptureKit, app_window,
     chrome_painter::{ChromePainter, desk},
+    composition::Composition,
     copied_card, editor_window,
     flattening::{Drawn, Sheet},
+    join_shelf::JoinShelf,
     map_rail::MapRail,
     messages::{
         LastDoublePress, LastPress, WM_MOUSELEAVE, ask_for_leave_notice, client_origin, cursor_position,
@@ -51,6 +57,7 @@ use crate::{
         caption::{CaptionAction, WindowState},
         chrome::{Chrome, ChromeText, Label, Loupe},
         delivery::done_text,
+        join_panel::TILE_COUNT,
         page_window::Room,
         ports::{CodeOutlet, DeliveryFailure, Destination, Lines, Receipt},
         scroll_bars::{BOTH_AXES, ONLY_ACROSS, ScrollBars},
@@ -60,6 +67,7 @@ use crate::{
     },
     domain::{
         backdrop::{Scenery, main_hue},
+        bands::Bands,
         geometry::{Monitor, Point, Rect, Size},
         image::Image,
         input::{Cursor, Key, Modifiers},
@@ -103,6 +111,7 @@ const WORDS_POLL_MS: u32 = 30;
 const CODES_TIMER: usize = 8;
 const CODES_POLL_MS: u32 = 30;
 const CARET_TIMER: usize = 9;
+const SHELF_TIMER: usize = 10;
 const NEVER_BLINKS: u32 = u32::MAX;
 const CONFIRM_TIMER: usize = 6;
 const CONFIRM_SHOWN_MS: u32 = 1100;
@@ -204,7 +213,7 @@ impl Editing {
             started_as: state,
             exit: Box::new(EditorExit { kit }),
             header: Box::new(TitledHeader { bar: RefCell::new(bar) }),
-            rail: room.map(size).and_then(|map| MapRail::new(map, picture).ok()),
+            rail: room.map(picture.size(), size).and_then(|map| MapRail::new(map, picture).ok()),
             room: Some(room),
             pinning: Some(pinning),
             desk: desk(theme::system_theme()),
@@ -269,7 +278,7 @@ struct Overlay {
     app_window: HWND,
     kit: Rc<CaptureKit>,
     text_fonts: FontsInUse,
-    screen: Frame,
+    composition: RefCell<Composition>,
     painter: RefCell<ChromePainter>,
     reading: ShimmeringReading,
     session: RefCell<CaptureSession>,
@@ -282,8 +291,10 @@ struct Overlay {
     scroll_bars: RefCell<ScrollBars>,
     pinning: Option<Pinning>,
     side_panel: SidePanel,
+    shelf: JoinShelf,
+    was_joining: Cell<bool>,
+    is_map_late: Cell<bool>,
     desk: u32,
-    paper_color: u32,
     wheel_rest: Cell<i32>,
     is_polling_element: Cell<bool>,
     last_press: LastPress,
@@ -312,6 +323,8 @@ struct Shown<'a> {
     chrome: Option<Chrome>,
     loupe: Option<Loupe>,
     backdrops: Option<(BackdropChrome, Option<Rc<Image>>)>,
+    join_panel: Option<ShownPanel>,
+    pieces: Option<ShownPieces>,
 }
 
 struct FontsInUse(Rc<Fonts>);
@@ -451,7 +464,7 @@ fn pin_in_place(window: HWND) {
 
     let _ = unsafe { ReleaseCapture() };
 
-    for timer in [TIP_TIMER, WORDS_TIMER, REPORT_TIMER, CONFIRM_TIMER, CARET_TIMER] {
+    for timer in [TIP_TIMER, WORDS_TIMER, REPORT_TIMER, CONFIRM_TIMER, CARET_TIMER, SHELF_TIMER] {
         let _ = unsafe { KillTimer(Some(window), timer) };
     }
 
@@ -658,7 +671,7 @@ impl Overlay {
             app_window,
             text_fonts: FontsInUse(Rc::clone(&kit.text_fonts)),
             kit,
-            screen,
+            composition: RefCell::new(Composition::of(screen, stage.paper_color, scale)),
             painter: RefCell::new(painter),
             reading: ShimmeringReading::default(),
             session: RefCell::new(session),
@@ -671,8 +684,10 @@ impl Overlay {
             rail: RefCell::new(stage.rail),
             pinning: stage.pinning,
             side_panel: SidePanel::default(),
+            shelf: JoinShelf::default(),
+            was_joining: Cell::new(false),
+            is_map_late: Cell::new(false),
             desk: stage.desk,
-            paper_color: stage.paper_color,
             wheel_rest: Cell::new(0),
             is_polling_element: Cell::new(false),
             last_press: LastPress::default(),
@@ -694,6 +709,7 @@ impl Overlay {
             WM_TIMER if wparam.0 == ELEMENT_TIMER => self.change(window, CaptureSession::receive_element),
             WM_TIMER if wparam.0 == WORDS_TIMER => self.receive_words(window),
             WM_TIMER if wparam.0 == CODES_TIMER => self.receive_codes(window),
+            WM_TIMER if wparam.0 == SHELF_TIMER => self.receive_thumbnails(window),
             WM_TIMER if wparam.0 == REPORT_TIMER => self.end_report(window),
             WM_TIMER if wparam.0 == CONFIRM_TIMER => self.end_confirmation(window),
             WM_TIMER if wparam.0 == SHIMMER_TIMER => self.take_reading_step(window),
@@ -705,6 +721,7 @@ impl Overlay {
             WM_KEYDOWN | WM_KEYUP if is_modifier_key(wparam) => self.follow_modifiers(window),
             WM_KEYDOWN if self.is_warning() && is_held_down(lparam) => Outcome::Handled,
             WM_KEYDOWN if self.pastes(wparam) => self.paste(window),
+            WM_KEYDOWN if self.pastes_a_capture(wparam) => self.change(window, CaptureSession::paste_a_capture),
             WM_KEYDOWN if self.copies_words(wparam) => self.copy_words(window, key_from(wparam)),
             WM_KEYDOWN => self.react(window, |session| session.key(key_from(wparam), held_modifiers())),
             WM_CHAR => self.change(window, |session| session.type_unit(wparam.0 as u16)),
@@ -792,7 +809,8 @@ impl Overlay {
         }
 
         self.header.stretch(size.width, state);
-        let rail = self.rail.take().zip(room.map(size)).and_then(|(rail, map)| rail.fitted_to(map).ok());
+        let rail =
+            self.rail.take().zip(room.map(viewport.picture(), size)).and_then(|(rail, map)| rail.fitted_to(map).ok());
         self.rail.replace(rail);
         let _ = unsafe { InvalidateRect(Some(window), None, false) };
 
@@ -1047,10 +1065,13 @@ impl Overlay {
         if is_confirming {
             unsafe { SetTimer(Some(window), CONFIRM_TIMER, CONFIRM_SHOWN_MS, None) };
         }
+
+        let is_rearranged = self.follow_the_assembly(window);
         let marked = self.on_map(|rail| rail.mark(self.session.borrow().marks()));
+        let stripped = self.on_map(|rail| rail.mark_strip(self.session.borrow().marked_strip()));
         let retitled = self.follow_the_paper();
 
-        for area in dirty.into_iter().chain(marked).chain(retitled) {
+        for area in dirty.into_iter().chain(marked).chain(stripped).chain(retitled) {
             repaint(window, area);
         }
 
@@ -1063,13 +1084,65 @@ impl Overlay {
         }
 
         self.look_for_codes(window);
-        self.make_room_for_the_backdrops(window);
+        self.make_room_for_the_side_panel(window);
+
+        if is_rearranged {
+            self.show_what_was_joined(window);
+        }
+
+        self.look_for_bands(window);
+        self.tend_the_shelf(window);
 
         Outcome::Handled
     }
 
-    fn make_room_for_the_backdrops(&self, window: HWND) {
-        let room = self.session.borrow().backdrop_room();
+    fn follow_the_assembly(&self, window: HWND) -> bool {
+        let followed = self.composition.borrow_mut().follow(self.session.borrow().assembly());
+
+        if followed.is_err() {
+            app_window::announce_failure(self.app_window, self.kit.texts().capture_failed, self.kit.texts());
+        }
+
+        let is_rearranged = followed.unwrap_or(true);
+        self.is_map_late.set(self.is_map_late.get() || is_rearranged);
+
+        if self.is_map_late.get() && !self.session.borrow().is_pulling_the_gap() {
+            self.is_map_late.set(false);
+            self.draw_the_map_again(window);
+        }
+
+        if is_rearranged {
+            self.side_panel.forget_the_miniature();
+            let _ = unsafe { InvalidateRect(Some(window), None, false) };
+        }
+
+        is_rearranged
+    }
+
+    fn draw_the_map_again(&self, window: HWND) {
+        let (size, composition) = (editor_window::size_of_client(window), self.composition.borrow());
+        let map = self.room.as_ref().and_then(|room| room.map(composition.picture().size(), size));
+        self.rail.replace(map.and_then(|map| MapRail::new(map, composition.picture()).ok()));
+        self.on_map(|rail| Some(rail.area())).into_iter().for_each(|area| repaint(window, area));
+    }
+
+    fn look_for_bands(&self, window: HWND) {
+        if !self.session.borrow().wants_bands() {
+            return;
+        }
+
+        let bands = {
+            let composition = self.composition.borrow();
+            let picture = composition.picture();
+
+            Bands::of(picture.pixels(), picture.size(), self.viewport.get().scale())
+        };
+
+        self.change(window, |session| session.receive_bands(bands));
+    }
+
+    fn make_room_for_the_side_panel(&self, window: HWND) {
+        let room = self.session.borrow().side_room();
 
         if !self.side_panel.make_room(window, room, self.viewport.get()) {
             return;
@@ -1083,7 +1156,7 @@ impl Overlay {
     }
 
     fn hand_over_the_pixel(&self, session: &mut CaptureSession) {
-        let pixel = session.take_wanted_pixel().and_then(|at| self.screen.pixel(at));
+        let pixel = session.take_wanted_pixel().and_then(|at| self.composition.borrow().picture().pixel(at));
 
         if let Some(pixel) = pixel {
             session.receive_pixel(Color::from_bgra(pixel));
@@ -1160,7 +1233,7 @@ impl Overlay {
             return;
         };
 
-        if let Ok(part) = self.screen.region(area) {
+        if let Ok(part) = self.composition.borrow().picture().region(area) {
             self.coming_words.replace(Some(self.kit.words.read(part.image())));
             unsafe { SetTimer(Some(window), WORDS_TIMER, WORDS_POLL_MS, None) };
         }
@@ -1184,7 +1257,7 @@ impl Overlay {
             return;
         };
 
-        if let Ok(part) = self.screen.region(area) {
+        if let Ok(part) = self.composition.borrow().picture().region(area) {
             self.coming_codes.replace(Some(self.kit.codes.read(part.image())));
             unsafe { SetTimer(Some(window), CODES_TIMER, CODES_POLL_MS, None) };
         }
@@ -1238,9 +1311,9 @@ impl Overlay {
     }
 
     fn paint_areas(&self, dc: HDC, areas: &[Rect]) {
-        let session = self.session.borrow();
+        let (session, composition) = (self.session.borrow(), self.composition.borrow());
         self.painter.borrow_mut().draw_at(session.scale());
-        let shown = self.shown(&session);
+        let shown = self.shown(&session, &composition);
         let rail = self.rail.borrow();
 
         for area in areas {
@@ -1265,25 +1338,27 @@ impl Overlay {
         }
     }
 
-    fn shown<'a>(&'a self, session: &'a CaptureSession) -> Shown<'a> {
+    fn shown<'a>(&self, session: &'a CaptureSession, composition: &'a Composition) -> Shown<'a> {
         Shown {
             session,
-            sheet: self.sheet(session),
+            sheet: sheet_of(composition, session),
             drawings: session.shapes().collect(),
             chrome: session.chrome(),
             loupe: session.loupe(),
             backdrops: session.backdrop_chrome().map(|chrome| {
-                let miniature = self.miniature_for(&chrome, session);
+                let miniature = self.miniature_for(&chrome, session, composition.picture());
 
                 (chrome, miniature)
             }),
+            join_panel: self.shown_panel(session),
+            pieces: self.shown_pieces(session, composition),
         }
     }
 
-    fn miniature_for(&self, chrome: &BackdropChrome, session: &CaptureSession) -> Option<Rc<Image>> {
+    fn miniature_for(&self, chrome: &BackdropChrome, session: &CaptureSession, picture: &Frame) -> Option<Rc<Image>> {
         let place = chrome.tiles.iter().find_map(|tile| tile.miniature)?;
 
-        self.side_panel.miniature_of(&self.screen, session.card()?, place.size())
+        self.side_panel.miniature_of(picture, session.card()?, place.size())
     }
 
     fn compose(&self, dirty: Rect, shown: &Shown) -> Result<Frame> {
@@ -1292,6 +1367,14 @@ impl Overlay {
         let mut scene = under.compose(dirty, |area| self.picture_part(area, shown))?;
         self.reading.paint(&mut scene, dirty.origin(), self.viewport.get());
         self.paint_scroll_bars(&mut scene, dirty);
+
+        if let Some(pieces) = &shown.pieces {
+            self.painter.borrow().paint_joined(&mut scene, dirty.origin(), &pieces.chrome, pieces.carried.as_deref());
+        }
+
+        if let Some(panel) = &shown.join_panel {
+            self.painter.borrow().paint_join_panel(&mut scene, dirty.origin(), &panel.chrome, &panel.thumbnails);
+        }
 
         if let Some((backdrops, miniature)) = &shown.backdrops {
             self.painter.borrow().paint_backdrops(&mut scene, dirty.origin(), backdrops, miniature.as_deref());
@@ -1304,7 +1387,7 @@ impl Overlay {
         let loupe = shown.loupe.as_ref().filter(|loupe| loupe.panel.intersection(dirty).is_some());
 
         if let Some(loupe) = loupe {
-            self.painter.borrow().paint_loupe(&mut scene, dirty.origin(), loupe, &self.screen);
+            self.painter.borrow().paint_loupe(&mut scene, dirty.origin(), loupe, shown.sheet.picture);
         }
 
         Ok(scene)
@@ -1327,11 +1410,13 @@ impl Overlay {
             sheet.lay(&mut part, origin, band, dim);
         }
 
+        self.leave_a_hole((&mut part, area), shown);
+
         sheet.draw((&mut part, origin), hole, drawings.iter().copied(), fonts);
-        let bands = area.around_hole(hole).into_iter().filter_map(|band| band.intersection(self.screen.bounds()));
+        let bands = area.around_hole(hole).into_iter().filter_map(|band| band.intersection(sheet.picture.bounds()));
 
         for band in bands {
-            part.copy_area(&self.screen, band, origin, dim);
+            part.copy_area(sheet.picture, band, origin, dim);
         }
 
         sheet.dress((&mut part, origin), area, drawings, fonts)?;
@@ -1345,16 +1430,6 @@ impl Overlay {
 
         for bar in bars.into_iter().filter(|bar| bar.intersection(dirty).is_some()) {
             self.painter.borrow().paint_scroll_bar(scene, dirty.origin(), bar);
-        }
-    }
-
-    fn sheet(&self, session: &CaptureSession) -> Sheet<'_> {
-        let dressed = session.backdrop().zip(session.card());
-
-        Sheet {
-            picture: &self.screen,
-            paper_color: self.paper_color,
-            scenery: dressed.map(|(backdrop, card)| Scenery::new(backdrop, card)),
         }
     }
 
@@ -1374,7 +1449,9 @@ impl Overlay {
 
         if settings.detects_elements {
             let finder = self.kit.elements.clone();
-            finder.start(self.screen.pixels(), self.screen.bounds().translated(to_window.opposite()));
+            let composition = self.composition.borrow();
+            let screen = composition.picture();
+            finder.start(screen.pixels(), screen.bounds().translated(to_window.opposite()));
             session.find_elements_with(finder, to_window.opposite());
         }
 
@@ -1392,16 +1469,17 @@ impl Overlay {
     }
 
     fn start_on_picture(&self, drawings: Drawings, selecting: fn(&mut CaptureSession)) {
-        let mut session = self.session.borrow_mut();
+        let (mut session, mut composition) = (self.session.borrow_mut(), self.composition.borrow_mut());
         session.keep_choices(self.kit.last_choices.recall_choices());
-        session.paint_backdrops_for(main_hue(self.screen.pixels()));
+        session.paint_backdrops_for(main_hue(composition.picture().pixels()));
         session.draw_on_the_picture(drawings);
+        composition.start_as(session.assembly());
 
         if !self.kit.settings.load().shows_loupe {
             session.turn_off_loupe();
         }
 
-        session.preselect(self.screen.bounds());
+        session.preselect(composition.picture().bounds());
         selecting(&mut session);
     }
 
@@ -1449,7 +1527,7 @@ impl Overlay {
         let area = session.exported_area(ending).ok_or_else(Error::empty)?;
 
         if !ending.shows_drawings() {
-            return self.screen.region(area).map(|region| region.image());
+            return self.composition.borrow().picture().region(area).map(|region| region.image());
         }
 
         self.flattened(area, &session).map(|drawn| drawn.image())
@@ -1458,13 +1536,14 @@ impl Overlay {
     fn flattened(&self, area: Rect, session: &CaptureSession) -> Result<Frame> {
         let shapes: Vec<Drawn<'_>> = session.shapes().collect();
 
-        self.sheet(session).flattened(area, &shapes, &self.text_fonts.0)
+        sheet_of(&self.composition.borrow(), session).flattened(area, &shapes, &self.text_fonts.0)
     }
 
     fn editable(&self, card: Rect, session: &CaptureSession) -> Option<Editable> {
         let drawings = session.drawings_over(card);
-        let kept = card.intersection(self.screen.bounds()).filter(|_| !drawings.is_empty())?;
-        let original = self.screen.region(kept).ok()?;
+        let composition = self.composition.borrow();
+        let kept = card.intersection(composition.picture().bounds()).filter(|_| !drawings.is_empty())?;
+        let original = composition.picture().region(kept).ok()?;
 
         Some(Editable { original: Arc::new(original.image()), drawings })
     }
@@ -1481,7 +1560,7 @@ impl Overlay {
         let session = self.session.borrow();
         let area = session.exported_area(Ending::Pin).ok_or_else(Error::empty)?;
         let is_bare = session.shapes().next().is_none() && session.backdrop().is_none();
-        let is_as_it_came = area == self.screen.bounds() && is_bare;
+        let is_as_it_came = area == self.composition.borrow().picture().bounds() && is_bare;
 
         let drawn = (!is_as_it_came).then(|| self.flattened(area, &session)).transpose()?;
 
@@ -1574,11 +1653,12 @@ impl Overlay {
         let drawings = session.drawings_over(card);
         let around_the_card = part.corner.translated(card.origin().opposite());
 
-        match self.screen.region(card) {
+        match self.composition.borrow().picture().region(card) {
             Ok(original) if !drawings.is_empty() => PinnedPicture {
                 original,
                 drawings,
                 is_saved: Cell::new(session.is_saved()),
+                is_rearranged: false,
                 corner: card.origin(),
                 drawn: Some(DrawnPicture { corner: around_the_card, ..part }),
             },
@@ -1588,7 +1668,8 @@ impl Overlay {
 
     fn pin_in(self, window: HWND, drawn: Option<DrawnPicture>) {
         let card = self.session.borrow().card();
-        let cut = card.filter(|card| card.union(self.screen.bounds()) != *card);
+        let is_rearranged = self.session.borrow().is_rearranged();
+        let cut = card.filter(|card| card.union(self.composition.borrow().picture().bounds()) != *card);
 
         let picture = match (drawn, cut) {
             (Some(part), Some(card)) => self.cut_out(part, card),
@@ -1597,9 +1678,10 @@ impl Overlay {
                 let drawings = session.finished_drawings();
 
                 PinnedPicture {
-                    original: self.screen,
+                    original: self.composition.into_inner().into_picture(),
                     drawings,
                     is_saved: Cell::new(session.is_saved()),
+                    is_rearranged: false,
                     drawn,
                     corner: Point::default(),
                 }
@@ -1607,8 +1689,18 @@ impl Overlay {
         };
 
         if let Some(pinning) = self.pinning {
-            pinning(window, picture, self.viewport.get());
+            pinning(window, PinnedPicture { is_rearranged, ..picture }, self.viewport.get());
         }
+    }
+}
+
+fn sheet_of<'a>(composition: &'a Composition, session: &CaptureSession) -> Sheet<'a> {
+    let dressed = session.backdrop().zip(session.card());
+
+    Sheet {
+        picture: composition.picture(),
+        paper_color: composition.paper_color(),
+        scenery: dressed.map(|(backdrop, card)| Scenery::new(backdrop, card, &session.cards())),
     }
 }
 
@@ -1693,7 +1785,7 @@ mod tests {
         session.chrome().and_then(|chrome| chrome.toolbar).unwrap().panel
     }
 
-    fn drawn_on(picture: Frame, badges: [Point; 2]) -> Overlay {
+    pub(super) fn drawn_on(picture: Frame, badges: [Point; 2]) -> Overlay {
         let scale = Scale::from_dpi(96);
         let look = PinLook { kind: PinKind::Capture, words: &PORTUGUESE };
         let bar = WindowBar::of_a_pin(picture.size(), look, scale, chrome_text().measure);
@@ -1713,7 +1805,7 @@ mod tests {
         let badge = |(index, at): (usize, Point)| Rc::new(Badge::new(at, index + 1, PALETTE[0], 20)) as Layer;
         let shapes = badges.into_iter().enumerate().map(badge).collect();
         let overlay = Overlay::new(HWND::default(), Rc::new(kit()), picture, stage);
-        overlay.start_on_picture(Drawings { shapes, grows: true, backdrop: None }, CaptureSession::draw_on_a_pin);
+        overlay.start_on_picture(Drawings { shapes, ..Drawings::default() }, CaptureSession::draw_on_a_pin);
 
         overlay
     }
@@ -1736,8 +1828,8 @@ mod tests {
                 [dirty, overlay.follow_the_paper()].concat()
             };
             let picture = || {
-                let session = overlay.session.borrow();
-                let shown = overlay.shown(&session);
+                let (session, composition) = (overlay.session.borrow(), overlay.composition.borrow());
+                let shown = overlay.shown(&session, &composition);
 
                 overlay.compose(window, &shown).unwrap()
             };

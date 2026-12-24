@@ -117,7 +117,7 @@ fn growth_of(tool: Tool) -> Growth {
         Tool::Text => TEXT_GROWTH,
         Tool::Badge => BADGE_GROWTH,
         LENS => ZOOM_GROWTH,
-        Tool::Stroke(_) | Tool::Measure | Tool::Select => STROKE_GROWTH,
+        Tool::Stroke(_) | Tool::Measure | Tool::Select | Tool::Strip => STROKE_GROWTH,
     }
 }
 

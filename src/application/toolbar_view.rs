@@ -4,6 +4,7 @@ use super::{
     chrome::{ToolbarChrome, ToolbarItem},
 };
 use crate::domain::{
+    assembly::Seam,
     drawing_sizes::{nearest_preset, preset_of},
     geometry::{Rect, Scale},
     layers::Layers,
@@ -25,6 +26,8 @@ pub struct ToolbarView<'a> {
     pub to_hide: usize,
     pub hovered: Option<Hovered>,
     pub shows_backdrops: bool,
+    pub shows_joining: bool,
+    pub seam: Seam,
     pub writing: Option<&'a Writing>,
 }
 
@@ -53,7 +56,7 @@ impl ToolbarView<'_> {
         match button {
             Button::Undo => self.layers.can_undo() || self.writing.is_some_and(Writing::can_undo),
             Button::Redo => self.writing.map_or(self.layers.can_redo(), Writing::can_redo),
-            Button::Backdrop => self.bar.look() == BarLook::Column,
+            Button::Backdrop | Button::Join | Button::Tool(Tool::Strip) => self.bar.look() == BarLook::Column,
             Button::Scroll | Button::Record => self.bar.offers(button) && self.layers.shapes().is_empty(),
             _ => true,
         }
@@ -104,6 +107,8 @@ impl ToolbarView<'_> {
             Button::Color(index) => PALETTE.get(index) == Some(&self.shown_color()),
             Button::AnyColor => !PALETTE.contains(&self.shown_color()),
             Button::Backdrop => self.shows_backdrops,
+            Button::Join => self.shows_joining,
+            Button::Seam(seam) => self.seam == seam,
             Button::Backing(backing) => self.shown_backing() == backing,
             Button::Extra(extra) => self.shown_extras().has(extra),
             Button::Round(is_round) => self.shown_extras().has(Extra::Round) == is_round,
@@ -160,6 +165,8 @@ mod tests {
             to_hide: 0,
             hovered: None,
             shows_backdrops: false,
+            shows_joining: false,
+            seam: Seam::Bare,
             writing: None,
         }
     }

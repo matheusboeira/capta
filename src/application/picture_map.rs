@@ -1,4 +1,5 @@
 use crate::domain::{
+    assembly::Strip,
     geometry::{Point, Rect, Scale, Size},
     shapes::Color,
 };
@@ -83,6 +84,10 @@ impl PictureMap {
         Rect::sized(Point { x: left, y: top }, Size { width: side, height: side })
     }
 
+    pub fn place_of(&self, strip: Strip) -> Rect {
+        self.on_map(strip.across(Rect::sized(Point::default(), self.picture)))
+    }
+
     pub fn on_picture(&self, at: Point) -> Point {
         let thumbnail = self.thumbnail();
 
@@ -144,5 +149,6 @@ mod tests {
         assert!((map.on_picture(Point { x: 1872, y: 181 }).y - 2960).abs() < 24);
         assert_eq!(map.dot_at(2960).top, 181);
         assert_eq!(map.dot_at(0).right, 1915);
+        assert_eq!(map.place_of(Strip { top: 2960, bottom: 3960 }), Rect { top: 181, bottom: 225, ..map.thumbnail() });
     }
 }

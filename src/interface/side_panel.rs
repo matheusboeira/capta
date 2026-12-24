@@ -5,7 +5,7 @@ use std::{
 
 use windows::{Win32::Foundation::HWND, core::Result};
 
-use super::editor_window;
+use super::{editor_window, join_shelf::small_copy};
 use crate::{
     application::{caption::WindowState, viewport::Viewport},
     domain::{
@@ -30,14 +30,16 @@ struct Miniature {
 
 impl SidePanel {
     pub fn make_room(&self, window: HWND, room: Size, viewport: Viewport) -> bool {
-        if self.room.replace(room) == room {
+        let before = self.room.replace(room);
+
+        if before == room {
             return false;
         }
 
         if editor_window::state_of(window) == WindowState::Restored {
             let standing = editor_window::standing_of(window);
             let around = standing.work.union(standing.window);
-            editor_window::place(window, self.resized(standing.window, viewport, around));
+            editor_window::place(window, self.resized(standing.window, before, (viewport, around)));
         }
 
         true
@@ -62,13 +64,25 @@ impl SidePanel {
     pub fn miniature_of(&self, picture: &Frame, card: Rect, size: Size) -> Option<Rc<Image>> {
         let mut kept = self.miniature.borrow_mut();
         let current = kept.take().filter(|one| (one.card, one.size) == (card, size));
-        let drawn = || small_copy(picture, card, size).map(|picture| Miniature { card, size, picture });
+        let drawn = || top_of(picture, card, size).map(|picture| Miniature { card, size, picture });
         *kept = current.or_else(|| drawn().ok());
 
         kept.as_ref().map(|one| Rc::clone(&one.picture))
     }
 
-    fn resized(&self, window: Rect, viewport: Viewport, around: Rect) -> Rect {
+    pub fn forget_the_miniature(&self) {
+        self.miniature.take();
+    }
+
+    pub fn show_the_paper(&self, window: HWND, viewport: Viewport) {
+        if editor_window::state_of(window) == WindowState::Restored {
+            let standing = editor_window::standing_of(window);
+            let around = standing.work.union(standing.window);
+            editor_window::place(window, grown_for_the_paper(standing.window, viewport, around));
+        }
+    }
+
+    fn resized(&self, window: Rect, before: Size, (viewport, around): (Viewport, Rect)) -> Rect {
         let room = self.room.get();
 
         if room == Size::default() {
@@ -76,8 +90,9 @@ impl SidePanel {
         }
 
         let roomy = grown_for_the_paper(window, viewport, around);
-        let grown = grown_for(room, roomy, viewport.stage().top, around);
-        self.growth.set(shifted(grown, roomy, -1));
+        let more = Size { width: room.width - before.width, ..room };
+        let grown = grown_for(more, roomy, viewport.stage().top, around);
+        self.growth.set(shifted(shifted(grown, roomy, -1), self.growth.get(), 1));
 
         grown
     }
@@ -119,13 +134,11 @@ fn shifted(area: Rect, by: Rect, times: i32) -> Rect {
     }
 }
 
-fn small_copy(picture: &Frame, card: Rect, size: Size) -> Result<Rc<Image>> {
+fn top_of(picture: &Frame, card: Rect, size: Size) -> Result<Rc<Image>> {
     let whole = Rect::sized(Point::default(), card.size());
     let part = card.size().part_to_fill(size).unwrap_or(whole).translated(card.origin());
-    let mut copy = Frame::blank(size)?;
-    copy.stretch(picture, part, Rect::sized(Point::default(), size));
 
-    Ok(Rc::new(copy.image()))
+    small_copy(picture, part, size)
 }
 
 #[cfg(test)]
@@ -133,6 +146,7 @@ mod tests {
     use super::*;
     use crate::domain::geometry::Scale;
 
+    const NONE: Size = Size { width: 0, height: 0 };
     const ROOM: Size = Size { width: 211, height: 496 };
     const WORK: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1032 };
     const WINDOW: Rect = Rect { left: 500, top: 300, right: 1400, bottom: 1000 };
@@ -154,13 +168,26 @@ mod tests {
     fn the_window_grows_to_the_left_for_the_panel_and_comes_back_where_it_was() {
         let panel = SidePanel::default();
         panel.room.set(ROOM);
-        let grown = panel.resized(WINDOW, shown_in(WINDOW, PICTURE), WORK);
+        let grown = panel.resized(WINDOW, NONE, (shown_in(WINDOW, PICTURE), WORK));
         panel.room.set(Size::default());
-        let back = panel.resized(grown, shown_in(WINDOW, PICTURE), WORK);
+        let back = panel.resized(grown, ROOM, (shown_in(WINDOW, PICTURE), WORK));
 
         assert_eq!(grown, Rect { left: 289, ..WINDOW });
         assert_eq!(back, WINDOW);
-        assert_eq!(panel.resized(back, shown_in(WINDOW, PICTURE), WORK), WINDOW);
+        assert_eq!(panel.resized(back, NONE, (shown_in(WINDOW, PICTURE), WORK)), WINDOW);
+    }
+
+    #[test]
+    fn one_panel_in_the_place_of_another_leaves_the_window_as_it_is_and_it_still_comes_back() {
+        let panel = SidePanel::default();
+        panel.room.set(ROOM);
+        let first = panel.resized(WINDOW, NONE, (shown_in(WINDOW, PICTURE), WORK));
+        panel.room.set(Size { height: 377, ..ROOM });
+        let second = panel.resized(first, ROOM, (shown_in(WINDOW, PICTURE), WORK));
+        panel.room.set(NONE);
+
+        assert_eq!(second, first);
+        assert_eq!(panel.resized(second, ROOM, (shown_in(WINDOW, PICTURE), WORK)), WINDOW);
     }
 
     #[test]
@@ -168,11 +195,11 @@ mod tests {
         let paper = Rect { left: -60, top: -40, right: 860, bottom: 640 };
         let panel = SidePanel::default();
         panel.room.set(ROOM);
-        let grown = panel.resized(WINDOW, shown_in(WINDOW, PICTURE).around(paper), WORK);
+        let grown = panel.resized(WINDOW, NONE, (shown_in(WINDOW, PICTURE).around(paper), WORK));
         panel.room.set(Size::default());
 
         assert_eq!(grown, Rect { left: 442 - 211, top: 260, right: 1458, bottom: 1032 });
-        assert_eq!(panel.resized(grown, shown_in(WINDOW, PICTURE), WORK), Rect { left: 442, ..grown });
+        assert_eq!(panel.resized(grown, ROOM, (shown_in(WINDOW, PICTURE), WORK)), Rect { left: 442, ..grown });
     }
 
     #[test]
@@ -181,12 +208,12 @@ mod tests {
         let panel = SidePanel::default();
         panel.room.set(ROOM);
         let small = Size { width: 100, height: 60 };
-        let grown = panel.resized(short, shown_in(short, small), WORK);
+        let grown = panel.resized(short, NONE, (shown_in(short, small), WORK));
         panel.room.set(Size::default());
         let pulled = Rect { right: grown.right + 50, ..grown };
 
         assert_eq!(grown, Rect { left: 0, top: 500, right: 811, bottom: 1032 });
-        assert_eq!(panel.resized(pulled, shown_in(short, small), WORK), Rect { right: 690, ..short });
+        assert_eq!(panel.resized(pulled, ROOM, (shown_in(short, small), WORK)), Rect { right: 690, ..short });
     }
 
     #[test]

@@ -1,6 +1,7 @@
 use std::slice;
 
 use super::{
+    assembly::Seam,
     backdrop::Backdrop,
     drawing_sizes::LENS,
     geometry::{Point, Rect, Size},
@@ -21,6 +22,8 @@ pub enum Button {
     Round(bool),
     HideData,
     Backdrop,
+    Join,
+    Seam(Seam),
     Delete,
     Undo,
     Redo,
@@ -82,6 +85,7 @@ const COLORS: [Button; PALETTE.len() + 1] = [
 const SIZES: [Button; 3] = [Button::Size(0), Button::Size(1), Button::Size(2)];
 const ZOOMS: [Button; 3] = [Button::Zoom(0), Button::Zoom(1), Button::Zoom(2)];
 const GLASSES: [Button; 2] = [Button::Round(false), Button::Round(true)];
+const SEAMS: [Button; 3] = [Button::Seam(Seam::Bare), Button::Seam(Seam::Torn), Button::Seam(Seam::Dashed)];
 const HISTORY: [Button; 2] = [Button::Undo, Button::Redo];
 const SCREEN_ENDINGS: &[&[Button]] =
     &[&[Button::Record, Button::Scroll], &[Button::CopyText, Button::Pin, Button::Save, Button::Copy, Button::Close]];
@@ -461,6 +465,10 @@ pub fn option_slots(subject: Subject) -> Slots {
         return group_options(is_picked);
     }
 
+    if tool == Tool::Strip {
+        return [Vec::new(), Vec::new(), SEAMS.to_vec()];
+    }
+
     let family = FAMILIES_WITH_VARIANTS.iter().find(|family| family.contains(&tool));
     let variants: Vec<Button> =
         family.into_iter().flat_map(|family| family.iter().map(|variant| Button::Variant(*variant))).collect();
@@ -503,7 +511,7 @@ fn group_options(is_picked: bool) -> Slots {
 }
 
 pub fn has_color(tool: Tool) -> bool {
-    !EFFECTS.contains(&tool) && tool != Tool::Select
+    !EFFECTS.contains(&tool) && !matches!(tool, Tool::Select | Tool::Strip)
 }
 
 pub fn width_of(contents: &Contents, metrics: &Metrics) -> i32 {

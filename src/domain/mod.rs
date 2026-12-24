@@ -1,4 +1,6 @@
+pub mod assembly;
 pub mod backdrop;
+pub mod bands;
 pub mod bright_colors;
 pub mod click_mark;
 pub mod code_content;
@@ -13,6 +15,7 @@ pub mod groups;
 pub mod history;
 pub mod image;
 pub mod input;
+pub mod joint;
 pub mod kept_edit;
 pub mod layers;
 pub mod letters;

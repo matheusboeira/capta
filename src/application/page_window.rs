@@ -15,7 +15,7 @@ const PERCENT: i32 = 100;
 
 pub trait Room {
     fn settled(&self, viewport: Viewport, window: Size, state: WindowState) -> Viewport;
-    fn map(&self, window: Size) -> Option<PictureMap>;
+    fn map(&self, picture: Size, window: Size) -> Option<PictureMap>;
     fn smallest_window(&self) -> Size;
 }
 
@@ -32,8 +32,8 @@ impl Room for PageWindow {
         viewport.on_stage(self.stage(window))
     }
 
-    fn map(&self, window: Size) -> Option<PictureMap> {
-        Some(PictureMap::new(self.picture, self.rail(window), self.scale))
+    fn map(&self, picture: Size, window: Size) -> Option<PictureMap> {
+        Some(PictureMap::new(picture, self.rail(window), self.scale))
     }
 
     fn smallest_window(&self) -> Size {
@@ -128,7 +128,7 @@ mod tests {
     fn a_small_page_still_has_room_for_the_title_bar() {
         let window = page(200, 150).opened_in(WORK);
 
-        assert_eq!(window.size(), Size { width: 494, height: 32 + 405 });
+        assert_eq!(window.size(), Size { width: 494, height: 32 + 433 });
         assert_eq!(page(820, 2960).smallest_window(), window.size());
     }
 
@@ -151,6 +151,9 @@ mod tests {
         let maximized = Size { width: 1536, height: 816 };
 
         assert_eq!(page.stage(maximized), Rect { left: 56, top: 32, right: 1440, bottom: 816 });
-        assert_eq!(page.map(maximized).unwrap().rail(), Rect { left: 1440, top: 32, right: 1536, bottom: 816 });
+        assert_eq!(
+            page.map(page.picture, maximized).unwrap().rail(),
+            Rect { left: 1440, top: 32, right: 1536, bottom: 816 }
+        );
     }
 }

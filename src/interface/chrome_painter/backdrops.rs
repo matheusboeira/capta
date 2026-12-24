@@ -6,10 +6,9 @@ use super::{
 };
 use crate::{
     application::{
-        backdrop_panel::{
-            BackdropChrome, DialChrome, EditorChrome, FadeChrome, IconButton, Segments, TILE_RADIUS, Tile,
-        },
+        backdrop_panel::{BackdropChrome, EditorChrome, FadeChrome, TILE_RADIUS, Tile},
         chrome::Label,
+        panel_parts::{DialChrome, IconButton, Segments},
     },
     domain::{
         backdrop::{Paint, Wash},
@@ -90,11 +89,11 @@ impl ChromePainter {
         }
     }
 
-    fn write(&self, dc: HDC, label: &Label, color: Color) {
+    pub(super) fn write(&self, dc: HDC, label: &Label, color: Color) {
         write_left(dc, &label.text, label.area, self.font_of(label), colorref(color));
     }
 
-    fn paint_segments(&self, dc: HDC, canvas: &mut ChromeCanvas, segments: &Segments) {
+    pub(super) fn paint_segments(&self, dc: HDC, canvas: &mut ChromeCanvas, segments: &Segments) {
         let radius = self.scale.exact_px(SEGMENT_RADIUS);
         canvas.fill_rounded(segments.track, self.scale.exact_px(TRACK_RADIUS), Tint::opaque(self.window.groove));
 
@@ -106,7 +105,7 @@ impl ChromePainter {
             };
 
             let text = &segment.text;
-            fill.iter().for_each(|fill| canvas.fill_rounded(text.area, radius, *fill));
+            fill.iter().for_each(|fill| canvas.fill_rounded(segment.area, radius, *fill));
             write_centered(dc, &text.text, text.area, self.font_of(text), colorref(self.window.text));
         }
     }
@@ -199,7 +198,7 @@ impl ChromePainter {
         Tint::opaque([colors.disabled, self.window.text][usize::from(button.is_enabled)])
     }
 
-    fn paint_dial(&self, dc: HDC, canvas: &mut ChromeCanvas, dial: &DialChrome) {
+    pub(super) fn paint_dial(&self, dc: HDC, canvas: &mut ChromeCanvas, dial: &DialChrome) {
         let filled = Rect { right: dial.thumb.center().x, ..dial.track };
         let diameter = dial.thumb.width() as f32;
         let below = dial.thumb.translated(Point { x: 0, y: self.scale.px(SHADOW_DROP) });

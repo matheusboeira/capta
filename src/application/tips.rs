@@ -17,6 +17,8 @@ pub fn tip_text(button: Button, texts: &Texts) -> &'static str {
         Button::Round(is_round) => texts.glasses[usize::from(is_round)],
         Button::HideData => texts.hide_one,
         Button::Backdrop => texts.backdrop,
+        Button::Join => texts.join.tool,
+        Button::Seam(seam) => texts.strip.seams[seam as usize],
         Button::Delete => texts.delete,
         Button::Undo => texts.undo,
         Button::Redo => texts.redo,
@@ -57,6 +59,7 @@ pub fn tool_tip(tool: Tool, texts: &Texts) -> &'static str {
         Tool::Badge => texts.badge,
         Tool::Measure => texts.measures,
         Tool::Select => texts.select,
+        Tool::Strip => texts.strip.tool,
     }
 }
 
@@ -75,7 +78,7 @@ fn shift_hint(tool: Tool, texts: &Texts) -> Option<&'static str> {
             Some(texts.shift_square)
         }
         Tool::Stroke(Stroke::Ellipse) => Some(texts.shift_circle),
-        Tool::Text | Tool::Badge | Tool::Measure | Tool::Select => None,
+        Tool::Text | Tool::Badge | Tool::Measure | Tool::Select | Tool::Strip => None,
     }
 }
 

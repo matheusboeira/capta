@@ -1,11 +1,13 @@
 pub mod app_window;
 pub mod captures_window;
 mod chrome_painter;
+mod composition;
 pub mod copied_card;
 pub mod dialog;
 pub mod editor_window;
 mod flattening;
 mod floating_window;
+mod join_shelf;
 mod map_rail;
 mod messages;
 pub mod overlay;

@@ -101,6 +101,26 @@ impl<'a> ChromeCanvas<'a> {
         self.stroke(&path, &stroke, tint, Transform::identity());
     }
 
+    pub fn wave(&mut self, line: Rect, tint: Tint, wave: Dashes) {
+        let start = self.local(line.origin());
+        let end = start.x + line.width() as f32 + wave.length;
+        let (mut from, mut rise) = (start.x - wave.length / 2.0, -wave.length / 2.0);
+        let mut builder = PathBuilder::new();
+        builder.move_to(from, start.y);
+
+        while from < end {
+            builder.quad_to(from + wave.length / 2.0, start.y + rise, from + wave.length, start.y);
+            (from, rise) = (from + wave.length, -rise);
+        }
+
+        let Some(path) = builder.finish() else {
+            return;
+        };
+
+        let stroke = Stroke { width: wave.width, ..Default::default() };
+        self.stroke(&path, &stroke, tint, Transform::identity());
+    }
+
     pub fn fill_circle(&mut self, area: Rect, diameter: f32, tint: Tint) {
         let Some(path) = self.circle(area, diameter / 2.0) else {
             return;

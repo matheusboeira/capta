@@ -6,6 +6,8 @@ pub enum Key {
     B,
     E,
     G,
+    J,
+    K,
     L,
     M,
     N,

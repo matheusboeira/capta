@@ -15,8 +15,9 @@ use super::{
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
     input::{Cursor, Modifiers},
+    picture::Drawings,
     selection::{Handle, Side},
-    spine::{compact_height, roomy_height, spine_width},
+    spine::{compact_height, snug_height, spine_width},
     texts::Texts,
 };
 
@@ -115,7 +116,6 @@ struct Fittings {
 }
 
 pub struct PinRoom {
-    picture: Size,
     smallest_window: Size,
     scale: Scale,
     title_bar: i32,
@@ -126,7 +126,7 @@ pub struct PinRoom {
 
 impl Room for PinRoom {
     fn settled(&self, viewport: Viewport, window: Size, state: WindowState) -> Viewport {
-        let right = self.map(window).map_or(window.width, |map| map.rail().left);
+        let right = self.rail(window).map_or(window.width, |rail| rail.left);
         let room = Rect { right, ..self.under_the_title(window) };
 
         match state {
@@ -135,10 +135,8 @@ impl Room for PinRoom {
         }
     }
 
-    fn map(&self, window: Size) -> Option<PictureMap> {
-        let rail = rail_beside(self.under_the_title(window), self.scale);
-
-        self.has_map.then(|| PictureMap::new(self.picture, rail, self.scale))
+    fn map(&self, picture: Size, window: Size) -> Option<PictureMap> {
+        self.rail(window).map(|rail| PictureMap::new(picture, rail, self.scale))
     }
 
     fn smallest_window(&self) -> Size {
@@ -147,6 +145,10 @@ impl Room for PinRoom {
 }
 
 impl PinRoom {
+    fn rail(&self, window: Size) -> Option<Rect> {
+        self.has_map.then(|| rail_beside(self.under_the_title(window), self.scale))
+    }
+
     fn under_the_title(&self, window: Size) -> Rect {
         Rect { top: self.title_bar, ..Rect::sized(Point::default(), window) }
     }
@@ -453,12 +455,15 @@ impl Pin {
         [Cursor::Arrow, Cursor::Move][usize::from(is_body)]
     }
 
-    pub fn warn_of(&mut self, drawings: usize) -> bool {
+    pub fn warn_of(&mut self, drawings: &Drawings) -> bool {
         if self.notice.is_some() {
             return false;
         }
 
-        let notice = discard_notice(drawings, self.look.words.pin_discards, self.measure.as_ref(), self.scale);
+        let [backdrop, one, many] = self.look.words.pin_discards;
+        let of_the_picture = [self.look.words.strip.discards[1], backdrop][usize::from(drawings.backdrop.is_some())];
+        let words = [of_the_picture, one, many];
+        let notice = discard_notice(drawings.shapes.len(), words, self.measure.as_ref(), self.scale);
         let size = notice.area.size();
         let stage = self.viewport.stage();
 
@@ -666,7 +671,7 @@ impl Pin {
             shortest: 0,
             column: Size {
                 width: spine_width(self.scale),
-                height: roomy_height(self.scale),
+                height: snug_height(self.scale),
             },
             shortest_column: compact_height(self.scale),
             around: room_around_a_framed_picture(self.scale),
@@ -736,7 +741,6 @@ impl Pin {
 
     fn room(&self) -> PinRoom {
         PinRoom {
-            picture: self.picture,
             smallest_window: self.smallest_window(),
             scale: self.scale,
             title_bar: self.header_height(),
@@ -801,7 +805,11 @@ fn corner_tip_text(action: CaptionAction, words: &'static Texts) -> Option<&'sta
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::texts::PORTUGUESE;
+    use crate::domain::{
+        backdrop::Backdrop,
+        shapes::{Ink, PALETTE, Stroke},
+        texts::PORTUGUESE,
+    };
 
     struct FixedMeasure;
 
@@ -995,7 +1003,7 @@ mod tests {
         let off_center = window.center().translated(WORK.center().opposite());
 
         assert!(off_center.x.abs() <= 1 && off_center.y.abs() <= 1);
-        assert_eq!(window.size(), Size { width: narrowest, height: 36 + roomy_height(scale) });
+        assert_eq!(window.size(), Size { width: narrowest, height: 36 + snug_height(scale) });
         assert_eq!(pin.room_for_drawing().smallest_window().height, 36 + compact_height(scale));
     }
 
@@ -1051,8 +1059,8 @@ mod tests {
 
         assert_eq!(window.width(), 56 + 20 + 800 + 20 + 96);
         assert_eq!(corner_on_screen(window, viewport).x, window.left + 56 + 20);
-        assert_eq!(pin.room_for_drawing().map(window.size()).map(|map| map.rail().left), Some(896));
-        assert!(pin_over(PLACE).room_for_drawing().map(window.size()).is_none());
+        assert_eq!(pin.room_for_drawing().map(window.size(), window.size()).map(|map| map.rail().left), Some(896));
+        assert!(pin_over(PLACE).room_for_drawing().map(window.size(), window.size()).is_none());
     }
 
     #[test]
@@ -1159,13 +1167,7 @@ mod tests {
         let (mut pin, larger) = pulled(pin_over(PLACE), RIGHT, Rect { right: 1800, ..PLACE });
         let (window, _) = drawn_on(&mut pin, Standing { window: larger, work: WORK });
 
-        assert_eq!(
-            window.size(),
-            Size {
-                width: 76 + 1300 + 20,
-                height: 36 + roomy_height(Scale::from_dpi(96))
-            }
-        );
+        assert_eq!(window.size(), Size { width: 76 + 1300 + 20, height: 36 + 650 + 2 * 28 });
         assert_eq!(pin.window_for_viewing(Standing { window, work: WORK }), larger);
     }
 
@@ -1277,16 +1279,37 @@ mod tests {
     fn closing_asks_once_when_there_are_drawings() {
         let mut pin = pin_over(PLACE);
 
-        assert!(pin.warn_of(2));
+        assert!(pin.warn_of(&drawings(2)));
         assert_eq!(pin.notice().map(|notice| notice.text.as_str()), Some("Fechar de novo descarta 2 desenhos"));
-        assert!(!pin.warn_of(2));
-        assert!(pin.withdraw_the_warning() && pin.warn_of(1));
+        assert!(!pin.warn_of(&drawings(2)));
+        assert!(pin.withdraw_the_warning() && pin.warn_of(&drawings(1)));
+    }
+
+    #[test]
+    fn closing_after_only_a_cut_does_not_speak_of_a_background() {
+        let mut pin = pin_over(PLACE);
+        pin.warn_of(&drawings(0));
+        let of_a_cut = pin.notice().map(|notice| notice.text.clone());
+        pin.withdraw_the_warning();
+        pin.warn_of(&Drawings { backdrop: Some(Backdrop::default()), ..drawings(0) });
+
+        assert_eq!(of_a_cut.as_deref(), Some("Fechar de novo descarta o que mudou"));
+        assert_eq!(pin.notice().map(|notice| notice.text.as_str()), Some("Fechar de novo descarta o fundo"));
+    }
+
+    fn drawings(count: usize) -> Drawings {
+        let line = || Stroke::Pen.start(Point::default(), Ink { color: PALETTE[0], width: 3, opacity: 255 }).into();
+
+        Drawings {
+            shapes: (0..count).map(|_| line()).collect(),
+            ..Drawings::default()
+        }
     }
 
     #[test]
     fn a_warning_in_the_shortest_pin_stays_inside_its_window() {
         let mut pin = pin_over(Rect { right: 600, bottom: 310, ..PLACE });
-        pin.warn_of(1);
+        pin.warn_of(&drawings(1));
         let notice = pin.notice().unwrap().area;
 
         assert!(notice.top >= 0 && notice.height() < pin.window().height(), "{notice:?}");

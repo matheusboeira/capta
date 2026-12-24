@@ -358,6 +358,7 @@ mod tests {
                 shapes: vec![Rc::new(badge)],
                 grows: true,
                 backdrop: Some(Backdrop::default().with_swatch(4)),
+                ..Drawings::default()
             },
         };
 

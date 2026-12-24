@@ -1,4 +1,6 @@
 mod backdrops;
+mod cuts;
+mod joins;
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -285,6 +287,7 @@ const LIGHT_WINDOW: WindowPalette = WindowPalette {
 const WINDOWS: [WindowPalette; 2] = [DARK_WINDOW, LIGHT_WINDOW];
 
 const PIN_KIND_ICONS: [Icon; 2] = [icons::PIN, icons::SCROLL];
+const SEAM_ICONS: [Icon; 3] = [icons::NO_MARK, icons::TEAR, icons::DASHED];
 const PANEL_ICONS: [Icon; 18] = [
     icons::RECORD,
     icons::LOCK,
@@ -1078,6 +1081,10 @@ impl ChromePainter {
             self.paint_grips(canvas, selection);
         }
 
+        if let Some(cut) = &chrome.cut {
+            self.paint_cuts(dc, canvas, cut);
+        }
+
         match (&chrome.size_badge, &chrome.label) {
             (Some(badge), _) => self.paint_size_badge(dc, canvas, badge),
             (None, Some(label)) => self.paint_label(dc, canvas, label),
@@ -1682,6 +1689,8 @@ fn icon(button: Button) -> Option<Icon> {
         Button::Color(_) | Button::AnyColor | Button::Size(_) | Button::Zoom(_) | Button::HideData => None,
         Button::Round(is_round) => Some(GLASS_ICONS[usize::from(is_round)]),
         Button::Backdrop => Some(icons::BACKDROP),
+        Button::Join => Some(icons::JOIN),
+        Button::Seam(seam) => Some(SEAM_ICONS[seam as usize]),
         Button::Backing(Backing::Outline) => Some(icons::HOLLOW_TEXT),
         Button::Backing(_) => Some(icons::TEXT_ON_PLATE),
         Button::Extra(extra) => Some(EXTRA_ICONS[extra as usize]),
@@ -1716,6 +1725,7 @@ fn tool_icon(tool: Tool) -> Icon {
         Tool::Badge => icons::BADGE,
         Tool::Measure => icons::LINE,
         Tool::Select => icons::POINTER,
+        Tool::Strip => icons::STRIP,
     }
 }
 
@@ -2093,6 +2103,7 @@ mod tests {
             gathered_outlines: Vec::new(),
             marquee: None,
             guide: None,
+            cut: None,
         }
     }
 

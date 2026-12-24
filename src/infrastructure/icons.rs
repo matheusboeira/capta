@@ -32,6 +32,15 @@ pub const TEXT_ON_PLATE: Icon = Icon(text_on_plate);
 pub const HOLLOW_TEXT: Icon = Icon(hollow_text);
 pub const BADGE: Icon = Icon(badge);
 pub const BACKDROP: Icon = Icon(backdrop);
+pub const JOIN: Icon = Icon(join);
+pub const SIDE_BY_SIDE: Icon = Icon(side_by_side);
+pub const STACKED: Icon = Icon(stacked);
+pub const IN_A_GRID: Icon = Icon(in_a_grid);
+pub const PASTE: Icon = Icon(paste);
+pub const STRIP: Icon = Icon(strip);
+pub const NO_MARK: Icon = Icon(no_mark);
+pub const TEAR: Icon = Icon(tear);
+pub const DASHED: Icon = Icon(dashed);
 pub const UNDO: Icon = Icon(undo);
 pub const REDO: Icon = Icon(redo);
 pub const PIPETTE: Icon = Icon(pipette);
@@ -237,6 +246,78 @@ fn badge(path: &mut PathBuilder) {
 fn backdrop(path: &mut PathBuilder) {
     push_rounded(path, at(4.0, 4.0), at(20.0, 20.0), 2.5);
     push_rounded(path, at(8.2, 8.5), at(15.8, 15.5), 0.8);
+}
+
+fn join(path: &mut PathBuilder) {
+    push_rounded(path, at(4.0, 4.0), at(11.5, 20.0), 1.5);
+    push_rounded(path, at(14.5, 4.0), at(20.0, 10.5), 1.5);
+    lines(path, &[at(17.25, 14.0), at(17.25, 20.0)]);
+    lines(path, &[at(14.25, 17.0), at(20.25, 17.0)]);
+}
+
+fn side_by_side(path: &mut PathBuilder) {
+    push_rounded(path, at(4.0, 6.0), at(10.5, 18.0), 1.5);
+    push_rounded(path, at(13.5, 6.0), at(20.0, 18.0), 1.5);
+}
+
+fn stacked(path: &mut PathBuilder) {
+    push_rounded(path, at(6.0, 4.0), at(18.0, 10.5), 1.5);
+    push_rounded(path, at(6.0, 13.5), at(18.0, 20.0), 1.5);
+}
+
+fn in_a_grid(path: &mut PathBuilder) {
+    for (x, y) in [(4.0, 4.0), (13.5, 4.0), (4.0, 13.5), (13.5, 13.5)] {
+        push_rounded(path, at(x, y), at(x + 6.5, y + 6.5), 1.5);
+    }
+}
+
+fn paste(path: &mut PathBuilder) {
+    lines(path, &[at(8.0, 5.0), at(6.5, 5.0)]);
+    path.quad_to(4.5, 5.0, 4.5, 7.0);
+    path.line_to(4.5, 18.0);
+    path.quad_to(4.5, 20.0, 6.5, 20.0);
+    path.line_to(17.5, 20.0);
+    path.quad_to(19.5, 20.0, 19.5, 18.0);
+    path.line_to(19.5, 7.0);
+    path.quad_to(19.5, 5.0, 17.5, 5.0);
+    path.line_to(16.0, 5.0);
+    push_rounded(path, at(8.5, 3.0), at(15.5, 7.0), 1.0);
+}
+
+fn strip(path: &mut PathBuilder) {
+    lines(path, &[at(5.0, 8.5), at(5.0, 6.0)]);
+    path.quad_to(5.0, 4.0, 7.0, 4.0);
+    path.line_to(17.0, 4.0);
+    path.quad_to(19.0, 4.0, 19.0, 6.0);
+    path.line_to(19.0, 8.5);
+    lines(path, &[at(5.0, 15.5), at(5.0, 18.0)]);
+    path.quad_to(5.0, 20.0, 7.0, 20.0);
+    path.line_to(17.0, 20.0);
+    path.quad_to(19.0, 20.0, 19.0, 18.0);
+    path.line_to(19.0, 15.5);
+
+    for (from, to) in [(2.5, 5.5), (8.5, 11.0), (14.0, 16.5), (19.5, 21.5)] {
+        lines(path, &[at(from, 12.0), at(to, 12.0)]);
+    }
+}
+
+fn no_mark(path: &mut PathBuilder) {
+    path.push_circle(12.0, 12.0, 7.5);
+    lines(path, &[at(6.7, 17.3), at(17.3, 6.7)]);
+}
+
+fn tear(path: &mut PathBuilder) {
+    path.move_to(3.0, 13.5);
+    path.quad_to(5.25, 9.5, 7.5, 13.5);
+    path.quad_to(9.75, 17.5, 12.0, 13.5);
+    path.quad_to(14.25, 9.5, 16.5, 13.5);
+    path.quad_to(18.75, 17.5, 21.0, 13.5);
+}
+
+fn dashed(path: &mut PathBuilder) {
+    for from in [3.5, 10.75, 18.0] {
+        lines(path, &[at(from, 12.0), at(from + 2.5, 12.0)]);
+    }
 }
 
 fn pin(path: &mut PathBuilder) {
@@ -647,7 +728,16 @@ fn handle(center: Vector, radius: f32, degrees: f32, reach: f32) -> Vector {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 61] = [
+    const ALL: [Icon; 70] = [
+        JOIN,
+        SIDE_BY_SIDE,
+        STACKED,
+        IN_A_GRID,
+        PASTE,
+        STRIP,
+        NO_MARK,
+        TEAR,
+        DASHED,
         SPEAKER,
         SPEAKER_OFF,
         MICROPHONE,

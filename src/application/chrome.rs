@@ -3,6 +3,7 @@ use std::rc::Rc;
 use super::{
     code_chip::CodeChip,
     color_panel::ColorChrome,
+    cutting::CutChrome,
     ports::TextMeasure,
     size_form::{FormChrome, SizeBadge},
 };
@@ -45,6 +46,7 @@ pub struct Chrome {
     pub gathered_outlines: Vec<Rect>,
     pub marquee: Option<Rect>,
     pub guide: Option<Guide>,
+    pub cut: Option<CutChrome>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -85,6 +87,19 @@ pub struct Label {
     pub text: String,
     pub area: Rect,
     pub text_height: i32,
+}
+
+impl Label {
+    pub fn translated(self, by: Point) -> Label {
+        Label { area: self.area.translated(by), ..self }
+    }
+
+    pub fn starting_at(self, left: i32, beside: Rect) -> Label {
+        let size = self.area.size();
+        let top = beside.top + (beside.height() - size.height) / 2;
+
+        Label { area: Rect::sized(Point { x: left, y: top }, size), ..self }
+    }
 }
 
 pub fn label_size(text: &str, measure: &dyn TextMeasure, scale: Scale) -> Size {

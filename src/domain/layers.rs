@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use super::{
+    assembly::{Assembly, Reassembled},
     backdrop::Backdrop,
     geometry::{Point, Rect},
     history::History,
@@ -21,6 +22,7 @@ struct Sketch {
     shapes: Vec<Layer>,
     area: Option<Rect>,
     backdrop: Option<Backdrop>,
+    assembly: Assembly,
 }
 
 impl Sketch {
@@ -29,6 +31,7 @@ impl Sketch {
 
         self.area == other.area
             && self.backdrop == other.backdrop
+            && self.assembly == other.assembly
             && self.shapes.len() == other.shapes.len()
             && shapes.into_iter().all(|(first, second)| Rc::ptr_eq(first, second))
     }
@@ -37,6 +40,7 @@ impl Sketch {
 enum Nudged {
     Area,
     Backdrop,
+    Spacing,
     Moved(Layer),
     Thickened(Layer),
     Recolored(Layer),
@@ -45,7 +49,9 @@ enum Nudged {
 impl Nudged {
     fn is_continued_by(&self, next: &Nudged) -> bool {
         match (self, next) {
-            (Nudged::Area, Nudged::Area) | (Nudged::Backdrop, Nudged::Backdrop) => true,
+            (Nudged::Area, Nudged::Area)
+            | (Nudged::Backdrop, Nudged::Backdrop)
+            | (Nudged::Spacing, Nudged::Spacing) => true,
             (Nudged::Moved(last), Nudged::Moved(next))
             | (Nudged::Thickened(last), Nudged::Thickened(next))
             | (Nudged::Recolored(last), Nudged::Recolored(next)) => Rc::ptr_eq(last, next),
@@ -57,9 +63,16 @@ impl Nudged {
 impl Layers {
     pub fn starting_with(shapes: Vec<Layer>, area: Option<Rect>, backdrop: Option<Backdrop>) -> Layers {
         Layers {
-            history: History::starting_at(Sketch { shapes, area, backdrop }),
+            history: History::starting_at(Sketch { shapes, area, backdrop, ..Sketch::default() }),
             nudged: None,
             saved: None,
+        }
+    }
+
+    pub fn starting_as(self, assembly: Assembly) -> Layers {
+        Layers {
+            history: History::starting_at(Sketch { assembly, ..self.history.current().clone() }),
+            ..self
         }
     }
 
@@ -83,8 +96,22 @@ impl Layers {
         self.history.current().backdrop
     }
 
+    pub fn assembly(&self) -> &Assembly {
+        &self.history.current().assembly
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.shapes().is_empty() && self.backdrop().is_none()
+        self.shapes().is_empty() && self.backdrop().is_none() && self.assembly().is_as_it_came()
+    }
+
+    pub fn rearrange(&mut self, next: Reassembled, area: Option<Rect>) {
+        let next = self.rearranged(next, area);
+        self.record(next);
+    }
+
+    pub fn space(&mut self, next: Reassembled, area: Option<Rect>) {
+        let next = self.rearranged(next, area);
+        self.keep_nudge(next, Nudged::Spacing, Nudged::Spacing);
     }
 
     pub fn put_on(&mut self, backdrop: Option<Backdrop>) {
@@ -104,7 +131,7 @@ impl Layers {
         let next = Sketch { area, ..self.history.current().clone() };
 
         if self.is_first_area() {
-            *self = Layers::starting_with(next.shapes, area, next.backdrop);
+            *self = Layers::starting_with(next.shapes, area, next.backdrop).starting_as(next.assembly);
             return;
         }
 
@@ -230,7 +257,14 @@ impl Layers {
         renumber(&mut shapes);
         let changed = changed_bounds(self.shapes(), &shapes);
 
-        (Sketch { shapes, area: self.area(), backdrop: self.backdrop() }, changed)
+        (Sketch { shapes, ..self.history.current().clone() }, changed)
+    }
+
+    fn rearranged(&self, next: Reassembled, area: Option<Rect>) -> Sketch {
+        let Reassembled { assembly, mut shapes } = next;
+        renumber(&mut shapes);
+
+        Sketch { shapes, area, assembly, ..self.history.current().clone() }
     }
 
     fn record(&mut self, next: Sketch) {

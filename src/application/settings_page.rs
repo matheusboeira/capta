@@ -44,7 +44,7 @@ const NEWS_PADDING: i32 = 8;
 const MARK_GAP: i32 = 10;
 const HOTKEY_ROWS: i32 = 4;
 const KEY_GROUPS: i32 = 2;
-const KEY_ROWS: i32 = 10;
+const KEY_ROWS: i32 = 11;
 const HOTKEYS_HEIGHT: i32 = HOTKEY_ROWS * HOTKEY_ROW_HEIGHT
     + KEY_GROUPS * (GROUP_GAP + GROUP_LABEL_HEIGHT + GROUP_LABEL_GAP + 2 * KEY_CARD_PADDING)
     + KEY_ROWS * KEY_ROW_HEIGHT;
@@ -61,7 +61,8 @@ const KEY_GAP: i32 = 4;
 const HOTKEY_ROW_HEIGHT: i32 = 46;
 const KEY_COLUMNS: i32 = 2;
 const KEY_COLUMN_GAP: i32 = 32;
-const KEY_ROW_HEIGHT: i32 = 28;
+const KEY_ROW_HEIGHT: i32 = 25;
+const KEY_ROW_GAP: i32 = 3;
 const KEY_CARD_PADDING: i32 = 5;
 const COPY_KEY: &str = "Enter";
 const APP_NAME: &str = "capta";
@@ -536,6 +537,8 @@ impl Page<'_> {
             KeyHint::of(texts.undo),
             KeyHint::of(texts.measure),
             KeyHint::of(texts.backdrop),
+            KeyHint::of(texts.join.tool),
+            KeyHint::of(texts.strip.tool),
         ];
 
         self.key_hints(self.next_group_top(card), texts.capture_keys_group, &capturing);
@@ -606,7 +609,7 @@ impl Page<'_> {
     }
 
     fn keycap(&mut self, row: Rect, right: i32, text: &str, look: fn(String) -> Look) -> i32 {
-        let height = self.px(KEY_HEIGHT);
+        let height = self.px(KEY_HEIGHT).min(row.height() - self.px(KEY_ROW_GAP));
         let width = (self.width_of(text, SMALL_TEXT) + 2 * self.px(KEY_PADDING)).max(height);
         let corner = Point { x: right - width, y: row.top + (row.height() - height) / 2 };
         self.add(Rect::sized(corner, Size { width, height }), look(text.into()), None);
@@ -837,7 +840,7 @@ mod tests {
 
     const STANDARD_DPI: i32 = 96;
     const NEWS_VERSION: &str = "0.15.1";
-    const KEYS_OF_THE_HINTS: usize = DRAWING_TOOLS.len() + 7;
+    const KEYS_OF_THE_HINTS: usize = DRAWING_TOOLS.len() + 9;
 
     fn scale() -> Scale {
         Scale::from_dpi(STANDARD_DPI)
@@ -1251,6 +1254,7 @@ mod tests {
         assert_eq!(key("Ctrl").right + scale().px(KEY_GAP), key("Z").left);
         assert_eq!(cards[2].right - key("Z").right, scale().px(CARD_PADDING));
         assert!(is_beside(name("Medir distâncias"), key("Alt")));
+        assert!(is_beside(name("Juntar capturas"), key("J")) && is_beside(name("Tirar uma faixa"), key("K")));
     }
 
     #[test]

@@ -956,7 +956,7 @@ impl VideoEditor {
             Some(Tool::Text) => self.place(self.first_text(at)),
             Some(Tool::Badge) => self.place(self.next_badge(at)),
             Some(Tool::Stroke(stroke)) => self.start_a_stroke(stroke, at, modifiers),
-            Some(Tool::Measure | Tool::Select) => {}
+            Some(Tool::Measure | Tool::Select | Tool::Strip) => {}
         }
 
         [Reaction::Repaint, Reaction::Write][usize::from(self.is_retyping)]

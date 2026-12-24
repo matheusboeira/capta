@@ -1,30 +1,27 @@
 use super::{
     chrome::Label,
-    color_panel::{ColorLook, ColorPanel, ColorPart, PickButton, Shades, Share, point_in, share_in},
+    color_panel::{ColorLook, ColorPanel, ColorPart, PickButton, Shades, Share, share_in},
+    panel_parts::{
+        DIAL_HEIGHT, DialChrome, IconButton, LINE_HEIGHT, PADDING_Y, PANEL_WIDTH, PART_GAP, SEGMENTS_HEIGHT, Segment,
+        Segments, Stack, TEXT_HEIGHT, centered,
+    },
     size_form::FieldBox,
 };
 use crate::domain::{
     backdrop::{Backdrop, DIALS, Dial, FORMATS, KINDS, Kind, OWN, Paint, SWATCHES},
-    geometry::{Point, Rect, Scale, Size},
+    geometry::{Point, Rect, Size},
     shapes::Color,
 };
 
 pub const TILE_RADIUS: f32 = 6.0;
 
-const WIDTH: i32 = 211;
-const PADDING_X: i32 = 13;
-const PADDING_Y: i32 = 11;
 const GAP: i32 = 10;
-const PART_GAP: i32 = 6;
 const WORDS_GAP: i32 = 12;
-const KINDS_HEIGHT: i32 = 29;
-const SEGMENT_INSET: i32 = 2;
 const TILE_COLUMNS: usize = 3;
 const TILE_ROWS: i32 = 3;
 const TILE_HEIGHT: i32 = 40;
 const MINIATURE: Size = Size { width: 37, height: 26 };
 const NARROWEST_MINIATURE: i32 = 8;
-const LINE_HEIGHT: i32 = 16;
 const FADE_HEIGHT: i32 = 29;
 const TURN_WIDTH: i32 = 32;
 const STOP: i32 = 19;
@@ -33,21 +30,16 @@ const HUE_ROW: i32 = 18;
 const HUE_TRACK: i32 = 11;
 const FIELD_HEIGHT: i32 = 27;
 const SMALL_BUTTON: i32 = 22;
-const DIAL_ROW: i32 = 18;
-const DIAL_HEIGHT: i32 = LINE_HEIGHT + DIAL_ROW;
 const DIAL_GAP: i32 = 2;
 const NAME_WIDTH: i32 = 50;
-const DIAL_TRACK: i32 = 3;
-const DIAL_THUMB: i32 = 13;
 const FORMAT_GAP: i32 = 8;
 const PAINTED_PAST_THE_EDGE: i32 = 4;
-const TEXT_HEIGHT: i32 = 12;
 const FORMAT_TEXT_HEIGHT: i32 = 11;
 const EDITOR_HEIGHT: i32 = FADE_HEIGHT + SQUARE_HEIGHT + HUE_ROW + FIELD_HEIGHT + 3 * PART_GAP;
 const TILES_HEIGHT: i32 = TILE_ROWS * TILE_HEIGHT + (TILE_ROWS - 1) * PART_GAP;
 const DIALS_HEIGHT: i32 = DIALS.len() as i32 * (DIAL_HEIGHT + DIAL_GAP) - DIAL_GAP;
 const TALLEST: i32 = 2 * PADDING_Y
-    + KINDS_HEIGHT
+    + SEGMENTS_HEIGHT
     + TILES_HEIGHT
     + WORDS_GAP
     + LINE_HEIGHT
@@ -92,19 +84,6 @@ pub struct BackdropChrome {
     pub format: Option<(Label, Segments)>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Segments {
-    pub track: Rect,
-    pub items: Vec<Segment>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Segment {
-    pub text: Label,
-    pub is_chosen: bool,
-    pub is_hovered: bool,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tile {
     pub area: Rect,
@@ -129,21 +108,6 @@ pub struct FadeChrome {
     pub chosen: usize,
     pub turn: IconButton,
     pub eighths: i32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct IconButton {
-    pub area: Rect,
-    pub is_enabled: bool,
-    pub is_hovered: bool,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct DialChrome {
-    pub name: Label,
-    pub value: Label,
-    pub track: Rect,
-    pub thumb: Rect,
 }
 
 pub struct BackdropLook<'a> {
@@ -171,12 +135,6 @@ struct EditorPlaces {
     hue: Rect,
     code: Rect,
     pick: Rect,
-}
-
-struct Stack {
-    column: Rect,
-    top: i32,
-    scale: Scale,
 }
 
 impl BackdropPanel {
@@ -306,34 +264,15 @@ impl BackdropChrome {
     }
 }
 
-impl DialChrome {
-    fn area(&self) -> Rect {
-        [self.value.area, self.track, self.thumb].into_iter().fold(self.name.area, Rect::union)
-    }
-}
-
 impl BackdropPart {
     fn is_pulled(self) -> bool {
         matches!(self, BackdropPart::Dial(_) | BackdropPart::Color(ColorPart::Square | ColorPart::Hue))
     }
 }
 
-impl Stack {
-    fn take(&mut self, height: i32) -> Rect {
-        let top = self.top;
-        self.top = top + self.scale.px(height);
-
-        Rect { top, bottom: self.top, ..self.column }
-    }
-
-    fn skip(&mut self, gap: i32) {
-        self.top += self.scale.px(gap);
-    }
-}
-
 impl BackdropLook<'_> {
     pub fn size(&self) -> Size {
-        Size { width: self.px(WIDTH), height: self.px(TALLEST) }
+        Size { width: self.px(PANEL_WIDTH), height: self.px(TALLEST) }
     }
 
     pub fn part_at(&self, panel: Rect, backdrop: Option<Backdrop>, at: Point) -> Option<BackdropPart> {
@@ -348,7 +287,7 @@ impl BackdropLook<'_> {
         let editor = choice.and_then(|choice| choice.editor.as_ref());
 
         let span = match part {
-            BackdropPart::Dial(dial) => choice.map(|choice| self.dial_span(choice.dials[dial as usize])),
+            BackdropPart::Dial(dial) => choice.map(|choice| self.colors.dial_span(choice.dials[dial as usize])),
             BackdropPart::Color(ColorPart::Hue) => editor.map(|editor| self.colors.hue_span(editor.hue)),
             BackdropPart::Color(_) => editor.map(|editor| editor.square),
             _ => None,
@@ -361,7 +300,7 @@ impl BackdropLook<'_> {
         let choice = backdrop.zip(self.places(panel, backdrop).choice);
 
         let thumbs = choice.into_iter().flat_map(|(backdrop, places)| {
-            DIALS.map(|dial| self.thumb(places.dials[dial as usize], backdrop.share(dial)))
+            DIALS.map(|dial| self.colors.thumb(places.dials[dial as usize], backdrop.share(dial)))
         });
 
         thumbs.into_iter().find(|thumb| thumb.contains(at)).map_or(0, |thumb| thumb.center().x - at.x)
@@ -436,21 +375,15 @@ impl BackdropLook<'_> {
         (parts, names, height): (&[BackdropPart], &[&str], i32),
         (state, chosen): (&BackdropPanel, BackdropPart),
     ) -> Segments {
-        let areas = self.split(track, parts.len());
+        let areas = self.colors.split(track, parts.len());
         let items = parts.iter().zip(names).zip(areas).map(|((part, name), area)| Segment {
+            area,
             text: self.colors.label(name, area, height),
             is_chosen: *part == chosen,
             is_hovered: state.hovered == Some(*part),
         });
 
         Segments { track, items: items.collect() }
-    }
-
-    fn split(&self, track: Rect, count: usize) -> Vec<Rect> {
-        let inner = track.deflated(self.px(SEGMENT_INSET));
-        let edge = |index: usize| inner.left + inner.width() * index as i32 / count as i32;
-
-        (0..count).map(|index| Rect { left: edge(index), right: edge(index + 1), ..inner }).collect()
     }
 
     fn words(&self, area: Rect, state: &BackdropPanel, backdrop: Option<Backdrop>) -> Vec<Label> {
@@ -547,51 +480,9 @@ impl BackdropLook<'_> {
 
         dials
             .map(|((dial, row), value)| {
-                self.dial((texts.backdrop_dials[*dial as usize], value), row, state.share(*dial, backdrop))
+                self.colors.dial((texts.backdrop_dials[*dial as usize], value), row, state.share(*dial, backdrop))
             })
             .collect()
-    }
-
-    fn dial(&self, (name, value): (&str, String), row: Rect, share: f32) -> DialChrome {
-        let track = self.dial_track(row);
-        let line = Rect { bottom: track.top, ..row };
-        let width = self.colors.measure.measure(&value, self.px(TEXT_HEIGHT)).width;
-        let value_area = Rect { left: row.right - width, ..line };
-        let name_area = Rect { right: value_area.left - self.px(PART_GAP), ..line };
-
-        DialChrome {
-            name: self.colors.label(name, name_area, TEXT_HEIGHT),
-            value: self.colors.label(&value, value_area, TEXT_HEIGHT),
-            track: centered(Size { width: track.width(), height: self.px(DIAL_TRACK) }, track),
-            thumb: self.thumb(row, share),
-        }
-    }
-
-    fn thumb(&self, row: Rect, share: f32) -> Rect {
-        let (track, side) = (self.dial_track(row), self.px(DIAL_THUMB));
-        let at = point_in(self.dial_span(row), Share { across: share, down: 0.0 });
-
-        Rect::sized(
-            Point {
-                x: at.x - side / 2,
-                y: track.top + (track.height() - side) / 2,
-            },
-            Size { width: side, height: side },
-        )
-    }
-
-    fn dial_track(&self, row: Rect) -> Rect {
-        Rect { top: row.bottom - self.px(DIAL_ROW), ..row }
-    }
-
-    fn dial_span(&self, row: Rect) -> Rect {
-        let (track, reach) = (self.dial_track(row), self.px(DIAL_THUMB) / 2);
-
-        Rect {
-            left: track.left + reach,
-            right: track.right - reach,
-            ..track
-        }
     }
 
     fn hue_track(&self, row: Rect) -> Rect {
@@ -611,7 +502,7 @@ impl BackdropLook<'_> {
     }
 
     fn parts(&self, places: &Places) -> Vec<(BackdropPart, Rect)> {
-        let kinds = kind_parts().into_iter().zip(self.split(places.kinds, KINDS.len() + 1));
+        let kinds = kind_parts().into_iter().zip(self.colors.split(places.kinds, KINDS.len() + 1));
         let choice = places.choice.iter().flat_map(|choice| self.choice_parts(choice));
 
         kinds.chain(choice).collect()
@@ -619,8 +510,10 @@ impl BackdropLook<'_> {
 
     fn choice_parts(&self, places: &ChoicePlaces) -> Vec<(BackdropPart, Rect)> {
         let tiles = places.tiles.into_iter().enumerate().map(|(swatch, area)| (BackdropPart::Swatch(swatch), area));
-        let dials = DIALS.iter().zip(places.dials).map(|(dial, row)| (BackdropPart::Dial(*dial), self.dial_track(row)));
-        let formats = format_parts().into_iter().zip(self.split(self.format_track(places.format), FORMATS.len()));
+        let dials =
+            DIALS.iter().zip(places.dials).map(|(dial, row)| (BackdropPart::Dial(*dial), self.colors.dial_track(row)));
+        let formats =
+            format_parts().into_iter().zip(self.colors.split(self.format_track(places.format), FORMATS.len()));
         let editor = places.editor.iter().flat_map(editor_parts);
         let reset = [(BackdropPart::Reset, places.reset)];
 
@@ -628,17 +521,9 @@ impl BackdropLook<'_> {
     }
 
     fn places(&self, panel: Rect, backdrop: Option<Backdrop>) -> Places {
-        let mut stack = Stack {
-            column: Rect {
-                left: panel.left + self.px(PADDING_X),
-                right: panel.right - self.px(PADDING_X),
-                ..panel
-            },
-            top: panel.top + self.px(PADDING_Y),
-            scale: self.colors.scale,
-        };
+        let mut stack = self.colors.stack_in(panel);
 
-        let kinds = stack.take(KINDS_HEIGHT);
+        let kinds = stack.take(SEGMENTS_HEIGHT);
         stack.skip(GAP);
 
         let Some(backdrop) = backdrop else {
@@ -783,19 +668,13 @@ fn color_part(part: Option<BackdropPart>) -> Option<ColorPart> {
     }
 }
 
-fn centered(size: Size, area: Rect) -> Rect {
-    let corner = Point {
-        x: area.left + (area.width() - size.width) / 2,
-        y: area.top + (area.height() - size.height) / 2,
-    };
-
-    Rect::sized(corner, size)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{application::ports::TextMeasure, domain::texts::PORTUGUESE};
+    use crate::{
+        application::{panel_parts::SEGMENT_INSET, ports::TextMeasure},
+        domain::{geometry::Scale, texts::PORTUGUESE},
+    };
 
     const PANEL: Rect = Rect { left: 60, top: 40, right: 271, bottom: 600 };
     const CARD: Size = Size { width: 853, height: 533 };

@@ -99,6 +99,14 @@ impl Viewport {
         Viewport { aside, ..laid }.clamped()
     }
 
+    pub fn holding(self, picture: Size) -> Viewport {
+        Viewport { picture, ..self }
+    }
+
+    pub fn picture(self) -> Size {
+        self.picture
+    }
+
     pub fn in_the_middle(self) -> Viewport {
         Viewport { aside: Point::default(), ..self }
     }

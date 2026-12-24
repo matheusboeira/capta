@@ -132,6 +132,7 @@ pub struct PinnedPicture {
     pub original: Frame,
     pub drawings: Drawings,
     pub is_saved: Cell<bool>,
+    pub is_rearranged: bool,
     pub drawn: Option<DrawnPicture>,
     pub corner: Point,
 }
@@ -142,6 +143,7 @@ impl PinnedPicture {
             original,
             drawings: Drawings::default(),
             is_saved: Cell::new(false),
+            is_rearranged: false,
             drawn: None,
             corner: Point::default(),
         }
@@ -172,7 +174,8 @@ impl PinnedPicture {
         }
 
         let (picture, shapes) = (self.original.bounds(), self.drawings.drawn());
-        let scenery = self.drawings.backdrop.map(|backdrop| Scenery::new(backdrop, picture));
+        let scenery =
+            self.drawings.backdrop.map(|backdrop| Scenery::new(backdrop, picture, &self.drawings.cards_of(picture)));
 
         let area = match (&scenery, self.drawings.grows) {
             (Some(scenery), _) => scenery.canvas(),
@@ -327,12 +330,12 @@ fn start_drawing(window: HWND) {
     pin.window_for_drawing(editor_window::standing_of(window));
     let editing = Editing {
         is_saved: picture.is_saved.get(),
-        ..drawing_on(pin, kit, picture.drawings)
+        ..drawing_on(pin, kit, (picture.drawings, picture.is_rearranged))
     };
     overlay::draw_in(window, capture_kit, picture.original, editing);
 }
 
-fn drawing_on(mut pin: Pin, kit: Rc<PinKit>, drawings: Drawings) -> Editing {
+fn drawing_on(mut pin: Pin, kit: Rc<PinKit>, (drawings, was_rearranged): (Drawings, bool)) -> Editing {
     Editing {
         kit: Rc::clone(&kit),
         area: pin.window(),
@@ -342,8 +345,9 @@ fn drawing_on(mut pin: Pin, kit: Rc<PinKit>, drawings: Drawings) -> Editing {
         drawings,
         is_saved: false,
         selecting: CaptureSession::draw_on_a_pin,
-        pinning: Box::new(move |window, picture, viewport| {
+        pinning: Box::new(move |window, mut picture, viewport| {
             let standing = editor_window::standing_of(window);
+            picture.is_rearranged |= was_rearranged;
 
             if picture.original.size() != pin.picture() {
                 let paper = picture.paper();
@@ -417,11 +421,11 @@ impl PinnedCapture {
     }
 
     fn has_unsaved_drawings(&self) -> bool {
-        !self.picture.is_saved.get() && !self.picture.drawings.is_empty()
+        !self.picture.is_saved.get() && (self.picture.is_rearranged || !self.picture.drawings.is_empty())
     }
 
     fn warn_before_closing(&self, window: HWND) -> Option<LRESULT> {
-        if !self.has_unsaved_drawings() || !self.pin.borrow_mut().warn_of(self.picture.drawings.shapes.len()) {
+        if !self.has_unsaved_drawings() || !self.pin.borrow_mut().warn_of(&self.picture.drawings) {
             return None;
         }
 
@@ -959,7 +963,7 @@ mod tests {
         };
         let bounds = Rect::sized(Point::default(), SCREEN);
         let mut session = CaptureSession::new(bounds, Scale::from_dpi(96), fonts.clone(), text);
-        session.draw_on_the_picture(Drawings { shapes, grows: false, backdrop: None });
+        session.draw_on_the_picture(Drawings { shapes, grows: false, ..Drawings::default() });
         session.preselect(AREA);
 
         session
@@ -1007,12 +1011,17 @@ mod tests {
         across.extend(Point { x: 200, y: 70 });
         let mut shapes = session.finished_drawings().shapes;
         shapes.push(Layer::from(across));
-        session.draw_on_the_picture(Drawings { shapes, grows: false, backdrop: Some(backdrop) });
+        session.draw_on_the_picture(Drawings {
+            shapes,
+            grows: false,
+            backdrop: Some(backdrop),
+            ..Drawings::default()
+        });
         let shown: Vec<_> = session.shapes().collect();
         let sheet = Sheet {
             picture: &screen,
             paper_color: 0,
-            scenery: Some(Scenery::new(backdrop, AREA)),
+            scenery: Some(Scenery::new(backdrop, AREA, &[AREA])),
         };
         let saved = sheet.flattened(backdrop.canvas(AREA), &shown, &fonts).unwrap().image();
 

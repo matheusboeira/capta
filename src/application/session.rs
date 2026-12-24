@@ -1,15 +1,23 @@
+mod cuts;
+mod joins;
+
 use std::rc::Rc;
+
+pub use joins::WantedCapture;
 
 use super::{
     backdrop_panel::{BackdropChrome, BackdropLook, BackdropPanel, BackdropPart},
     bar::Bar,
     bar_hover::{BarHover, Hovered},
+    carrying::{Carry, JoinedChrome},
     chrome::{self, Chrome, ChromeText, Guide, LABEL_TEXT_HEIGHT, Label, Loupe, TypingChrome},
     code_chip::{ChipLook, CodeChip},
     code_spots::{CodeSpots, FoundCode},
     color_panel::{ColorChrome, ColorLook, ColorPanel, ColorPart},
+    cutting::{CutChrome, Cutting},
     element_search::ElementSearch,
     gathering::{Gathering, toggled, touched_by},
+    join_panel::{JoinChrome, JoinPanel},
     loupe::loupe_at,
     notice::{Notices, discard_notice, report_saying},
     picking::{Grab, Picking},
@@ -25,6 +33,7 @@ use super::{
     window_targets::WindowTargets,
 };
 use crate::domain::{
+    assembly::{Assembly, Reassembled},
     backdrop::{Backdrop, Dial},
     code_content::CodeContent,
     drawing_sizes::{self, badge_diameter, preset_thickness, wheeled_thickness},
@@ -32,6 +41,7 @@ use crate::domain::{
     gaps::gaps,
     geometry::{Monitor, Point, Rect, Scale, Size},
     input::{Cursor, Key, Modifiers},
+    joint::{Joint, Piece},
     layers::{Layer, Layers},
     magnet::Magnet,
     paper::paper_around,
@@ -57,6 +67,7 @@ type PickedEnd = fn(&dyn Shape, usize, Point) -> Point;
 type PickedPointer = fn(&dyn Shape, Point) -> Point;
 type StrokeMove = fn(&mut dyn Shape, Point) -> Rect;
 type ChosenPlace = fn(usize, usize) -> usize;
+type KeptStep = fn(&mut Layers, Reassembled, Option<Rect>);
 
 const GRIP_REACH: i32 = 6;
 const MAGNET_REACH: i32 = 6;
@@ -91,7 +102,7 @@ const GUIDE_RUN: i32 = 48;
 const GUIDE_LABEL_OFFSET: i32 = 16;
 const GUIDE_REACH: i32 = 3;
 
-const TOOL_KEYS: [(Key, Tool); 13] = [
+const TOOL_KEYS: [(Key, Tool); 14] = [
     (Key::V, Tool::Select),
     (Key::P, Tool::Stroke(Stroke::Pen)),
     (Key::L, Tool::Stroke(Stroke::Line)),
@@ -105,6 +116,7 @@ const TOOL_KEYS: [(Key, Tool); 13] = [
     (Key::Z, Tool::Stroke(Stroke::Magnifier)),
     (Key::T, Tool::Text),
     (Key::N, Tool::Badge),
+    (Key::K, Tool::Strip),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -196,6 +208,15 @@ pub struct CaptureSession {
     backdrop_panel: BackdropPanel,
     is_panel_tip_shown: bool,
     shown_backdrop: ShownBackdrop,
+    cutting: Cutting,
+    shown_cut: Option<CutChrome>,
+    shown_assembly: Assembly,
+    join_panel: JoinPanel,
+    shown_join: Option<JoinChrome>,
+    carry: Option<Carry>,
+    shown_joined: Option<JoinedChrome>,
+    flat_source: Option<usize>,
+    wanted_capture: Option<WantedCapture>,
     wanted_pixel: Option<Point>,
     is_area_locked: bool,
     records_when_picked: bool,
@@ -253,6 +274,15 @@ impl CaptureSession {
             backdrop_panel: BackdropPanel::default(),
             is_panel_tip_shown: false,
             shown_backdrop: ShownBackdrop::default(),
+            cutting: Cutting::default(),
+            shown_cut: None,
+            shown_assembly: Assembly::default(),
+            join_panel: JoinPanel::default(),
+            shown_join: None,
+            carry: None,
+            shown_joined: None,
+            flat_source: None,
+            wanted_capture: None,
             wanted_pixel: None,
             is_area_locked: false,
             records_when_picked: false,
@@ -268,7 +298,8 @@ impl CaptureSession {
 
     pub fn preselect(&mut self, area: Rect) {
         self.select(self.on_screen(area));
-        self.layers = Layers::starting_with(self.layers.shapes().to_vec(), self.chosen_area(), self.layers.backdrop());
+        let started = Layers::starting_with(self.layers.shapes().to_vec(), self.chosen_area(), self.layers.backdrop());
+        self.layers = started.starting_as(self.layers.assembly().clone());
     }
 
     pub fn draw_on_a_pin(&mut self) {
@@ -371,7 +402,11 @@ impl CaptureSession {
 
     pub fn draw_on_the_picture(&mut self, drawings: Drawings) {
         self.has_paper = drawings.grows;
-        self.layers = Layers::starting_with(drawings.shapes, self.chosen_area(), drawings.backdrop);
+        let whole = Joint::of(Piece { from: self.bounds, ..Piece::default() });
+        let joint = drawings.joint.filter(|joint| joint.laid().size == self.bounds.size()).unwrap_or(whole);
+        let started = Layers::starting_with(drawings.shapes, self.chosen_area(), drawings.backdrop);
+        self.layers = started.starting_as(Assembly::of(joint));
+        self.shown_assembly = self.layers.assembly().clone();
     }
 
     pub fn finished_drawings(&mut self) -> Drawings {
@@ -381,6 +416,7 @@ impl CaptureSession {
             shapes: self.layers.shapes().to_vec(),
             grows: self.has_paper,
             backdrop: self.layers.backdrop(),
+            joint: self.layers.assembly().settled(),
         }
     }
 
@@ -406,6 +442,7 @@ impl CaptureSession {
             shapes,
             grows: backdrop.is_some() || paper == area.translated(by),
             backdrop,
+            joint: self.layers.assembly().settled().filter(|_| kept == self.bounds),
         }
     }
 
@@ -425,6 +462,10 @@ impl CaptureSession {
         self.layers.is_saved()
     }
 
+    pub fn is_rearranged(&self) -> bool {
+        !self.layers.assembly().is_as_it_came()
+    }
+
     pub fn look_through(&mut self, viewport: Viewport) {
         self.viewport = viewport;
     }
@@ -440,10 +481,12 @@ impl CaptureSession {
         self.forget_hover();
         self.color_panel.hover(None);
         self.backdrop_panel.hover(None);
+        self.join_panel.hover(None);
     }
 
     pub fn takes_the_wheel(&self) -> bool {
         self.hovered_dial().is_some()
+            || self.is_over_the_gap()
             || self.picking.picked().is_some()
             || !self.gathering.is_empty()
             || self.typing.is_typing()
@@ -482,7 +525,7 @@ impl CaptureSession {
             return reaction;
         }
 
-        if self.press_on_colors(at) || self.press_on_backdrops(at) {
+        if self.press_on_colors(at) || self.press_on_backdrops(at) || self.press_on_the_join_panel(at) {
             return Reaction::Continue;
         }
 
@@ -515,6 +558,16 @@ impl CaptureSession {
             return Reaction::Continue;
         }
 
+        if self.is_cutting() {
+            self.press_to_cut(at);
+            return Reaction::Continue;
+        }
+
+        if self.is_joining() {
+            self.press_on_a_capture(at);
+            return Reaction::Continue;
+        }
+
         if let Some(measures) = self.measures.take().filter(|_| self.chosen_area().is_some()) {
             self.keep(Box::new(measures));
             return Reaction::Continue;
@@ -537,7 +590,7 @@ impl CaptureSession {
             return Reaction::Continue;
         }
 
-        if self.is_for_a_panel(at) {
+        if self.is_for_a_panel(at) || self.is_rearranging() {
             return self.press(at, modifiers);
         }
 
@@ -575,7 +628,11 @@ impl CaptureSession {
         self.follow_the_monitor();
         self.hover(at, modifiers);
 
-        if self.pull_color(at) || self.pull_backdrop(at) {
+        if self.pull_color(at) || self.pull_backdrop(at) || self.pull_the_gap(at) {
+            return;
+        }
+
+        if self.pull_the_strip(at) || self.carry_to(at) {
             return;
         }
 
@@ -622,7 +679,15 @@ impl CaptureSession {
     }
 
     pub fn release(&mut self) -> Reaction {
-        if self.color_panel.let_go() || self.backdrop_panel.let_go() || self.typing.let_go() {
+        let had_a_hold = [
+            self.color_panel.let_go(),
+            self.backdrop_panel.let_go(),
+            self.cutting.let_go(),
+            self.join_panel.let_go(),
+            self.drop_the_capture(),
+        ];
+
+        if had_a_hold.contains(&true) || self.typing.let_go() {
             return Reaction::Continue;
         }
 
@@ -677,6 +742,10 @@ impl CaptureSession {
     pub fn key(&mut self, key: Key, modifiers: Modifiers) -> Reaction {
         self.hide_panel_tip();
 
+        if self.carry.is_some() && key != Key::Escape {
+            return Reaction::Continue;
+        }
+
         if self.form_panel().is_some() {
             return self.key_on_form(key);
         }
@@ -691,6 +760,10 @@ impl CaptureSession {
 
         if let Some(reaction) = self.key_while_editing(key, modifiers) {
             return reaction;
+        }
+
+        if self.key_on_the_strip(key) {
+            return Reaction::Continue;
         }
 
         if let Some(step) = key.arrow_step() {
@@ -719,6 +792,7 @@ impl CaptureSession {
             (Key::F, false, false) => self.push(Button::Pin),
             (Key::G, false, false) => self.push(Button::Record),
             (Key::D, false, false) => self.push(Button::Backdrop),
+            (Key::J, false, false) => self.push(Button::Join),
             (_, false, false) => self.choose_tool_by_key(key),
             _ => Reaction::Continue,
         }
@@ -729,7 +803,7 @@ impl CaptureSession {
             return Reaction::Continue;
         }
 
-        if self.let_go() || self.close_backdrops() {
+        if self.let_go() || self.close_the_side_panel() {
             return Reaction::Continue;
         }
 
@@ -749,7 +823,7 @@ impl CaptureSession {
             return Reaction::Continue;
         }
 
-        if self.let_go() || self.close_backdrops() {
+        if self.let_go() || self.close_the_side_panel() {
             self.show_notice(None);
             return Reaction::Continue;
         }
@@ -769,7 +843,15 @@ impl CaptureSession {
         self.picking.is_editing() || self.gathering.is_moving()
     }
 
+    fn close_the_side_panel(&mut self) -> bool {
+        self.close_backdrops() || self.close_joining()
+    }
+
     fn let_go(&mut self) -> bool {
+        if self.carry.take().is_some() {
+            return true;
+        }
+
         if self.typing.is_typing() {
             self.finish_editing();
             return true;
@@ -777,6 +859,10 @@ impl CaptureSession {
 
         if self.picking.picked().is_some() || !self.gathering.is_empty() {
             self.clear_picking();
+            return true;
+        }
+
+        if self.cutting.unmark() {
             return true;
         }
 
@@ -912,6 +998,10 @@ impl CaptureSession {
             return;
         }
 
+        if self.wheel_on_the_gap(steps) {
+            return;
+        }
+
         if !self.gathering.is_empty() {
             self.thicken_gathered(steps);
             return;
@@ -955,6 +1045,8 @@ impl CaptureSession {
         self.refresh_paper();
         self.refresh_colors();
         self.refresh_backdrops();
+        self.refresh_cuts();
+        self.refresh_joins();
         self.refresh_lenses();
         let on_window = std::mem::take(&mut self.dirty_on_window);
         let on_picture = std::mem::take(&mut self.dirty);
@@ -999,6 +1091,10 @@ impl CaptureSession {
         }
 
         if let Some(cursor) = self.cursor_on_colors(at).or_else(|| self.cursor_on_backdrops(at)) {
+            return cursor;
+        }
+
+        if let Some(cursor) = self.cursor_on_cuts(at).or_else(|| self.cursor_on_joins(at)) {
             return cursor;
         }
 
@@ -1051,7 +1147,9 @@ impl CaptureSession {
     }
 
     pub fn shapes(&self) -> impl Iterator<Item = &(dyn Shape + 'static)> {
-        let shown = self.layers.shapes().iter().filter(|layer| !self.typing.is_reopened(layer));
+        let is_away = |layer: &Layer| self.carry.as_ref().is_some_and(|carry| carry.holds(layer));
+        let at_rest = self.layers.shapes().iter().filter(move |layer| !is_away(layer));
+        let shown = at_rest.filter(|layer| !self.typing.is_reopened(layer));
         let kept = shown.map(|layer| self.picking.shown(self.gathering.shown(layer)));
         let editing = self.typing.text().into_iter().map(|text| text as &(dyn Shape + 'static));
 
@@ -1098,6 +1196,7 @@ impl CaptureSession {
                 .collect(),
             marquee: self.gathering.marquee().map(|area| self.shown(area)),
             guide: self.guide(),
+            cut: self.cut_chrome(),
         })
     }
 
@@ -1124,7 +1223,7 @@ impl CaptureSession {
     }
 
     fn outlined(&self, area: Rect) -> Option<Rect> {
-        if self.draws_around() {
+        if self.draws_around() || self.is_rearranging() && area == self.bounds {
             return None;
         }
 
@@ -1136,7 +1235,9 @@ impl CaptureSession {
     }
 
     fn grips(&self, area: Rect) -> Option<Rect> {
-        self.selecting.handles(area).filter(|_| !self.is_area_locked).map(|area| self.shown(area))
+        let is_held_still = self.is_area_locked || self.is_rearranging();
+
+        self.selecting.handles(area).filter(|_| !is_held_still).map(|area| self.shown(area))
     }
 
     fn labeled(&self, area: Rect) -> Option<Rect> {
@@ -1166,6 +1267,7 @@ impl CaptureSession {
             gathered_outlines: Vec::new(),
             marquee: None,
             guide: None,
+            cut: None,
         }
     }
 
@@ -1189,7 +1291,7 @@ impl CaptureSession {
             Tool::Text => self.start_text(at),
             Tool::Stroke(stroke) => self.start_stroke(stroke, at),
             Tool::Badge => self.start_badge(at),
-            Tool::Measure | Tool::Select => {}
+            Tool::Measure | Tool::Select | Tool::Strip => {}
         }
     }
 
@@ -1556,7 +1658,7 @@ impl CaptureSession {
     }
 
     fn shape_at(&self, at: Point, modifiers: Modifiers) -> Option<Layer> {
-        self.layer_at(at).filter(|_| modifiers.reaches_shapes())
+        self.layer_at(at).filter(|_| modifiers.reaches_shapes() && !self.is_rearranging())
     }
 
     fn grab_at(&self, at: Point, modifiers: Modifiers) -> Option<Grab> {
@@ -1865,6 +1967,8 @@ impl CaptureSession {
             Button::Round(is_round) => self.choose_glass(is_round),
             Button::HideData => self.hide_all(),
             Button::Backdrop => self.toggle_backdrops(),
+            Button::Join => self.toggle_joining(),
+            Button::Seam(seam) => self.choose_seam(seam),
             Button::Delete => self.delete_picked(),
             Button::Undo => self.undo(),
             Button::Redo => self.redo(),
@@ -2019,6 +2123,8 @@ impl CaptureSession {
         self.clear_picking();
         self.tool = (self.tool != Some(tool)).then_some(tool);
         self.choices = self.choices.using(tool);
+        self.cutting.put_away();
+        self.close_joining();
         self.refresh_toolbar();
 
         Reaction::Continue
@@ -2056,7 +2162,7 @@ impl CaptureSession {
             return Reaction::Continue;
         };
 
-        self.choose_tool(tool)
+        self.push(Button::Tool(tool))
     }
 
     fn put_tool_down(&mut self) -> Reaction {
@@ -2187,7 +2293,7 @@ impl CaptureSession {
     }
 
     fn is_for_a_panel(&self, at: Point) -> bool {
-        let panels = [self.color_area(), self.backdrop_area()];
+        let panels = [self.color_area(), self.side_area()];
 
         panels.into_iter().flatten().any(|area| area.contains(at)) || self.is_picking_at(at)
     }
@@ -2212,6 +2318,7 @@ impl CaptureSession {
             return Reaction::Continue;
         }
 
+        self.close_joining();
         self.backdrop_panel.open();
         self.layers.end_step();
         self.change_backdrop(Some(self.layers.backdrop().unwrap_or(self.choices.backdrop())));
@@ -2233,22 +2340,26 @@ impl CaptureSession {
         self.refresh_toolbar();
     }
 
-    pub fn backdrop_room(&self) -> Size {
-        if !self.backdrop_panel.is_open() {
-            return Size::default();
+    pub fn side_room(&self) -> Size {
+        match (self.backdrop_panel.is_open(), self.is_joining()) {
+            (true, _) => self.backdrop_look().size(),
+            (false, true) => self.join_look().size(),
+            (false, false) => Size::default(),
         }
+    }
 
-        self.backdrop_look().size()
+    fn side_area(&self) -> Option<Rect> {
+        let (stage, width) = (self.stage(), self.side_room().width);
+
+        (width > 0).then(|| Rect { left: stage.left - width, right: stage.left, ..stage })
     }
 
     fn backdrop_area(&self) -> Option<Rect> {
-        let stage = self.stage();
+        self.side_area().filter(|_| self.backdrop_panel.is_open())
+    }
 
-        self.backdrop_panel.is_open().then(|| Rect {
-            left: stage.left - self.backdrop_room().width,
-            right: stage.left,
-            ..stage
-        })
+    fn is_rearranging(&self) -> bool {
+        self.is_cutting() || self.is_joining()
     }
 
     fn backdrop_look(&self) -> BackdropLook<'_> {
@@ -2526,6 +2637,7 @@ impl CaptureSession {
         self.clear_picking();
         let changed = step(&mut self.layers);
         self.dirty.extend(changed);
+        self.follow_the_assembly();
         self.show_kept_area();
         self.backdrop_panel.follow(self.layers.backdrop());
         self.refresh_toolbar();
@@ -2626,7 +2738,9 @@ impl CaptureSession {
             && !self.picking.is_editing()
             && !self.gathering.is_moving()
             && self.color_panel.held().is_none()
-            && self.backdrop_panel.held().is_none();
+            && self.backdrop_panel.held().is_none()
+            && self.carry.is_none()
+            && !self.is_pulling_the_gap();
         let panel = self.form_panel();
         let part = panel.and_then(|panel| self.form_look().part_at(panel, at));
         let is_off_the_form = panel.is_none_or(|panel| !panel.contains(at)) && !self.is_for_a_panel(at);
@@ -2644,6 +2758,7 @@ impl CaptureSession {
         self.extend_outlines(changed);
         self.hover_window(at, modifiers);
         self.hover_code(at);
+        self.hover_cuts(at);
 
         if hovered == self.bar_hover.hovered() {
             return;
@@ -2657,6 +2772,7 @@ impl CaptureSession {
         let color_part = self.color_area().and_then(|area| self.color_look().part_at(area, at));
         self.color_panel.hover(color_part);
         self.hover_backdrops(at);
+        self.hover_joins(at);
         self.is_panel_tip_shown &= self.hovered_panel_button().is_some();
         self.refresh_tip();
     }
@@ -2688,7 +2804,11 @@ impl CaptureSession {
     }
 
     fn placed_notice(&self, discarded: usize) -> Label {
-        self.placed(discard_notice(discarded, self.texts.discards, self.chrome_measure.as_ref(), self.scale))
+        let is_only_rearranged = self.layers.backdrop().is_none() && self.is_rearranged();
+        let of_the_picture = [self.texts.discards[0], self.texts.strip.discards[0]][usize::from(is_only_rearranged)];
+        let words = [of_the_picture, self.texts.discards[1], self.texts.discards[2]];
+
+        self.placed(discard_notice(discarded, words, self.chrome_measure.as_ref(), self.scale))
     }
 
     fn placed(&self, notice: Label) -> Label {
@@ -3109,6 +3229,8 @@ impl CaptureSession {
             to_hide: self.to_hide().len(),
             hovered: self.bar_hover.hovered(),
             shows_backdrops: self.backdrop_panel.is_open(),
+            shows_joining: self.is_joining(),
+            seam: self.cutting.seam(),
             writing: self.typing.writing(),
         }
     }
@@ -3119,7 +3241,7 @@ impl CaptureSession {
 
     fn place_of(&self, area: Rect) -> Place {
         let stage = self.stage();
-        let left = self.backdrop_area().map_or(stage.left, |panel| panel.left);
+        let left = self.side_area().map_or(stage.left, |panel| panel.left);
 
         Place {
             selection: self.in_view(area),
@@ -3143,7 +3265,7 @@ impl CaptureSession {
     fn panel_tip(&self) -> Option<Label> {
         let (name, place) = self.hovered_panel_button().filter(|_| self.is_panel_tip_shown)?;
         let anchor = Anchor { button: place, panel: place };
-        let bounds = self.backdrop_area().map_or(self.stage(), |area| area.union(self.stage()));
+        let bounds = self.side_area().map_or(self.stage(), |area| area.union(self.stage()));
         let origin = Floating.tip_origin(anchor, self.label_size(name), self.scale.px(PANEL_TIP_GAP), bounds);
 
         Some(self.tip_label(name.to_owned(), origin))
@@ -3363,8 +3485,8 @@ mod tests {
     const PEN: Button = Button::Tool(Tool::Stroke(Stroke::Pen));
     const TEXT: Button = Button::Tool(Tool::Text);
     const LINE: Button = Button::Tool(Tool::Stroke(Stroke::Line));
-    const NO_MODIFIERS: Modifiers = Modifiers { is_control: false, is_shift: false };
-    const CONTROL: Modifiers = Modifiers { is_control: true, is_shift: false };
+    pub(super) const NO_MODIFIERS: Modifiers = Modifiers { is_control: false, is_shift: false };
+    pub(super) const CONTROL: Modifiers = Modifiers { is_control: true, is_shift: false };
     const SHIFT: Modifiers = Modifiers { is_control: false, is_shift: true };
     const CONTROL_SHIFT: Modifiers = Modifiers { is_control: true, is_shift: true };
 
@@ -3382,11 +3504,23 @@ mod tests {
         }
     }
 
-    fn point(x: i32, y: i32) -> Point {
+    pub(super) fn point(x: i32, y: i32) -> Point {
         Point { x, y }
     }
 
-    fn drag(session: &mut CaptureSession, from: Point, to: Point) {
+    pub(super) fn pin_being_drawn_on(picture: Size) -> CaptureSession {
+        let whole = Rect::sized(Point::default(), picture);
+        let stage = Rect { left: 267, top: 36, right: 1267, bottom: 836 };
+        let mut session = fresh_on(whole);
+        session.draw_on_the_picture(Drawings::default());
+        session.draw_on_a_pin();
+        session.look_through(Viewport::of_a_pin(picture, stage, Scale::from_dpi(96)).framed_on(stage));
+        session.preselect(whole);
+
+        session
+    }
+
+    pub(super) fn drag(session: &mut CaptureSession, from: Point, to: Point) {
         session.press(from, NO_MODIFIERS);
         session.move_to(to, NO_MODIFIERS);
         session.release();
@@ -5327,6 +5461,17 @@ mod tests {
     }
 
     #[test]
+    fn an_area_capture_has_neither_the_strip_nor_the_joining() {
+        let mut session = selected();
+        session.key(Key::K, NO_MODIFIERS);
+        session.key(Key::J, NO_MODIFIERS);
+        session.paste_a_capture();
+
+        assert!(!session.is_cutting() && !session.is_joining());
+        assert_eq!(session.take_wanted_capture(), None);
+    }
+
+    #[test]
     fn the_background_key_dresses_a_long_capture_and_a_pin_but_never_an_area() {
         let mut area = selected();
         let mut pin = long_page();
@@ -5334,9 +5479,9 @@ mod tests {
         area.key(Key::D, NO_MODIFIERS);
         pin.key(Key::D, NO_MODIFIERS);
 
-        assert_eq!((area.backdrop(), area.backdrop_room()), (None, Size::default()));
+        assert_eq!((area.backdrop(), area.side_room()), (None, Size::default()));
         assert_eq!([pin.backdrop(), dressed().backdrop()], [Some(Backdrop::default()); 2]);
-        assert_eq!(pin.backdrop_chrome().unwrap().panel.size().width, pin.backdrop_room().width);
+        assert_eq!(pin.backdrop_chrome().unwrap().panel.size().width, pin.side_room().width);
     }
 
     #[test]
@@ -5378,7 +5523,7 @@ mod tests {
         session.key(Key::Escape, NO_MODIFIERS);
 
         assert_eq!((was_writing, is_writing, is_open), (true, false, true));
-        assert_eq!((session.backdrop_chrome(), session.backdrop_room()), (None, Size::default()));
+        assert_eq!((session.backdrop_chrome(), session.side_room()), (None, Size::default()));
         assert!(session.backdrop().is_some_and(|backdrop| backdrop.is_own()));
     }
 
@@ -5506,7 +5651,7 @@ mod tests {
         let page = long_page().bounds;
         let mut session = long_page();
         let line = with_line().finished_drawings().shapes;
-        session.draw_on_the_picture(Drawings { shapes: line, grows: false, backdrop: None });
+        session.draw_on_the_picture(Drawings { shapes: line, grows: false, ..Drawings::default() });
         session.key(Key::L, NO_MODIFIERS);
         drag(&mut session, point(300, 300), point(900, 300));
 
