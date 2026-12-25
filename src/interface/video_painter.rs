@@ -6,15 +6,19 @@ use windows::Win32::{
 };
 
 use super::{
-    chrome_painter::{with_viewport, write_centered, write_left},
+    chrome_painter::{rgb, with_viewport, write_centered, write_left},
     picture_scene::{Shadow, cast_shadow},
 };
 use crate::{
     application::{
         ports::TextMeasure,
-        video_editor::{Bar, Control, Notice, Saving, TOOLS, VideoEditor},
+        video_editor::{Bar, Control, TOOLS, VideoEditor, percent_of},
         video_layout::WAVE_STEP,
-        video_transport::{BUTTON_TEXT, CLOCK_TEXT, PickedPieces, Piece, TEXT, Transport, icon_and_words},
+        video_notice::NoticeButton,
+        video_transport::{
+            BUTTON_ICON, BUTTON_TEXT, CANCEL_ICON, CLOCK_TEXT, HINT_TEXT, PickedPieces, TEXT, Transport,
+            icon_and_words, words_and_cancel,
+        },
     },
     domain::{
         geometry::{Point, Rect, Scale, Size},
@@ -36,22 +40,24 @@ const WHITE: Color = rgb(0xFFFFFF);
 const BLACK: Color = rgb(0x000000);
 const BLUE: Color = rgb(0x3B82F6);
 const SAVE_FILL: Color = rgb(0x2563EB);
-const SAVING_FILL: Color = rgb(0x33445F);
-const LABEL: Color = rgb(0x1F1F1F);
-const CHECK_MARK: Color = rgb(0x4ADE80);
+const SAVING_FILL: Color = rgb(0x1B3A7A);
+const NOTICE_INK: Color = rgb(0xF5F5F5);
+const SAVE_HOVER: Color = rgb(0x1D4ED8);
+const CHECK_MARK: Color = rgb(0x86EFAC);
 const CLOSE_HOVER: Color = rgb(0xC42B1C);
 const PIXELATE_BAR: Color = rgb(0x8A93A0);
 const SWATCH_EDGE: Tint = Tint { color: rgb(0x80848C), opacity: 153 };
 const HEAD_EDGE: Tint = Tint { color: BLACK, opacity: 64 };
-const LABEL_EDGE: Tint = Tint { color: WHITE, opacity: 26 };
-const DIM: u8 = 102;
-const SILENT: u8 = 64;
+const DIM: u8 = 115;
 const PICTURE_SHADOW: Shadow = Shadow { drop: 6, blur: 24, lip: 0, opacity: 0.35 };
-const NOTICE_SHADOW: Shadow = Shadow { drop: 4, blur: 16, lip: 0, opacity: 0.35 };
+const NOTICE_SHADOW: Shadow = Shadow { drop: 8, blur: 26, lip: 0, opacity: 0.45 };
 
 const EDGE_REACH: i32 = 2;
-const NAME_TEXT: i32 = 13;
-const SMALL_TEXT: i32 = 11;
+const NAME_TEXT: f32 = 12.5;
+const SMALL_TEXT: f32 = 11.0;
+const BAR_TEXT: f32 = 11.8;
+const TAG_TEXT: f32 = 11.5;
+const TIP_TEXT: f32 = 12.5;
 const NAME_LEFT: i32 = 14;
 const NAME_GAP: i32 = 10;
 const TITLE_ICON: i32 = 16;
@@ -71,8 +77,7 @@ const PICTURE_RADIUS: i32 = 3;
 const OUTLINE_WIDTH: f32 = 1.65;
 const OUTLINE_DASH: f32 = 5.0;
 const GRIP_LINE: f32 = 1.5;
-const PLAY_ICON: i32 = 22;
-const ACTION_LINE: f32 = 1.9;
+const PLAY_ICON: i32 = 26;
 const HAIRLINE: f32 = 1.0;
 const FRAME_LINE: f32 = 2.0;
 const FRAME_RADIUS: f32 = 4.0;
@@ -80,24 +85,21 @@ const GRIP: Size = Size { width: 2, height: 22 };
 const WAVE_BAR: i32 = 2;
 const WAVE_REACH: f32 = 8.0;
 const BAR_END: i32 = 6;
-const BAR_PADDING: i32 = 11;
+const BAR_PADDING: i32 = 10;
 const BAR_ICON: i32 = 13;
-const BAR_ICON_GAP: i32 = 6;
+const BAR_ICON_GAP: i32 = 7;
 const BAR_LINE: f32 = 2.2;
 const TICK_REACH: i32 = 60;
-const SOUND_ICON: i32 = 17;
+const SOUND_ICON: i32 = 16;
+const TRACK_ICON: i32 = 14;
 const BUBBLE_PADDING: i32 = 8;
 const BUBBLE_HEIGHT: i32 = 22;
 const BUBBLE_RISE: i32 = 8;
 const BUBBLE_MARGIN: i32 = 24;
-const NOTICE_HEIGHT: i32 = 32;
-const NOTICE_PADDING: i32 = 14;
-const NOTICE_GAP: i32 = 8;
-const NOTICE_BOTTOM: i32 = 30;
-const NOTICE_ICON: i32 = 14;
-const NOTICE_LINE: f32 = 2.6;
-const TIP_PADDING: i32 = 8;
-const TIP_HEIGHT: i32 = 24;
+const MARK_LINE: f32 = 2.2;
+const ICON_LINE: f32 = 1.6;
+const TIP_PADDING: i32 = 13;
+const TIP_HEIGHT: i32 = 32;
 const TIP_GAP: i32 = 6;
 const TOOL_ICONS: [Icon; TOOLS.len()] = [
     icons::POINTER,
@@ -118,38 +120,64 @@ pub struct Colors {
     line: Color,
     desk: Color,
     muted: Color,
-    icon: Color,
     hover: Color,
     chosen: Color,
-    chosen_hover: Color,
     chosen_icon: Color,
-    quiet: Color,
     sky: Color,
     wave: Color,
     veil: Tint,
     head: Color,
+    button: Color,
+    button_hover: Color,
+    button_edge: Color,
+    kept: Color,
+    side_sign: Color,
+    tag: Color,
+    tag_ink: Color,
+    silent_wave: Color,
+    bar_ground: Color,
     bar_opacity: u8,
+    floating: FloatingColors,
+}
+
+struct FloatingColors {
+    tip: [Color; 2],
+    notice: [Color; 2],
+    button: [Color; 2],
+    button_edge: Color,
 }
 
 const DARK: Colors = Colors {
-    text: WHITE,
-    well: rgb(0x171717),
-    empty_strip: 0xFF36_3636,
-    bar: rgb(0x202020),
-    line: rgb(0x3B3B3B),
-    desk: rgb(0x2B2D31),
-    muted: rgb(0xA3A3A3),
-    icon: rgb(0xC3C3C3),
-    hover: rgb(0x393939),
-    chosen: rgb(0x2E3D50),
-    chosen_hover: rgb(0x33475F),
+    text: rgb(0xF5F5F5),
+    well: rgb(0x0C0E10),
+    empty_strip: 0xFF2A_2F36,
+    bar: rgb(0x121417),
+    line: rgb(0x343A42),
+    desk: rgb(0x1E2227),
+    muted: rgb(0xA2A9B4),
+    hover: rgb(0x2B3037),
+    chosen: rgb(0x283548),
     chosen_icon: rgb(0x93C5FD),
-    quiet: rgb(0x363636),
     sky: rgb(0x60A5FA),
     wave: rgb(0x7C8794),
-    veil: Tint { color: rgb(0x171717), opacity: 189 },
+    veil: Tint { color: rgb(0x0F0F11), opacity: 184 },
     head: WHITE,
-    bar_opacity: 0x40,
+    button: rgb(0x2A2F36),
+    button_hover: rgb(0x383E46),
+    button_edge: rgb(0x3A4048),
+    kept: rgb(0xDCEBFF),
+    side_sign: rgb(0x7A818C),
+    tag: rgb(0x1C2025),
+    tag_ink: rgb(0xD4D4D4),
+    silent_wave: rgb(0x8A919C),
+    bar_ground: BLACK,
+    bar_opacity: 0x82,
+    floating: FloatingColors {
+        tip: [rgb(0x0E1013), rgb(0x3A4048)],
+        notice: [rgb(0x1A1D21), rgb(0x343A42)],
+        button: [rgb(0x2A2F36), rgb(0x383E46)],
+        button_edge: rgb(0x3A4048),
+    },
 };
 
 const LIGHT: Colors = Colors {
@@ -160,26 +188,30 @@ const LIGHT: Colors = Colors {
     line: rgb(0xD6D6D6),
     desk: rgb(0xE3E5E9),
     muted: rgb(0x5D5D5D),
-    icon: rgb(0x494949),
     hover: rgb(0xE4E4E4),
     chosen: rgb(0xDAE2F2),
-    chosen_hover: rgb(0xCCD8F0),
     chosen_icon: rgb(0x1D4ED8),
-    quiet: rgb(0xE2E2E2),
     sky: rgb(0x2563EB),
     wave: rgb(0x7D8794),
     veil: Tint { color: rgb(0xF3F3F3), opacity: 199 },
     head: rgb(0x1A1A1A),
+    button: rgb(0xEBEBEB),
+    button_hover: rgb(0xDFDFDF),
+    button_edge: rgb(0xD0D0D0),
+    kept: rgb(0x1D4ED8),
+    side_sign: rgb(0x7C7C7C),
+    tag: WHITE,
+    tag_ink: rgb(0x494949),
+    silent_wave: rgb(0x8A8A8A),
+    bar_ground: WHITE,
     bar_opacity: 0x38,
+    floating: FloatingColors {
+        tip: [rgb(0x161616), rgb(0x454545)],
+        notice: [rgb(0x1F1F1F), rgb(0x3F3F3F)],
+        button: [rgb(0x373737), rgb(0x434343)],
+        button_edge: rgb(0x454545),
+    },
 };
-
-const fn rgb(hex: u32) -> Color {
-    Color {
-        red: (hex >> 16) as u8,
-        green: (hex >> 8) as u8,
-        blue: hex as u8,
-    }
-}
 
 pub fn colors_for(theme: Theme) -> &'static Colors {
     match theme {
@@ -207,7 +239,7 @@ struct Brush<'a> {
     painter: &'a VideoPainter,
 }
 
-type Letters<'a> = (&'a Fonts, i32, Color);
+type Letters<'a> = (&'a Fonts, f32, Color);
 
 impl Brush<'_> {
     fn canvas(&mut self) -> ChromeCanvas<'_> {
@@ -241,7 +273,7 @@ impl Brush<'_> {
         }
 
         let dc = self.scene.dc();
-        let font = fonts.font(self.painter.scale.px(height));
+        let font = fonts.font(self.painter.text_px(height));
         with_viewport(dc, self.origin, || write(dc, text, area, font, colorref(color)));
     }
 
@@ -320,16 +352,24 @@ impl VideoPainter {
         self.scale.exact_px(logical)
     }
 
-    fn plain(&self, height: i32, color: Color) -> Letters<'_> {
+    fn hairline(&self) -> f32 {
+        self.exact(HAIRLINE).floor()
+    }
+
+    fn text_px(&self, height: f32) -> i32 {
+        self.exact(height).round() as i32
+    }
+
+    fn plain(&self, height: f32, color: Color) -> Letters<'_> {
         (&self.plain, height, color)
     }
 
-    fn strong(&self, height: i32, color: Color) -> Letters<'_> {
+    fn strong(&self, height: f32, color: Color) -> Letters<'_> {
         (&self.strong, height, color)
     }
 
-    fn wide(&self, text: &str, height: i32) -> i32 {
-        self.plain.measure(text, self.px(height)).width
+    fn wide(&self, text: &str, height: f32) -> i32 {
+        self.plain.measure(text, self.text_px(height)).width
     }
 
     pub fn paint(&self, scene: &mut Frame, origin: Point, editor: &VideoEditor, reel: Reel) {
@@ -396,7 +436,7 @@ impl VideoPainter {
         let title = layout.title();
         let over_the_column = Rect { right: layout.column().right, ..title };
         let icon = centered_square(over_the_column, self.px(TITLE_ICON));
-        brush.icon(icons::RECORD, icon, Tint::opaque(self.colors.sky), self.exact(TITLE_LINE) * 2.0 / 3.0);
+        brush.icon(icons::RECORD, icon, Tint::opaque(self.colors.muted), self.exact(TITLE_LINE) * 2.0 / 3.0);
 
         let buttons = editor.window_buttons();
         let color = [self.colors.muted, self.colors.text][usize::from(editor.is_active())];
@@ -410,7 +450,7 @@ impl VideoPainter {
         };
         brush.left(self.plain(NAME_TEXT, color), &name, area);
         let after = Rect { left: area.right + self.px(NAME_GAP), right: end, ..title };
-        brush.left(self.plain(TEXT, self.colors.muted), &details, after);
+        brush.left(self.plain(NAME_TEXT, self.colors.muted), &details, after);
 
         for (control, area) in buttons {
             self.paint_window_button(brush, editor, control, area);
@@ -531,11 +571,15 @@ impl VideoPainter {
         self.paint_play(brush, editor, row.play);
         brush.left(self.plain(CLOCK_TEXT, self.colors.text), &now.0, now.1);
         brush.left(self.plain(CLOCK_TEXT, self.colors.muted), &total.0, total.1);
-        let is_over_the_kept = editor.hovered() == Some(Control::Kept);
-        let kept = [self.colors.chosen, self.colors.chosen_hover][usize::from(is_over_the_kept)];
-        self.paint_pill(brush, &row.kept, [kept, self.colors.chosen_icon]);
         brush.color(row.divider, self.colors.line);
-        row.hint.iter().for_each(|(hint, area)| brush.left(self.plain(TEXT, self.colors.muted), hint, *area));
+        let inks = [self.colors.kept, self.colors.muted];
+
+        for ((words, area), ink) in
+            [&row.kept, &row.hint].into_iter().zip(inks).filter_map(|(piece, ink)| Some((piece.as_ref()?, ink)))
+        {
+            brush.left(self.plain(HINT_TEXT, ink), words, *area);
+        }
+
         row.picked.iter().for_each(|picked| self.paint_picked(brush, editor, picked));
         self.paint_endings(brush, editor, &row);
     }
@@ -554,13 +598,15 @@ impl VideoPainter {
         }
     }
 
-    fn paint_pill(&self, brush: &mut Brush, (words, area): &Piece, [background, ink]: [Color; 2]) {
-        brush.fill(*area, CIRCLE, Tint::opaque(background));
-        brush.middle(self.plain(TEXT, ink), words, *area);
+    fn paint_button(&self, brush: &mut Brush, area: Rect, [fill, edge]: [Color; 2]) {
+        brush.fill(area, CIRCLE, Tint::opaque(fill));
+        brush.canvas().outline_rounded(area, CIRCLE, Tint::opaque(edge), self.hairline());
     }
 
-    fn quiet(&self, editor: &VideoEditor, control: Control) -> Color {
-        [self.colors.quiet, self.colors.hover][usize::from(editor.hovered() == Some(control))]
+    fn quiet(&self, editor: &VideoEditor, control: Control) -> [Color; 2] {
+        let is_lit = editor.hovered() == Some(control) && !editor.is_dim(control);
+
+        [[self.colors.button, self.colors.button_hover][usize::from(is_lit)], self.colors.button_edge]
     }
 
     fn paint_picked(&self, brush: &mut Brush, editor: &VideoEditor, picked: &PickedPieces) {
@@ -568,57 +614,70 @@ impl VideoPainter {
         picked.stay.iter().for_each(|(words, area)| {
             brush.left(self.plain(TEXT, self.colors.muted), words, *area);
         });
-        self.paint_pill(brush, &picked.whole, [self.quiet(editor, Control::Whole), self.colors.text]);
+        self.paint_button(brush, picked.whole.1, self.quiet(editor, Control::Whole));
+        brush.middle(self.plain(TEXT, self.colors.text), &picked.whole.0, picked.whole.1);
 
         if let Some(field) = picked.field {
             brush.fill(field, self.exact(SMALL_RADIUS), Tint::opaque(self.colors.well));
             let line = Tint::opaque(self.colors.line);
-            brush.canvas().outline_rounded(field, self.exact(SMALL_RADIUS), line, self.exact(HAIRLINE));
+            brush.canvas().outline_rounded(field, self.exact(SMALL_RADIUS), line, self.hairline());
         }
     }
 
     fn paint_endings(&self, brush: &mut Brush, editor: &VideoEditor, row: &Transport) {
-        let (words, area) = &row.copy;
-        brush.fill(*area, CIRCLE, Tint::opaque(self.quiet(editor, Control::Copy)));
-        let [icon, place] = icon_and_words(editor.layout(), *area, self.wide(words, BUTTON_TEXT));
-        brush.icon(icons::COPY, icon, Tint::opaque(self.colors.text), self.exact(ACTION_LINE) * 0.625);
-        brush.left(self.plain(BUTTON_TEXT, self.colors.text), words, place);
-        self.paint_gif(brush, editor, row.gif);
-        self.paint_save(brush, editor, row.save);
-    }
+        let (copy, gif) = (&row.copy, &row.gif);
+        let text = self.plain(BUTTON_TEXT, self.colors.text);
+        let save = (editor.texts().video_editor.save, row.save);
+        let save_fill = [SAVE_FILL, SAVE_HOVER][usize::from(editor.hovered() == Some(Control::Save))];
 
-    fn paint_gif(&self, brush: &mut Brush, editor: &VideoEditor, area: Rect) {
-        let is_dim = editor.is_dim(Control::Gif);
-        let fill = [self.quiet(editor, Control::Gif), self.colors.quiet][usize::from(is_dim)];
-        let ink = [self.colors.text, self.colors.muted][usize::from(is_dim)];
-        brush.fill(area, CIRCLE, Tint::opaque(fill));
+        self.paint_button(brush, copy.1, self.quiet(editor, Control::Copy));
+        self.paint_words_with(brush, editor, icons::COPY, (&copy.0, copy.1), text);
+        self.paint_button(brush, gif.1, self.quiet(editor, Control::Gif));
+        brush.middle(text, &gif.0, gif.1);
+        self.paint_button(brush, save.1, [save_fill, BLUE]);
+        self.paint_words_with(brush, editor, icons::SAVE, save, self.plain(BUTTON_TEXT, WHITE));
 
-        if let Some(done) = editor.gif_progress() {
-            self.paint_progress(brush, area, done);
+        for (ending, area) in [(Control::Copy, copy.1), (Control::Gif, gif.1), (Control::Save, save.1)] {
+            self.paint_progress(brush, editor, ending, area);
+            self.dim(brush, editor.is_dim(ending), area);
         }
-
-        let ink = [ink, WHITE][usize::from(editor.gif_progress().is_some())];
-        brush.middle(self.plain(BUTTON_TEXT, ink), &editor.gif_words(), area);
     }
 
-    fn paint_progress(&self, brush: &mut Brush, area: Rect, done: f32) {
+    fn paint_words_with(
+        &self,
+        brush: &mut Brush,
+        editor: &VideoEditor,
+        icon: Icon,
+        (words, area): (&str, Rect),
+        letters: Letters,
+    ) {
+        let [mark, place] = icon_and_words(editor.layout(), area, self.wide(words, letters.1));
+        let line = self.exact(ICON_LINE * BUTTON_ICON as f32 / icons::GRID);
+        brush.icon(icon, mark, Tint::opaque(letters.2), line);
+        brush.left(letters, words, place);
+    }
+
+    fn dim(&self, brush: &mut Brush, is_dim: bool, area: Rect) {
+        if is_dim {
+            let gone = FULL_OPACITY - DIM;
+            brush.fill(area.inflated(self.px(1)), 0.0, Tint { color: self.colors.bar, opacity: gone });
+        }
+    }
+
+    fn paint_progress(&self, brush: &mut Brush, editor: &VideoEditor, ending: Control, area: Rect) {
+        let Some(done) = editor.progress_of(ending) else {
+            return;
+        };
+
         let right = area.left + (area.width() as f32 * done).round() as i32;
+        let words = percent_of(done);
+        let [place, cancel] = words_and_cancel(editor.layout(), area, self.wide(&words, BUTTON_TEXT));
+        let line = self.exact(ICON_LINE * CANCEL_ICON as f32 / icons::GRID);
         brush.fill(area, CIRCLE, Tint::opaque(SAVING_FILL));
         brush.inside(Rect { right, ..area }, |part| part.fill(area, CIRCLE, Tint::opaque(SAVE_FILL)));
-    }
-
-    fn paint_save(&self, brush: &mut Brush, editor: &VideoEditor, area: Rect) {
-        match editor.saving() {
-            Saving::Working(done) => self.paint_progress(brush, area, done),
-            Saving::Idle | Saving::Done => brush.fill(area, CIRCLE, Tint::opaque(SAVE_FILL)),
-        }
-
-        let words = editor.save_words();
-        let width = self.strong.measure(&words, self.px(BUTTON_TEXT)).width;
-        let [icon, place] = icon_and_words(editor.layout(), area, width);
-        let shown = [icons::SAVE, icons::CHECK][usize::from(editor.saving() == Saving::Done)];
-        brush.icon(shown, icon, Tint::opaque(WHITE), self.exact(ACTION_LINE) * 0.625);
-        brush.left(self.strong(BUTTON_TEXT, WHITE), &words, place);
+        brush.canvas().outline_rounded(area, CIRCLE, Tint::opaque(BLUE), self.hairline());
+        brush.left(self.plain(BUTTON_TEXT, WHITE), &words, place);
+        brush.icon(icons::CLOSE, cancel, Tint::opaque(WHITE), line);
     }
 
     fn paint_timeline(&self, brush: &mut Brush, editor: &VideoEditor, reel: &Reel) {
@@ -627,6 +686,7 @@ impl VideoPainter {
         brush.canvas().picture_in(reel.strip, layout.strip().origin(), layout.strip(), self.exact(SMALL_RADIUS));
         self.paint_wave(brush, editor, reel.loudness);
         self.paint_cut(brush, editor);
+        self.paint_silent_tag(brush, editor);
         self.paint_lanes(brush, editor);
         self.paint_track_icons(brush, editor);
         self.paint_head(brush, editor);
@@ -636,7 +696,7 @@ impl VideoPainter {
         let (layout, reach) = (editor.layout(), self.px(TICK_REACH));
         let ruler = layout.ruler();
         let letters = self.plain(SMALL_TEXT, self.colors.muted);
-        let line = self.plain.measure("0", self.px(SMALL_TEXT)).height;
+        let line = self.plain.measure("0", self.text_px(SMALL_TEXT)).height;
         let top = ruler.top + self.px(1);
 
         for at in layout.ticks() {
@@ -651,12 +711,15 @@ impl VideoPainter {
     fn paint_wave(&self, brush: &mut Brush, editor: &VideoEditor, loudness: &[f32]) {
         let wave = editor.layout().wave();
         let is_heard = editor.has_sound() && !editor.is_silent();
-        let opacity = [SILENT, FULL_OPACITY][usize::from(is_heard)];
+        let (loudness, ink) = match is_heard {
+            true => (loudness, self.colors.wave),
+            false => (&[][..], self.colors.silent_wave),
+        };
         let radius = self.exact(SMALL_RADIUS);
 
         brush.inside(wave, |part| {
             let rounded_below = Rect { top: wave.top - self.px(WAVE_BAR + BAR_END), ..wave };
-            part.fill(rounded_below, radius, Tint { color: self.colors.well, opacity });
+            part.fill(rounded_below, radius, Tint::opaque(self.colors.well));
 
             for (index, left) in (wave.left..wave.right).step_by(self.px(WAVE_STEP) as usize).enumerate() {
                 let bars = wave.width() / self.px(WAVE_STEP);
@@ -669,7 +732,7 @@ impl VideoPainter {
                     right: left + self.px(WAVE_BAR),
                     bottom: middle + reach,
                 };
-                part.fill(bar, 0.0, Tint { color: self.colors.wave, opacity });
+                part.fill(bar, 0.0, Tint::opaque(ink));
             }
         });
     }
@@ -694,6 +757,20 @@ impl VideoPainter {
         }
     }
 
+    fn paint_silent_tag(&self, brush: &mut Brush, editor: &VideoEditor) {
+        if editor.has_sound() && !editor.is_silent() {
+            return;
+        }
+
+        let words = editor.texts().video_editor.silent;
+        let place = editor.layout().silent_tag(editor.montage().cut, self.wide(words, TAG_TEXT));
+
+        place.iter().for_each(|tag| {
+            brush.fill(*tag, CIRCLE, Tint::opaque(self.colors.tag));
+            brush.middle(self.plain(TAG_TEXT, self.colors.tag_ink), words, *tag);
+        });
+    }
+
     fn paint_lanes(&self, brush: &mut Brush, editor: &VideoEditor) {
         brush.inside(editor.layout().lanes(), |lanes| {
             editor.bars().iter().for_each(|bar| self.paint_bar(lanes, editor, bar));
@@ -706,18 +783,12 @@ impl VideoPainter {
         let shape = &editor.montage().clips[bar.index].shape;
         let color = shape.color().filter(|_| shape.tool() != Tool::Stroke(Stroke::Pixelate)).unwrap_or(PIXELATE_BAR);
         let (area, radius) = (bar.area, self.exact(SMALL_RADIUS));
-        let between = Rect {
-            left: area.left + self.px(BAR_END),
-            right: area.right - self.px(BAR_END),
-            ..area
-        };
-        brush.fill(area, radius, Tint::opaque(color));
-        brush.color(between, self.colors.bar);
-        brush.fill(between, 0.0, Tint { color, opacity: self.colors.bar_opacity });
+        brush.fill(area, radius, Tint::opaque(self.colors.bar_ground));
+        brush.fill(area, radius, Tint { color, opacity: self.colors.bar_opacity });
 
         let (edge, line) = match editor.is_picked(bar.index) {
             true => (self.colors.sky, FRAME_LINE),
-            false => (self.colors.line, HAIRLINE),
+            false => (color, HAIRLINE),
         };
         self.paint_bar_words(brush, bar, tool_icon(shape.tool()));
         brush.canvas().outline_rounded(area, radius, Tint::opaque(edge), self.exact(line));
@@ -740,25 +811,29 @@ impl VideoPainter {
             let line = self.exact(BAR_LINE) * BAR_ICON as f32 / icons::GRID;
             part.icon(icon, place, Tint::opaque(self.colors.text), line);
         });
-        brush.left(self.plain(TEXT, self.colors.text), &bar.name, words);
+        brush.left(self.plain(BAR_TEXT, self.colors.text), &bar.name, words);
     }
 
     fn paint_track_icons(&self, brush: &mut Brush, editor: &VideoEditor) {
         let layout = editor.layout();
-        let line = SOUND_ICON as f32 / icons::GRID * icons::STROKE_WIDTH;
+        let line = ICON_LINE * TRACK_ICON as f32 / icons::GRID;
 
         for (icon, area) in [icons::RECORD, icons::PEN].into_iter().zip(layout.track_icons()) {
-            brush.icon(icon, area, Tint::opaque(self.colors.icon), self.exact(line));
+            brush.icon(icon, area, Tint::opaque(self.colors.side_sign), self.exact(line));
         }
 
         let is_heard = editor.has_sound() && !editor.is_silent();
         let icon = [icons::SPEAKER_OFF, icons::SPEAKER][usize::from(is_heard)];
-        self.paint_icon_button(
-            brush,
-            editor,
-            (Control::Sound, layout.sound_button()),
-            (icon, SOUND_ICON, self.colors.icon),
+        let button = layout.sound_button();
+        let line = ICON_LINE * SOUND_ICON as f32 / icons::GRID;
+        brush.fill(button, CIRCLE, Tint::opaque(self.quiet(editor, Control::Sound)[0]));
+        brush.icon(
+            icon,
+            centered_square(button, self.px(SOUND_ICON)),
+            Tint::opaque(self.colors.text),
+            self.exact(line),
         );
+        self.dim(brush, editor.is_dim(Control::Sound), button);
     }
 
     fn paint_head(&self, brush: &mut Brush, editor: &VideoEditor) {
@@ -771,35 +846,32 @@ impl VideoPainter {
     }
 
     fn paint_notice(&self, brush: &mut Brush, editor: &VideoEditor) {
-        let Some(notice) = editor.notice() else {
+        let Some(notice) = editor.notice_look() else {
             return;
         };
 
-        let (words, mark) = match notice {
-            Notice::Done(words) => (words, self.px(NOTICE_ICON + NOTICE_GAP)),
-            Notice::Warning(words) | Notice::Failure(words) => (words, 0),
-        };
-        let desk = editor.layout().desk();
-        let width = self.wide(words, TEXT) + mark + 2 * self.px(NOTICE_PADDING);
-        let bottom = desk.bottom - self.px(NOTICE_BOTTOM);
-        let left = desk.left + (desk.width() - width) / 2;
-        let pill = Rect {
-            left,
-            top: bottom - self.px(NOTICE_HEIGHT),
-            right: left + width,
-            bottom,
-        };
-        brush.cast(pill, pill.height() / 2, &NOTICE_SHADOW);
-        brush.fill(pill, CIRCLE, Tint::opaque(LABEL));
-        let inside = Rect { left: pill.left + self.px(NOTICE_PADDING), ..pill };
-        brush.left(self.plain(TEXT, WHITE), words, Rect { left: inside.left + mark, ..inside });
+        let (words, place) = &notice.words;
+        brush.cast(notice.area, notice.area.height() / 2, &NOTICE_SHADOW);
+        self.paint_button(brush, notice.area, self.colors.floating.notice);
+        brush.left(self.plain(notice.text, NOTICE_INK), words, *place);
+        notice.mark.iter().for_each(|mark| {
+            let line = MARK_LINE * mark.width() as f32 / icons::GRID;
+            brush.icon(icons::CHECK, *mark, Tint::opaque(CHECK_MARK), line);
+        });
+        notice.button.iter().for_each(|button| {
+            self.paint_notice_button(brush, button, editor.hovered() == Some(button.form.control));
+        });
+    }
 
-        if mark > 0 {
-            let side = self.px(NOTICE_ICON);
-            let area = centered_square(Rect { right: inside.left + side, ..inside }, side);
-            let line = NOTICE_LINE * NOTICE_ICON as f32 / icons::GRID;
-            brush.icon(icons::CHECK, area, Tint::opaque(CHECK_MARK), self.exact(line));
-        }
+    fn paint_notice_button(&self, brush: &mut Brush, button: &NoticeButton, is_hovered: bool) {
+        let (icon, fills, edge, ink) = match button.form.control {
+            Control::SaveAndClose => (icons::SAVE, [SAVE_FILL, SAVE_HOVER], BLUE, WHITE),
+            _ => (icons::FOLDER, self.colors.floating.button, self.colors.floating.button_edge, NOTICE_INK),
+        };
+        let line = ICON_LINE * button.icon.width() as f32 / icons::GRID;
+        self.paint_button(brush, button.area, [fills[usize::from(is_hovered)], edge]);
+        brush.icon(icon, button.icon, Tint::opaque(ink), line);
+        brush.left(self.plain(button.form.text, ink), button.form.words, button.words);
     }
 
     fn paint_bubble(&self, brush: &mut Brush, editor: &VideoEditor) {
@@ -809,15 +881,16 @@ impl VideoPainter {
 
         let (ruler, margin) = (editor.layout().ruler(), self.px(BUBBLE_MARGIN));
         let middle = at.x.clamp(ruler.left + margin, ruler.right - margin);
-        let width = self.wide(&words, TEXT) + 2 * self.px(BUBBLE_PADDING);
+        let width = self.wide(&words, TIP_TEXT) + 2 * self.px(BUBBLE_PADDING);
         let corner = Point { x: middle - width / 2, y: at.y - self.px(BUBBLE_RISE) };
         self.paint_label(brush, &words, Rect::sized(corner, Size { width, height: self.px(BUBBLE_HEIGHT) }));
     }
 
     fn paint_label(&self, brush: &mut Brush, words: &str, area: Rect) {
-        brush.fill(area, self.exact(SMALL_RADIUS), Tint::opaque(LABEL));
-        brush.canvas().outline_rounded(area, self.exact(SMALL_RADIUS), LABEL_EDGE, self.exact(HAIRLINE));
-        brush.middle(self.plain(TEXT, WHITE), words, area);
+        let (radius, edge) = (self.exact(CELL_RADIUS), Tint::opaque(self.colors.floating.tip[1]));
+        brush.fill(area, radius, Tint::opaque(self.colors.floating.tip[0]));
+        brush.canvas().outline_rounded(area, radius, edge, self.hairline());
+        brush.middle(self.plain(TIP_TEXT, NOTICE_INK), words, area);
     }
 
     fn paint_tip(&self, brush: &mut Brush, editor: &VideoEditor) {
@@ -827,7 +900,7 @@ impl VideoPainter {
 
         let (gap, middle) = (self.px(TIP_GAP), over.center());
         let size = Size {
-            width: self.wide(words, TEXT) + 2 * self.px(TIP_PADDING),
+            width: self.wide(words, TIP_TEXT) + 2 * self.px(TIP_PADDING),
             height: self.px(TIP_HEIGHT),
         };
         let left = middle.x - size.width / 2;

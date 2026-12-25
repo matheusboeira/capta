@@ -122,6 +122,7 @@ pub struct CutWords {
     pub take: &'static str,
     pub key: &'static str,
     pub nothing_left: &'static str,
+    pub give_back: &'static str,
 }
 
 pub struct CutLook<'a> {
@@ -338,7 +339,7 @@ impl CutLook<'_> {
     }
 
     fn chip(&self, index: usize, (row, height): (i32, i32), page: Rect, free_from: i32) -> ReturnChip {
-        let words = self.measured(pixels_in_words(height), CHIP_TEXT);
+        let words = self.measured(format!("{} {}", self.words.give_back, pixels_in_words(height)), CHIP_TEXT);
         let (padding, icon) = (self.px(CHIP_PADDING), self.px(CHIP_ICON));
 
         let size = Size {

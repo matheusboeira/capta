@@ -4,7 +4,7 @@ use std::{
 };
 
 use super::{
-    copied_card::{card_width, picture_in_well, preview_well},
+    copied_card::{FOOTER_GAP, PADDING, TEXT_LINE, card_width, footer, footer_button, picture_in_well, preview_well},
     recording::clock,
 };
 use crate::domain::{
@@ -15,23 +15,18 @@ use crate::domain::{
 };
 
 pub const BADGE_TEXT: i32 = 11;
-pub const CHECK_MARK: i32 = 14;
+pub const CHECK_MARK: i32 = 15;
 
-const PADDING: i32 = 6;
-const FOOTER_GAP: i32 = 6;
-const BUTTON: Size = Size { width: 30, height: 28 };
-const BUTTON_GAP: i32 = 2;
-const BUTTON_RIGHT: i32 = 2;
-const TEXT_LEFT: i32 = 8;
-const TEXT_LINE: i32 = 16;
-const CHECK_GAP: i32 = 4;
-const ROW_GAP: i32 = 8;
+const TEXT_LEFT: i32 = 6;
+const CHECK_GAP: i32 = 6;
 const ROW_HEIGHT: i32 = 32;
 const ROW_SPACING: i32 = 6;
 const CANCEL_WIDTH: i32 = 36;
-const GIF_WIDTH: i32 = 60;
+const SHRINK_WIDTH: i32 = 96;
+const GIF_WIDTH: i32 = 57;
+const COPY_ORIGINAL_WIDTH: i32 = 154;
 const MARGIN: i32 = 12;
-const SHOWN_MS: u32 = 5000;
+const SHOWN_MS: u32 = 15_000;
 const BADGE_HEIGHT: i32 = 18;
 const BADGE_PADDING: i32 = 6;
 const BADGE_INSET: i32 = 6;
@@ -39,14 +34,10 @@ const SURE_SHARE: f32 = 0.05;
 const MILLISECONDS_PER_SECOND: f32 = 1000.0;
 const BYTES_PER_MEGABYTE: f64 = 1_000_000.0;
 const SMALLEST_MEGABYTES: f64 = 0.1;
-const HUNDRED: u64 = 100;
 const PERCENT: f32 = 100.0;
-const BEFORE: &str = "{before}";
-const AFTER: &str = "{after}";
-const SHARE: &str = "{share}";
 const DETAILS_SEPARATOR: &str = " · ";
 const FOOTER_WHILE_MAKING: [VideoAction; 1] = [VideoAction::Folder];
-const FOOTER: [VideoAction; 3] = [VideoAction::Edit, VideoAction::Folder, VideoAction::Close];
+const FOOTER: [VideoAction; 2] = [VideoAction::Folder, VideoAction::Close];
 
 pub struct RecordedVideo {
     pub path: PathBuf,
@@ -55,6 +46,7 @@ pub struct RecordedVideo {
     pub bytes: u64,
     pub smaller_bytes: u64,
     pub smaller_share: u8,
+    pub is_copied: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,7 +60,6 @@ pub enum VideoAction {
     Shrink,
     MakeGif,
     Cancel,
-    CopyMade,
     CopyOriginal,
     Retry,
     Edit,
@@ -178,19 +169,7 @@ impl VideoCard {
     }
 
     fn footer_button(&self, from_the_right: i32) -> Rect {
-        let size = Size {
-            width: self.scale.px(BUTTON.width),
-            height: self.scale.px(BUTTON.height),
-        };
-        let gap = self.scale.px(BUTTON_GAP);
-        let row_end = card_width(self.scale) - self.scale.px(PADDING) - self.scale.px(BUTTON_RIGHT);
-
-        let corner = Point {
-            x: row_end + gap - from_the_right * (size.width + gap),
-            y: self.preview().bottom + self.scale.px(FOOTER_GAP),
-        };
-
-        Rect::sized(corner, size)
+        footer_button(footer(self.picture, self.scale), from_the_right, self.scale)
     }
 
     fn footer_buttons(&self) -> Vec<(VideoAction, Rect)> {
@@ -202,7 +181,7 @@ impl VideoCard {
 
     fn row(&self) -> Rect {
         let padding = self.scale.px(PADDING);
-        let top = self.footer_button(1).bottom + self.scale.px(ROW_GAP);
+        let top = footer(self.picture, self.scale).bottom + self.scale.px(FOOTER_GAP);
 
         Rect {
             left: padding,
@@ -218,19 +197,25 @@ impl VideoCard {
         match self.stage {
             Stage::Ready => {
                 let gif = Rect { left: row.right - self.scale.px(GIF_WIDTH), ..row };
+                let right = gif.left - spacing;
+                let shrink = Rect { left: right - self.scale.px(SHRINK_WIDTH), right, ..row };
 
-                vec![(VideoAction::Shrink, Rect { right: gif.left - spacing, ..row }), (VideoAction::MakeGif, gif)]
+                vec![
+                    (VideoAction::Edit, Rect { right: shrink.left - spacing, ..row }),
+                    (VideoAction::Shrink, shrink),
+                    (VideoAction::MakeGif, gif),
+                ]
             }
             Stage::Failed { .. } => vec![(VideoAction::Retry, row)],
             Stage::Making { .. } => {
                 vec![(VideoAction::Cancel, Rect { left: row.right - self.scale.px(CANCEL_WIDTH), ..row })]
             }
             Stage::Made { .. } => {
-                let middle = row.left + (row.width() - spacing) / 2;
+                let original = Rect { left: row.right - self.scale.px(COPY_ORIGINAL_WIDTH), ..row };
 
                 vec![
-                    (VideoAction::CopyMade, Rect { right: middle, ..row }),
-                    (VideoAction::CopyOriginal, Rect { left: middle + spacing, ..row }),
+                    (VideoAction::Edit, Rect { right: original.left - spacing, ..row }),
+                    (VideoAction::CopyOriginal, original),
                 ]
             }
         }
@@ -272,21 +257,17 @@ impl VideoCard {
         match action {
             VideoAction::Shrink => self.texts.shrink,
             VideoAction::MakeGif => self.texts.gif,
-            VideoAction::CopyMade => self.texts.copy_made[self.copy_in_hand() as usize],
             VideoAction::CopyOriginal => self.texts.copy_original,
             VideoAction::Retry => self.texts.shrink_retry,
-            VideoAction::Cancel | VideoAction::Edit | VideoAction::Folder | VideoAction::Close => "",
+            VideoAction::Edit => self.texts.edit_video,
+            VideoAction::Cancel | VideoAction::Folder | VideoAction::Close => "",
         }
     }
 
     pub fn row_look(&self, action: VideoAction) -> RowLook {
         match action {
-            VideoAction::Shrink => RowLook::Primary,
+            VideoAction::Edit => RowLook::Primary,
             VideoAction::MakeGif => [RowLook::Dimmed, RowLook::Quiet][usize::from(self.fits_a_gif())],
-            VideoAction::CopyMade => [RowLook::Quiet, RowLook::Primary][usize::from(self.has_copied_what_it_made())],
-            VideoAction::CopyOriginal => {
-                [RowLook::Primary, RowLook::Quiet][usize::from(self.has_copied_what_it_made())]
-            }
             _ => RowLook::Quiet,
         }
     }
@@ -316,8 +297,7 @@ impl VideoCard {
     }
 
     pub fn check_mark(&self) -> Option<Rect> {
-        let hovers_an_icon =
-            matches!(self.hovered(), Some(VideoAction::Edit | VideoAction::Folder | VideoAction::Close));
+        let hovers_an_icon = matches!(self.hovered(), Some(VideoAction::Folder | VideoAction::Close));
         let shows = self.has_copied_what_it_made() && !hovers_an_icon;
         let (line, side) = (self.label_line(0), self.scale.px(CHECK_MARK));
 
@@ -359,18 +339,25 @@ impl VideoCard {
             Stage::Ready if hovered == Some(VideoAction::MakeGif) => {
                 return texts.gif_hints[usize::from(self.fits_a_gif())].map(String::from);
             }
-            Stage::Ready => [texts.video_copied.into(), self.details()],
+            Stage::Ready if !self.video.is_copied => [texts.video_saved.into(), texts.copy_failed.into()],
+            Stage::Ready => [texts.recorded.into(), self.details()],
             Stage::Making { copy, done } => [texts.making[*copy as usize].into(), self.time_left_words(*done)],
-            Stage::Made { copy, bytes, is_copied, .. } => [
-                [texts.original_copied, texts.made[*copy as usize]][usize::from(*is_copied)].into(),
-                self.made_details(*copy, *bytes),
-            ],
-            Stage::Failed { copy } => [texts.not_made[*copy as usize].into(), texts.original_still_copied.into()],
+            Stage::Made { copy, is_copied: false, .. } => {
+                [texts.made_only[*copy as usize].into(), texts.copy_failed.into()]
+            }
+            Stage::Made { copy, bytes, .. } => [texts.made[*copy as usize].into(), self.made_details(*bytes)],
+            Stage::Failed { copy } => {
+                let original = [texts.copy_failed, texts.original_still_copied][usize::from(self.video.is_copied)];
+
+                [texts.not_made[*copy as usize].into(), original.into()]
+            }
         };
 
+        if hovered == Some(VideoAction::Folder) {
+            return [texts.show_in_folder.into(), self.folder()];
+        }
+
         let named = match hovered {
-            Some(VideoAction::Edit) => Some(texts.video_editor.edit),
-            Some(VideoAction::Folder) => Some(texts.open_folder),
             Some(VideoAction::Close) => Some(texts.card_actions[3]),
             Some(VideoAction::Cancel) => Some(texts.record_cancel),
             _ => None,
@@ -386,14 +373,14 @@ impl VideoCard {
             .join(DETAILS_SEPARATOR)
     }
 
-    fn made_details(&self, copy: VideoCopy, bytes: u64) -> String {
-        let before = self.video.bytes.max(1);
-        let share = HUNDRED.saturating_sub(bytes * HUNDRED / before);
+    fn made_details(&self, bytes: u64) -> String {
+        [self.clock(), megabytes(bytes, self.texts)].join(DETAILS_SEPARATOR)
+    }
 
-        self.texts.made_details[copy as usize]
-            .replace(AFTER, &megabytes(bytes, self.texts))
-            .replace(BEFORE, &megabytes(self.video.bytes, self.texts))
-            .replace(SHARE, &share.to_string())
+    fn folder(&self) -> String {
+        let folder = self.file_in_hand().parent().and_then(Path::file_name);
+
+        folder.map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
     }
 
     fn time_left_words(&self, done: f32) -> String {
@@ -449,8 +436,8 @@ impl VideoCard {
         }
     }
 
-    pub fn made(&mut self, file: PathBuf, bytes: u64) {
-        self.stage = Stage::Made { copy: self.copy_in_hand(), file, bytes, is_copied: true };
+    pub fn made(&mut self, file: PathBuf, bytes: u64, is_copied: bool) {
+        self.stage = Stage::Made { copy: self.copy_in_hand(), file, bytes, is_copied };
         self.shown_ms = 0;
     }
 
@@ -464,11 +451,9 @@ impl VideoCard {
         self.shown_ms = 0;
     }
 
-    pub fn copy(&mut self, made: bool) {
-        if let Stage::Made { is_copied, .. } = &mut self.stage {
-            *is_copied = made;
-        }
-
+    pub fn copied_the_original(&mut self, is_copied: bool) {
+        self.video.is_copied = is_copied;
+        self.stage = Stage::Ready;
         self.shown_ms = 0;
     }
 
@@ -476,16 +461,9 @@ impl VideoCard {
         &self.video.path
     }
 
-    pub fn made_file(&self) -> Option<&Path> {
+    pub fn file_in_hand(&self) -> &Path {
         match &self.stage {
-            Stage::Made { file, .. } => Some(file),
-            _ => None,
-        }
-    }
-
-    pub fn copied_file(&self) -> &Path {
-        match &self.stage {
-            Stage::Made { file, is_copied: true, .. } => file,
+            Stage::Made { file, .. } => file,
             _ => &self.video.path,
         }
     }
@@ -535,6 +513,7 @@ mod tests {
             bytes: 24_300_000,
             smaller_bytes: 14_580_000,
             smaller_share: 60,
+            is_copied: true,
         }
     }
 
@@ -571,10 +550,13 @@ mod tests {
         assert_eq!((WORK.right - place.right, WORK.bottom - place.bottom), (12, 12));
         assert_eq!(
             row.iter().map(|(action, _)| *action).collect::<Vec<_>>(),
-            [VideoAction::Shrink, VideoAction::MakeGif]
+            [VideoAction::Edit, VideoAction::Shrink, VideoAction::MakeGif]
         );
-        assert_eq!([row[0].1.left, row[0].1.right, row[1].1.left, row[1].1.right], [6, 208, 214, 274]);
-        assert_eq!([row[0].1.height(), row[1].1.height()], [32, 32]);
+        assert_eq!((row[0].1.left, row[2].1.right), (6, 274));
+        assert!(row.windows(2).all(|pair| pair[1].1.left - pair[0].1.right == ROW_SPACING));
+        assert!(row.iter().all(|(_, area)| area.height() == ROW_HEIGHT));
+        assert_eq!(card.row_look(VideoAction::Edit), RowLook::Primary);
+        assert_eq!(card.row_look(VideoAction::Shrink), RowLook::Quiet);
         assert!(card.labels().iter().all(|(_, line)| line.bottom < row[0].1.top));
         assert_eq!(card.size().height - row[0].1.bottom, 6);
         assert!(card.badge().right < card.picture().right && card.badge().bottom < card.picture().bottom);
@@ -584,13 +566,13 @@ mod tests {
     #[test]
     fn the_words_say_what_was_copied_and_explain_the_button_under_the_pointer() {
         let mut card = card();
-        assert_eq!(words(&card), ["Gravação copiada", "00:42 · 1920 × 1080 · 24,3 MB"]);
+        assert_eq!(words(&card), ["Gravação salva e copiada", "00:42 · 1920 × 1080 · 24,3 MB"]);
 
         hover(&mut card, VideoAction::Shrink);
         assert_eq!(words(&card), ["Cópia com 60% do tamanho", "uns 14,6 MB · o original fica"]);
 
         hover(&mut card, VideoAction::Folder);
-        assert_eq!(words(&card)[0], "Abrir a pasta");
+        assert_eq!(words(&card), ["Mostrar na pasta", "Videos"]);
 
         hover(&mut card, VideoAction::Close);
         assert_eq!(words(&card)[0], "Fechar");
@@ -620,32 +602,41 @@ mod tests {
         assert_eq!(words(&card)[0], "Cancelar");
 
         card.cancel();
-        assert_eq!(card.row_buttons()[0].0, VideoAction::Shrink);
+        assert_eq!(card.row_buttons()[1].0, VideoAction::Shrink);
     }
 
     #[test]
-    fn when_shrunk_both_copies_can_be_copied_and_the_copied_one_is_the_blue_button() {
+    fn when_shrunk_the_smaller_copy_is_copied_and_the_original_can_be_copied_back() {
         let mut card = card();
         card.start_making(VideoCopy::Smaller);
         card.pass(4_000);
-        card.made(PathBuf::from("C:\\Videos\\Gravação (menor).mp4"), 5_200_000);
+        card.made(PathBuf::from("C:\\Videos\\Gravação (menor).mp4"), 5_200_000, true);
 
         let row: Vec<VideoAction> = card.row_buttons().into_iter().map(|(action, _)| action).collect();
-        assert_eq!(row, [VideoAction::CopyMade, VideoAction::CopyOriginal]);
-        assert_eq!(words(&card), ["Cópia menor copiada", "5,2 MB · era 24,3 MB · −79%"]);
-        assert_eq!(card.row_look(VideoAction::CopyMade), RowLook::Primary);
+        assert_eq!(row, [VideoAction::Edit, VideoAction::CopyOriginal]);
+        assert_eq!(words(&card), ["Cópia menor copiada", "00:42 · 5,2 MB"]);
         assert!(card.check_mark().is_some());
-        assert_eq!(card.copied_file(), Path::new("C:\\Videos\\Gravação (menor).mp4"));
+        assert_eq!(card.file_in_hand(), Path::new("C:\\Videos\\Gravação (menor).mp4"));
 
-        card.copy(false);
-        assert_eq!(words(&card)[0], "Original copiado");
-        assert_eq!(card.row_look(VideoAction::CopyOriginal), RowLook::Primary);
-        assert_eq!(card.row_look(VideoAction::CopyMade), RowLook::Quiet);
+        card.copied_the_original(true);
+        assert_eq!(words(&card)[0], "Gravação salva e copiada");
+        assert_eq!(card.row_buttons().len(), 3);
         assert!(card.check_mark().is_none());
-        assert_eq!(card.copied_file(), Path::new("C:\\Videos\\Gravação.mp4"));
+        assert_eq!(card.file_in_hand(), Path::new("C:\\Videos\\Gravação.mp4"));
+    }
 
-        let [small, original] = [card.row_buttons()[0].1, card.row_buttons()[1].1];
-        assert_eq!((original.left - small.right, small.width(), original.width()), (6, 131, 131));
+    #[test]
+    fn a_copy_that_fails_is_told_and_the_file_stays_in_hand() {
+        let size = Size { width: 1920, height: 1080 };
+        let video = RecordedVideo { is_copied: false, ..video() };
+        let mut card = VideoCard::new(video, size, Scale::from_dpi(96), texts(Language::Portuguese), 26);
+        assert_eq!(words(&card), ["Gravação salva", "Não foi possível copiar"]);
+
+        card.start_making(VideoCopy::Gif);
+        card.made(PathBuf::from("C:\\Videos\\Gravação.gif"), 1, false);
+        assert_eq!(words(&card), ["GIF salvo", "Não foi possível copiar"]);
+        assert!(card.check_mark().is_none());
+        assert_eq!(card.file_in_hand(), Path::new("C:\\Videos\\Gravação.gif"));
     }
 
     #[test]
@@ -659,14 +650,10 @@ mod tests {
         card.start_making(VideoCopy::Gif);
         assert_eq!(words(&card), ["Fazendo o GIF", "calculando quanto falta"]);
 
-        card.made(PathBuf::from("C:\\Videos\\Gravação.gif"), 2_200_000);
-        assert_eq!(words(&card), ["GIF copiado", "2,2 MB · o vídeo tem 24,3 MB"]);
-        assert_eq!(card.row_label(VideoAction::CopyMade), "Copiar o GIF");
-        assert_eq!(card.copied_file(), Path::new("C:\\Videos\\Gravação.gif"));
-
-        card.copy(false);
-        assert_eq!(words(&card)[0], "Original copiado");
-        assert_eq!(card.copied_file(), Path::new("C:\\Videos\\Gravação.mp4"));
+        card.made(PathBuf::from("C:\\Videos\\Gravação.gif"), 2_200_000, true);
+        assert_eq!(words(&card), ["GIF copiado", "00:42 · 2,2 MB"]);
+        assert_eq!(card.row_label(VideoAction::CopyOriginal), "Copiar o original");
+        assert_eq!(card.file_in_hand(), Path::new("C:\\Videos\\Gravação.gif"));
     }
 
     #[test]
@@ -677,7 +664,7 @@ mod tests {
         let gif = button(&card, VideoAction::MakeGif).unwrap().center();
         hover(&mut card, VideoAction::MakeGif);
 
-        assert_eq!(words(&card), ["GIF só até 1 minuto", "corte antes no lápis"]);
+        assert_eq!(words(&card), ["GIF só até 1 minuto", "corte antes em Editar"]);
         assert_eq!(card.row_look(VideoAction::MakeGif), RowLook::Dimmed);
         assert_eq!((card.cursor_at(gif), card.copy_asked_by(VideoAction::MakeGif)), (Cursor::Arrow, None));
     }
@@ -700,13 +687,13 @@ mod tests {
 
         assert_eq!(words(&card), ["Não foi possível comprimir", "o original continua copiado"]);
         assert_eq!(card.row_buttons()[0].0, VideoAction::Retry);
-        assert_eq!(card.copied_file(), Path::new("C:\\Videos\\Gravação.mp4"));
+        assert_eq!(card.file_in_hand(), Path::new("C:\\Videos\\Gravação.mp4"));
     }
 
     #[test]
-    fn the_card_leaves_five_seconds_after_the_last_change_unless_the_pointer_is_on_it() {
+    fn the_card_leaves_fifteen_seconds_after_the_last_change_unless_the_pointer_is_on_it() {
         let mut card = card();
-        assert!(!card.pass(2_500));
+        assert!(!card.pass(7_500));
         assert_eq!(card.time_left(), 0.5);
 
         card.point_at(Some(card.preview().center()));
@@ -714,12 +701,12 @@ mod tests {
         card.point_at(None);
 
         card.start_making(VideoCopy::Smaller);
-        card.made(PathBuf::from("C:\\Videos\\menor.mp4"), 1);
+        card.made(PathBuf::from("C:\\Videos\\menor.mp4"), 1, true);
         assert_eq!(card.time_left(), 1.0);
-        assert!(!card.pass(4_000));
-        card.copy(false);
+        assert!(!card.pass(14_000));
+        card.copied_the_original(true);
         assert_eq!(card.time_left(), 1.0);
-        assert!(card.pass(5_000));
+        assert!(card.pass(15_000));
     }
 
     #[test]

@@ -38,7 +38,10 @@ pub const STACKED: Icon = Icon(stacked);
 pub const IN_A_GRID: Icon = Icon(in_a_grid);
 pub const PASTE: Icon = Icon(paste);
 pub const STRIP: Icon = Icon(strip);
-pub const NO_MARK: Icon = Icon(no_mark);
+pub const DUPLICATE: Icon = Icon(duplicate);
+pub const SHADOWED: Icon = Icon(shadowed);
+pub const PIECES: [Icon; 2] = [Icon(upper_piece), Icon(lower_piece)];
+pub const CORNER: Icon = Icon(corner);
 pub const TEAR: Icon = Icon(tear);
 pub const DASHED: Icon = Icon(dashed);
 pub const UNDO: Icon = Icon(undo);
@@ -81,7 +84,6 @@ pub const POWER: Icon = Icon(power);
 pub const SLIDERS: Icon = Icon(sliders);
 pub const KEYBOARD: Icon = Icon(keyboard);
 pub const FOLDER: Icon = Icon(folder);
-pub const SHRINK: Icon = Icon(shrink);
 pub const MORE: Icon = Icon(more);
 pub const SPEAKER: Icon = Icon(speaker);
 pub const SPEAKER_OFF: Icon = Icon(speaker_off);
@@ -301,9 +303,28 @@ fn strip(path: &mut PathBuilder) {
     }
 }
 
-fn no_mark(path: &mut PathBuilder) {
-    path.push_circle(12.0, 12.0, 7.5);
-    lines(path, &[at(6.7, 17.3), at(17.3, 6.7)]);
+fn duplicate(path: &mut PathBuilder) {
+    closed(path, &[at(9.0, 9.0), at(20.0, 9.0), at(20.0, 20.0), at(9.0, 20.0)]);
+    lines(path, &[at(5.0, 15.0), at(4.0, 15.0), at(4.0, 4.0), at(15.0, 4.0), at(15.0, 5.0)]);
+    lines(path, &[at(14.5, 12.0), at(14.5, 17.0)]);
+    lines(path, &[at(12.0, 14.5), at(17.0, 14.5)]);
+}
+
+fn upper_piece(path: &mut PathBuilder) {
+    push_rounded(path, at(4.0, 3.0), at(20.0, 11.4), 2.0);
+}
+
+fn lower_piece(path: &mut PathBuilder) {
+    push_rounded(path, at(4.0, 12.6), at(20.0, 21.0), 2.0);
+}
+
+fn corner(path: &mut PathBuilder) {
+    closed(path, &[at(GRID, 0.0), at(GRID, GRID), at(0.0, GRID)]);
+}
+
+fn shadowed(path: &mut PathBuilder) {
+    closed(path, &[at(4.0, 4.0), at(16.0, 4.0), at(16.0, 16.0), at(4.0, 16.0)]);
+    lines(path, &[at(8.5, 20.0), at(20.0, 20.0), at(20.0, 8.5)]);
 }
 
 fn tear(path: &mut PathBuilder) {
@@ -528,13 +549,6 @@ fn restore(path: &mut PathBuilder) {
     lines(path, &[at(9.0, 9.0), at(9.0, 6.0), at(18.0, 6.0), at(18.0, 15.0), at(15.0, 15.0)]);
 }
 
-fn shrink(path: &mut PathBuilder) {
-    lines(path, &[at(4.0, 14.0), at(10.0, 14.0), at(10.0, 20.0)]);
-    lines(path, &[at(10.0, 14.0), at(4.0, 20.0)]);
-    lines(path, &[at(20.0, 10.0), at(14.0, 10.0), at(14.0, 4.0)]);
-    lines(path, &[at(14.0, 10.0), at(20.0, 4.0)]);
-}
-
 fn close(path: &mut PathBuilder) {
     lines(path, &[at(6.0, 6.0), at(18.0, 18.0)]);
     lines(path, &[at(18.0, 6.0), at(6.0, 18.0)]);
@@ -735,7 +749,8 @@ mod tests {
         IN_A_GRID,
         PASTE,
         STRIP,
-        NO_MARK,
+        DUPLICATE,
+        SHADOWED,
         TEAR,
         DASHED,
         SPEAKER,
@@ -793,7 +808,6 @@ mod tests {
         SLIDERS,
         KEYBOARD,
         FOLDER,
-        SHRINK,
         DIGITS[0],
         DIGITS[1],
         DIGITS[2],

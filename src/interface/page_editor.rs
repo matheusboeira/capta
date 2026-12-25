@@ -83,6 +83,9 @@ fn pinned_over(place: Rect, kit: &Rc<PinKit>, look: PinLook) -> Pinning {
     Box::new(move |window, picture, _viewport| {
         let pin = Pin::new(picture.original.size(), look, editor_window::scale_of(window), kit.fonts.clone());
         let pin = pin_window::over_place(pin.around(picture.paper()), place);
+        let capture_kit = app_window::capture_kit(kit.app_window).filter(|_| !picture.is_saved.get());
+        capture_kit.into_iter().for_each(|capture_kit| capture_kit.kept_copies.keep(&picture.picture()));
         pin_window::show_over(window, kit, pin, picture);
+        pin_window::say_it_is_pinned(window);
     })
 }

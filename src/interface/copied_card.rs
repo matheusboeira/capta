@@ -8,7 +8,7 @@ use windows::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
         System::SystemInformation::GetTickCount64,
         UI::{
-            Input::KeyboardAndMouse::DragDetect,
+            Input::KeyboardAndMouse::{DragDetect, GetKeyState, VK_LBUTTON},
             WindowsAndMessaging::{
                 FindWindowW, KillTimer, SW_HIDE, SW_SHOWNOACTIVATE, SetTimer, ShowWindow, WM_LBUTTONDOWN, WM_LBUTTONUP,
                 WM_MOUSEMOVE, WM_SETCURSOR, WM_TIMER, WNDCLASS_STYLES,
@@ -134,7 +134,7 @@ unsafe extern "system" fn card_proc(window: HWND, id: u32, wparam: WPARAM, lpara
 
     if id == WM_LBUTTONDOWN {
         hold(window, point_from(lparam));
-        drag_out(window, point_from(lparam));
+        take_the_picture(window, point_from(lparam));
         return LRESULT(0);
     }
 
@@ -147,7 +147,7 @@ fn hold(window: HWND, at: Point) {
     }
 }
 
-fn drag_out(window: HWND, at: Point) {
+fn take_the_picture(window: HWND, at: Point) {
     let state = window_state::state_of::<CardWindow>(window);
 
     let Some(card) = state.filter(|card| card.card.borrow().is_dragged_from(card.on_card(at))) else {
@@ -156,10 +156,17 @@ fn drag_out(window: HWND, at: Point) {
 
     let grabbed = at.translated(client_origin(window));
 
-    if !unsafe { DragDetect(window, POINT { x: grabbed.x, y: grabbed.y }) }.as_bool() {
+    if unsafe { DragDetect(window, POINT { x: grabbed.x, y: grabbed.y }) }.as_bool() {
+        drag_out(window, card);
         return;
     }
 
+    if unsafe { GetKeyState(VK_LBUTTON.0.into()) } >= 0 {
+        card.act(window, CardAction::Draw);
+    }
+}
+
+fn drag_out(window: HWND, card: &CardWindow) {
     let (app_window, kit, picture, place) =
         (card.app_window, Rc::clone(&card.kit), Rc::clone(&card.picture), card.place);
     let _ = unsafe { KillTimer(Some(window), COUNT_TIMER) };
@@ -228,6 +235,12 @@ impl CardWindow {
 
     fn click(&self, window: HWND, at: Point) -> Option<LRESULT> {
         let action = self.press.finish(self.card.borrow().action_at(at))?;
+        self.act(window, action);
+
+        HANDLED
+    }
+
+    fn act(&self, window: HWND, action: CardAction) {
         let (app_window, kit, picture, place) =
             (self.app_window, Rc::clone(&self.kit), Rc::clone(&self.picture), self.place);
         put_away(window);
@@ -237,8 +250,6 @@ impl CardWindow {
         }
 
         window_state::close(window);
-
-        HANDLED
     }
 
     fn on_card(&self, at: Point) -> Point {
@@ -269,7 +280,7 @@ fn put_away(window: HWND) {
 fn destination_of(action: CardAction, kit: &CaptureKit) -> Option<Rc<dyn Destination>> {
     match action {
         CardAction::Draw => Some(Rc::clone(&kit.drawings)),
-        CardAction::Pin => Some(Rc::clone(&kit.destinations.pins)),
+        CardAction::Pin => Some(Rc::clone(&kit.pins_as_is)),
         CardAction::Save => Some(Rc::clone(&kit.destinations.file)),
         CardAction::Close => None,
     }

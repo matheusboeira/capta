@@ -7,9 +7,11 @@ use crate::domain::{
     surroundings::Surroundings,
 };
 
-const BUTTON: Size = Size { width: 30, height: 26 };
-const PADDING: i32 = 3;
-const GAP: i32 = 10;
+const BUTTON: i32 = 28;
+const BUTTONS_GAP: i32 = 2;
+const HEIGHT: i32 = 34;
+const PADDING: i32 = 5;
+const GAP: i32 = 8;
 const SCREEN_MARGIN: i32 = 8;
 const TIP_MARGIN: i32 = 4;
 const DIVIDER: Size = Size { width: 1, height: 18 };
@@ -98,7 +100,7 @@ impl Pill {
             action,
             area,
             is_hovered: self.hovered == Some(action),
-            is_lit: false,
+            is_primary: false,
             is_done: self.done == Some(action),
             text: None,
         };
@@ -143,28 +145,26 @@ impl Pill {
     }
 
     fn size(&self) -> Size {
-        let padding = self.scale.px(PADDING);
-        let button = self.button();
-        let width = 2 * padding + (TOOLS.len() + WINDOW_ONES.len()) as i32 * button.width + self.divider_room();
+        let buttons = (TOOLS.len() + WINDOW_ONES.len()) as i32 * self.step() - self.scale.px(BUTTONS_GAP);
 
-        Size { width, height: 2 * padding + button.height }
+        Size {
+            width: 2 * self.scale.px(PADDING) + buttons + self.divider_room(),
+            height: self.scale.px(HEIGHT),
+        }
     }
 
     fn places(&self) -> Vec<(CaptionAction, Rect)> {
-        let padding = self.scale.px(PADDING);
-        let button = self.button();
-        let corner = self.panel.origin().translated(Point { x: padding, y: padding });
-        let after_the_divider = [0, self.divider_room()];
-        let tools = TOOLS.into_iter().map(|action| (action, after_the_divider[0]));
-        let window_ones = WINDOW_ONES.into_iter().map(|action| (action, after_the_divider[1]));
-        let x_of = |index: i32, shift: i32| corner.x + index * button.width + shift;
+        let side = self.scale.px(BUTTON);
+        let button = Size { width: side, height: side };
+        let top = self.panel.top + (self.panel.height() - side) / 2;
+        let tools = TOOLS.into_iter().map(|action| (action, 0));
+        let window_ones = WINDOW_ONES.into_iter().map(|action| (action, self.divider_room()));
+        let left_of = |index: i32, shift: i32| self.panel.left + self.scale.px(PADDING) + index * self.step() + shift;
+        let placed = tools.chain(window_ones).zip(0..);
 
-        let placed = tools
-            .chain(window_ones)
-            .zip(0..)
-            .map(|((action, shift), index)| (action, Rect::sized(Point { x: x_of(index, shift), ..corner }, button)));
-
-        placed.collect()
+        placed
+            .map(|((action, shift), index)| (action, Rect::sized(Point { x: left_of(index, shift), y: top }, button)))
+            .collect()
     }
 
     fn divider(&self) -> Rect {
@@ -173,10 +173,10 @@ impl Pill {
             height: self.scale.px(DIVIDER.height),
         };
 
-        let tools_width = self.scale.px(PADDING) + TOOLS.len() as i32 * self.button().width;
+        let after_the_tools = self.scale.px(PADDING) + TOOLS.len() as i32 * self.step();
 
         let origin = Point {
-            x: self.panel.left + tools_width + self.scale.px(DIVIDER_GAP),
+            x: self.panel.left + after_the_tools + self.scale.px(DIVIDER_GAP),
             y: self.panel.top + (self.panel.height() - size.height) / 2,
         };
 
@@ -184,14 +184,11 @@ impl Pill {
     }
 
     fn divider_room(&self) -> i32 {
-        2 * self.scale.px(DIVIDER_GAP) + self.scale.px(DIVIDER.width)
+        2 * self.scale.px(DIVIDER_GAP) + self.scale.px(DIVIDER.width) + self.scale.px(BUTTONS_GAP)
     }
 
-    fn button(&self) -> Size {
-        Size {
-            width: self.scale.px(BUTTON.width),
-            height: self.scale.px(BUTTON.height),
-        }
+    fn step(&self) -> i32 {
+        self.scale.px(BUTTON) + self.scale.px(BUTTONS_GAP)
     }
 }
 
@@ -230,10 +227,10 @@ mod tests {
                 CaptionAction::Close
             ]
         );
-        assert_eq!((buttons.panel.right, buttons.panel.bottom), (600, -10));
-        assert_eq!(buttons.panel.size(), Size { width: 6 + 5 * 30 + 7, height: 32 });
-        assert_eq!((close.right, close.top, minimize.right), (597, -39, close.left));
-        assert_eq!((buttons.divider.left - more.right, minimize.left - buttons.divider.right), (3, 3));
+        assert_eq!((buttons.panel.right, buttons.panel.bottom), (600, -8));
+        assert_eq!(buttons.panel.size(), Size { width: 167, height: 34 });
+        assert_eq!((close.right, close.top, minimize.right), (595, -39, close.left - 2));
+        assert_eq!((buttons.divider.left - more.right, minimize.left - buttons.divider.right), (5, 5));
     }
 
     #[test]
@@ -242,8 +239,8 @@ mod tests {
         let highest = beside(PIN, Rect { top: -50, ..SCREEN }).buttons().panel;
         let whole = beside(PIN, PIN).buttons().panel;
 
-        assert_eq!((high.top, highest.bottom), (340, -10));
-        assert_eq!((whole.right, whole.top), (592, 18));
+        assert_eq!((high.top, highest.bottom), (338, -8));
+        assert_eq!((whole.right, whole.top), (592, 16));
     }
 
     #[test]
@@ -292,7 +289,7 @@ mod tests {
         let of = |pill: &Pill| pill.place_beyond(TIP, 500);
 
         assert_eq!(of(&above), Rect { left: 450, top: -72, right: 550, bottom: -48 });
-        assert_eq!((of(&below).top, of(&cramped).top), (378, -4));
+        assert_eq!((of(&below).top, of(&cramped).top), (378, -2));
         assert_eq!(above.place_beyond(TIP, 1410).right, 1416);
     }
 
@@ -301,7 +298,7 @@ mod tests {
         let above = beside(PIN, SCREEN).place_across_the_pin(TIP);
         let below = beside(PIN, Rect { top: -20, ..SCREEN }).place_across_the_pin(TIP);
 
-        assert_eq!((above.top, above.right), (340, 600));
+        assert_eq!((above.top, above.right), (338, 600));
         assert_eq!(below.top, 378);
     }
 }

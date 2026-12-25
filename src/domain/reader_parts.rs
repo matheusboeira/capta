@@ -7,7 +7,7 @@ pub const READER_PARTS: &[ReaderPart] = &[
         file: "capta-reader-1.exe",
         bytes: 9_553_408,
         sha256: "0faa5595b3bbea2db212873d40e33d7f45428d675cb3bc6e51ef72bcd6654f44",
-        names: ["Leitura de texto melhor", "Better text reading"],
+        names: ["Copiar o texto da tela", "Copy the text on the screen"],
     },
     ReaderPart {
         file: "reader-chinese-japanese-1.pack",

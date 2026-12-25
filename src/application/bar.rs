@@ -29,6 +29,7 @@ const OPTIONS_LEFT: i32 = 5;
 const OPTIONS_RIGHT: i32 = 7;
 const DIVIDER: Size = Size { width: 1, height: 18 };
 const DISTANCE: i32 = 10;
+const COLUMN_TITLE_HEIGHT: f32 = 11.5;
 const TEXT_HEIGHT: i32 = 12;
 const WORD_PADDING: i32 = 9;
 const KEY_GAP: i32 = 6;
@@ -140,6 +141,15 @@ impl Bar {
     }
 
     pub fn title(&self, subject: Subject, area: Rect) -> OptionsTitle {
+        if self.look() == BarLook::Column {
+            let text_height = self.scale.nearest_px(COLUMN_TITLE_HEIGHT);
+            let text = self.texts.strip.seam;
+            let left = area.left + (area.width() - self.measure.measure(text, text_height).width) / 2;
+            let name = Label { text: text.into(), area: Rect { left, ..area }, text_height };
+
+            return OptionsTitle { name, key: None };
+        }
+
         let (name, key) = self.name_and_key(subject);
         let text_height = self.scale.px(TEXT_HEIGHT);
         let name_area = Rect { right: area.left + self.width_of(name), ..area };

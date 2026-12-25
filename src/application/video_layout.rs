@@ -20,35 +20,39 @@ const SWATCH: i32 = 24;
 const SWATCHES_IN_A_ROW: usize = 2;
 const SIZE_CELL: Size = Size { width: 26, height: 24 };
 const FOOT_CELL: i32 = 34;
-const PANEL_HEIGHT: i32 = 252;
+const PANEL_HEIGHT: i32 = 256;
 const PANEL_LINE: i32 = 1;
-const TRANSPORT_HEIGHT: i32 = 54;
+const TRANSPORT_HEIGHT: i32 = 52;
 const PICTURE_ROOM: i32 = 35;
-const TRACK_INSET: i32 = 48;
-const RIGHT_MARGIN: i32 = 24;
-const STRIP_TOP: i32 = 20;
+const TRACK_INSET: i32 = 52;
+const RIGHT_MARGIN: i32 = 20;
+const STRIP_TOP: i32 = 22;
 const STRIP_HEIGHT: i32 = 54;
-const WAVE_HEIGHT: i32 = 24;
+const WAVE_HEIGHT: i32 = 28;
+const TAG_LEFT: i32 = 24;
+const TAG_TOP: i32 = 3;
+const TAG_PADDING: i32 = 9;
+const TAG_HEIGHT: i32 = 18;
 const FRAME_REACH: i32 = 2;
 const HANDLE_WIDTH: i32 = 14;
-const LANES_TOP: i32 = 105;
-const LANES_HEIGHT: i32 = 81;
+const LANES_TOP: i32 = 108;
+const LANES_HEIGHT: i32 = 84;
 const LANES_OVERHANG: i32 = 12;
-const LANE: i32 = 27;
+const LANE: i32 = 28;
 const LANE_PADDING: i32 = 2;
-const BAR_HEIGHT: i32 = 23;
+const BAR_HEIGHT: i32 = 24;
 const BAR_END: i32 = 6;
 const SMALLEST_BAR: i32 = 14;
-const HEAD_TOP: i32 = 14;
-const HEAD_LENGTH: i32 = 170;
+const HEAD_TOP: i32 = 12;
+const HEAD_LENGTH: i32 = 180;
 const HEAD_WIDTH: i32 = 2;
 const HEAD_KNOB: i32 = 12;
 const HEAD_KNOB_RISE: i32 = 4;
-const ICON_LEFT: i32 = 15;
-const ICON_SIDE: i32 = 17;
-const STRIP_ICON_TOP: i32 = 37;
-const LANES_ICON_TOP: i32 = 108;
-const SOUND_BUTTON: Rect = Rect { left: 9, top: 69, right: 39, bottom: 97 };
+const ICON_LEFT: i32 = 19;
+const ICON_SIDE: i32 = 14;
+const STRIP_ICON_TOP: i32 = 36;
+const LANES_ICON_TOP: i32 = 112;
+const SOUND_BUTTON: Rect = Rect { left: 11, top: 68, right: 41, bottom: 98 };
 const LEAST_TICK_GAP: i32 = 80;
 
 struct Density {
@@ -301,6 +305,19 @@ impl EditorLayout {
         self.band(STRIP_TOP + STRIP_HEIGHT, WAVE_HEIGHT)
     }
 
+    pub fn silent_tag(&self, cut: Stay, words_width: i32) -> Option<Rect> {
+        let corner = Point {
+            x: self.x_of(cut.from) + self.px(TAG_LEFT),
+            y: self.wave().top + self.px(TAG_TOP),
+        };
+        let size = Size {
+            width: words_width + 2 * self.px(TAG_PADDING),
+            height: self.px(TAG_HEIGHT),
+        };
+
+        Some(Rect::sized(corner, size)).filter(|tag| tag.right + self.px(TAG_LEFT) <= self.x_of(cut.to))
+    }
+
     pub fn track(&self) -> Rect {
         self.ruler().union(self.wave())
     }
@@ -476,10 +493,11 @@ mod tests {
         let editor = layout(1280, 800);
         let middles = |areas: [Rect; 3]| areas.map(|area| area.center().y);
 
-        assert_eq!(editor.desk(), rect(56, 36, 1280, 548));
-        assert_eq!(editor.picture().size(), Size { width: 848, height: 477 });
-        assert_eq!(editor.strip(), rect(104, 623, 1256, 677));
-        assert_eq!(editor.wave(), rect(104, 677, 1256, 701));
+        assert_eq!(editor.desk(), rect(56, 36, 1280, 544));
+        assert_eq!(editor.picture().size(), Size { width: 841, height: 473 });
+        assert_eq!(editor.strip(), rect(108, 619, 1260, 673));
+        assert_eq!(editor.wave(), rect(108, 673, 1260, 701));
+        assert_eq!(editor.sound_button(), rect(67, 665, 97, 695));
         assert_eq!(middles([0, 1, 7].map(|index| editor.tool(index))), [63, 103, 343]);
         assert_eq!(middles([0, 2, 6].map(|index| editor.color(TOOLS, index))), [391, 415, 463]);
         assert_eq!(middles([0, 1, 2].map(|index| editor.size_cell(TOOLS, COLORS, index))), [504, 530, 556]);
@@ -497,11 +515,20 @@ mod tests {
     }
 
     #[test]
+    fn the_silent_tag_stands_inside_the_cut_and_leaves_when_there_is_no_room() {
+        let editor = layout(1280, 800);
+        let tag = |from, to| editor.silent_tag(Stay { from, to }, 46);
+
+        assert_eq!(tag(1_000, LENGTH), Some(rect(180, 676, 244, 694)));
+        assert_eq!(tag(1_000, 3_000), None);
+    }
+
+    #[test]
     fn a_time_and_its_place_on_the_track_lead_to_each_other() {
         let editor = layout(1280, 800);
 
-        assert_eq!([editor.x_of(0), editor.x_of(1_000), editor.x_of(LENGTH)], [104, 152, 1256]);
-        assert_eq!([editor.time_at(152), editor.time_at(-90), editor.time_at(9_000)], [1_000, 0, LENGTH]);
+        assert_eq!([editor.x_of(0), editor.x_of(1_000), editor.x_of(LENGTH)], [108, 156, 1260]);
+        assert_eq!([editor.time_at(156), editor.time_at(-90), editor.time_at(9_000)], [1_000, 0, LENGTH]);
         assert_eq!(editor.ticks().len(), 13);
         assert_eq!(editor.strip_slots().len(), 12);
     }
@@ -521,10 +548,10 @@ mod tests {
     fn three_lanes_fit_and_a_fourth_scrolls() {
         let editor = layout(1280, 800);
 
-        assert_eq!([editor.farthest_scroll(3), editor.farthest_scroll(5)], [0, 54]);
-        assert_eq!([editor.scroll_to_show(0), editor.scroll_to_show(3)], [0, 27]);
+        assert_eq!([editor.farthest_scroll(3), editor.farthest_scroll(5)], [0, 56]);
+        assert_eq!([editor.scroll_to_show(0), editor.scroll_to_show(3)], [0, 28]);
         assert!(editor.lanes_thumb(3, 0).is_none());
-        assert_eq!(editor.lanes_thumb(5, 54).unwrap().bottom, editor.lanes().bottom);
+        assert_eq!(editor.lanes_thumb(5, 56).unwrap().bottom, editor.lanes().bottom);
     }
 
     #[test]

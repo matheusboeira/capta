@@ -15,6 +15,14 @@ pub enum UpdateFailure {
     Replacement,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Installation {
+    #[default]
+    Idle,
+    Downloading(Version),
+    Failed(UpdateFailure),
+}
+
 pub struct Updates {
     feed: Box<dyn ReleaseFeed>,
     signature: Box<dyn SignatureCheck>,

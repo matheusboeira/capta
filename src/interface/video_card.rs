@@ -1,6 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
-    path::{Path, PathBuf},
+    path::PathBuf,
     rc::Rc,
     time::Duration,
 };
@@ -65,6 +65,7 @@ pub struct Recorded {
     pub size: Size,
     pub length: Duration,
     pub first_frame: Option<Image>,
+    pub is_copied: bool,
 }
 
 struct VideoWindow {
@@ -116,6 +117,7 @@ fn open(kit: Rc<RecordKit>, recorded: Recorded, texts: &'static Texts) -> Result
         path: recorded.path,
         size: recorded.size,
         length: recorded.length,
+        is_copied: recorded.is_copied,
     };
 
     let clock_width = kit.fonts.measure(&clock(recorded.length), scale.px(BADGE_TEXT)).width;
@@ -141,10 +143,6 @@ fn open(kit: Rc<RecordKit>, recorded: Recorded, texts: &'static Texts) -> Result
     unsafe { SetTimer(Some(window), COUNT_TIMER, COUNT_MS, None) };
 
     Ok(())
-}
-
-fn copy(card: HWND, file: &Path) {
-    let _ = clipboard::copy_file(card, file);
 }
 
 fn blank(size: Size) -> Image {
@@ -190,7 +188,7 @@ fn drag_out(window: HWND, at: Point) {
         return;
     }
 
-    let file = card.card.borrow().copied_file().to_path_buf();
+    let file = card.card.borrow().file_in_hand().to_path_buf();
 
     if file_drag::drag_file(&file) {
         window_state::close(window);
@@ -237,8 +235,8 @@ impl VideoWindow {
             Some(Shrinking::Done(file)) => {
                 self.job.replace(None);
                 let bytes = std::fs::metadata(&file).map_or(0, |file| file.len());
-                copy(window, &file);
-                card.made(file, bytes);
+                let is_copied = clipboard::copy_file(window, &file).is_ok();
+                card.made(file, bytes, is_copied);
             }
             Some(Shrinking::Failed) => {
                 self.job.replace(None);
@@ -278,10 +276,9 @@ impl VideoWindow {
         match action {
             VideoAction::Shrink | VideoAction::MakeGif | VideoAction::Retry => self.start_making(action),
             VideoAction::Cancel => self.cancel(),
-            VideoAction::CopyMade => self.copy_back(window, true),
-            VideoAction::CopyOriginal => self.copy_back(window, false),
+            VideoAction::CopyOriginal => self.copy_the_original(window),
             VideoAction::Folder => {
-                let _ = explorer::select_in_folder(self.card.borrow().copied_file());
+                let _ = explorer::select_in_folder(self.card.borrow().file_in_hand());
             }
             VideoAction::Edit => {
                 self.open_the_editor(window);
@@ -344,14 +341,10 @@ impl VideoWindow {
         self.card.borrow_mut().cancel();
     }
 
-    fn copy_back(&self, window: HWND, made: bool) {
+    fn copy_the_original(&self, window: HWND) {
         let mut card = self.card.borrow_mut();
-        let file = [Some(card.original()), card.made_file()][usize::from(made)].map(Path::to_path_buf);
-
-        if let Some(file) = file {
-            copy(window, &file);
-            card.copy(made);
-        }
+        let is_copied = clipboard::copy_file(window, card.original()).is_ok();
+        card.copied_the_original(is_copied);
     }
 
     fn on_card(&self, at: Point) -> Point {

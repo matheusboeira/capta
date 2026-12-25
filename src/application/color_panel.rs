@@ -352,6 +352,14 @@ impl ColorLook<'_> {
         words.lines().zip(0..).map(|(line, index)| self.label(line, line_at(index), HINT_HEIGHT)).collect()
     }
 
+    pub fn phrase(&self, text: &str, area: Rect, height: f32) -> Label {
+        Label {
+            text: text.to_owned(),
+            area,
+            text_height: self.scale.nearest_px(height),
+        }
+    }
+
     pub fn label(&self, text: &str, area: Rect, height: i32) -> Label {
         Label {
             text: text.to_owned(),

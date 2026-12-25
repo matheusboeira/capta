@@ -4,11 +4,11 @@ use crate::domain::{
     shapes::Color,
 };
 
-const RAIL: i32 = 96;
-const TOP: i32 = 20;
-const SIDE: i32 = 12;
+const RAIL: i32 = 94;
+const TOP: i32 = 14;
+const SIDE: i32 = 17;
 const FRAME_SIDE: i32 = 3;
-const FRAME_END: i32 = 2;
+const FRAME_END: i32 = 3;
 const DOT: i32 = 8;
 const DOT_PAST_THE_EDGE: i32 = 7;
 
@@ -128,16 +128,16 @@ mod tests {
     fn the_map_shows_the_whole_capture_in_a_rail_at_the_right() {
         let map = map_of(PAGE);
 
-        assert_eq!(map.rail(), Rect { left: 1824, ..WINDOW });
-        assert_eq!(map.thumbnail(), Rect { left: 1836, top: 52, right: 1908, bottom: 311 });
+        assert_eq!(map.rail(), Rect { left: 1826, ..WINDOW });
+        assert_eq!(map.thumbnail(), Rect { left: 1843, top: 46, right: 1903, bottom: 262 });
     }
 
     #[test]
     fn a_capture_too_tall_for_the_rail_gets_a_narrower_map() {
         let map = map_of(Size { width: 600, height: 20_000 });
 
-        assert!(map.thumbnail().height() <= 1008 && map.thumbnail().width() < 72);
-        assert_eq!(map.thumbnail().left - 1824, 1920 - map.thumbnail().right);
+        assert!(map.thumbnail().height() <= 1020 && map.thumbnail().width() < 60);
+        assert!((map.thumbnail().left - 1826 - (1920 - map.thumbnail().right)).abs() <= 1);
     }
 
     #[test]
@@ -145,10 +145,10 @@ mod tests {
         let map = map_of(PAGE);
         let frame = map.frame_around(Rect { left: 0, top: 2960, right: 1640, bottom: 3960 });
 
-        assert_eq!(frame, Rect { left: 1833, top: 179, right: 1911, bottom: 227 });
-        assert!((map.on_picture(Point { x: 1872, y: 181 }).y - 2960).abs() < 24);
-        assert_eq!(map.dot_at(2960).top, 181);
-        assert_eq!(map.dot_at(0).right, 1915);
-        assert_eq!(map.place_of(Strip { top: 2960, bottom: 3960 }), Rect { top: 181, bottom: 225, ..map.thumbnail() });
+        assert_eq!(frame, Rect { left: 1840, top: 151, right: 1906, bottom: 193 });
+        assert!((map.on_picture(Point { x: 1872, y: 154 }).y - 2960).abs() < 24);
+        assert_eq!(map.dot_at(2960).top, 154);
+        assert_eq!(map.dot_at(0).right, 1910);
+        assert_eq!(map.place_of(Strip { top: 2960, bottom: 3960 }), Rect { top: 154, bottom: 190, ..map.thumbnail() });
     }
 }

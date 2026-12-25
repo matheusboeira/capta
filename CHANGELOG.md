@@ -8,6 +8,25 @@
 - **capta no longer stops while it reads the text of an area.** The capture closes at once and the text is copied when it is ready.
 - **Search for personal data only when you want to.** With Pixelate in hand, "Find details" looks for CPF numbers, phones, cards and e-mails in the area and says what it found, or that it found nothing. It used to read the area each time Pixelate was taken. Two readers look at it now, so it misses less, but still check before you send.
 - **Code comes out closer to what is on the screen**: quotes, backticks and capital letters that Windows mistook are told by their shape.
+- **Every window was redone, and the dark ones have a bluish gray.** The bar of an area capture looks as it did.
+- **Closing a pin, an editor or an edited video with something unsaved offers "Save and close".** A long capture that was never copied or saved asks too, and so do deleting a recording and discarding a long capture.
+- **A deleted capture can be brought back.** The Captures window offers Undo for 6 seconds, and the file goes to the Recycle Bin only after that. The search there also looks at file names.
+- **Get the whole capture back.** After a crop or a strip taken out, the menus of a pin have "Back to the whole capture" while the pin is open.
+- **Pins are kept in the Captures window** while "Keep copies" is on, and one says "Pinned to the screen" when it opens.
+- **The editors say what to do.** They end with a "Done" button, duplicate a drawing with a click or Ctrl+D, and tell what to press in each panel. "Reset" shows only when something changed.
+- **Recent captures in the tray menu have thumbnails.** A click copies one again and shows its card, and a click on the picture of the card opens it to draw.
+- **A click on the red tray icon stops the recording and saves it.** The menu says so too, and opens the videos folder.
+- **The recording panel shows about how many MB a minute each choice takes** and whether the microphone is on. The card shown at the end stays for 15 seconds.
+- **The long capture begins with a Start button**, going down, up or by hand, and says when the page stops.
+- **Copy, GIF and Save in the video editor show their progress on the button you clicked**, where a click cancels. At the end capta says the name of the file and opens its folder.
+- **The settings say what each choice does.** Turning off the kept copies or drawings asks first, and says how many copies go to the Recycle Bin.
+- **A hotkey that cannot be used says why**: another program, another capta hotkey or the Snipping Tool, with a button to the Windows setting. Delete leaves an action with no hotkey.
+- **An update says it is downloading, and why it failed**, in the About tab.
+
+### Fixes
+
+- **Hiding something in a video hides it from start to end.** Pixelate used to last 3 seconds.
+- **The tray icon stays red during a recording** when the scale changes or Explorer restarts.
 
 ## 0.15.2 — 2026-12-24
 

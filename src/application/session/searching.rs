@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    application::{notice::notice_saying, ports::Lines, private_spots::LARGEST_READ},
+    application::{notice::Notice, ports::Lines, private_spots::LARGEST_READ},
     domain::texts::PLACEHOLDER,
 };
 
@@ -22,7 +22,7 @@ impl CaptureSession {
         }
     }
 
-    pub fn finding(&self) -> Option<&Label> {
+    pub fn finding(&self) -> Option<&Notice> {
         self.notices.finding()
     }
 
@@ -30,7 +30,7 @@ impl CaptureSession {
         self.notices.takes_finding()
     }
 
-    pub(super) fn show_finding(&mut self, finding: Option<Label>) {
+    pub(super) fn show_finding(&mut self, finding: Option<Notice>) {
         let changed = self.notices.show_finding(finding);
         self.dirty_on_window.extend(changed);
     }
@@ -95,7 +95,7 @@ impl CaptureSession {
     }
 
     fn tell(&mut self, text: String) {
-        let finding = self.placed(notice_saying(text, self.chrome_measure.as_ref(), self.scale));
+        let finding = self.saying(text);
         self.show_notice(None);
         self.hide_report();
         self.show_finding(Some(finding));
@@ -121,7 +121,7 @@ mod tests {
     }
 
     fn told(session: &CaptureSession) -> Option<&str> {
-        session.finding().map(|finding| finding.text.as_str())
+        session.finding().map(|finding| finding.words.text.as_str())
     }
 
     #[test]
@@ -155,7 +155,7 @@ mod tests {
         let finding = session.finding().unwrap().clone();
         let starts_the_timer = [session.takes_finding(), session.takes_finding()];
 
-        assert_eq!(finding.text, "2 dados sensíveis encontrados. Confira se falta algum.");
+        assert_eq!(finding.words.text, "2 dados sensíveis encontrados. Confira se falta algum.");
         assert_eq!(starts_the_timer, [true, false]);
         assert!(session.take_dirty().iter().any(|area| area.union(finding.area) == *area));
         assert!(session.chrome().unwrap().toolbar.unwrap().panel.intersection(finding.area).is_none());

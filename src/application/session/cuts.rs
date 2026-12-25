@@ -204,6 +204,7 @@ impl CaptureSession {
                 take: self.texts.strip.take,
                 key: self.texts.strip.key,
                 nothing_left: self.texts.strip.nothing_left,
+                give_back: self.texts.strip.give_back,
             },
             page: self.shown(self.bounds),
             stage: self.stage(),
@@ -368,23 +369,6 @@ mod tests {
 
         assert_eq!(after, before.map(|top| top - 60));
         assert_eq!(top(&session), before);
-    }
-
-    #[test]
-    fn the_reset_takes_the_mark_off_the_seam_and_does_nothing_without_one() {
-        let mut session = cutting();
-        mark(&mut session, 100, 160);
-        session.key(Key::Enter, NO_MODIFIERS);
-        session.push(Button::DefaultSeam);
-        session.push(Button::Seam(Seam::Torn));
-        session.push(Button::DefaultSeam);
-        let reset = session.assembly().seam();
-        session.key(Key::Z, CONTROL);
-        let undone = session.assembly().seam();
-        session.key(Key::Z, CONTROL);
-        session.key(Key::Z, CONTROL);
-
-        assert_eq!((reset, undone, heights(&session)), (Seam::Bare, Seam::Torn, (400, 0)));
     }
 
     #[test]

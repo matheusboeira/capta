@@ -75,7 +75,7 @@ mod tests {
         let session = overlay.session.borrow();
 
         assert!(is_lit);
-        assert_eq!(session.finding().unwrap().text, "Não foi possível procurar dados nesta área");
+        assert_eq!(session.finding().unwrap().words.text, "Não foi possível procurar dados nesta área");
     }
 
     #[test]

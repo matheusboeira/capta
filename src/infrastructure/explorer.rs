@@ -1,4 +1,5 @@
 use std::{
+    fs,
     os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
 };
@@ -18,9 +19,18 @@ use crate::application::ports::{CodeOutlet, DeliveryFailure, Receipt};
 
 const LAST_ERROR_CODE: isize = 32;
 const PRINT_SCREEN_SETTING: PCWSTR = w!("ms-settings:easeofaccess-keyboard");
+const STARTUP_SETTING: PCWSTR = w!("ms-settings:startupapps");
 
 pub fn open_print_screen_setting() {
-    unsafe { ShellExecuteW(None, w!("open"), PRINT_SCREEN_SETTING, None, None, SW_SHOWNORMAL) };
+    open_setting(PRINT_SCREEN_SETTING);
+}
+
+pub fn open_startup_setting() {
+    open_setting(STARTUP_SETTING);
+}
+
+fn open_setting(setting: PCWSTR) {
+    unsafe { ShellExecuteW(None, w!("open"), setting, None, None, SW_SHOWNORMAL) };
 }
 
 pub struct Browser;
@@ -45,6 +55,14 @@ pub fn recycle(files: &[PathBuf]) -> bool {
     };
 
     unsafe { SHFileOperationW(&mut request) == 0 }
+}
+
+pub fn open_folder(folder: &Path) -> bool {
+    let is_there = fs::create_dir_all(folder).is_ok();
+    let folder = HSTRING::from(folder.as_os_str());
+
+    is_there
+        && unsafe { ShellExecuteW(None, w!("open"), &folder, None, None, SW_SHOWNORMAL) }.0 as isize > LAST_ERROR_CODE
 }
 
 pub fn select_in_folder(file: &Path) -> Result<()> {

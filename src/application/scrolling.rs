@@ -120,6 +120,10 @@ impl ScrollingCapture {
         Size { width: self.area.width(), height }
     }
 
+    pub fn has_more_than_the_area(&self) -> bool {
+        self.phase != Phase::Ready && self.captured().height > self.area.height()
+    }
+
     pub fn newest_top(&self) -> i32 {
         self.strip.as_ref().map_or(0, Strip::newest_top)
     }
@@ -489,6 +493,7 @@ mod tests {
         assert!(page.turns.borrow().iter().all(|at| *at == Point { x: 102, y: 260 }));
         assert_eq!(capture.phase(), Phase::Still);
         assert_eq!(capture.captured(), Size { width: WIDTH, height: 400 });
+        assert!(capture.has_more_than_the_area() && !capture_of(&page, 0).0.has_more_than_the_area());
         assert_eq!(capture.finish().map(|image| image.height), Some(400));
         assert_eq!(capture.phase(), Phase::Ready);
     }

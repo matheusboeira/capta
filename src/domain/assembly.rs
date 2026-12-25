@@ -216,6 +216,17 @@ impl Assembly {
         Some(Reassembled { assembly, shapes })
     }
 
+    pub fn uncut(&self) -> Assembly {
+        Assembly { cuts: Vec::new(), ..self.clone() }
+    }
+
+    pub fn with_every_strip_back(&self, shapes: &[Layer], measure: Measure<'_>) -> Vec<Layer> {
+        let whole = Reassembled { assembly: self.clone(), shapes: shapes.to_vec() };
+        let restored = std::iter::successors(Some(whole), |last| last.assembly.restoring(0, &last.shapes, measure));
+
+        restored.last().map(|last| last.shapes).unwrap_or_default()
+    }
+
     pub fn area_in(&self, next: &Assembly, area: Rect) -> Rect {
         let (before, after) = (self.whole(), next.whole());
         let carried = self.rows_in(next, area);
@@ -289,7 +300,7 @@ fn lowered(shape: &Layer, by: i32, measure: Measure<'_>) -> Layer {
     translated(shape, Point { x: 0, y: by }, measure)
 }
 
-fn translated(shape: &Layer, by: Point, measure: Measure<'_>) -> Layer {
+pub(super) fn translated(shape: &Layer, by: Point, measure: Measure<'_>) -> Layer {
     if by == Point::default() {
         return Rc::clone(shape);
     }

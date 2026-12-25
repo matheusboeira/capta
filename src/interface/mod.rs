@@ -18,6 +18,7 @@ pub mod page_editor;
 mod picture_scene;
 pub mod pin_pill;
 pub mod pin_window;
+mod recent_menu;
 pub mod record_window;
 pub mod scroll_window;
 mod settings_painter;
@@ -82,6 +83,7 @@ pub struct CaptureKit {
     pub text: Rc<TextCopy>,
     pub destinations: Destinations,
     pub clipboard_as_is: Rc<dyn Destination>,
+    pub pins_as_is: Rc<dyn Destination>,
     pub previews: Rc<dyn Destination>,
     pub previews_to_draw: Rc<dyn Destination>,
     pub drawings: Rc<dyn Destination>,
@@ -118,6 +120,10 @@ impl CaptureKit {
     }
 
     pub fn tray_tooltip(&self) -> String {
-        self.texts().tray_tooltip.replace(PLACEHOLDER, &self.capture_shortcut())
+        let shortcut = self.capture_shortcut();
+        let texts = self.texts();
+        let tooltip = [texts.tray_tooltip, texts.tray_tooltip_without_hotkey][usize::from(shortcut.is_empty())];
+
+        tooltip.replace(PLACEHOLDER, &shortcut)
     }
 }

@@ -8,7 +8,7 @@ use super::{
     chrome::{LABEL_TEXT_HEIGHT, Label, label_size},
     ports::TextMeasure,
     recording::{RecordPhase, clock, count_left, share_left},
-    scrolling::{Direction, LONGEST_CAPTURE, Phase},
+    scrolling::{Direction, LONGEST_CAPTURE, Mode, Phase},
 };
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
@@ -17,22 +17,40 @@ use crate::domain::{
     texts::{PLACEHOLDER, Texts},
 };
 
-const PADDING: i32 = 3;
+pub const SEGMENT_WELL: i32 = 2;
+
+const PANEL_HEIGHT: i32 = 32;
 const TEXT_EDGE: i32 = 12;
-const GAP: i32 = 8;
-const GROUP_GAP: i32 = 4;
+const BUTTON_EDGE: i32 = 4;
+const GAP: i32 = 4;
 const DIVIDER: Size = Size { width: 1, height: 16 };
-const SIGN: i32 = 24;
+const DIVIDER_MARGIN: i32 = 6;
 const BUTTON_HEIGHT: i32 = 28;
-const BUTTON_PADDING_X: i32 = 14;
-const TEXT_HEIGHT: i32 = 13;
-const DOT: i32 = 10;
-const GRIP: i32 = 10;
-const ICON: i32 = 16;
-const ICON_LEAD: i32 = 11;
-const ICON_GAP: i32 = 6;
-const CHEVRON_GAP: i32 = 2;
-const CHEVRON_EDGE: i32 = 8;
+const BUTTON_PADDING_X: i32 = 13;
+const TEXT_HEIGHT: f32 = 12.5;
+const DOT: i32 = 9;
+const GRIP: i32 = 12;
+const GRIP_MARGINS: [i32; 2] = [11, 8];
+const RECORDING_BUTTON: i32 = 84;
+const SCROLL_BUTTON: i32 = 132;
+const SCROLL_BUTTON_LEFT: i32 = 7;
+const CLOCK_MARGINS: [i32; 2] = [6, 10];
+const DOT_GAP: i32 = 8;
+const SIGN_WIDTH: i32 = 21;
+const TEXT_MARGIN: i32 = 4;
+const QUESTION_LEAD: i32 = 10;
+const QUESTION_MARGIN: i32 = 8;
+const SEGMENT_HEIGHT: i32 = 24;
+const SEGMENT_PADDING: i32 = 10;
+const SEGMENT_GAP: i32 = 1;
+const BUTTON_GLYPH: Glyph = Glyph { side: 14, gap: 7 };
+const STOP_GLYPH: Glyph = Glyph { side: 9, gap: 9 };
+const CHEVRON: Glyph = Glyph { side: 11, gap: 7 };
+const SWITCH_GLYPH: Glyph = Glyph { side: 15, gap: 7 };
+const SWITCH_PADDING: i32 = 11;
+const PAUSE_GLYPH: Glyph = Glyph { side: 14, gap: 0 };
+const SIGN_GLYPH: Glyph = Glyph { side: 13, gap: 0 };
+const SEGMENT_GLYPH: Glyph = Glyph { side: 12, gap: 6 };
 const TIP_GAP: i32 = 6;
 const DISTANCE: i32 = 8;
 const RING: i32 = 2;
@@ -43,7 +61,8 @@ const RESULT_HEIGHT_PERCENT: i32 = 50;
 const SMALL_SCREEN_RESULT_PERCENT: i32 = 65;
 const COMFORTABLE_RESULT_HEIGHT: i32 = 520;
 const PERCENT: i32 = 100;
-const LONGEST_CLOCK: Duration = Duration::from_secs(36_000 - 1);
+const HOUR: Duration = Duration::from_secs(3_600);
+const SHORT_AND_LONG_CLOCKS: [Duration; 2] = [Duration::ZERO, Duration::from_secs(36_000 - 1)];
 const LOCK_ICONS: [PanelIcon; 2] = [PanelIcon::Unlock, PanelIcon::Lock];
 const BLINKING_DOTS: [PanelLook; 2] = [PanelLook::RollingDot, PanelLook::DimDot];
 const PAUSE_BUTTONS: [(PanelIcon, PanelControl); 2] =
@@ -53,13 +72,14 @@ const SWITCHES: [(PanelControl, [PanelIcon; 2]); 3] = [
     (PanelControl::Sound(Sound::Microphone), [PanelIcon::MicrophoneOff, PanelIcon::Microphone]),
     (PanelControl::Clicks, [PanelIcon::ClicksOff, PanelIcon::Clicks]),
 ];
-const DIRECTIONS: [(Direction, PanelIcon, PanelControl); 2] = [
-    (Direction::Down, PanelIcon::ChevronDown, PanelControl::Down),
-    (Direction::Up, PanelIcon::ChevronUp, PanelControl::Up),
+const SCROLL_WAYS: [(ScrollWay, PanelIcon); 3] = [
+    (ScrollWay::Down, PanelIcon::ChevronDown),
+    (ScrollWay::Up, PanelIcon::ChevronUp),
+    (ScrollWay::ByHand, PanelIcon::Scroll),
 ];
-const LIT_LOOKS: [PanelLook; 2] = [PanelLook::Quiet, PanelLook::Chosen];
+const SEGMENT_LOOKS: [PanelLook; 2] = [PanelLook::Segment, PanelLook::ChosenSegment];
 const SWITCH_LOOKS: [PanelLook; 2] = [PanelLook::Unlit, PanelLook::Chosen];
-const SIGN_LOOKS: [PanelLook; 2] = [PanelLook::Unlit, PanelLook::Sign];
+const SIGN_LOOKS: [PanelLook; 2] = [PanelLook::DimSign, PanelLook::Sign];
 const CLOCK_LOOKS: [PanelLook; 2] = [PanelLook::Clock, PanelLook::PausedClock];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,13 +110,43 @@ impl Choice {
         }
     }
 
-    fn name(self, texts: &Texts) -> &'static str {
+    pub fn rows(self, texts: &Texts, settings: &Settings, area: Size) -> [String; 3] {
+        let labels = self.labels(texts);
+
+        [0, 1, 2].map(|index| {
+            let mut settings = settings.clone();
+            self.choose(&mut settings, index);
+            let weight = settings.megabytes_a_minute(area).max(1).to_string();
+
+            format!("{}\t{}", labels[index], texts.record_weight.replace(PLACEHOLDER, &weight))
+        })
+    }
+
+    pub fn name(self, texts: &Texts) -> &'static str {
         [texts.video_rate, texts.video_quality][self as usize]
     }
 }
 
 fn rate_label(rate: FrameRate) -> String {
     format!("{} fps", rate.per_second())
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScrollWay {
+    #[default]
+    Down,
+    Up,
+    ByHand,
+}
+
+impl ScrollWay {
+    pub fn direction(self) -> Direction {
+        [Direction::Down, Direction::Up, Direction::Down][self as usize]
+    }
+
+    pub fn mode(self) -> Mode {
+        [Mode::Automatic, Mode::Automatic, Mode::Manual][self as usize]
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,24 +160,31 @@ pub enum PanelControl {
     Hide,
     Pause,
     Resume,
-    Manual,
-    Down,
-    Up,
+    Way(ScrollWay),
     Sound(Sound),
     Select(Choice),
     Clicks,
+    Signs,
+}
+
+impl PanelControl {
+    pub fn is_a_button(self) -> bool {
+        self != PanelControl::Signs
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelLook {
     Primary,
     Secondary,
-    Hint,
-    Rolling,
-    ByHand,
+    Discard,
+    Delete,
+    Words,
     Size,
+    Segment,
+    ChosenSegment,
     RollingDot,
-    ByHandDot,
+    PausedDot,
     Grip,
     Danger,
     Quiet,
@@ -138,6 +195,7 @@ pub enum PanelLook {
     Chosen,
     Unlit,
     Sign,
+    DimSign,
     Select,
     Divider,
 }
@@ -151,9 +209,9 @@ pub enum PanelIcon {
     Stop,
     Discard,
     Cancel,
-    Check,
     Pause,
     Resume,
+    Scroll,
     ChevronDown,
     ChevronUp,
     Speaker,
@@ -215,8 +273,9 @@ pub struct RecordingLook {
 pub struct ScrollLook {
     pub phase: Phase,
     pub captured: Size,
-    pub direction: Direction,
+    pub way: ScrollWay,
     pub is_lost: bool,
+    pub asks_to_discard: bool,
     pub pointing: Pointing,
 }
 
@@ -255,14 +314,22 @@ pub struct PanelLayout {
     pub texts: &'static Texts,
 }
 
+#[derive(Clone, Copy)]
+struct Glyph {
+    side: i32,
+    gap: i32,
+}
+
 struct Content {
     look: PanelLook,
     text: String,
     icon: Option<PanelIcon>,
     time_left: Option<f32>,
     control: Option<PanelControl>,
+    glyph: Glyph,
     width: i32,
-    gap: i32,
+    before: i32,
+    after: i32,
 }
 
 impl ScrollPanel {
@@ -271,7 +338,15 @@ impl ScrollPanel {
     }
 
     pub fn area_of(&self, control: PanelControl) -> Option<Rect> {
-        self.pieces.iter().find(|piece| piece.control == Some(control)).map(|piece| piece.area)
+        let held = self.pieces.iter().filter(|piece| piece.control == Some(control));
+
+        held.map(|piece| piece.area).reduce(Rect::union)
+    }
+
+    pub fn segments(&self) -> Option<Rect> {
+        let is_segment = |piece: &&PanelPiece| matches!(piece.look, PanelLook::Segment | PanelLook::ChosenSegment);
+
+        self.pieces.iter().filter(is_segment).map(|piece| piece.area).reduce(Rect::union)
     }
 }
 
@@ -295,6 +370,16 @@ impl PanelLayout {
         self.row(self.recording_contents(look), look.pointing)
     }
 
+    pub fn scroll_place(&self, look: ScrollLook, area: Rect, screen: Rect) -> Rect {
+        let calm = ScrollLook { asks_to_discard: false, is_lost: false, ..look };
+        let ready = self.panel(ScrollLook { phase: Phase::Ready, ..calm }).size;
+        let stuck = self.panel(ScrollLook { phase: Phase::ByHand, way: ScrollWay::Down, ..calm }).size;
+        let widest = Size { width: ready.width.max(stuck.width), ..ready };
+        let corner = panel_place(ready, area, screen, self.scale).origin();
+
+        Rect::sized(Rect::sized(corner, widest).moved_inside(screen).origin(), self.panel(look).size)
+    }
+
     pub fn recording_place(&self, look: RecordingLook, area: Rect, screen: Rect) -> Rect {
         let ready = RecordingLook { phase: RecordPhase::Ready, is_hidden: false, ..look };
         let start = panel_place(self.recording_panel(ready).size, area, screen, self.scale).origin();
@@ -315,24 +400,21 @@ impl PanelLayout {
             }
             PanelControl::Select(choice) => Some(choice.name(texts)),
             PanelControl::Clicks => Some(texts.record_clicks[usize::from(look.options.marks_clicks)]),
-            PanelControl::Keep => Some(texts.record_keep),
-            PanelControl::Delete => Some(texts.record_delete),
+            PanelControl::Signs => Some(texts.record_signs),
             PanelControl::Cancel => {
                 Some([texts.record_cancel, texts.record_discard][usize::from(look.phase == RecordPhase::Recording)])
             }
-            PanelControl::Start | PanelControl::Stop | PanelControl::Manual | PanelControl::Down | PanelControl::Up => {
-                None
-            }
+            _ => None,
         }
     }
 
-    pub fn scroll_tip_text(&self, control: PanelControl) -> Option<&'static str> {
+    pub fn scroll_tip_text(&self, control: PanelControl, look: ScrollLook) -> Option<&'static str> {
         let texts = self.texts;
 
         match control {
-            PanelControl::Manual => Some(texts.scroll_manual_tip),
-            PanelControl::Down => Some(texts.scroll_directions[Direction::Down as usize]),
-            PanelControl::Up => Some(texts.scroll_directions[Direction::Up as usize]),
+            PanelControl::Way(ScrollWay::ByHand) => Some(texts.scroll_manual_tip),
+            PanelControl::Way(_) => Some(texts.scroll_hint),
+            PanelControl::Cancel if look.phase == Phase::Ready => Some(texts.scroll_cancel),
             _ => None,
         }
     }
@@ -352,19 +434,17 @@ impl PanelLayout {
     }
 
     fn row(&self, contents: Vec<Content>, pointing: Pointing) -> ScrollPanel {
-        let padding = self.scale.px(PADDING);
-        let height = self.scale.px(BUTTON_HEIGHT) + 2 * padding;
-        let edges = [self.scale.px(TEXT_EDGE), padding];
-        let starts_with_a_button = contents.first().is_some_and(|content| content.control.is_some());
+        let height = self.scale.px(PANEL_HEIGHT);
         let ends_with_a_button = contents.last().is_some_and(|content| content.control.is_some());
-        let mut left = edges[usize::from(starts_with_a_button)];
+        let mut left = 0;
         let mut pieces = Vec::new();
 
         for content in contents {
-            let top = (height - self.height_of(content.look)) / 2;
-            let area = Rect::sized(Point { x: left, y: top }, Size { width: content.width, height: height - 2 * top });
+            let size = Size { width: content.width, height: self.height_of(content.look) };
+            let corner = Point { x: left + content.before, y: (height - size.height) / 2 };
+            let area = Rect::sized(corner, size);
             let (icon_area, text_area) = self.parts(&content, area);
-            left = area.right + content.gap;
+            left = area.right + content.after;
 
             pieces.push(PanelPiece {
                 area,
@@ -380,19 +460,16 @@ impl PanelLayout {
         }
 
         let end = pieces.last().map_or(left, |piece| piece.area.right);
-        let width = end + edges[usize::from(ends_with_a_button)];
+        let width = end + self.scale.px([TEXT_EDGE, BUTTON_EDGE][usize::from(ends_with_a_button)]);
 
         ScrollPanel {
             size: Size { width, height },
             pieces,
-            text_height: self.scale.px(TEXT_HEIGHT),
+            text_height: self.text_height(),
         }
     }
 
     fn parts(&self, content: &Content, area: Rect) -> (Option<Rect>, Rect) {
-        let side = self.scale.px(ICON);
-        let middle = area.center();
-
         if content.icon.is_none() && content.time_left.is_none() {
             return (None, area);
         }
@@ -401,166 +478,249 @@ impl PanelLayout {
             return self.select_parts(area, &content.text);
         }
 
-        if content.text.is_empty() {
-            let corner = Point { x: middle.x - side / 2, y: middle.y - side / 2 };
-            return (Some(Rect::sized(corner, Size { width: side, height: side })), area);
-        }
-
-        let slack = area.width() - self.labeled_width(&content.text);
-
-        let corner = Point {
-            x: area.left + self.scale.px(ICON_LEAD) + slack / 2,
-            y: middle.y - side / 2,
+        let side = self.scale.px(content.glyph.side);
+        let labeled = self.labeled_width(&content.text, content.glyph);
+        let room = [labeled, side][usize::from(content.text.is_empty())];
+        let left = area.left + (area.width() - room) / 2;
+        let icon = Rect::sized(Point { x: left, y: area.top + (area.height() - side) / 2 }, square(side));
+        let text = Rect {
+            left: left + labeled - self.text_width(&content.text),
+            right: left + labeled,
+            ..area
         };
-
-        let icon = Rect::sized(corner, Size { width: side, height: side });
-        let left = icon.right + self.scale.px(ICON_GAP);
-        let text = Rect { left, right: left + self.text_width(&content.text), ..area };
 
         (Some(icon), text)
     }
 
     fn select_parts(&self, area: Rect, text: &str) -> (Option<Rect>, Rect) {
-        let side = self.scale.px(ICON);
+        let (side, padding) = (self.scale.px(CHEVRON.side), self.scale.px(BUTTON_PADDING_X));
         let corner = Point {
-            x: area.right - self.scale.px(CHEVRON_EDGE) - side,
-            y: area.center().y - side / 2,
+            x: area.right - padding - side,
+            y: area.top + (area.height() - side) / 2,
         };
-        let left = area.left + self.scale.px(BUTTON_PADDING_X);
-        let text = Rect { left, right: left + self.text_width(text), ..area };
+        let left = area.left + padding;
 
-        (Some(Rect::sized(corner, Size { width: side, height: side })), text)
+        (Some(Rect::sized(corner, square(side))), Rect { left, right: left + self.text_width(text), ..area })
     }
 
     fn contents(&self, look: ScrollLook) -> Vec<Content> {
-        let texts = self.texts;
-        let stop = self.button(PanelLook::Primary, texts.scroll_stop, PanelControl::Stop);
-        let cancel = self.button(PanelLook::Secondary, texts.scroll_cancel, PanelControl::Cancel);
-        let size = self.size_label(look.captured);
+        if look.phase == Phase::Ready {
+            return self.ready_contents(look.way);
+        }
 
-        match look.phase {
-            Phase::Ready => self.ready_contents(look.direction, cancel),
-            Phase::Rolling => vec![
-                self.dot(PanelLook::RollingDot),
-                self.text(PanelLook::Rolling, texts.scroll_rolling[look.direction as usize]),
-                size,
-                stop,
-                cancel,
-            ],
-            Phase::Still => {
-                vec![self.dot(PanelLook::DimDot), self.text(PanelLook::Rolling, texts.scroll_still), size, stop, cancel]
-            }
-            Phase::ByHand => vec![
-                self.dot(PanelLook::ByHandDot),
-                self.text(PanelLook::ByHand, [texts.scroll_by_hand, texts.scroll_lost][usize::from(look.is_lost)]),
-                size,
-                stop,
-                cancel,
-            ],
+        let main = self.scroll_button(look.phase);
+
+        if look.asks_to_discard {
+            return iter::once(main).chain(self.scroll_question()).collect();
+        }
+
+        let discard = self.button(PanelLook::Discard, self.texts.scroll_discard, PanelControl::Cancel);
+
+        vec![main, self.words(self.scroll_words(look)), self.size_label(look.captured), self.divider(), discard]
+    }
+
+    fn scroll_words(&self, look: ScrollLook) -> &'static str {
+        let texts = self.texts;
+
+        match (look.phase, look.is_lost, look.way) {
+            (Phase::ByHand, true, _) => texts.scroll_lost,
+            (Phase::ByHand, _, ScrollWay::ByHand) => texts.scroll_by_hand,
+            (Phase::ByHand, ..) => texts.scroll_needs_the_wheel,
+            (Phase::Still, ..) => texts.scroll_still,
+            (_, _, way) => texts.scroll_rolling[way.direction() as usize],
         }
     }
 
-    fn ready_contents(&self, chosen: Direction, cancel: Content) -> Vec<Content> {
+    fn scroll_question(&self) -> [Content; 3] {
         let texts = self.texts;
-        let start = self.button(PanelLook::Primary, texts.scroll_start, PanelControl::Start);
-        let manual = self.button(PanelLook::Secondary, texts.scroll_manual, PanelControl::Manual);
+        let question = Content {
+            before: self.scale.px(QUESTION_MARGIN),
+            after: self.scale.px(QUESTION_MARGIN + GAP),
+            ..self.words(texts.scroll_asks)
+        };
 
-        let directions = DIRECTIONS.map(|(direction, icon, control)| Content {
-            look: LIT_LOOKS[usize::from(direction == chosen)],
-            ..self.icon_button(icon, control)
-        });
+        [question, self.keep_button(), self.delete_button(texts.scroll_discard)]
+    }
 
-        [start]
-            .into_iter()
-            .chain(directions)
-            .chain([self.text(PanelLook::Hint, texts.scroll_hint), manual, cancel])
-            .collect()
+    fn keep_button(&self) -> Content {
+        self.button(PanelLook::Secondary, self.texts.record_keep, PanelControl::Keep)
+    }
+
+    fn delete_button(&self, text: &str) -> Content {
+        Content {
+            icon: Some(PanelIcon::Discard),
+            width: self.labeled_width(text, BUTTON_GLYPH) + 2 * self.scale.px(BUTTON_PADDING_X),
+            ..self.button(PanelLook::Delete, text, PanelControl::Delete)
+        }
+    }
+
+    fn scroll_button(&self, phase: Phase) -> Content {
+        let texts = self.texts;
+
+        let (text, icon, control) = match phase {
+            Phase::Ready => (texts.scroll_start, Some(PanelIcon::Resume), PanelControl::Start),
+            Phase::Still => (texts.scroll_open, None, PanelControl::Stop),
+            Phase::Rolling | Phase::ByHand => (texts.scroll_stop, Some(PanelIcon::Stop), PanelControl::Stop),
+        };
+
+        Content {
+            icon,
+            glyph: [BUTTON_GLYPH, STOP_GLYPH][usize::from(icon == Some(PanelIcon::Stop))],
+            width: self.scale.px(SCROLL_BUTTON),
+            before: self.scale.px(SCROLL_BUTTON_LEFT),
+            ..self.button(PanelLook::Primary, text, control)
+        }
+    }
+
+    fn ready_contents(&self, chosen: ScrollWay) -> Vec<Content> {
+        let start = self.scroll_button(Phase::Ready);
+        let mut segments = SCROLL_WAYS.map(|(way, icon)| self.segment(way, icon, way == chosen));
+        segments[0].before = self.scale.px(SEGMENT_WELL);
+        segments[2].after = self.scale.px(SEGMENT_WELL + GAP);
+
+        iter::once(start).chain(segments).chain([self.icon_button(PanelIcon::Cancel, PanelControl::Cancel)]).collect()
+    }
+
+    fn segment(&self, way: ScrollWay, icon: PanelIcon, is_chosen: bool) -> Content {
+        let text = self.texts.scroll_ways[way as usize];
+
+        Content {
+            icon: Some(icon),
+            glyph: SEGMENT_GLYPH,
+            width: self.labeled_width(text, SEGMENT_GLYPH) + 2 * self.scale.px(SEGMENT_PADDING),
+            after: self.scale.px(SEGMENT_GAP),
+            ..self.button(SEGMENT_LOOKS[usize::from(is_chosen)], text, PanelControl::Way(way))
+        }
     }
 
     fn recording_contents(&self, look: RecordingLook) -> Vec<Content> {
         if look.is_hidden {
-            return vec![self.dot(recording_dot(look)), self.clock_label(look)];
+            return self.clock_group(look);
         }
 
-        let groups = match look.phase {
-            RecordPhase::Ready => self.ready_groups(look),
-            RecordPhase::Starting => self.counting_groups(look),
-            RecordPhase::Recording => self.rolling_groups(look),
-        };
+        let mut contents = vec![self.grip()];
 
-        iter::once(self.grip()).chain(groups.into_iter().flatten()).collect()
+        contents.extend(match look.phase {
+            RecordPhase::Ready => self.ready_pieces(look),
+            RecordPhase::Starting => self.counting_pieces(look),
+            RecordPhase::Recording if look.asks_to_discard => self.asking_pieces(look),
+            RecordPhase::Recording => self.rolling_pieces(look),
+        });
+
+        contents
     }
 
-    fn ready_groups(&self, look: RecordingLook) -> Vec<Vec<Content>> {
-        let start = Content {
-            icon: Some(PanelIcon::Record),
-            ..self.main_button(PanelLook::Danger, self.texts.record_start, Some(PanelControl::Start))
-        };
+    fn ready_pieces(&self, look: RecordingLook) -> Vec<Content> {
+        let start = self.main_button(PanelLook::Danger, self.texts.record_start, Some(PanelControl::Start));
+        let [speaker, microphone, clicks] = SWITCHES.map(|(control, icons)| self.switch(control, icons, look));
 
         vec![
-            vec![start],
-            self.group([self.select(Choice::Rate, look), self.select(Choice::Quality, look)]),
-            vec![self.divider()],
-            self.group(SWITCHES.map(|(control, icons)| {
-                let is_on = usize::from(is_switched_on(control, look.options));
-
-                Content {
-                    look: SWITCH_LOOKS[is_on],
-                    ..self.icon_button(icons[is_on], control)
-                }
-            })),
-            vec![self.divider()],
-            self.group([self.lock_button(look), self.icon_button(PanelIcon::Cancel, PanelControl::Cancel)]),
+            Content { icon: Some(PanelIcon::Record), ..start },
+            self.select(Choice::Rate, look),
+            self.select(Choice::Quality, look),
+            self.divider(),
+            speaker,
+            self.with_its_word(microphone, look.options.sounds[Sound::Microphone as usize]),
+            clicks,
+            self.divider(),
+            self.lock_button(look),
+            self.icon_button(PanelIcon::Cancel, PanelControl::Cancel),
         ]
     }
 
-    fn counting_groups(&self, look: RecordingLook) -> Vec<Vec<Content>> {
+    fn counting_pieces(&self, look: RecordingLook) -> Vec<Content> {
         let count = Content {
             time_left: Some(share_left(look.waited)),
             ..self.main_button(PanelLook::Counting, &self.starting_text(look.waited), None)
         };
 
-        vec![
-            vec![count],
-            self.signs(look),
-            vec![self.divider()],
-            self.group([self.lock_button(look), self.icon_button(PanelIcon::Cancel, PanelControl::Cancel)]),
-        ]
+        iter::once(count)
+            .chain(self.signs(look))
+            .chain([self.divider(), self.lock_button(look), self.icon_button(PanelIcon::Cancel, PanelControl::Cancel)])
+            .collect()
     }
 
-    fn rolling_groups(&self, look: RecordingLook) -> Vec<Vec<Content>> {
-        let (pause_icon, pause_control) = PAUSE_BUTTONS[usize::from(look.is_paused)];
+    fn rolling_pieces(&self, look: RecordingLook) -> Vec<Content> {
+        let (icon, control) = PAUSE_BUTTONS[usize::from(look.is_paused)];
+        let pause = Content { glyph: PAUSE_GLYPH, ..self.icon_button(icon, control) };
 
-        let stop = Content {
-            icon: Some(PanelIcon::Stop),
-            ..self.main_button(PanelLook::Danger, self.texts.record_stop, Some(PanelControl::Stop))
+        iter::once(self.stop_button())
+            .chain(self.clock_group(look))
+            .chain(self.signs(look))
+            .chain([
+                pause,
+                self.divider(),
+                self.lock_button(look),
+                self.icon_button(PanelIcon::Hide, PanelControl::Hide),
+                self.icon_button(PanelIcon::Discard, PanelControl::Cancel),
+            ])
+            .collect()
+    }
+
+    fn asking_pieces(&self, look: RecordingLook) -> Vec<Content> {
+        let before = |contents: &[Content]| -> i32 {
+            contents.iter().map(|content| content.before + content.width + content.after).sum()
         };
+        let rolling = self.rolling_pieces(look);
+        let end_of_the_trash = before(&rolling) - rolling.last().map_or(0, |trash| trash.after);
+        let (keep, delete) = (self.keep_button(), self.delete_button(self.texts.record_delete));
+        let question = Content {
+            before: self.scale.px(QUESTION_LEAD),
+            after: self.scale.px(QUESTION_MARGIN + GAP),
+            ..self.words(self.texts.record_asks)
+        };
+        let mut pieces: Vec<Content> = iter::once(self.stop_button()).chain(self.clock_group(look)).collect();
+        pieces.push(question);
+        let short_by = end_of_the_trash - before(&pieces) - keep.width;
+        pieces.push(Content { before: short_by.max(0), ..keep });
+        pieces.push(delete);
 
-        vec![
-            vec![stop, self.dot(recording_dot(look))],
-            self.group([self.clock_label(look), self.icon_button(pause_icon, pause_control)]),
-            vec![self.divider()],
-            self.signs(look),
-            vec![self.divider()],
-            self.window_buttons(look),
-        ]
+        pieces
     }
 
-    fn group<const COUNT: usize>(&self, contents: [Content; COUNT]) -> Vec<Content> {
-        let gaps = iter::repeat_n(GROUP_GAP, COUNT - 1).chain([GAP]).map(|gap| self.scale.px(gap));
-
-        contents.into_iter().zip(gaps).map(|(content, gap)| Content { gap, ..content }).collect()
+    fn stop_button(&self) -> Content {
+        Content {
+            icon: Some(PanelIcon::Stop),
+            glyph: STOP_GLYPH,
+            ..self.main_button(PanelLook::Danger, self.texts.record_stop, Some(PanelControl::Stop))
+        }
     }
 
-    fn signs(&self, look: RecordingLook) -> Vec<Content> {
-        self.group(SWITCHES.map(|(control, icons)| {
+    fn switch(&self, control: PanelControl, icons: [PanelIcon; 2], look: RecordingLook) -> Content {
+        let is_on = usize::from(is_switched_on(control, look.options));
+
+        Content {
+            look: SWITCH_LOOKS[is_on],
+            ..self.icon_button(icons[is_on], control)
+        }
+    }
+
+    fn with_its_word(&self, switch: Content, is_on: bool) -> Content {
+        let words = self.texts.record_microphone;
+        let widest = words.map(|word| self.labeled_width(word, SWITCH_GLYPH)).into_iter().max().unwrap_or_default();
+
+        Content {
+            text: words[usize::from(is_on)].into(),
+            width: widest + 2 * self.scale.px(SWITCH_PADDING),
+            ..switch
+        }
+    }
+
+    fn signs(&self, look: RecordingLook) -> [Content; 3] {
+        let mut signs = SWITCHES.map(|(control, icons)| {
             let is_on = usize::from(is_switched_on(control, look.options));
 
             Content {
                 icon: Some(icons[is_on]),
-                ..self.content(SIGN_LOOKS[is_on], self.scale.px(SIGN))
+                control: Some(PanelControl::Signs),
+                glyph: SIGN_GLYPH,
+                after: 0,
+                ..self.content(SIGN_LOOKS[is_on], self.scale.px(SIGN_WIDTH))
             }
-        }))
+        });
+        signs[2].after = self.scale.px(GAP);
+
+        signs
     }
 
     fn starting_text(&self, waited: Duration) -> String {
@@ -574,12 +734,13 @@ impl PanelLayout {
         let texts = self.texts;
         let counting = self.starting_text(Duration::ZERO);
         let words = [texts.record_start, texts.record_stop, texts.record_starting, &counting];
-        let widest = words.map(|word| self.labeled_width(word)).into_iter().max().unwrap_or_default();
+        let widest = words.map(|word| self.labeled_width(word, BUTTON_GLYPH)).into_iter().max().unwrap_or_default();
+        let width = widest + 2 * self.scale.px(TEXT_MARGIN);
 
         Content {
             text: text.to_string(),
             control,
-            ..self.content(look, widest)
+            ..self.content(look, width.max(self.scale.px(RECORDING_BUTTON)))
         }
     }
 
@@ -587,61 +748,64 @@ impl PanelLayout {
         self.icon_button(LOCK_ICONS[usize::from(look.is_locked)], PanelControl::Lock)
     }
 
-    fn window_buttons(&self, look: RecordingLook) -> Vec<Content> {
-        let (lock, hide) = (self.lock_button(look), self.icon_button(PanelIcon::Hide, PanelControl::Hide));
-
-        if !look.asks_to_discard {
-            return self.group([lock, hide, self.icon_button(PanelIcon::Discard, PanelControl::Cancel)]);
-        }
-
-        let delete = Content {
-            look: PanelLook::Danger,
-            ..self.icon_button(PanelIcon::Check, PanelControl::Delete)
-        };
-
-        self.group([lock, hide, self.icon_button(PanelIcon::Cancel, PanelControl::Keep), delete])
-    }
-
     fn icon_button(&self, icon: PanelIcon, control: PanelControl) -> Content {
         Content {
             icon: Some(icon),
             control: Some(control),
+            glyph: SWITCH_GLYPH,
             ..self.content(PanelLook::Quiet, self.scale.px(BUTTON_HEIGHT))
         }
     }
 
     fn select(&self, choice: Choice, look: RecordingLook) -> Content {
         let labels = choice.labels(self.texts);
-        let widest = labels.iter().map(|label| self.text_width(label)).max().unwrap_or_default();
-        let around = [BUTTON_PADDING_X, CHEVRON_GAP, ICON, CHEVRON_EDGE].map(|length| self.scale.px(length));
+        let widest = labels.iter().map(|label| self.labeled_width(label, CHEVRON)).max().unwrap_or_default();
 
         Content {
             text: labels[choice.chosen_in(look.options)].clone(),
             icon: Some(PanelIcon::ChevronDown),
             control: Some(PanelControl::Select(choice)),
-            ..self.content(PanelLook::Select, widest + around.iter().sum::<i32>())
+            ..self.content(PanelLook::Select, widest + 2 * self.scale.px(BUTTON_PADDING_X))
         }
     }
 
-    fn labeled_width(&self, text: &str) -> i32 {
-        let around = [ICON_LEAD, ICON, ICON_GAP, BUTTON_PADDING_X].map(|length| self.scale.px(length));
-
-        around.iter().sum::<i32>() + self.text_width(text)
+    fn labeled_width(&self, text: &str, glyph: Glyph) -> i32 {
+        self.scale.px(glyph.side) + self.scale.px(glyph.gap) + self.text_width(text)
     }
 
     fn grip(&self) -> Content {
-        self.content(PanelLook::Grip, self.scale.px(GRIP))
+        let [before, after] = GRIP_MARGINS.map(|margin| self.scale.px(margin));
+
+        Content {
+            before,
+            after: after + self.scale.px(GAP),
+            ..self.content(PanelLook::Grip, self.scale.px(GRIP))
+        }
     }
 
     fn divider(&self) -> Content {
-        self.content(PanelLook::Divider, self.scale.px(DIVIDER.width).max(1))
+        Content {
+            before: self.scale.px(DIVIDER_MARGIN),
+            after: self.scale.px(DIVIDER_MARGIN + GAP),
+            ..self.content(PanelLook::Divider, self.scale.px(DIVIDER.width).max(1))
+        }
     }
 
-    fn clock_label(&self, look: RecordingLook) -> Content {
-        Content {
+    fn clock_group(&self, look: RecordingLook) -> Vec<Content> {
+        let [before, after] = CLOCK_MARGINS.map(|margin| self.scale.px(margin));
+        let dot = Content {
+            before: [before, self.scale.px(TEXT_EDGE)][usize::from(look.is_hidden)],
+            after: self.scale.px(DOT_GAP),
+            ..self.content(recording_dot(look), self.scale.px(DOT))
+        };
+        let widest = SHORT_AND_LONG_CLOCKS[usize::from(look.elapsed >= HOUR)];
+        let time = Content {
             text: clock(look.elapsed),
-            ..self.content(CLOCK_LOOKS[usize::from(look.is_paused)], self.text_width(&clock(LONGEST_CLOCK)))
-        }
+            after,
+            ..self.content(CLOCK_LOOKS[usize::from(look.is_paused)], self.text_width(&clock(widest)))
+        };
+
+        vec![dot, time]
     }
 
     fn button(&self, look: PanelLook, text: &str, control: PanelControl) -> Content {
@@ -652,23 +816,24 @@ impl PanelLayout {
         }
     }
 
-    fn text(&self, look: PanelLook, text: &str) -> Content {
+    fn words(&self, text: &str) -> Content {
+        let margin = self.scale.px(TEXT_MARGIN);
+
         Content {
             text: text.to_string(),
-            ..self.content(look, self.text_width(text))
+            before: margin,
+            after: margin + self.scale.px(GAP),
+            ..self.content(PanelLook::Words, self.text_width(text))
         }
-    }
-
-    fn dot(&self, look: PanelLook) -> Content {
-        self.content(look, self.scale.px(DOT))
     }
 
     fn size_label(&self, captured: Size) -> Content {
         let widest = size_text(Size { width: captured.width, height: LONGEST_CAPTURE });
 
         Content {
-            text: size_text(captured),
-            ..self.content(PanelLook::Size, self.text_width(&widest))
+            look: PanelLook::Size,
+            width: self.text_width(&widest),
+            ..self.words(&size_text(captured))
         }
     }
 
@@ -679,14 +844,17 @@ impl PanelLayout {
             icon: None,
             time_left: None,
             control: None,
+            glyph: BUTTON_GLYPH,
             width,
-            gap: self.scale.px(GAP),
+            before: 0,
+            after: self.scale.px(GAP),
         }
     }
 
     fn height_of(&self, look: PanelLook) -> i32 {
         let height = match look {
-            PanelLook::RollingDot | PanelLook::ByHandDot | PanelLook::DimDot => DOT,
+            PanelLook::RollingDot | PanelLook::PausedDot | PanelLook::DimDot => DOT,
+            PanelLook::Segment | PanelLook::ChosenSegment => SEGMENT_HEIGHT,
             PanelLook::Divider => DIVIDER.height,
             _ => BUTTON_HEIGHT,
         };
@@ -695,12 +863,20 @@ impl PanelLayout {
     }
 
     fn text_width(&self, text: &str) -> i32 {
-        self.measure.measure(text, self.scale.px(TEXT_HEIGHT)).width
+        self.measure.measure(text, self.text_height()).width
+    }
+
+    fn text_height(&self) -> i32 {
+        self.scale.exact_px(TEXT_HEIGHT).round() as i32
     }
 }
 
+fn square(side: i32) -> Size {
+    Size { width: side, height: side }
+}
+
 fn recording_dot(look: RecordingLook) -> PanelLook {
-    [BLINKING_DOTS[usize::from(look.is_dot_dim)], PanelLook::ByHandDot][usize::from(look.is_paused)]
+    [BLINKING_DOTS[usize::from(look.is_dot_dim)], PanelLook::PausedDot][usize::from(look.is_paused)]
 }
 
 fn is_switched_on(control: PanelControl, options: RecordingOptions) -> bool {
@@ -799,89 +975,120 @@ mod tests {
         ScrollLook {
             phase,
             captured: Size { width: 760, height },
-            direction: Direction::Down,
+            way: ScrollWay::Down,
             is_lost: false,
+            asks_to_discard: false,
             pointing: Pointing::default(),
         }
     }
 
     #[test]
-    fn the_ready_panel_offers_automatic_the_directions_a_hint_manual_and_cancel_in_one_row() {
+    fn the_ready_panel_starts_with_a_button_then_a_choice_of_three_ways_and_the_x() {
+        use PanelLook::{ChosenSegment, Primary, Quiet, Segment};
+
         let panel = layout().panel(scroll_look(Phase::Ready, 440));
         let start = &panel.pieces[0];
 
-        assert_eq!(
-            looks(&panel),
-            [
-                PanelLook::Primary,
-                PanelLook::Chosen,
-                PanelLook::Quiet,
-                PanelLook::Hint,
-                PanelLook::Secondary,
-                PanelLook::Secondary
-            ]
-        );
-        assert_eq!(start.text, "Automático");
-        assert_eq!(start.area, Rect { left: 3, top: 3, right: 3 + 10 * 7 + 28, bottom: 31 });
-        assert_eq!(panel.size, Size { width: panel.pieces[5].area.right + 3, height: 34 });
-        assert_eq!(panel.control_at(Point { x: 10, y: 20 }), Some(PanelControl::Start));
-        assert_eq!(panel.control_at(panel.pieces[3].area.center()), None);
-        assert_eq!(panel.pieces[4].control, Some(PanelControl::Manual));
+        assert_eq!(looks(&panel), [Primary, ChosenSegment, Segment, Segment, Quiet]);
+        assert_eq!((start.text.as_str(), start.control), ("Começar", Some(PanelControl::Start)));
+        assert_eq!(start.area, Rect { left: 7, top: 2, right: 139, bottom: 30 });
+        assert_eq!(texts_of(&panel)[1..4], ["Para baixo", "Para cima", "Manual"]);
+        assert_eq!(icons(&panel)[1..4], [PanelIcon::ChevronDown, PanelIcon::ChevronUp, PanelIcon::Scroll].map(Some));
+        assert_eq!(panel.size, Size { width: panel.pieces[4].area.right + 4, height: 32 });
+        assert_eq!(panel.pieces[4].control, Some(PanelControl::Cancel));
     }
 
     #[test]
-    fn the_chosen_direction_lights_its_arrow_and_each_arrow_names_its_way() {
-        let up = ScrollLook { direction: Direction::Up, ..scroll_look(Phase::Ready, 440) };
-        let panel = layout().panel(up);
+    fn the_chosen_way_lights_its_part_of_the_choice_and_only_marks_what_start_will_do() {
+        let look = ScrollLook { way: ScrollWay::ByHand, ..scroll_look(Phase::Ready, 440) };
+        let panel = layout().panel(look);
+        let (first, last) = (panel.pieces[1].area, panel.pieces[3].area);
+        let tip = |control| layout().scroll_tip_text(control, look);
 
-        assert_eq!(looks(&panel)[1..3], [PanelLook::Quiet, PanelLook::Chosen]);
-        assert_eq!(icons(&panel)[1..3], [Some(PanelIcon::ChevronDown), Some(PanelIcon::ChevronUp)]);
-        assert_eq!(controls(&panel)[1..3], [Some(PanelControl::Down), Some(PanelControl::Up)]);
-        assert_eq!(layout().scroll_tip_text(PanelControl::Up), Some("Automático rola para cima"));
+        assert_eq!(looks(&panel)[1..4], [PanelLook::Segment, PanelLook::Segment, PanelLook::ChosenSegment]);
         assert_eq!(
-            layout().scroll_tip_text(PanelControl::Manual),
+            controls(&panel)[1..4],
+            [ScrollWay::Down, ScrollWay::Up, ScrollWay::ByHand].map(|way| Some(PanelControl::Way(way)))
+        );
+        assert_eq!(panel.segments(), Some(Rect { right: last.right, ..first }));
+        assert_eq!((look.way.mode(), ScrollWay::Up.mode()), (Mode::Manual, Mode::Automatic));
+        assert_eq!(ScrollWay::Up.direction(), Direction::Up);
+        assert_eq!(tip(PanelControl::Way(ScrollWay::Up)), Some("Rola sozinha até você clicar em Parar"));
+        assert_eq!(
+            tip(PanelControl::Way(ScrollWay::ByHand)),
             Some("Você rola com a roda do mouse, para cima ou para baixo")
         );
-        assert_eq!(layout().scroll_tip_text(PanelControl::Stop), None);
+        assert_eq!(tip(PanelControl::Cancel), Some("Cancelar (Esc)"));
+        assert_eq!(tip(PanelControl::Start), None);
     }
 
     #[test]
-    fn while_rolling_the_size_keeps_room_for_the_longest_capture() {
+    fn while_rolling_the_size_keeps_room_for_the_longest_capture_and_discard_stands_apart() {
+        use PanelLook::{Discard, Divider, Primary, Size as Measured, Words};
+
         let short = layout().panel(scroll_look(Phase::Rolling, 440));
         let long = layout().panel(scroll_look(Phase::Rolling, 12_345));
-        let dot = short.pieces[0].area;
 
-        assert_eq!(looks(&short)[..3], [PanelLook::RollingDot, PanelLook::Rolling, PanelLook::Size]);
-        assert_eq!(short.pieces[1].text, "Rolando para baixo");
-        assert_eq!(short.pieces[2].text, "760 × 440");
+        assert_eq!(looks(&short), [Primary, Words, Measured, Divider, Discard]);
+        assert_eq!(texts_of(&short), ["Parar", "Rolando para baixo", "760 × 440", "", "Descartar"]);
         assert_eq!(long.pieces[2].text, "760 × 12345");
         assert_eq!(short.size, long.size);
-        assert_eq!((dot.height(), dot.top + dot.bottom, dot.left), (10, 34, 12));
-        assert_eq!(short.pieces[3].control, Some(PanelControl::Stop));
+        assert_eq!([0, 4].map(|at| short.pieces[at].control), [PanelControl::Stop, PanelControl::Cancel].map(Some));
     }
 
     #[test]
     fn rolling_up_says_so() {
-        let up = ScrollLook { direction: Direction::Up, ..scroll_look(Phase::Rolling, 440) };
+        let up = ScrollLook { way: ScrollWay::Up, ..scroll_look(Phase::Rolling, 440) };
 
         assert_eq!(layout().panel(up).pieces[1].text, "Rolando para cima");
     }
 
     #[test]
-    fn when_the_page_stops_the_dot_dims_and_stop_stays_the_way_out() {
-        let panel = layout().panel(scroll_look(Phase::Still, 900));
+    fn when_the_page_stops_the_button_opens_the_capture_in_the_same_place_and_width() {
+        let area = Rect { left: 400, top: 100, right: 1160, bottom: 500 };
+        let near_the_edge = Rect { left: 1500, right: 1900, ..area };
+        let ways = [ScrollWay::Down, ScrollWay::ByHand];
+        let phases = [Phase::Ready, Phase::Rolling, Phase::Still, Phase::ByHand];
 
-        assert_eq!(looks(&panel)[..2], [PanelLook::DimDot, PanelLook::Rolling]);
-        assert_eq!(panel.pieces[1].text, "A página parou de rolar");
-        assert_eq!(panel.pieces[3].control, Some(PanelControl::Stop));
+        for area in [area, near_the_edge] {
+            let main = |look| {
+                layout().panel(look).pieces[0].area.translated(layout().scroll_place(look, area, SCREEN).origin())
+            };
+            let start = main(scroll_look(Phase::Ready, 440));
+
+            for (phase, way) in phases.into_iter().flat_map(|phase| ways.map(|way| (phase, way))) {
+                let look = ScrollLook { way, ..scroll_look(phase, 900) };
+                let asking = ScrollLook { asks_to_discard: phase != Phase::Ready, ..look };
+
+                assert!(layout().scroll_place(look, area, SCREEN).right <= SCREEN.right);
+                assert_eq!((main(look), main(asking)), (start, start), "{phase:?} {way:?}");
+            }
+        }
+
+        let still = layout().panel(scroll_look(Phase::Still, 900));
+        assert_eq!(texts_of(&still)[..2], ["Abrir a captura", "A página parou de rolar"]);
+        assert_eq!((still.pieces[0].icon, still.pieces[0].control), (None, Some(PanelControl::Stop)));
     }
 
     #[test]
-    fn by_hand_the_panel_asks_for_the_mouse_wheel() {
-        let panel = layout().panel(scroll_look(Phase::ByHand, 440));
+    fn discarding_a_capture_asks_first_with_keep_before_a_discard_that_is_only_an_outline() {
+        let asking = ScrollLook { asks_to_discard: true, ..scroll_look(Phase::Rolling, 900) };
+        let panel = layout().panel(asking);
 
-        assert_eq!(panel.pieces[1].text, "Role com a roda do mouse");
-        assert_eq!(looks(&panel)[..2], [PanelLook::ByHandDot, PanelLook::ByHand]);
+        assert_eq!(texts_of(&panel), ["Parar", "Descartar a captura?", "Manter", "Descartar"]);
+        assert_eq!(looks(&panel)[2..], [PanelLook::Secondary, PanelLook::Delete]);
+        assert_eq!(controls(&panel)[2..], [PanelControl::Keep, PanelControl::Delete].map(Some));
+        assert_eq!(panel.pieces[3].icon, Some(PanelIcon::Discard));
+    }
+
+    #[test]
+    fn by_hand_the_panel_asks_for_the_mouse_wheel_and_says_when_the_page_did_not_scroll_by_itself() {
+        let gave_up = scroll_look(Phase::ByHand, 440);
+        let words = |way| layout().panel(ScrollLook { way, ..gave_up }).pieces.swap_remove(1).text;
+
+        assert_eq!(words(ScrollWay::ByHand), "Role com a roda do mouse");
+        assert_eq!(words(ScrollWay::Down), "Esta página não rola sozinha. Use a roda do mouse");
+        assert_eq!(layout().panel(gave_up).pieces[0].text, "Parar");
     }
 
     #[test]
@@ -947,6 +1154,10 @@ mod tests {
         panel.pieces.iter().map(|piece| piece.icon).collect()
     }
 
+    fn texts_of(panel: &ScrollPanel) -> Vec<&str> {
+        panel.pieces.iter().map(|piece| piece.text.as_str()).collect()
+    }
+
     fn controls(panel: &ScrollPanel) -> Vec<Option<PanelControl>> {
         panel.pieces.iter().map(|piece| piece.control).collect()
     }
@@ -982,13 +1193,14 @@ mod tests {
     }
 
     #[test]
-    fn pieces_of_a_group_stand_closer_than_the_groups_and_a_thin_line_parts_them() {
+    fn the_pieces_stand_4_px_apart_and_a_thin_line_with_more_room_parts_the_groups() {
         let ready = layout().recording_panel(recording_look(RecordPhase::Ready, 0));
         let gap = |at: usize| ready.pieces[at + 1].area.left - ready.pieces[at].area.right;
         let line = ready.pieces[4].area;
 
-        assert_eq!([1, 2, 3, 4, 5, 6, 7, 8, 9].map(gap), [8, 4, 8, 8, 4, 4, 8, 8, 4]);
+        assert_eq!([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(gap), [12, 4, 4, 10, 10, 4, 4, 10, 10, 4]);
         assert_eq!((line.size(), line.top + line.bottom), (Size { width: 1, height: 16 }, ready.size.height));
+        assert_eq!(ready.pieces[1].area, Rect { left: 35, top: 2, right: 119, bottom: 30 });
     }
 
     #[test]
@@ -1012,7 +1224,7 @@ mod tests {
         assert_eq!(usual.size, sharp.size);
         assert_eq!(usual.pieces[3].text_area.left, sharp.pieces[3].text_area.left);
         assert!(usual.pieces[2].text_area.right < chevron.left && chevron.right < select.right);
-        assert_eq!(chevron.center().y, select.center().y);
+        assert_eq!(chevron.top - select.top, (select.height() - chevron.height()) / 2);
     }
 
     #[test]
@@ -1028,7 +1240,7 @@ mod tests {
     }
 
     #[test]
-    fn a_switch_is_blue_while_on_and_gray_and_slashed_while_off() {
+    fn a_switch_is_blue_while_on_and_a_gray_button_while_off_and_the_microphone_says_which_in_words() {
         let with = |is_on: bool| {
             let options = RecordingOptions {
                 sounds: [is_on; 2],
@@ -1039,47 +1251,75 @@ mod tests {
             RecordingLook { options, ..recording_look(RecordPhase::Ready, 0) }
         };
 
-        let switches = |is_on| {
-            let panel = layout().recording_panel(with(is_on));
+        let panels = [false, true].map(|is_on| layout().recording_panel(with(is_on)));
 
-            [5, 6, 7].map(|at| (panel.pieces[at].look, panel.pieces[at].icon.unwrap()))
-        };
+        let switches =
+            |panel: &ScrollPanel| [5, 6, 7].map(|at| (panel.pieces[at].look, panel.pieces[at].icon.unwrap()));
 
         let tip = |is_on| layout().tip_text(PanelControl::Clicks, with(is_on));
 
         assert_eq!(
-            switches(true),
+            switches(&panels[1]),
             [PanelIcon::Speaker, PanelIcon::Microphone, PanelIcon::Clicks].map(|icon| (PanelLook::Chosen, icon))
         );
         assert_eq!(
-            switches(false),
+            switches(&panels[0]),
             [PanelIcon::SpeakerOff, PanelIcon::MicrophoneOff, PanelIcon::ClicksOff]
                 .map(|icon| (PanelLook::Unlit, icon))
         );
-        assert_eq!(tip(true), Some("Mostrar meus cliques no vídeo: ligado"));
-        assert_eq!(tip(false), Some("Mostrar meus cliques no vídeo: desligado"));
+        assert_eq!(panels.each_ref().map(|panel| panel.pieces[6].text.as_str()), ["Sem microfone", "Microfone"]);
+        assert_eq!(panels[0].pieces[6].area, panels[1].pieces[6].area);
+        assert_eq!(tip(true), Some("Mostrar meus cliques: ligado. Clique para desligar"));
+        assert_eq!(tip(false), Some("Mostrar meus cliques: desligado. Clique para ligar"));
     }
 
     #[test]
-    fn the_switches_stay_in_sight_as_signs_through_the_count_and_the_recording() {
+    fn each_choice_of_a_list_says_what_a_minute_of_the_area_weighs() {
+        const AREA: Size = Size { width: 1280, height: 720 };
+        let rows = |choice: Choice, area| choice.rows(&PORTUGUESE, &Settings::default(), area);
+
+        assert_eq!(
+            rows(Choice::Quality, AREA),
+            ["Leve\tuns 11 MB/min", "Normal\tuns 15 MB/min", "Nítido\tuns 34 MB/min"]
+        );
+        assert_eq!(rows(Choice::Rate, AREA)[0], "15 fps\tuns 8 MB/min");
+        assert_eq!(rows(Choice::Quality, Size { width: 4, height: 4 })[1], "Normal\tuns 1 MB/min");
+        assert_eq!(
+            [Choice::Rate, Choice::Quality].map(|choice| choice.name(&PORTUGUESE)),
+            ["Quadros por segundo", "Qualidade"]
+        );
+    }
+
+    #[test]
+    fn the_switches_stay_in_sight_as_signs_that_only_tell_why_they_do_not_answer() {
         let signs = |phase, first: usize| {
             let panel = layout().recording_panel(recording_look(phase, 0));
 
             [0, 1, 2].map(|at| {
                 let sign = &panel.pieces[first + at];
 
-                (sign.look, sign.icon.unwrap(), sign.control)
+                (sign.look, sign.icon.unwrap(), sign.control.unwrap())
             })
         };
 
         let shown = [
-            (PanelLook::Sign, PanelIcon::Speaker, None),
-            (PanelLook::Unlit, PanelIcon::MicrophoneOff, None),
-            (PanelLook::Unlit, PanelIcon::ClicksOff, None),
+            (PanelLook::Sign, PanelIcon::Speaker, PanelControl::Signs),
+            (PanelLook::DimSign, PanelIcon::MicrophoneOff, PanelControl::Signs),
+            (PanelLook::DimSign, PanelIcon::ClicksOff, PanelControl::Signs),
         ];
 
+        let rolling = recording_look(RecordPhase::Recording, 0);
+        let panel = layout().recording_panel(rolling);
+
         assert_eq!(signs(RecordPhase::Starting, 2), shown);
-        assert_eq!(signs(RecordPhase::Recording, 6), shown);
+        assert_eq!(signs(RecordPhase::Recording, 4), shown);
+        assert!(!PanelControl::Signs.is_a_button() && PanelControl::Pause.is_a_button());
+        assert_eq!(panel.area_of(PanelControl::Signs).unwrap().width(), 63);
+        assert_eq!(panel.pieces[4].icon_area.unwrap().width(), 13);
+        assert_eq!(
+            layout().tip_text(PanelControl::Signs, rolling),
+            Some("Som, microfone e cliques só mudam antes de gravar")
+        );
     }
 
     #[test]
@@ -1141,15 +1381,16 @@ mod tests {
             let (before, after) =
                 (button.icon_area.unwrap().left - button.area.left, button.area.right - button.text_area.right);
 
-            assert!((3..=4).contains(&(after - before)), "{phase:?}: {before} before and {after} after");
+            assert!((0..=1).contains(&(after - before)), "{phase:?}: {before} before and {after} after");
+            assert_eq!(button.area.width(), 84);
         }
     }
 
     #[test]
     fn while_recording_stop_comes_first_and_the_trash_last_with_the_clock_between_them() {
-        let early = layout().recording_panel(recording_look(RecordPhase::Recording, 12));
-        let late = layout().recording_panel(recording_look(RecordPhase::Recording, 4_000));
-        let square = Size { width: 28, height: 28 };
+        let at = |seconds| layout().recording_panel(recording_look(RecordPhase::Recording, seconds));
+        let (early, later, late) = (at(12), at(3_599), at(4_000));
+        let signs = Some(PanelControl::Signs);
 
         assert_eq!(
             controls(&early),
@@ -1158,11 +1399,10 @@ mod tests {
                 Some(PanelControl::Stop),
                 None,
                 None,
+                signs,
+                signs,
+                signs,
                 Some(PanelControl::Pause),
-                None,
-                None,
-                None,
-                None,
                 None,
                 Some(PanelControl::Lock),
                 Some(PanelControl::Hide),
@@ -1170,30 +1410,27 @@ mod tests {
             ]
         );
         assert_eq!((early.pieces[3].look, early.pieces[3].text.as_str()), (PanelLook::Clock, "00:12"));
-        assert!([4, 10, 11, 12].iter().all(|at| early.pieces[*at].area.size() == square));
+        assert!([7, 9, 10, 11].iter().all(|at| early.pieces[*at].area.size() == square(28)));
         assert_eq!((early.pieces[1].look, early.pieces[1].text.as_str()), (PanelLook::Danger, "Parar"));
-        assert_eq!(early.pieces[12].icon, Some(PanelIcon::Discard));
+        assert_eq!(early.pieces[11].icon, Some(PanelIcon::Discard));
         assert_eq!(late.pieces[3].text, "1:06:40");
-        assert_eq!(early.size, late.size);
+        assert_eq!(early.size, later.size);
     }
 
     #[test]
-    fn the_trash_gives_its_place_to_an_x_that_keeps_the_recording_with_a_red_check_beside_it() {
+    fn the_trash_gives_its_place_to_keep_and_only_past_it_stands_the_outlined_delete() {
         let calm = recording_look(RecordPhase::Recording, 12);
         let asking = RecordingLook { asks_to_discard: true, ..calm };
         let (before, after) = (layout().recording_panel(calm), layout().recording_panel(asking));
-        let (keep, delete) = (&after.pieces[12], &after.pieces[13]);
+        let (trash, keep, delete) = (&before.pieces[11], &after.pieces[5], &after.pieces[6]);
 
-        assert_eq!(before.pieces[..12], after.pieces[..12]);
-        assert_eq!((keep.icon, keep.control), (Some(PanelIcon::Cancel), Some(PanelControl::Keep)));
-        assert_eq!(keep.area, before.pieces[12].area);
-        assert_eq!((delete.icon, delete.control), (Some(PanelIcon::Check), Some(PanelControl::Delete)));
-        assert_eq!((delete.look, delete.area.size()), (PanelLook::Danger, keep.area.size()));
-        assert_eq!(delete.area.left, keep.area.right + 4);
-        assert_eq!(
-            [PanelControl::Keep, PanelControl::Delete].map(|control| layout().tip_text(control, asking)),
-            [Some("Não apagar"), Some("Apagar a gravação")]
-        );
+        assert_eq!(before.pieces[..4], after.pieces[..4]);
+        assert_eq!(texts_of(&after)[4..], ["Apagar a gravação?", "Manter", "Apagar"]);
+        assert_eq!((keep.look, keep.control), (PanelLook::Secondary, Some(PanelControl::Keep)));
+        assert_eq!((delete.look, delete.control), (PanelLook::Delete, Some(PanelControl::Delete)));
+        assert_eq!(delete.icon, Some(PanelIcon::Discard));
+        assert!(keep.area.left <= trash.area.left && keep.area.right >= trash.area.right);
+        assert!(delete.area.left >= trash.area.right);
     }
 
     #[test]
@@ -1218,12 +1455,12 @@ mod tests {
         };
         let paused = layout().recording_panel(look);
 
-        assert_eq!(looks(&paused)[2..4], [PanelLook::ByHandDot, PanelLook::PausedClock]);
+        assert_eq!(looks(&paused)[2..4], [PanelLook::PausedDot, PanelLook::PausedClock]);
         assert_eq!(
-            (paused.pieces[4].icon, paused.pieces[4].control),
+            (paused.pieces[7].icon, paused.pieces[7].control),
             (Some(PanelIcon::Resume), Some(PanelControl::Resume))
         );
-        assert_eq!(paused.pieces[10].icon, Some(PanelIcon::Lock));
+        assert_eq!(paused.pieces[9].icon, Some(PanelIcon::Lock));
         assert_eq!(paused.size, layout().recording_panel(rolling).size);
     }
 
@@ -1249,8 +1486,8 @@ mod tests {
         let panel = layout().recording_panel(RecordingLook { pointing, ..recording_look(RecordPhase::Recording, 12) });
         let states: Vec<PieceState> = panel.pieces.iter().map(|piece| piece.state).collect();
 
-        assert_eq!(states[4], PieceState::Hovered);
-        assert_eq!(states[11], PieceState::Pressed);
+        assert_eq!(states[7], PieceState::Hovered);
+        assert_eq!(states[10], PieceState::Pressed);
         assert_eq!(states.iter().filter(|state| **state == PieceState::Rest).count(), states.len() - 2);
     }
 
@@ -1262,14 +1499,20 @@ mod tests {
 
         assert_eq!(tip(PanelControl::Pause, rolling), Some("Pausar"));
         assert_eq!(tip(PanelControl::Resume, rolling), Some("Retomar"));
-        assert_eq!(tip(PanelControl::Lock, rolling), Some("Travar a área"));
+        assert_eq!(tip(PanelControl::Lock, rolling), Some("Travar a área. Agora dá para mover pela borda"));
         assert_eq!(tip(PanelControl::Lock, locked), Some("Destravar a área"));
-        assert_eq!(tip(PanelControl::Hide, rolling), Some("Esconder o painel"));
-        assert_eq!(tip(PanelControl::Cancel, rolling), Some("Descartar"));
+        assert_eq!(tip(PanelControl::Hide, rolling), Some("Encolher o painel. Ele não aparece no vídeo"));
+        assert_eq!(tip(PanelControl::Cancel, rolling), Some("Apagar a gravação"));
         assert_eq!(tip(PanelControl::Cancel, ready), Some("Cancelar"));
         assert_eq!(tip(PanelControl::Stop, rolling), None);
-        assert_eq!(tip(PanelControl::Sound(Sound::Computer), ready), Some("Som do computador ligado"));
-        assert_eq!(tip(PanelControl::Sound(Sound::Microphone), ready), Some("Microfone desligado"));
+        assert_eq!(
+            tip(PanelControl::Sound(Sound::Computer), ready),
+            Some("Som do computador ligado. Clique para tirar")
+        );
+        assert_eq!(
+            tip(PanelControl::Sound(Sound::Microphone), ready),
+            Some("Microfone desligado. Clique para gravar sua voz")
+        );
     }
 
     #[test]

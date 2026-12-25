@@ -18,6 +18,8 @@ pub const LABEL_TEXT_HEIGHT: i32 = 12;
 pub const TIP_GAP: i32 = 6;
 
 const LABEL_PADDING: Size = Size { width: 7, height: 4 };
+const EDITOR_TIP_PADDING: Size = Size { width: 12, height: 7 };
+const EDITOR_TIP_TEXT: f32 = 12.5;
 
 pub struct ChromeText {
     pub measure: Rc<dyn TextMeasure>,
@@ -25,6 +27,7 @@ pub struct ChromeText {
 }
 
 pub struct Chrome {
+    pub look: BarLook,
     pub outlined: Option<Rect>,
     pub grips: Option<Rect>,
     pub label: Option<Label>,
@@ -109,6 +112,18 @@ pub fn label_size(text: &str, measure: &dyn TextMeasure, scale: Scale) -> Size {
         width: measured.width + 2 * scale.px(LABEL_PADDING.width),
         height: measured.height + 2 * scale.px(LABEL_PADDING.height),
     }
+}
+
+pub fn editor_tip(text: String, measure: &dyn TextMeasure, scale: Scale) -> Label {
+    let text_height = scale.nearest_px(EDITOR_TIP_TEXT);
+    let measured = measure.measure(&text, text_height);
+
+    let size = Size {
+        width: measured.width + 2 * scale.px(EDITOR_TIP_PADDING.width),
+        height: measured.height + 2 * scale.px(EDITOR_TIP_PADDING.height),
+    };
+
+    Label { text, area: Rect::sized(Point::default(), size), text_height }
 }
 
 #[derive(Clone, Debug, PartialEq)]

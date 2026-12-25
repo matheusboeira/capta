@@ -50,7 +50,7 @@ use super::{
         pointer_modifiers, show_cursor, wheel_delta, whole_notches,
     },
     picture_scene::{PictureScene, show},
-    pin_window::{DrawnPicture, PinKit, PinnedPicture},
+    pin_window::{DrawnPicture, PinKit, PinnedPicture, WholeCapture},
     shimmering_reading::{SHIMMER_TIMER, ShimmeringReading, Step, shown_picture},
     side_panel::SidePanel,
     window_state::{self, Message, Procedure},
@@ -59,7 +59,7 @@ use crate::{
     application::{
         backdrop_panel::BackdropChrome,
         caption::{CaptionAction, WindowState},
-        chrome::{Chrome, ChromeText, Label, Loupe},
+        chrome::{Chrome, ChromeText, Loupe},
         delivery::done_text,
         join_panel::TILE_COUNT,
         page_window::Room,
@@ -870,10 +870,10 @@ impl Overlay {
     }
 
     fn warn_before_quitting(&self, window: HWND) -> LRESULT {
-        let mut has_unsaved_drawings = false;
-        self.change(window, |session| has_unsaved_drawings = session.warn_of_unsaved_drawings());
+        let mut has_something_to_lose = false;
+        self.change(window, |session| has_something_to_lose = session.warn_before_closing());
 
-        if !has_unsaved_drawings {
+        if !has_something_to_lose {
             return editor_window::HAS_NOTHING_TO_LOSE;
         }
 
@@ -942,7 +942,9 @@ impl Overlay {
             CaptionAction::ZoomOut => self.scroll_to(window, viewport.zoomed(-1, middle)),
             CaptionAction::ActualSize => self.scroll_to(window, viewport.at_actual_size_or_fitted()),
             CaptionAction::ZoomIn => self.scroll_to(window, viewport.zoomed(1, middle)),
-            CaptionAction::Draw | CaptionAction::Pin => self.react(window, |session| session.finish(Ending::Pin)),
+            CaptionAction::Draw | CaptionAction::Pin | CaptionAction::Finish => {
+                self.react(window, |session| session.finish(Ending::Pin))
+            }
             CaptionAction::CopyText => self.react(window, |session| session.finish(Ending::CopyText)),
             CaptionAction::Save => self.react(window, |session| session.finish(Ending::Save)),
             CaptionAction::Copy => self.react(window, |session| session.finish(Ending::Copy)),
@@ -1326,14 +1328,10 @@ impl Overlay {
     }
 
     fn paint_notice(&self, scene: &mut Frame, dirty: Rect, session: &CaptureSession) {
-        let touches = |label: &&Label| label.area.intersection(dirty).is_some();
+        let shown = [session.notice(), session.finding(), session.report(), session.hint()];
 
-        for notice in [session.notice(), session.finding()].into_iter().flatten().filter(touches) {
+        for notice in shown.into_iter().flatten().filter(|notice| notice.painted_area().intersection(dirty).is_some()) {
             self.painter.borrow().paint_notice(scene, dirty.origin(), notice);
-        }
-
-        if let Some(report) = session.report().filter(touches) {
-            self.painter.borrow().paint_report(scene, dirty.origin(), report);
         }
     }
 
@@ -1580,8 +1578,15 @@ impl Overlay {
             return;
         }
 
+        let takes_leave = self.session.borrow_mut().takes_leave();
         let delivery = handover.deliver();
-        self.note_saving(&delivery);
+        self.note_keeping(&delivery);
+
+        if takes_leave && matches!(delivery, Some(Ok(_))) {
+            close(window);
+            handover.announce(delivery);
+            return;
+        }
 
         match delivery {
             Some(Ok(receipt)) => self.report_done(window, ending, &receipt),
@@ -1628,9 +1633,11 @@ impl Overlay {
         }
     }
 
-    fn note_saving(&self, delivery: &Option<std::result::Result<Receipt, DeliveryFailure>>) {
-        if matches!(delivery, Some(Ok(Receipt::Saved(_)))) {
-            self.session.borrow_mut().keep_as_saved();
+    fn note_keeping(&self, delivery: &Option<std::result::Result<Receipt, DeliveryFailure>>) {
+        match delivery {
+            Some(Ok(Receipt::Saved(_))) => self.session.borrow_mut().keep_as_saved(),
+            Some(Ok(Receipt::Copied)) => self.session.borrow_mut().keep_as_copied(),
+            _ => {}
         }
     }
 
@@ -1667,6 +1674,7 @@ impl Overlay {
                 is_saved: Cell::new(session.is_saved()),
                 is_rearranged: false,
                 corner: card.origin(),
+                whole: None,
                 drawn: Some(DrawnPicture { corner: around_the_card, ..part }),
             },
             _ => PinnedPicture::cut(part),
@@ -1677,6 +1685,7 @@ impl Overlay {
         let card = self.session.borrow().card();
         let is_rearranged = self.session.borrow().is_rearranged();
         let cut = card.filter(|card| card.union(self.composition.borrow().picture().bounds()) != *card);
+        let whole = self.whole_behind(cut.filter(|_| drawn.is_some()));
 
         let picture = match (drawn, cut) {
             (Some(part), Some(card)) => self.cut_out(part, card),
@@ -1691,13 +1700,21 @@ impl Overlay {
                     is_rearranged: false,
                     drawn,
                     corner: Point::default(),
+                    whole: None,
                 }
             }
         };
 
         if let Some(pinning) = self.pinning {
-            pinning(window, PinnedPicture { is_rearranged, ..picture }, self.viewport.get());
+            pinning(window, PinnedPicture { is_rearranged, whole, ..picture }, self.viewport.get());
         }
+    }
+
+    fn whole_behind(&self, cut: Option<Rect>) -> Option<WholeCapture> {
+        let cut = self.session.borrow().cut_away(cut)?;
+        let picture = self.composition.borrow().uncut_picture().ok()?;
+
+        Some(WholeCapture { picture, cuts: vec![cut] })
     }
 }
 

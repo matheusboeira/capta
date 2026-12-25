@@ -1,4 +1,5 @@
 use std::{
+    mem,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -9,6 +10,7 @@ use super::{
     ports::{EditOrder, Film, FilmFacts, FilmNews, Recollection, ShrinkJob, Shrinking, TextMeasure, VideoStudio},
     tips::{name_and_key, tool_tip},
     video_layout::EditorLayout,
+    video_notice::{ButtonForm, NoticeForm, NoticeLook, TOLD_TEXT, WARNING_TEXT},
     video_transport::{Lettering, PickedWords, Transport, TransportWords},
 };
 use crate::domain::{
@@ -48,6 +50,7 @@ const USUAL_VIDEO: Size = Size { width: 1280, height: 720 };
 const DPI: i32 = 96;
 const DPI_ON_A_USUAL_VIDEO: i32 = 168;
 const LONGEST_NUMBER: usize = 3;
+const TIME: &str = "{time}";
 const FROM: &str = "{from}";
 const TO: &str = "{to}";
 const FOLDER: &str = "{folder}";
@@ -66,7 +69,6 @@ pub enum Control {
     Undo,
     Redo,
     Play,
-    Kept,
     Whole,
     Copy,
     Gif,
@@ -80,6 +82,8 @@ pub enum Control {
     Bar(usize),
     LanesThumb,
     Picture,
+    Folder,
+    SaveAndClose,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +94,7 @@ pub enum Reaction {
     Maximize,
     Close,
     Write,
+    ShowInFolder,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,16 +111,9 @@ pub enum Outcome {
     Failed,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Saving {
-    Idle,
-    Working(f32),
-    Done,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Notice {
-    Done(String),
+    Done { words: String, file: PathBuf },
     Warning(String),
     Failure(String),
 }
@@ -139,6 +137,13 @@ struct Rendered {
     file: PathBuf,
 }
 
+struct Rendering {
+    job: Box<dyn ShrinkJob>,
+    rendered: Rendered,
+    purpose: Purpose,
+    done: f32,
+}
+
 #[derive(Clone)]
 pub struct EditorFonts {
     pub plain: Rc<dyn TextMeasure>,
@@ -160,8 +165,8 @@ pub struct VideoEditor {
     layout: EditorLayout,
     history: History<Montage>,
     rendered: Option<Rendered>,
-    job: Option<(Box<dyn ShrinkJob>, Rendered, Purpose)>,
-    saving: Saving,
+    rendering: Option<Rendering>,
+    closes_once_saved: bool,
     notice: Option<Notice>,
     at: Millis,
     is_playing: bool,
@@ -209,8 +214,8 @@ impl VideoEditor {
             layout,
             history: History::starting_at(Montage::whole(length)),
             rendered: None,
-            job: None,
-            saving: Saving::Idle,
+            rendering: None,
+            closes_once_saved: false,
             notice: None,
             at: 0,
             is_playing: false,
@@ -297,23 +302,52 @@ impl VideoEditor {
         self.is_active = is_active;
     }
 
-    pub fn saving(&self) -> Saving {
-        [self.saving, Saving::Idle][usize::from(self.is_making_a_gif())]
+    pub fn progress_of(&self, control: Control) -> Option<f32> {
+        let purpose = purpose_of(control)?;
+
+        self.rendering.as_ref().filter(|rendering| rendering.purpose == purpose).map(|rendering| rendering.done)
     }
 
-    pub fn gif_progress(&self) -> Option<f32> {
-        match self.saving {
-            Saving::Working(done) if self.is_making_a_gif() => Some(done),
-            _ => None,
+    pub fn notice_look(&self) -> Option<NoticeLook> {
+        let words = &self.texts.video_editor;
+
+        let form = match self.notice.as_ref()? {
+            Notice::Done { words, .. } => NoticeForm {
+                words: words.clone(),
+                text: TOLD_TEXT,
+                is_marked: true,
+                button: Some(ButtonForm::show_in_folder(self.texts.show_in_folder)),
+            },
+            Notice::Warning(warning) => NoticeForm {
+                words: warning.clone(),
+                text: WARNING_TEXT,
+                is_marked: false,
+                button: Some(ButtonForm::save_and_close(words.save_and_close)),
+            },
+            Notice::Failure(failure) => NoticeForm {
+                words: failure.clone(),
+                text: TOLD_TEXT,
+                is_marked: false,
+                button: None,
+            },
+        };
+
+        Some(NoticeLook::new(&self.layout, self.fonts.plain.as_ref(), form))
+    }
+
+    pub fn told_file(&self) -> Option<&Path> {
+        match self.notice.as_ref()? {
+            Notice::Done { file, .. } => Some(file),
+            Notice::Warning(_) | Notice::Failure(_) => None,
         }
     }
 
-    fn is_making_a_gif(&self) -> bool {
-        self.job.as_ref().is_some_and(|(_, _, purpose)| *purpose == Purpose::Gif)
+    pub fn is_warning(&self) -> bool {
+        matches!(self.notice, Some(Notice::Warning(_)))
     }
 
-    pub fn notice(&self) -> Option<&Notice> {
-        self.notice.as_ref()
+    pub fn takes_one_press_at(&self, at: Point) -> bool {
+        self.is_warning() || self.control_at(at).is_some_and(|control| self.progress_of(control).is_some())
     }
 
     pub fn hovered(&self) -> Option<Control> {
@@ -508,15 +542,19 @@ impl VideoEditor {
     pub fn transport(&self) -> Transport {
         let words = &self.texts.video_editor;
         let (now, total) = (clock_of(self.at), clock_of(self.layout.length));
-        let hint = [words.pointer_hint, words.drawing_hint][usize::from(self.tool.is_some())];
+        let hint = match self.tool {
+            None => words.pointer_hint,
+            Some(PIXELATE) => words.hiding_hint,
+            Some(_) => words.drawing_hint,
+        };
 
         let words = TransportWords {
             clock: [now, format!(" / {total}")],
-            kept: clock_of(self.montage().cut.length()),
+            kept: self.is_cut().then(|| words.kept.replace(TIME, &clock_of(self.montage().cut.length()))),
             hint,
             picked: self.picked_clip().map(|clip| self.words_about(clip)),
             copy: words.copy,
-            gif: self.texts.gif,
+            gif: words.make_gif,
         };
         let lettering = Lettering {
             plain: self.fonts.plain.as_ref(),
@@ -552,18 +590,8 @@ impl VideoEditor {
         written.or(numbered).unwrap_or_else(|| self.kind_of(clip))
     }
 
-    pub fn save_words(&self) -> String {
-        let words = &self.texts.video_editor;
-
-        match self.saving() {
-            Saving::Idle => words.save.into(),
-            Saving::Working(done) => percent_of(done),
-            Saving::Done => words.done.into(),
-        }
-    }
-
-    pub fn gif_words(&self) -> String {
-        self.gif_progress().map_or(self.texts.gif.into(), percent_of)
+    fn is_cut(&self) -> bool {
+        self.montage().cut != Montage::whole(self.layout.length).cut
     }
 
     fn lanes(&self) -> Vec<usize> {
@@ -608,7 +636,11 @@ impl VideoEditor {
             Control::Undo => !self.history.can_undo(),
             Control::Redo => !self.history.can_redo(),
             Control::Sound => !self.has_sound(),
+            Control::Copy | Control::Gif | Control::Save if self.rendering.is_some() => {
+                self.progress_of(control).is_none()
+            }
             Control::Gif => !fits_a_gif(self.montage().cut.length()),
+            Control::Save => !self.has_unsaved_changes(),
             _ => false,
         }
     }
@@ -618,14 +650,15 @@ impl VideoEditor {
         let whole = transport.picked.map(|picked| (Control::Whole, picked.whole.1));
         let row = [
             (Control::Play, transport.play),
-            (Control::Kept, transport.kept.1),
             (Control::Copy, transport.copy.1),
-            (Control::Gif, transport.gif),
+            (Control::Gif, transport.gif.1),
             (Control::Save, transport.save),
             (Control::Sound, self.layout.sound_button()),
         ];
 
-        self.window_buttons().into_iter().chain(self.column()).chain(whole).chain(row).collect()
+        let notice = self.notice_look().and_then(|look| look.button).map(|button| (button.form.control, button.area));
+
+        notice.into_iter().chain(self.window_buttons()).chain(self.column()).chain(whole).chain(row).collect()
     }
 
     fn zones(&self) -> Vec<(Control, Rect)> {
@@ -670,8 +703,8 @@ impl VideoEditor {
         }
 
         match control {
-            None | Some(Control::Minimize | Control::Maximize | Control::Close | Control::Kept) => Cursor::Arrow,
-            Some(Control::Gif) if self.is_dim(Control::Gif) => Cursor::Arrow,
+            None | Some(Control::Minimize | Control::Maximize | Control::Close) => Cursor::Arrow,
+            Some(ending @ (Control::Copy | Control::Gif | Control::Save)) if self.is_dim(ending) => Cursor::Arrow,
             Some(Control::Picture) => [Cursor::Arrow, Cursor::Crosshair][usize::from(self.tool.is_some())],
             Some(Control::CutStart | Control::CutEnd | Control::BarStart(_) | Control::BarEnd(_)) => {
                 Cursor::ResizeHorizontal
@@ -712,7 +745,7 @@ impl VideoEditor {
 
         match self.hovered? {
             Control::Minimize => Some(texts.pin_tips[2]),
-            Control::Maximize => Some(texts.pin_more[1]),
+            Control::Maximize => Some(texts.maximize),
             Control::Close => Some(texts.close),
             Control::Tool(index) => Some(self.tool_words(index)),
             Control::Color(index) => Some(texts.colors[index]),
@@ -721,7 +754,7 @@ impl VideoEditor {
             Control::Undo => Some(texts.undo),
             Control::Redo => Some(texts.redo),
             Control::Play => Some(words.play[usize::from(self.is_playing)]),
-            Control::Kept => Some(words.estimated),
+            ending if self.progress_of(ending).is_some() => Some(words.cancel),
             Control::Copy => Some(texts.copy),
             Control::Gif => Some(texts.gif_hints[usize::from(!self.is_dim(Control::Gif))][0]),
             Control::Save => Some(texts.save),
@@ -747,7 +780,7 @@ impl VideoEditor {
         self.held_end = None;
         self.pressed_at = Some(at);
 
-        if control != Some(Control::Close) {
+        if !matches!(control, Some(Control::Close | Control::SaveAndClose)) {
             self.withdraw_the_warning();
         }
 
@@ -771,12 +804,11 @@ impl VideoEditor {
             Control::Undo => self.travel(History::undo),
             Control::Redo => self.travel(History::redo),
             Control::Play => self.play(),
-            Control::Kept => return Reaction::Repaint,
+            Control::Folder => return Reaction::ShowInFolder,
+            Control::SaveAndClose => self.save_and_close(),
             Control::Whole => self.show_in_the_whole_video(),
-            Control::Copy => self.render(Purpose::Copy),
-            Control::Gif if self.is_dim(Control::Gif) => return Reaction::Nothing,
-            Control::Gif => self.render(Purpose::Gif),
-            Control::Save => self.render(Purpose::Save),
+            ending if self.progress_of(ending).is_some() => self.stop_rendering(),
+            ending @ (Control::Copy | Control::Gif | Control::Save) => self.render(ending),
             Control::Sound => self.switch_the_sound(),
             Control::Picture => return self.press_picture(self.layout.on_the_video(at), modifiers),
             _ => self.grab(control, at),
@@ -1026,7 +1058,8 @@ impl VideoEditor {
 
     fn start_a_stroke(&mut self, stroke: Stroke, at: Point, modifiers: Modifiers) {
         self.pick(None);
-        let stay = self.stay_from_here();
+        let whole = Stay { from: 0, to: self.layout.length };
+        let stay = [self.stay_from_here(), whole][usize::from(stroke == Stroke::Pixelate)];
         self.hold(Drag::Stroke { stroke, points: vec![at], stay });
         self.draw_on(at, modifiers);
     }
@@ -1308,8 +1341,8 @@ impl VideoEditor {
         match key {
             Key::Z => self.travel(History::undo),
             Key::Y => self.travel(History::redo),
-            Key::S => self.render(Purpose::Save),
-            Key::C => self.render(Purpose::Copy),
+            Key::S => self.render(Control::Save),
+            Key::C => self.render(Control::Copy),
             _ => return Reaction::Nothing,
         }
 
@@ -1354,11 +1387,14 @@ impl VideoEditor {
         self.montage().is_same_as(&Montage::whole(self.layout.length)) && !self.is_silent
     }
 
-    fn rendered_file(&self) -> Option<&Path> {
-        let is_the_same =
-            |rendered: &&Rendered| rendered.is_silent == self.is_silent && rendered.montage.is_same_as(self.montage());
+    fn is_of_now(&self, rendered: &Rendered) -> bool {
+        rendered.is_silent == self.is_silent && rendered.montage.is_same_as(self.montage())
+    }
 
-        self.rendered.as_ref().filter(is_the_same).map(|rendered| rendered.file.as_path())
+    fn rendered_file(&self) -> Option<&Path> {
+        let rendered = self.rendered.as_ref().filter(|rendered| self.is_of_now(rendered));
+
+        rendered.map(|rendered| rendered.file.as_path())
     }
 
     pub fn rendered_edit(&self) -> Option<EditOrder> {
@@ -1375,14 +1411,14 @@ impl VideoEditor {
         !self.is_as_recorded() && self.rendered_file().is_none()
     }
 
-    fn render(&mut self, purpose: Purpose) {
-        if self.job.is_some() {
+    fn render(&mut self, ending: Control) {
+        let Some(purpose) = purpose_of(ending).filter(|_| self.rendering.is_none() && !self.is_dim(ending)) else {
             return;
-        }
+        };
 
         self.pause();
         self.pick(None);
-        self.saving = Saving::Working(0.0);
+        self.notice = None;
         let order = EditOrder {
             video: self.footage.path.clone(),
             montage: self.montage().clone(),
@@ -1398,7 +1434,29 @@ impl VideoEditor {
             (_, Some(file)) => Box::new(Ready(file)),
             (_, None) => self.studio.render(order),
         };
-        self.job = Some((job, rendered, purpose));
+        self.rendering = Some(Rendering { job, rendered, purpose, done: 0.0 });
+    }
+
+    fn stop_rendering(&mut self) {
+        self.rendering = None;
+        self.closes_once_saved = false;
+    }
+
+    fn save_and_close(&mut self) {
+        let is_what_shows =
+            |rendering: &Rendering| rendering.purpose == Purpose::Save && self.is_of_now(&rendering.rendered);
+
+        if !self.rendering.as_ref().is_some_and(is_what_shows) {
+            self.stop_rendering();
+            self.render(Control::Save);
+        }
+
+        self.notice = None;
+        self.closes_once_saved = true;
+    }
+
+    pub fn closes_now(&mut self) -> bool {
+        mem::take(&mut self.closes_once_saved) && !self.has_unsaved_changes()
     }
 
     fn file_already_there(&self, purpose: Purpose) -> Option<PathBuf> {
@@ -1409,32 +1467,29 @@ impl VideoEditor {
     }
 
     pub fn is_rendering(&self) -> bool {
-        self.job.is_some()
+        self.rendering.is_some()
     }
 
     pub fn check_the_rendering(&mut self) -> Outcome {
-        let Some((mut job, rendered, purpose)) = self.job.take() else {
+        let Some(mut rendering) = self.rendering.take() else {
             return Outcome::Pending;
         };
 
-        match job.state() {
+        let purpose = rendering.purpose;
+
+        match rendering.job.state() {
             Shrinking::Working(done) => {
-                self.saving = Saving::Working(done);
-                self.job = Some((job, rendered, purpose));
+                self.rendering = Some(Rendering { done, ..rendering });
                 Outcome::Pending
             }
-            Shrinking::Done(file) if purpose == Purpose::Gif => {
-                self.saving = Saving::Idle;
-                Outcome::Finished { file, purpose }
-            }
+            Shrinking::Done(file) if purpose == Purpose::Gif => Outcome::Finished { file, purpose },
             Shrinking::Done(file) => {
-                self.saving = Saving::Done;
-                self.rendered = Some(Rendered { file: file.clone(), ..rendered });
+                self.rendered = Some(Rendered { file: file.clone(), ..rendering.rendered });
                 Outcome::Finished { file, purpose }
             }
             Shrinking::Failed => {
                 let told = [self.texts.video_editor.not_saved, self.texts.not_made[1]];
-                self.saving = Saving::Idle;
+                self.closes_once_saved = false;
                 self.notice = Some(Notice::Failure(told[usize::from(purpose == Purpose::Gif)].into()));
                 Outcome::Failed
             }
@@ -1442,18 +1497,16 @@ impl VideoEditor {
     }
 
     pub fn tell_finished(&mut self, file: &Path, purpose: Purpose) {
-        let words = &self.texts.video_editor;
+        let texts = &self.texts.video_editor;
         let name = |path: Option<&Path>| {
             path.and_then(Path::file_name).map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
         };
+        let told = [texts.copied_and_saved_in, texts.saved_in][usize::from(purpose == Purpose::Save)];
 
-        let told = match purpose {
-            Purpose::Copy => words.copied.into(),
-            Purpose::Gif => self.texts.made[1].into(),
-            Purpose::Save => words.saved_in.replace(FOLDER, &name(file.parent())).replace(FILE, &name(Some(file))),
-        };
-
-        self.notice = Some(Notice::Done(told));
+        self.notice = Some(Notice::Done {
+            words: told.replace(FOLDER, &name(file.parent())).replace(FILE, &name(Some(file))),
+            file: file.to_path_buf(),
+        });
     }
 
     pub fn tell_not_copied(&mut self, purpose: Purpose) {
@@ -1463,13 +1516,10 @@ impl VideoEditor {
 
     pub fn end_notice(&mut self) {
         self.notice = None;
-        self.saving = [self.saving, Saving::Idle][usize::from(self.saving == Saving::Done)];
     }
 
     pub fn warn_of_unsaved_changes(&mut self) -> bool {
-        let has_warned = matches!(self.notice, Some(Notice::Warning(_)));
-
-        if has_warned || !self.has_unsaved_changes() {
+        if self.is_warning() || !self.has_unsaved_changes() {
             return false;
         }
 
@@ -1497,13 +1547,22 @@ fn number_in(words: &str) -> Option<usize> {
     digits.parse().ok()
 }
 
-fn percent_of(done: f32) -> String {
+fn purpose_of(ending: Control) -> Option<Purpose> {
+    match ending {
+        Control::Copy => Some(Purpose::Copy),
+        Control::Gif => Some(Purpose::Gif),
+        Control::Save => Some(Purpose::Save),
+        _ => None,
+    }
+}
+
+pub fn percent_of(done: f32) -> String {
     format!("{}%", (done * PERCENT) as i32)
 }
 
 #[cfg(test)]
 pub mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use super::*;
     use crate::{
@@ -1757,19 +1816,27 @@ pub mod tests {
     }
 
     #[test]
-    fn the_time_kept_only_answers_the_pointer_with_a_tip() {
+    fn the_time_kept_shows_only_after_a_cut_and_is_no_button() {
         let (mut editor, _) = editor();
-        let kept = center(&editor, Control::Kept);
+        assert!(editor.transport().kept.is_none());
 
-        assert_eq!(editor.transport().kept.0, "0:24");
-        assert!(editor.hover(Some(kept)));
-        assert!(editor.show_tip());
-        assert_eq!(editor.tip().map(|(words, ..)| words), Some("Estimado"));
-        assert_eq!(editor.cursor_at(kept), Cursor::Arrow);
+        editor.cut_to(21_000);
+        let (words, area) = editor.transport().kept.unwrap();
 
-        press(&mut editor, Control::Kept);
-        assert_eq!(editor.montage().cut.length(), LENGTH);
-        assert!(!editor.has_unsaved_changes());
+        assert_eq!(words, "Fica com 0:21");
+        assert_eq!(editor.control_at(area.center()), None);
+    }
+
+    #[test]
+    fn a_mosaic_is_born_over_the_whole_video_and_its_hint_tells_what_it_does() {
+        let (mut editor, _) = editor();
+        editor.seek(4_000);
+        editor.key(Key::X, NONE);
+        let hint = editor.transport().hint.unwrap().0;
+        drag(&mut editor, MIDDLE, Point { x: 800, y: 300 });
+
+        assert_eq!(editor.montage().clips[0].stay, Stay { from: 0, to: LENGTH });
+        assert_eq!(hint, "Cubra o que quer esconder. Se a tela rolar, ele fica parado");
     }
 
     #[test]
@@ -1850,7 +1917,7 @@ pub mod tests {
 
         drag(&mut editor, end, start);
         assert_eq!(editor.montage().cut, Stay { from, to: from + SHORTEST_CUT });
-        assert_eq!(editor.transport().kept.0, "0:01");
+        assert_eq!(editor.transport().kept.unwrap().0, "Fica com 0:01");
     }
 
     #[test]
@@ -2061,8 +2128,8 @@ pub mod tests {
 
         editor.tell_finished(&file, purpose);
 
-        assert_eq!(editor.notice(), Some(&Notice::Done("Salvo em Screen Recordings: take (editado).mp4".into())));
-        assert!(!editor.has_unsaved_changes());
+        assert_eq!(told(&editor), "Salvo em Screen Recordings: take (editado).mp4");
+        assert!(!editor.has_unsaved_changes() && editor.is_dim(Control::Save));
 
         editor.key(Key::Z, CONTROL);
         assert!(!editor.has_unsaved_changes());
@@ -2078,7 +2145,7 @@ pub mod tests {
         drag(&mut drawn, start, sideways(start, 2_000));
         press(&mut drawn, Control::Gif);
 
-        assert_eq!((drawn.gif_words(), drawn.save_words()), ("0%".into(), "Salvar vídeo".into()));
+        assert_eq!([Control::Gif, Control::Save].map(|ending| drawn.progress_of(ending)), [Some(0.0), None]);
 
         let Outcome::Finished { file, purpose } = drawn.check_the_rendering() else {
             panic!("the job was finished");
@@ -2088,9 +2155,138 @@ pub mod tests {
         let order = &projector.orders.borrow()[0].montage;
 
         assert_eq!((order.cut, order.clips.len()), (drawn.montage().cut, 1));
-        assert_eq!((purpose, drawn.notice()), (Purpose::Gif, Some(&Notice::Done("GIF copiado".into()))));
-        assert_eq!((drawn.gif_words(), drawn.saving()), ("GIF".into(), Saving::Idle));
+        assert_eq!((purpose, told(&drawn).as_str()), (Purpose::Gif, "Copiado e salvo em Screen Recordings: take.gif"));
+        assert!(!drawn.is_rendering() && !drawn.is_dim(Control::Save));
         assert!(drawn.has_unsaved_changes() && drawn.rendered_edit().is_none());
+    }
+
+    fn told(editor: &VideoEditor) -> String {
+        match editor.notice.as_ref().unwrap() {
+            Notice::Done { words, .. } => words.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    struct Slow(Rc<Cell<bool>>);
+
+    impl ShrinkJob for Slow {
+        fn state(&mut self) -> Shrinking {
+            Shrinking::Working(0.42)
+        }
+    }
+
+    impl Drop for Slow {
+        fn drop(&mut self) {
+            self.0.set(true);
+        }
+    }
+
+    fn rendering_slowly(purpose: Purpose) -> (VideoEditor, Rc<Cell<bool>>) {
+        let mut editor = with_an_arrow();
+        let is_dropped = Rc::new(Cell::new(false));
+        let rendered = Rendered {
+            montage: editor.montage().clone(),
+            is_silent: false,
+            file: PathBuf::new(),
+        };
+        editor.rendering = Some(Rendering {
+            job: Box::new(Slow(Rc::clone(&is_dropped))),
+            rendered,
+            purpose,
+            done: 0.0,
+        });
+        editor.check_the_rendering();
+
+        (editor, is_dropped)
+    }
+
+    #[test]
+    fn the_clicked_button_shows_the_progress_dims_the_others_and_cancels_with_another_click() {
+        let (mut editor, is_dropped) = rendering_slowly(Purpose::Copy);
+        let at = center(&editor, Control::Copy);
+
+        assert_eq!(editor.progress_of(Control::Copy).map(percent_of), Some("42%".into()));
+        assert!(editor.is_dim(Control::Gif) && editor.is_dim(Control::Save) && !editor.is_dim(Control::Copy));
+        assert!(editor.takes_one_press_at(at) && !editor.takes_one_press_at(center(&editor, Control::Save)));
+
+        press(&mut editor, Control::Save);
+        assert!(editor.is_rendering() && !is_dropped.get());
+
+        press(&mut editor, Control::Copy);
+        assert!(!editor.is_rendering() && is_dropped.get());
+        assert!(!editor.is_dim(Control::Save) && editor.has_unsaved_changes());
+    }
+
+    #[test]
+    fn a_video_with_no_change_has_nothing_to_save() {
+        let (mut editor, projector) = editor();
+        press(&mut editor, Control::Save);
+        editor.key(Key::S, CONTROL);
+
+        assert!(editor.is_dim(Control::Save) && !editor.is_rendering());
+        assert!(projector.orders.borrow().is_empty());
+    }
+
+    #[test]
+    fn saving_and_closing_closes_only_once_everything_is_in_the_file() {
+        let mut editor = with_an_arrow();
+        editor.warn_of_unsaved_changes();
+        press(&mut editor, Control::SaveAndClose);
+        assert!(editor.is_rendering() && editor.notice.as_ref().is_none());
+        assert!(matches!(editor.check_the_rendering(), Outcome::Finished { .. }) && editor.closes_now());
+
+        let (mut slow, _) = rendering_slowly(Purpose::Save);
+        slow.warn_of_unsaved_changes();
+        press(&mut slow, Control::SaveAndClose);
+        assert_eq!(slow.progress_of(Control::Save), Some(0.42));
+        press(&mut slow, Control::Sound);
+        assert!(!slow.closes_now());
+    }
+
+    struct Broken;
+
+    impl ShrinkJob for Broken {
+        fn state(&mut self) -> Shrinking {
+            Shrinking::Failed
+        }
+    }
+
+    #[test]
+    fn saving_and_closing_that_fails_stays_open_with_the_edit() {
+        let mut editor = with_an_arrow();
+        editor.warn_of_unsaved_changes();
+        press(&mut editor, Control::SaveAndClose);
+        editor.rendering.as_mut().unwrap().job = Box::new(Broken);
+
+        assert_eq!(editor.check_the_rendering(), Outcome::Failed);
+        assert!(!editor.closes_now() && editor.has_unsaved_changes());
+        assert_eq!(editor.notice.as_ref(), Some(&Notice::Failure("Não foi possível salvar o vídeo".into())));
+    }
+
+    #[test]
+    fn a_click_anywhere_else_takes_the_warning_away_and_a_second_close_drops_the_edit() {
+        let mut editor = with_an_arrow();
+        assert!(editor.warn_of_unsaved_changes() && editor.is_warning());
+        assert!(editor.takes_one_press_at(center(&editor, Control::Close)));
+
+        editor.press(MIDDLE, NONE);
+        editor.release();
+        assert!(!editor.is_warning());
+
+        assert!(editor.warn_of_unsaved_changes());
+        press(&mut editor, Control::Close);
+        assert!(!editor.warn_of_unsaved_changes());
+    }
+
+    #[test]
+    fn the_notice_of_a_file_has_a_button_that_shows_it_in_its_folder() {
+        let mut editor = with_an_arrow();
+        let file = Path::new("C:\\Videos\\Screen Recordings\\take (editado).mp4");
+        editor.tell_finished(file, Purpose::Copy);
+        let at = center(&editor, Control::Folder);
+
+        assert_eq!(told(&editor), "Copiado e salvo em Screen Recordings: take (editado).mp4");
+        assert_eq!((editor.press(at, NONE), editor.told_file()), (Reaction::ShowInFolder, Some(file)));
     }
 
     #[test]
@@ -2200,7 +2396,7 @@ pub mod tests {
     fn a_video_whose_recording_is_gone_opens_flat_says_so_and_still_warns_before_dropping_changes() {
         let mut editor = editor().0.recalling(Recollection::OriginalGone);
 
-        assert!(matches!(editor.notice(), Some(Notice::Failure(_))) && editor.montage().clips.is_empty());
+        assert!(matches!(editor.notice.as_ref(), Some(Notice::Failure(_))) && editor.montage().clips.is_empty());
 
         press(&mut editor, Control::Sound);
         assert!(editor.warn_of_unsaved_changes());

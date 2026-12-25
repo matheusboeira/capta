@@ -10,12 +10,13 @@ pub const PADDING_Y: i32 = 11;
 pub const PART_GAP: i32 = 6;
 pub const SEGMENTS_HEIGHT: i32 = 29;
 pub const SEGMENT_INSET: i32 = 2;
-pub const LINE_HEIGHT: i32 = 16;
-pub const DIAL_HEIGHT: i32 = LINE_HEIGHT + DIAL_ROW;
-pub const TEXT_HEIGHT: i32 = 12;
-pub const SMALL_BUTTON: i32 = 22;
+pub const LINE_HEIGHT: i32 = 17;
+pub const DIAL_HEIGHT: i32 = LINE_HEIGHT + PART_GAP + DIAL_THUMB;
+pub const TEXT_HEIGHT: f32 = 12.5;
+pub const RESET_HEIGHT: i32 = 24;
 
-const DIAL_ROW: i32 = 18;
+const RESET_TEXT_HEIGHT: f32 = 12.3;
+const DIAL_REACH: i32 = 3;
 const DIAL_TRACK: i32 = 3;
 const DIAL_THUMB: i32 = 13;
 
@@ -37,6 +38,12 @@ pub struct Segment {
 pub struct IconButton {
     pub area: Rect,
     pub is_enabled: bool,
+    pub is_hovered: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResetWord {
+    pub word: Label,
     pub is_hovered: bool,
 }
 
@@ -86,10 +93,17 @@ impl ColorLook<'_> {
         }
     }
 
-    pub fn end_of_the_line(&self, line: Rect) -> Rect {
-        let side = self.scale.px(SMALL_BUTTON);
+    pub fn reset_in(&self, line: Rect) -> Rect {
+        let width = self.measure.measure(self.texts.reset, self.scale.nearest_px(RESET_TEXT_HEIGHT)).width;
 
-        centered(Size { width: side, height: side }, Rect { left: line.right - side, ..line })
+        Rect { left: line.right - width, ..line }
+    }
+
+    pub fn reset(&self, area: Rect, is_hovered: bool) -> ResetWord {
+        ResetWord {
+            word: self.phrase(self.texts.reset, area, RESET_TEXT_HEIGHT),
+            is_hovered,
+        }
     }
 
     pub fn split(&self, track: Rect, count: usize) -> Vec<Rect> {
@@ -101,14 +115,14 @@ impl ColorLook<'_> {
 
     pub fn dial(&self, (name, value): (&str, String), row: Rect, share: f32) -> DialChrome {
         let track = self.dial_track(row);
-        let line = Rect { bottom: track.top, ..row };
-        let width = self.measure.measure(&value, self.scale.px(TEXT_HEIGHT)).width;
+        let line = Rect { bottom: row.top + self.scale.px(LINE_HEIGHT), ..row };
+        let width = self.measure.measure(&value, self.scale.nearest_px(TEXT_HEIGHT)).width;
         let value_area = Rect { left: row.right - width, ..line };
         let name_area = Rect { right: value_area.left - self.scale.px(PART_GAP), ..line };
 
         DialChrome {
-            name: self.label(name, name_area, TEXT_HEIGHT),
-            value: self.label(&value, value_area, TEXT_HEIGHT),
+            name: self.phrase(name, name_area, TEXT_HEIGHT),
+            value: self.phrase(&value, value_area, TEXT_HEIGHT),
             track: centered(Size { width: track.width(), height: self.scale.px(DIAL_TRACK) }, track),
             thumb: self.thumb(row, share),
         }
@@ -128,7 +142,17 @@ impl ColorLook<'_> {
     }
 
     pub fn dial_track(&self, row: Rect) -> Rect {
-        Rect { top: row.bottom - self.scale.px(DIAL_ROW), ..row }
+        Rect { top: row.bottom - self.scale.px(DIAL_THUMB), ..row }
+    }
+
+    pub fn dial_reach(&self, row: Rect) -> Rect {
+        let (track, reach) = (self.dial_track(row), self.scale.px(DIAL_REACH));
+
+        Rect {
+            top: track.top - reach,
+            bottom: track.bottom + reach,
+            ..track
+        }
     }
 
     pub fn dial_span(&self, row: Rect) -> Rect {

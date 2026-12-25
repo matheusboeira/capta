@@ -114,7 +114,7 @@ mod tests {
 
     #[test]
     fn the_window_opens_as_wide_as_the_page_its_tools_and_its_map_in_the_middle_of_the_screen() {
-        assert_eq!(page(820, 2960).opened_in(WORK), Rect { left: 362, top: 61, right: 1374, bottom: 754 });
+        assert_eq!(page(820, 2960).opened_in(WORK), Rect { left: 363, top: 61, right: 1373, bottom: 754 });
     }
 
     #[test]
@@ -128,7 +128,7 @@ mod tests {
     fn a_small_page_still_has_room_for_the_title_bar() {
         let window = page(200, 150).opened_in(WORK);
 
-        assert_eq!(window.size(), Size { width: 494, height: 32 + 433 });
+        assert_eq!(window.size(), Size { width: 494, height: 32 + 461 });
         assert_eq!(page(820, 2960).smallest_window(), window.size());
     }
 
@@ -150,10 +150,10 @@ mod tests {
         let page = page(820, 2960);
         let maximized = Size { width: 1536, height: 816 };
 
-        assert_eq!(page.stage(maximized), Rect { left: 56, top: 32, right: 1440, bottom: 816 });
+        assert_eq!(page.stage(maximized), Rect { left: 56, top: 32, right: 1442, bottom: 816 });
         assert_eq!(
             page.map(page.picture, maximized).unwrap().rail(),
-            Rect { left: 1440, top: 32, right: 1536, bottom: 816 }
+            Rect { left: 1442, top: 32, right: 1536, bottom: 816 }
         );
     }
 }

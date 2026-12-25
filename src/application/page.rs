@@ -2,35 +2,39 @@ use super::ports::TextMeasure;
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
     settings::{
-        ColorFormat, Field, FrameRate, ImageFormat, Language, Settings, Slider, Switch, Token, VideoEncoder,
+        ColorFormat, Field, FrameRate, ImageFormat, Language, Settings, Slider, Startup, Switch, Token, VideoEncoder,
         VideoFormat, VideoQuality,
     },
     shapes::Color,
+    texts::Texts,
 };
 
 pub(super) const HAIRLINE: i32 = 1;
 pub(super) const GROUP_LABEL_HEIGHT: i32 = 18;
-pub(super) const GROUP_LABEL_GAP: i32 = 8;
-pub(super) const GROUP_GAP: i32 = 16;
-pub(super) const CARD_PADDING: i32 = 16;
+pub(super) const CARD_PADDING: i32 = 17;
 pub(super) const ROW_HEIGHT: i32 = 56;
-pub(super) const TITLE_TOP: i32 = 9;
 pub(super) const TITLE_HEIGHT: i32 = 20;
-pub(super) const HINT_TOP: i32 = 31;
 pub(super) const HINT_HEIGHT: i32 = 16;
 pub(super) const SWITCH: Size = Size { width: 40, height: 20 };
 pub(super) const BUTTON_HEIGHT: i32 = 30;
-pub(super) const BUTTON_PADDING: i32 = 14;
+pub(super) const BUTTON_PADDING: i32 = 16;
 pub const GLYPH_SIZE: i32 = 16;
 pub const GLYPH_GAP: i32 = 8;
 pub(super) const WELL_PADDING: i32 = 2;
 pub(super) const SEGMENT_HEIGHT: i32 = 28;
-pub(super) const SEGMENT_PADDING: i32 = 12;
-pub(super) const TRAILING_GAP: i32 = 12;
+pub(super) const SEGMENT_PADDING: i32 = 14;
+pub(super) const TRAILING_GAP: i32 = 16;
 pub const SMALL_TEXT: i32 = 12;
+pub const BUTTON_TEXT: i32 = 13;
+pub const SMALL_KEY_TEXT: f32 = 10.5;
+pub const SOFT_TEXT: i32 = 13;
 pub const TITLE_TEXT: i32 = 14;
 pub(super) const LANGUAGES: [(Language, &str); 2] =
     [(Language::Portuguese, "Português"), (Language::English, "English")];
+
+const TITLE_LINE: f32 = 18.2;
+const LINES_GAP: f32 = 3.0;
+const HINT_LINE: f32 = 16.6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -93,7 +97,8 @@ pub enum Control {
     VideoFolder,
     ChangeHotkey(usize),
     Reset(Field),
-    ResetStartup,
+    OpenStartupSetting,
+    FreePrintScreen,
     ShowThisCopy,
     UpdateOlderCopy,
     ReaderPart(usize),
@@ -101,6 +106,9 @@ pub enum Control {
     CloseWindow,
     CaptureNow,
     Search,
+    ClearSearch,
+    ShowAllAgain,
+    UndoDelete,
     Filter(Filter),
     DeleteAll,
     Capture(usize),
@@ -114,6 +122,9 @@ pub enum Glyph {
     Check,
     Viewfinder,
     Trash,
+    ChevronUp,
+    Speaker,
+    Undo,
 }
 
 impl Control {
@@ -125,7 +136,7 @@ impl Control {
     }
 
     pub fn is_reset(self) -> bool {
-        matches!(self, Control::Reset(_) | Control::ResetStartup)
+        matches!(self, Control::Reset(_))
     }
 
     pub fn slider(self) -> Option<Slider> {
@@ -142,12 +153,21 @@ pub enum TextStyle {
     Greeting,
     Lead,
     Heading,
+    Subheading,
     Group,
     Title,
-    Small,
+    Dimmed,
     Hint,
+    Soft,
     Warning,
+    Progress,
     Path,
+    Note,
+    KeyName,
+    Ready,
+    Aside,
+    Tray,
+    Clock,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -158,6 +178,7 @@ pub enum Look {
     Divider,
     SideTab(SideTab),
     Text(String, TextStyle),
+    Centered(String, TextStyle),
     Segment(String, bool),
     Switch(bool),
     Slider(u8, Slider),
@@ -165,10 +186,19 @@ pub enum Look {
     GlyphButton(Glyph, String),
     PrimaryButton(Glyph, String),
     DangerButton(Glyph, String),
+    SoftDangerButton(String),
+    LargeButton(String),
+    LargePrimaryButton(Glyph, String),
     Mark(Glyph),
+    ReadyMark,
+    TrayBox,
+    TrayTile,
+    TraySign(Glyph),
     Key(String),
+    SmallKey(String),
     BigKey(String),
     Prompt(String),
+    PressArea,
     Reset,
     Field,
     SearchField,
@@ -176,9 +206,15 @@ pub enum Look {
     ScrollThumb,
     Tile,
     Thumbnail(usize),
+    TileLabel(TileLabel),
     ActionStrip(usize),
+    ActionDivider(usize),
     CaptureAction(CaptureAction),
-    EmptyIcon,
+    CopyDone,
+    ClearSearch,
+    Tip(Control, String),
+    Notice,
+    EmptyIcon(EmptyShelf),
     Swatch(Color),
     Veil,
 }
@@ -188,6 +224,22 @@ pub struct SideTab {
     pub tab: Tab,
     pub label: String,
     pub is_chosen: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EmptyShelf {
+    WithoutCaptures,
+    WithoutMatches,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TileLabel {
+    pub capture: usize,
+    pub title: String,
+    pub detail: String,
+    pub moment: String,
+    pub copied: Option<&'static str>,
+    pub actions: [&'static str; CAPTURE_ACTIONS.len()],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -204,8 +256,9 @@ pub fn control_at(pieces: &[Piece], at: Point) -> Option<Control> {
 }
 
 pub fn capture_of(piece: &Piece) -> Option<usize> {
-    match piece.look {
-        Look::ActionStrip(index) => Some(index),
+    match &piece.look {
+        Look::ActionStrip(index) | Look::ActionDivider(index) => Some(*index),
+        Look::TileLabel(label) => Some(label.capture),
         _ => piece.control.and_then(Control::capture),
     }
 }
@@ -218,10 +271,52 @@ pub fn area_of(pieces: &[Piece], control: Control) -> Option<Rect> {
     pieces.iter().find(|piece| piece.control == Some(control)).map(|piece| piece.area)
 }
 
-pub(super) struct RowButton<'a> {
-    pub(super) glyph: Option<Glyph>,
-    pub(super) label: &'a str,
+pub(super) struct RowButton {
+    pub(super) look: Look,
     pub(super) control: Option<Control>,
+}
+
+impl RowButton {
+    pub(super) fn new(label: &str, control: Control) -> RowButton {
+        RowButton { look: Look::Button(label.into()), control: Some(control) }
+    }
+
+    fn label(&self) -> (&str, i32) {
+        match &self.look {
+            Look::GlyphButton(_, label) | Look::PrimaryButton(_, label) => (label, GLYPH_SIZE + GLYPH_GAP),
+            Look::Button(label) | Look::SoftDangerButton(label) => (label, 0),
+            _ => ("", 0),
+        }
+    }
+}
+
+pub(super) struct Words<'a> {
+    pub(super) title: (&'a str, TextStyle),
+    pub(super) hints: Vec<&'a str>,
+    pub(super) hint_style: TextStyle,
+}
+
+impl<'a> Words<'a> {
+    pub(super) fn new(title: &'a str, hints: &[&'a str]) -> Words<'a> {
+        Words {
+            title: (title, TextStyle::Title),
+            hints: hints.to_vec(),
+            hint_style: TextStyle::Hint,
+        }
+    }
+
+    pub(super) fn styled(self, hint_style: TextStyle) -> Words<'a> {
+        Words { hint_style, ..self }
+    }
+
+    pub(super) fn dimmed(self) -> Words<'a> {
+        Words { title: (self.title.0, TextStyle::Dimmed), ..self }
+    }
+}
+
+pub(super) struct Rows {
+    pub(super) card: Rect,
+    pub(super) rows: Vec<Rect>,
 }
 
 pub(super) struct Page<'a> {
@@ -247,7 +342,7 @@ impl Page<'_> {
     }
 
     pub(super) fn width_of(&self, text: &str, size: i32) -> i32 {
-        self.measure.measure(text, self.px(size)).width
+        self.measure.measure(text, self.scale.exact_px(size as f32).round() as i32).width
     }
 
     pub(super) fn size(&self, width: i32, height: i32) -> Size {
@@ -262,7 +357,7 @@ impl Page<'_> {
         area
     }
 
-    pub(super) fn group_label(&mut self, top: i32, label: &str) -> i32 {
+    pub(super) fn group_label(&mut self, top: i32, label: &str) -> Rect {
         let area = Rect {
             left: self.left,
             top,
@@ -272,64 +367,73 @@ impl Page<'_> {
 
         self.text(area, label, TextStyle::Group);
 
-        area.bottom + self.px(GROUP_LABEL_GAP)
+        area
     }
 
-    pub(super) fn group(&mut self, top: i32, label: &str, rows: i32) -> Rect {
-        let card_top = self.group_label(top, label);
+    pub(super) fn rows(&mut self, top: i32, heights: &[i32]) -> Rows {
+        let line = self.px(HAIRLINE);
+        let height = heights.iter().map(|height| self.px(*height) + line).sum::<i32>() + line;
+        let card = self.card(top, height);
+        let mut rows: Vec<Rect> = Vec::new();
 
-        self.rows(card_top, rows)
-    }
-
-    pub(super) fn rows(&mut self, top: i32, rows: i32) -> Rect {
-        let card = self.card(top, rows * self.px(ROW_HEIGHT));
-
-        for index in 1..rows {
-            let row = self.row_at(card, index);
-            self.divider_above(row);
+        for height in heights {
+            let top = rows.last().map_or(card.top, |row| row.bottom) + line;
+            rows.push(Rect { top, bottom: top + self.px(*height), ..card });
         }
 
-        card
+        for row in rows.iter().skip(1) {
+            self.divider_above(*row);
+        }
+
+        Rows { card, rows }
     }
 
-    pub(super) fn row_at(&self, card: Rect, index: i32) -> Rect {
-        let top = card.top + index * self.px(ROW_HEIGHT);
-
-        Rect { top, bottom: top + self.px(ROW_HEIGHT), ..card }
-    }
-
-    pub(super) fn divider_above(&mut self, row: Rect) {
+    fn divider_above(&mut self, row: Rect) {
         let line = Rect {
             left: row.left + self.px(CARD_PADDING),
-            top: row.top,
+            top: row.top - self.px(HAIRLINE),
             right: row.right - self.px(CARD_PADDING),
-            bottom: row.top + self.px(HAIRLINE),
+            bottom: row.top,
         };
 
         self.add(line, Look::Divider, None);
     }
 
-    pub(super) fn next_group_top(&self, card: Rect) -> i32 {
-        card.bottom + self.px(GROUP_GAP)
-    }
+    fn row_line(&self, row: Rect, from_the_middle: f32, height: i32) -> Rect {
+        let middle = (row.top + row.bottom) as f32 / 2.0 + self.scale.exact_px(from_the_middle);
+        let height = self.px(height);
+        let top = (middle - height as f32 / 2.0).round() as i32;
 
-    pub(super) fn row_text(&mut self, row: Rect, title: &str, hint: &str) {
-        self.card_text(row, TITLE_TOP, TITLE_HEIGHT, title, TextStyle::Title);
-        self.card_text(row, HINT_TOP, HINT_HEIGHT, hint, TextStyle::Hint);
-    }
-
-    pub(super) fn card_line(&self, card: Rect, top: i32, height: i32) -> Rect {
         Rect {
-            left: card.left + self.px(CARD_PADDING),
-            top: card.top + self.px(top),
-            right: card.right - self.px(CARD_PADDING),
-            bottom: card.top + self.px(top + height),
+            left: row.left + self.px(CARD_PADDING),
+            top,
+            right: row.right - self.px(CARD_PADDING),
+            bottom: top + height,
         }
     }
 
-    pub(super) fn card_text(&mut self, card: Rect, top: i32, height: i32, text: &str, style: TextStyle) {
-        let area = self.card_line(card, top, height);
-        self.text(area, text, style);
+    pub(super) fn title_line(&self, row: Rect, hints: usize) -> Rect {
+        let below = hints as f32 * HINT_LINE + [0.0, LINES_GAP][usize::from(hints > 0)];
+
+        self.row_line(row, -below / 2.0, TITLE_HEIGHT)
+    }
+
+    pub(super) fn hint_line(&self, row: Rect, hints: usize, index: usize) -> Rect {
+        let block = TITLE_LINE + LINES_GAP + hints as f32 * HINT_LINE;
+        let top = TITLE_LINE + LINES_GAP + index as f32 * HINT_LINE;
+
+        self.row_line(row, top + HINT_LINE / 2.0 - block / 2.0, HINT_HEIGHT)
+    }
+
+    pub(super) fn words_beside(&mut self, trailing: Rect, row: Rect, words: &Words) {
+        let right = trailing.left - self.px(TRAILING_GAP);
+        let (title, style) = words.title;
+        let count = words.hints.len();
+        self.text(Rect { right, ..self.title_line(row, count) }, title, style);
+
+        for (index, hint) in words.hints.iter().enumerate() {
+            self.text(Rect { right, ..self.hint_line(row, count, index) }, hint, words.hint_style);
+        }
     }
 
     pub(super) fn trailing(&self, card: Rect, size: Size) -> Rect {
@@ -341,70 +445,86 @@ impl Page<'_> {
         Rect::sized(corner, size)
     }
 
-    pub(super) fn row_with_button(&mut self, row: Rect, lines: [(&str, TextStyle); 2], button: &RowButton) -> Rect {
-        let glyph_width = button.glyph.map_or(0, |_| self.px(GLYPH_SIZE + GLYPH_GAP));
-        let width = self.button_width(button.label) + glyph_width;
-        let area = self.trailing(row, Size { width, height: self.px(BUTTON_HEIGHT) });
-        self.lines_beside(area, row, lines);
-        let label = button.label.to_string();
-
-        let look = match button.glyph {
-            Some(glyph) => Look::GlyphButton(glyph, label),
-            None => Look::Button(label),
-        };
-
-        self.add(area, look, button.control);
-
-        area
-    }
-
-    pub(super) fn row_with_state(&mut self, row: Rect, lines: [(&str, TextStyle); 2], state: &str) -> Rect {
+    pub(super) fn button_area(&self, row: Rect, button: &RowButton) -> Rect {
+        let (label, glyph) = button.label();
         let size = Size {
-            width: self.width_of(state, SMALL_TEXT),
-            height: self.px(HINT_HEIGHT),
+            width: self.button_width(label) + self.px(glyph),
+            height: self.px(BUTTON_HEIGHT),
         };
-        let area = self.trailing(row, size);
-        self.lines_beside(area, row, lines);
-        self.text(area, state, TextStyle::Hint);
+
+        self.trailing(row, size)
+    }
+
+    pub(super) fn row_with_button(&mut self, row: Rect, words: &Words, button: RowButton) -> Rect {
+        let area = self.button_area(row, &button);
+        self.words_beside(area, row, words);
+        self.button(area, button);
 
         area
     }
 
-    fn lines_beside(&mut self, trailing: Rect, row: Rect, lines: [(&str, TextStyle); 2]) {
-        let places = [(TITLE_TOP, TITLE_HEIGHT), (HINT_TOP, HINT_HEIGHT)];
+    pub(super) fn button(&mut self, area: Rect, button: RowButton) {
+        let is_dimmed = button.control.is_none();
+        self.add(area, button.look, button.control);
 
-        for ((top, height), (text, style)) in places.into_iter().zip(lines) {
-            let line = self.card_line(row, top, height);
-            self.text(Rect { right: trailing.left - self.px(TRAILING_GAP), ..line }, text, style);
+        if is_dimmed {
+            self.veil(area);
         }
     }
 
-    pub(super) fn button_width(&self, label: &str) -> i32 {
-        self.width_of(label, SMALL_TEXT) + 2 * self.px(BUTTON_PADDING)
+    pub(super) fn veil(&mut self, area: Rect) {
+        self.add(area.inflated(self.px(HAIRLINE)), Look::Veil, None);
     }
 
-    pub(super) fn switch(&mut self, card: Rect, control: Control, is_on: bool) {
-        let area = self.trailing(card, self.size(SWITCH.width, SWITCH.height));
+    pub(super) fn button_width(&self, label: &str) -> i32 {
+        self.width_of(label, BUTTON_TEXT) + 2 * self.px(BUTTON_PADDING)
+    }
+
+    pub(super) fn switch_area(&self, row: Rect) -> Rect {
+        self.trailing(row, self.size(SWITCH.width, SWITCH.height))
+    }
+
+    pub(super) fn row_with_switch(&mut self, row: Rect, words: &Words, control: Control, is_on: bool) {
+        let area = self.switch_area(row);
+        self.words_beside(area, row, words);
         self.add(area, Look::Switch(is_on), Some(control));
     }
 
-    pub(super) fn languages(&mut self, card: Rect, chosen: Language) {
+    pub(super) fn startup_row(&mut self, row: Rect, startup: Startup, texts: &Texts) {
+        if startup == Startup::TurnedOffByWindows {
+            let words = Words::new(texts.startup, &[texts.startup_blocked]).styled(TextStyle::Warning);
+            self.row_with_button(row, &words, RowButton::new(texts.open_in_windows, Control::OpenStartupSetting));
+            return;
+        }
+
+        let words = Words::new(texts.startup, &[texts.startup_hint]);
+        self.row_with_switch(row, &words, Control::Startup, startup == Startup::On);
+    }
+
+    pub(super) fn language_row(&mut self, row: Rect, texts: &Texts) {
+        let chosen = self.settings.language;
         let options = LANGUAGES.map(|(language, label)| (Control::Language(language), label, language == chosen));
-        self.segments(card, &options);
+        self.words_beside(self.segments_area(row, &options), row, &Words::new(texts.language, &[texts.language_hint]));
+        self.segments(row, &options);
     }
 
     pub(super) fn segment_width(&self, label: &str) -> i32 {
-        self.width_of(label, SMALL_TEXT) + 2 * self.px(SEGMENT_PADDING)
+        self.width_of(label, BUTTON_TEXT) + 2 * self.px(SEGMENT_PADDING)
+    }
+
+    pub(super) fn segments_area(&self, card: Rect, options: &[(Control, &str, bool)]) -> Rect {
+        let labels: i32 = options.iter().map(|(_, label, _)| self.segment_width(label)).sum();
+        let outer = Size {
+            width: labels + self.px(WELL_PADDING) * (options.len() as i32 + 1),
+            height: self.px(SEGMENT_HEIGHT + 2 * WELL_PADDING),
+        };
+
+        self.trailing(card, outer)
     }
 
     pub(super) fn segments(&mut self, card: Rect, options: &[(Control, &str, bool)]) {
         let widths: Vec<i32> = options.iter().map(|(_, label, _)| self.segment_width(label)).collect();
-        let inner = widths.iter().sum::<i32>() + self.px(WELL_PADDING) * (widths.len() as i32 - 1);
-        let outer = Size {
-            width: inner + 2 * self.px(WELL_PADDING),
-            height: self.px(SEGMENT_HEIGHT + 2 * WELL_PADDING),
-        };
-        let well = self.trailing(card, outer);
+        let well = self.segments_area(card, options);
         self.add(well, Look::Well, None);
         let mut left = well.left + self.px(WELL_PADDING);
 

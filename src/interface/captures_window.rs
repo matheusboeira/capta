@@ -2,7 +2,6 @@ use std::{
     cell::{Cell, OnceCell, RefCell},
     path::PathBuf,
     rc::Rc,
-    sync::mpsc::TryRecvError,
 };
 
 use windows::{
@@ -11,7 +10,8 @@ use windows::{
         Graphics::Gdi::HDC,
         UI::{
             Input::KeyboardAndMouse::{
-                ReleaseCapture, SetCapture, SetFocus, VIRTUAL_KEY, VK_DOWN, VK_END, VK_HOME, VK_NEXT, VK_PRIOR, VK_UP,
+                ReleaseCapture, SetCapture, SetFocus, VIRTUAL_KEY, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT,
+                VK_PRIOR, VK_UP,
             },
             WindowsAndMessaging::{
                 KillTimer, MINMAXINFO, MSG, SendMessageW, SetTimer, WA_INACTIVE, WINDOW_STYLE, WM_ACTIVATE,
@@ -25,10 +25,11 @@ use windows::{
 };
 
 use super::{
-    CaptureKit, app_window,
+    AREA_HOTKEY, CaptureKit, app_window,
     dialog::{self, Content, DIALOG_STYLE, Thumbnails},
     editor_window::size_of_client,
     messages::{cursor_position, is_theme_change, low_word, point_from, wheel_delta},
+    overlay::REPORT_SHOWN_MS,
     text_field::{self, FOCUS_LOST, TEXT_CHANGED, TextField},
     window_state::Message,
 };
@@ -45,9 +46,10 @@ use crate::{
         settings::Settings,
     },
     infrastructure::{
-        captures_reader::{Arriving, read_texts, read_thumbnails},
+        captures_reader::{Arriving, read_texts, read_thumbnails, received},
         explorer,
         kept_drawings::{Fingerprint, fingerprint},
+        keys,
         process::release_free_heap_memory,
         screen_areas,
         screenshots::now,
@@ -61,6 +63,9 @@ const RESIZABLE: WINDOW_STYLE = WINDOW_STYLE(DIALOG_STYLE.0 | WS_THICKFRAME.0 | 
 const SEARCH_LIMIT: usize = 120;
 const ARRIVAL_TIMER: usize = 1;
 const ARRIVAL_MS: u32 = 30;
+const LEAVING_TIMER: usize = 2;
+const LEAVING_MS: u32 = 6_000;
+const COPIED_TIMER: usize = 3;
 const NOTCH: i32 = 120;
 const BAR_REACH: i32 = 4;
 const NOTCH_STEP: i32 = 96;
@@ -71,8 +76,10 @@ struct Captures {
     app_window: HWND,
     kit: Rc<CaptureKit>,
     settings: Settings,
+    keycaps: Vec<String>,
     field: OnceCell<TextField>,
     shelf: RefCell<Kept>,
+    leaving: RefCell<Vec<PathBuf>>,
     thumbnails: Thumbnails,
     arriving: RefCell<Arrivals>,
     view: RefCell<View>,
@@ -98,6 +105,7 @@ struct View {
     scroll: i32,
     scale: Scale,
     is_confirming: bool,
+    copied: Option<usize>,
 }
 
 pub fn register_class() -> Result<()> {
@@ -120,6 +128,7 @@ pub fn forward_key(message: &MSG) -> bool {
 
 impl Drop for Captures {
     fn drop(&mut self) {
+        self.finish_deleting();
         self.thumbnails.take();
         release_free_heap_memory();
     }
@@ -172,6 +181,21 @@ impl Content for Captures {
 
         match control {
             Control::Search => self.start_typing(window),
+            Control::ClearSearch => {
+                self.clear_the_search(window);
+                self.start_typing(window);
+            }
+            Control::ShowAllAgain => {
+                self.clear_the_search(window);
+                self.leave_the_field(window);
+            }
+            Control::UndoDelete => self.bring_back(window),
+            Control::CaptureNow => {
+                dialog::vanish(window);
+                app_window::ask_running_to_capture();
+
+                return;
+            }
             Control::Filter(filter) => self.choose(window, filter),
             Control::DeleteAll if was_confirming => self.delete(window, &self.with_shelf(|shelf| shelf.shown())),
             Control::DeleteAll => self.view.borrow_mut().is_confirming = true,
@@ -195,12 +219,12 @@ impl Content for Captures {
                 self.scroll_by(window, -wheel_delta(wparam) * NOTCH_STEP / NOTCH);
                 return HANDLED;
             }
-            WM_KEYDOWN => return self.scroll_with(window, VIRTUAL_KEY(wparam.0 as u16)),
+            WM_KEYDOWN => return self.key(window, VIRTUAL_KEY(wparam.0 as u16)),
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => return self.grab(window, point_from(lparam)),
             WM_MOUSEMOVE => return self.drag(window, point_from(lparam)),
             WM_LBUTTONUP => return self.let_go(),
             WM_CAPTURECHANGED => self.grabbed_at.set(None),
-            WM_TIMER => self.receive(window),
+            WM_TIMER => self.ring(window, wparam.0),
             WM_COMMAND if wparam.0 >> 16 == TEXT_CHANGED => self.search(window),
             WM_COMMAND if wparam.0 >> 16 == FOCUS_LOST => self.show_the_field(),
             WM_CTLCOLOREDIT => return Some(text_field::color_for(HDC(wparam.0 as _), theme::system_theme())),
@@ -221,14 +245,18 @@ impl Captures {
             scroll: 0,
             scale: dialog::scale_of(app_window),
             is_confirming: false,
+            copied: None,
         };
+        let settings = kit.settings.load();
 
         Captures {
             app_window,
-            settings: kit.settings.load(),
+            keycaps: keys::keycaps(settings.hotkeys[AREA_HOTKEY]),
+            settings,
             kit,
             field: OnceCell::new(),
             shelf: RefCell::default(),
+            leaving: RefCell::default(),
             thumbnails: Rc::default(),
             arriving: RefCell::default(),
             view: RefCell::new(view),
@@ -241,6 +269,8 @@ impl Captures {
 
         look(&Shelf {
             captures: &kept.captures,
+            copied: view.copied,
+            keycaps: &self.keycaps,
             settings: &self.settings,
             filter: view.filter,
             query: &view.query,
@@ -329,7 +359,7 @@ impl Captures {
     }
 
     fn load(&self, window: HWND) {
-        self.view.borrow_mut().is_confirming = false;
+        self.forget_what_was_asked();
         let (texts, today) = (self.kit.texts(), now());
         let before = self.shelf.take();
 
@@ -343,12 +373,17 @@ impl Captures {
             .kit
             .saved_captures()
             .map(|(file, found)| {
+                let is_copy = self.kit.kept_copies.is_copy(&file);
+                let name = file.file_stem().map(|stem| stem.to_string_lossy().into_owned());
+
                 let capture = Capture {
+                    name: name.filter(|_| !is_copy),
                     size: size_label(found.size),
                     day: day_label(found.saved_at, today, texts),
                     time: time_label(found.saved_at),
-                    is_copy: self.kit.kept_copies.is_copy(&file),
+                    is_copy,
                     text: text_of(&file),
+                    is_leaving: self.leaving.borrow().contains(&file),
                 };
 
                 (file, capture)
@@ -361,6 +396,12 @@ impl Captures {
         if self.arriving.borrow().texts.is_some() || !self.view.borrow().query.is_empty() {
             self.read_texts(window);
         }
+    }
+
+    fn forget_what_was_asked(&self) {
+        let mut view = self.view.borrow_mut();
+        view.is_confirming = false;
+        view.copied = None;
     }
 
     fn read_thumbnails(&self, window: HWND) {
@@ -388,6 +429,26 @@ impl Captures {
 
         self.arriving.borrow_mut().texts = Some(read_texts(unread, self.settings.language));
         unsafe { SetTimer(Some(window), ARRIVAL_TIMER, ARRIVAL_MS, None) };
+    }
+
+    fn ring(&self, window: HWND, timer: usize) {
+        match timer {
+            ARRIVAL_TIMER => self.receive(window),
+            LEAVING_TIMER => {
+                self.finish_deleting();
+                self.load(window);
+                self.scroll_by(window, 0);
+            }
+            COPIED_TIMER => {
+                self.view.borrow_mut().copied = None;
+                dialog::invalidate(window);
+            }
+            _ => {}
+        }
+
+        if timer != ARRIVAL_TIMER {
+            let _ = unsafe { KillTimer(Some(window), timer) };
+        }
     }
 
     fn receive(&self, window: HWND) {
@@ -447,6 +508,14 @@ impl Captures {
         dialog::invalidate(window);
     }
 
+    fn clear_the_search(&self, window: HWND) {
+        if let Some(field) = self.field.get() {
+            field.write("");
+        }
+
+        self.search(window);
+    }
+
     fn choose(&self, window: HWND, filter: Filter) {
         {
             let mut view = self.view.borrow_mut();
@@ -465,7 +534,11 @@ impl Captures {
         };
 
         match action {
-            CaptureAction::Copy => app_window::copy_again(self.app_window, &self.kit, &file),
+            CaptureAction::Copy => {
+                let copied = app_window::copy_again(self.app_window, &self.kit, &file);
+                self.view.borrow_mut().copied = copied.map(|_| index);
+                unsafe { SetTimer(Some(window), COPIED_TIMER, REPORT_SHOWN_MS, None) };
+            }
             CaptureAction::Draw => app_window::draw_on(self.app_window, &self.kit, &file, area),
             CaptureAction::Pin => app_window::preview(self.app_window, &self.kit, &file, area),
             CaptureAction::Reveal => {
@@ -476,11 +549,34 @@ impl Captures {
     }
 
     fn delete(&self, window: HWND, indexes: &[usize]) {
-        let files: Vec<PathBuf> = {
-            let kept = self.shelf.borrow();
+        self.finish_deleting();
 
-            indexes.iter().filter_map(|index| kept.files.get(*index).cloned()).collect()
-        };
+        {
+            let mut kept = self.shelf.borrow_mut();
+            let going = indexes.iter().filter_map(|index| kept.files.get(*index).cloned()).collect();
+            self.leaving.replace(going);
+            indexes.iter().for_each(|index| kept.captures[*index].is_leaving = true);
+        }
+
+        unsafe { SetTimer(Some(window), LEAVING_TIMER, LEAVING_MS, None) };
+        self.scroll_by(window, 0);
+        follow_the_pointer(window);
+    }
+
+    fn bring_back(&self, window: HWND) {
+        let _ = unsafe { KillTimer(Some(window), LEAVING_TIMER) };
+        self.leaving.take();
+        self.shelf.borrow_mut().captures.iter_mut().for_each(|capture| capture.is_leaving = false);
+        self.scroll_by(window, 0);
+        follow_the_pointer(window);
+    }
+
+    fn finish_deleting(&self) {
+        let files = self.leaving.take();
+
+        if files.is_empty() {
+            return;
+        }
 
         let gone: Vec<Fingerprint> = files.iter().filter_map(|file| fingerprint(file)).collect();
 
@@ -490,9 +586,6 @@ impl Captures {
         }
 
         gone.into_iter().for_each(|capture| self.kit.kept_drawings.forget(capture));
-
-        self.load(window);
-        self.scroll_by(window, 0);
     }
 
     fn scroll_by(&self, window: HWND, step: i32) {
@@ -513,6 +606,16 @@ impl Captures {
         if has_moved && self.grabbed_at.get().is_none() {
             follow_the_pointer(window);
         }
+    }
+
+    fn key(&self, window: HWND, key: VIRTUAL_KEY) -> Option<LRESULT> {
+        if key != VK_ESCAPE || self.view.borrow().query.is_empty() {
+            return self.scroll_with(window, key);
+        }
+
+        self.clear_the_search(window);
+
+        HANDLED
     }
 
     fn scroll_with(&self, window: HWND, key: VIRTUAL_KEY) -> Option<LRESULT> {
@@ -574,21 +677,6 @@ fn follow_the_pointer(window: HWND) {
     }
 }
 
-fn received<T>(arriving: Option<&Arriving<T>>) -> (Vec<(PathBuf, T)>, bool) {
-    let mut found = Vec::new();
-
-    let Some(arriving) = arriving else {
-        return (found, true);
-    };
-
-    loop {
-        match arriving.try_recv() {
-            Ok(one) => found.push(one),
-            Err(reason) => return (found, reason == TryRecvError::Disconnected),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::{
@@ -600,7 +688,7 @@ mod tests {
 
     use windows::Win32::{
         System::Com::{COINIT_MULTITHREADED, CoInitializeEx},
-        UI::WindowsAndMessaging::DestroyWindow,
+        UI::WindowsAndMessaging::{DestroyWindow, IsWindow},
     };
 
     use super::*;
@@ -672,6 +760,62 @@ mod tests {
 
         assert_eq!((listed, copied, found), (vec![0], vec![], vec![]));
         assert_eq!(pictures, [Some(width)]);
+    }
+
+    #[test]
+    fn a_deleted_capture_stays_on_disk_until_the_time_to_undo_is_over() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let _ = register_class();
+        let file = temp_dir().join(format!("capta-test-leaving-{}.png", std::process::id()));
+        let picture = Image { width: 1, height: 1, bgra_pixels: vec![0x0033_6699] };
+        write_png(&picture, &file, SCREENSHOT).unwrap();
+        let kit = Rc::new(CaptureKit {
+            recent_captures: Rc::new(Listed(vec![file.clone()])),
+            ..kit()
+        });
+        let fonts = Rc::clone(&kit.chrome_fonts);
+        let window = dialog::create(CLASS_NAME, "capta", Captures::new(HWND::default(), kit), fonts).unwrap();
+        let content = dialog::content_of::<Captures>(window).unwrap();
+        let shown = || content.with_shelf(|shelf| shelf.shown().len());
+        let delete = Control::CaptureAction(0, CaptureAction::Delete);
+
+        content.activate(window, delete);
+        let after_deleting = (shown(), file.exists(), content.leaving.borrow().len());
+        content.load(window);
+        let after_loading = shown();
+        content.activate(window, Control::UndoDelete);
+        let after_undoing = (shown(), file.exists(), content.leaving.borrow().len());
+        content.activate(window, delete);
+        delete_once_read(&file);
+        content.ring(window, LEAVING_TIMER);
+        let after_the_time = content.leaving.borrow().len();
+        unsafe { DestroyWindow(window).unwrap() };
+
+        assert_eq!(after_deleting, (0, true, 1));
+        assert_eq!(after_loading, 0);
+        assert_eq!(after_undoing, (1, true, 0));
+        assert_eq!(after_the_time, 0);
+    }
+
+    #[test]
+    fn escape_clears_the_search_before_it_closes_the_window() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let _ = register_class();
+        let kit = Rc::new(CaptureKit { recent_captures: Rc::new(Listed(Vec::new())), ..kit() });
+        let fonts = Rc::clone(&kit.chrome_fonts);
+        let window = dialog::create(CLASS_NAME, "capta", Captures::new(HWND::default(), kit), fonts).unwrap();
+        let content = dialog::content_of::<Captures>(window).unwrap();
+        let escape = || unsafe { SendMessageW(window, WM_KEYDOWN, Some(WPARAM(VK_ESCAPE.0.into())), None) };
+        content.field.get().unwrap().write("nota");
+        content.search(window);
+
+        escape();
+        let after_one = (unsafe { IsWindow(Some(window)) }.as_bool(), content.view.borrow().query.clone());
+        escape();
+        let after_two = unsafe { IsWindow(Some(window)) }.as_bool();
+
+        assert_eq!(after_one, (true, String::new()));
+        assert!(!after_two);
     }
 
     #[test]

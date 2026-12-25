@@ -18,11 +18,11 @@ use windows::{
             Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey},
             WindowsAndMessaging::{
                 ASFW_ANY, AllowSetForegroundWindow, CreateWindowExW, DestroyWindow, DispatchMessageW, FindWindowW,
-                GetMessageW, IsWindowVisible, KillTimer, MB_ICONERROR, MSG, MessageBoxW, PostMessageW, PostQuitMessage,
-                RegisterWindowMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, SetTimer, TranslateMessage,
-                WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_COMMAND, WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE,
-                WM_DPICHANGED, WM_DRAWITEM, WM_ENTERIDLE, WM_HOTKEY, WM_LBUTTONUP, WM_MEASUREITEM, WM_RBUTTONUP,
-                WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW,
+                GetMessageW, HICON, HMENU, IsWindowVisible, KillTimer, MB_ICONERROR, MSG, MessageBoxW, PostMessageW,
+                PostQuitMessage, RegisterWindowMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, SetTimer,
+                TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_COMMAND, WM_COPYDATA, WM_DESTROY,
+                WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DRAWITEM, WM_ENTERIDLE, WM_HOTKEY, WM_INITMENUPOPUP, WM_LBUTTONUP,
+                WM_MEASUREITEM, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW,
             },
         },
     },
@@ -30,9 +30,13 @@ use windows::{
 };
 
 use super::{
-    CaptureKit, captures_window, copied_card, editor_window,
+    CaptureKit, captures_window, copied_card,
+    dialog::scale_of,
+    editor_window,
     messages::{is_theme_change, low_word},
-    overlay, record_window, scroll_window, settings_window, video_editor_window, welcome_window,
+    overlay,
+    recent_menu::RecentMenu,
+    record_window, scroll_window, settings_window, video_editor_window, welcome_window,
     window_state::{self, Message},
 };
 use crate::{
@@ -42,15 +46,14 @@ use crate::{
         page::Tab,
         ports::{DeliveryFailure, Receipt},
         reader_page,
-        update::{Lookup, UpdateFailure, Updates},
+        update::{Installation, Lookup, UpdateFailure, Updates},
     },
     domain::{
         geometry::{Point, Rect, Size},
         image::Image,
         picture::Picture,
-        recent::{CAPTURES_IN_THE_MENU, capture_label},
         release::{Arrival, Release, UpdateStatus, Version},
-        settings::{Hotkey, Hotkeys, Moment},
+        settings::{Hotkey, Hotkeys, Moment, NO_HOTKEY},
         texts::Texts,
     },
     infrastructure::{
@@ -60,7 +63,6 @@ use crate::{
         recorder::{
             EDITOR_NOT_OPENED, MICROPHONE_MISSING, RECORDING_ENDED, RECORDING_FAILED, RECORDING_STARTED, video_told_in,
         },
-        saved_captures::{self, SavedCapture},
         screen_areas, screenshots,
         text_reader::ReadingText,
         theme, tray, video_file,
@@ -107,6 +109,8 @@ const READING_TIMER: usize = 5;
 const READING_STEP_MS: u32 = 15;
 const READER_TIMER: usize = 6;
 const FIRST_READER_TRY_MS: u32 = 3 * 1000;
+const PICTURES_TIMER: usize = 7;
+const PICTURES_STEP_MS: u32 = 15;
 const READER_RETRIES_MS: [u32; 3] = [5 * 60 * 1000, 60 * 60 * 1000, 24 * 60 * 60 * 1000];
 
 type Delivery = std::result::Result<Receipt, DeliveryFailure>;
@@ -144,10 +148,11 @@ struct App {
     available: RefCell<Option<Release>>,
     update_status: Cell<UpdateStatus>,
     last_check: Cell<Option<Moment>>,
-    is_installing: Cell<bool>,
+    installation: Cell<Installation>,
     reading: RefCell<Option<ReadingText>>,
     reader_tries: Cell<usize>,
     open_menu: RefCell<Weak<Menu>>,
+    recent_menu: RefCell<RecentMenu>,
 }
 
 pub fn register_class() -> Result<()> {
@@ -328,6 +333,10 @@ pub fn announce_failure(window: HWND, title: &'static str, texts: &'static Texts
     }
 }
 
+pub fn installation(window: HWND) -> Installation {
+    window_state::state_of::<App>(window).map(|app| app.installation.get()).unwrap_or_default()
+}
+
 pub fn update_status(window: HWND) -> UpdateStatus {
     window_state::state_of::<App>(window).map(|app| app.update_status.get()).unwrap_or_default()
 }
@@ -354,12 +363,19 @@ pub fn install_available_update(window: HWND) {
     }
 }
 
-pub fn copy_again(window: HWND, kit: &CaptureKit, file: &Path) {
-    reopen(window, kit, saved_captures::read(file).map(Picture::from), |picture| {
-        let Image { width, height, .. } = picture.image;
+pub fn copy_again(window: HWND, kit: &CaptureKit, file: &Path) -> Option<Picture> {
+    let texts = kit.texts();
 
-        kit.clipboard_as_is.deliver(picture, Rect::sized(Point::default(), Size { width, height }))
-    });
+    let Ok(picture) = kit.capture_in(file) else {
+        announce_failure(window, texts.reopen_failed, texts);
+        return None;
+    };
+
+    let Image { width, height, .. } = picture.image;
+    let delivery = kit.clipboard_as_is.deliver(&picture, Rect::sized(Point::default(), Size { width, height }));
+    announce(window, &delivery, texts);
+
+    delivery.is_ok().then_some(picture)
 }
 
 pub fn pin_pasted_image(window: HWND) {
@@ -448,10 +464,11 @@ impl App {
             available: RefCell::default(),
             update_status: Cell::new(UpdateStatus::Unknown),
             last_check: Cell::new(None),
-            is_installing: Cell::new(false),
+            installation: Cell::default(),
             reading: RefCell::default(),
             reader_tries: Cell::new(0),
             open_menu: RefCell::default(),
+            recent_menu: RefCell::default(),
         }
     }
 
@@ -471,6 +488,8 @@ impl App {
             WM_MEASUREITEM => return popup_menu::measure(lparam),
             WM_DRAWITEM => return popup_menu::draw(lparam),
             WM_ENTERIDLE => return popup_menu::frame_open_menus(),
+            WM_INITMENUPOPUP => self.read_recent_pictures(window, HMENU(wparam.0 as _)),
+            WM_TIMER if wparam.0 == PICTURES_TIMER => self.show_recent_pictures(window),
             WM_COMMAND if wparam.0 as i32 == tray::UPDATE_COMMAND => self.update(window),
             WM_TIMER if wparam.0 == TRAY_RETRY_TIMER => self.retry_tray_icon(window),
             WM_TIMER if wparam.0 == COUNTDOWN_TIMER => self.count_down(window),
@@ -494,9 +513,29 @@ impl App {
     }
 
     fn show_tray_icon(&self, window: HWND) -> Result<()> {
-        let icon = self.tray_icon.borrow().as_ref().map(AppIcon::handle);
+        tray::add(window, self.resting_icon(), &self.resting_tooltip())
+    }
 
-        tray::add(window, icon, &self.kit.tray_tooltip())
+    fn is_recording(&self) -> bool {
+        self.recording_icon.borrow().is_some()
+    }
+
+    fn resting_icon(&self) -> Option<HICON> {
+        let recording = self.recording_icon.borrow().as_ref().map(AppIcon::handle);
+
+        recording.or_else(|| self.tray_icon.borrow().as_ref().map(AppIcon::handle))
+    }
+
+    fn resting_tooltip(&self) -> String {
+        match self.is_recording() {
+            true => self.kit.texts().recording_tooltip.into(),
+            false => self.kit.tray_tooltip(),
+        }
+    }
+
+    fn rest_the_tray(&self, window: HWND) {
+        self.resting_icon().into_iter().for_each(|icon| tray::change_icon(window, icon));
+        tray::retitle(window, &self.resting_tooltip());
     }
 
     fn retry_tray_icon(&self, window: HWND) {
@@ -522,7 +561,7 @@ impl App {
     fn resume_hotkeys(&self, window: HWND) -> usize {
         unregister_hotkeys(window);
         let failures = register_hotkeys(window, &self.kit.settings.load().hotkeys);
-        tray::retitle(window, &self.kit.tray_tooltip());
+        tray::retitle(window, &self.resting_tooltip());
 
         failures
     }
@@ -566,16 +605,25 @@ impl App {
     }
 
     fn show_menu(&self, window: HWND) {
-        let (files, entries): (Vec<PathBuf>, Vec<tray::RecentEntry>) = self.recent_captures().into_iter().unzip();
+        self.recent_menu.replace(RecentMenu::of(&self.kit, screenshots::now()));
 
-        let state = tray::TrayMenu {
-            shortcuts: &self.kit.compact_shortcuts(),
-            recent: &entries,
-            update: self.update_status.get(),
-            has_image_to_paste: clipboard::has_image(),
-        };
+        let menu = tray::menu_for(
+            window,
+            self.kit.texts(),
+            &tray::TrayMenu {
+                shortcuts: &self.kit.compact_shortcuts(),
+                recent: self.recent_menu.borrow().entries(),
+                update: self.update_status.get(),
+                has_image_to_paste: clipboard::has_image(),
+                is_recording: self.is_recording(),
+            },
+        );
 
-        match self.pick_from_menu(tray::menu_for(window, self.kit.texts(), &state)) {
+        let picked = self.pick_from_menu(menu);
+        let _ = unsafe { KillTimer(Some(window), PICTURES_TIMER) };
+        let recent = self.recent_menu.take();
+
+        match picked {
             Ok(tray::CAPTURE_COMMAND) => self.capture(window, None),
             Ok(tray::SCREEN_COMMAND) => self.capture(window, screen_areas::monitor_under_cursor()),
             Ok(tray::WINDOW_COMMAND) => self.capture(window, screen_areas::last_active_window()),
@@ -583,14 +631,40 @@ impl App {
             Ok(tray::CAPTURES_COMMAND) => self.open_captures(window),
             Ok(tray::PASTE_COMMAND) => self.pin_pasted_image(window),
             Ok(tray::OPEN_COMMAND) => self.pin_opened_image(window),
+            Ok(tray::RECORD_COMMAND) => self.record(window),
             Ok(tray::EDIT_VIDEO_COMMAND) => self.edit_a_video(window),
+            Ok(tray::VIDEOS_COMMAND) => self.open_the_videos(window),
             Ok(tray::UPDATE_COMMAND) => self.update(window),
             Ok(tray::EXIT_COMMAND) => quit_unless_drawings_would_be_lost(window),
             Ok(command) => {
                 self.start_countdown(window, tray::delay_of(command));
-                self.copy_recent(window, tray::recent_of(command).and_then(|index| files.get(index)));
+                self.copy_recent(window, tray::recent_of(command).and_then(|index| recent.file(index)));
             }
             Err(_) => {}
+        }
+    }
+
+    fn read_recent_pictures(&self, window: HWND, menu: HMENU) {
+        if self.open_menu.borrow().upgrade().is_some_and(|open| open.has_submenu(menu)) {
+            self.recent_menu.borrow().read_pictures(popup_menu::thumbnail_size(scale_of(window)));
+            unsafe { SetTimer(Some(window), PICTURES_TIMER, PICTURES_STEP_MS, None) };
+        }
+    }
+
+    fn show_recent_pictures(&self, window: HWND) {
+        let menu = self.open_menu.borrow().upgrade();
+
+        if menu.is_none_or(|menu| self.recent_menu.borrow().show_what_arrived(&menu)) {
+            let _ = unsafe { KillTimer(Some(window), PICTURES_TIMER) };
+        }
+    }
+
+    fn open_the_videos(&self, window: HWND) {
+        let texts = self.kit.texts();
+        let folder = video_file::folder_of_recordings(&self.kit.settings.load());
+
+        if !folder.is_some_and(|folder| explorer::open_folder(&folder)) {
+            announce_failure(window, texts.videos_not_opened, texts);
         }
     }
 
@@ -659,30 +733,25 @@ impl App {
         }
     }
 
-    fn recent_captures(&self) -> Vec<(PathBuf, tray::RecentEntry)> {
-        let (texts, today) = (self.kit.texts(), screenshots::now());
-
-        let entry = |file: &PathBuf, found: &SavedCapture| tray::RecentEntry {
-            label: capture_label(found.size, found.saved_at, today, texts),
-            is_copy: self.kit.kept_copies.is_copy(file),
-        };
-
-        let newest = self.kit.saved_captures().take(CAPTURES_IN_THE_MENU);
-
-        newest.map(|(file, found)| (file.clone(), entry(&file, &found))).collect()
-    }
-
-    fn copy_recent(&self, window: HWND, file: Option<&PathBuf>) {
+    fn copy_recent(&self, window: HWND, file: Option<&Path>) {
         let Some(file) = file else {
             return;
         };
 
-        copy_again(window, &self.kit, file);
+        let place = screen_areas::work_area_under_cursor().unwrap_or_default();
+
+        if let Some(picture) = copy_again(window, &self.kit, file) {
+            copied_card::show(window, picture, place);
+        }
     }
 
     fn click_tray(&self, window: HWND) {
         if self.countdown.get() > 0 {
             self.stop_countdown(window);
+            return;
+        }
+
+        if self.is_recording() && record_window::start_or_stop() {
             return;
         }
 
@@ -737,12 +806,7 @@ impl App {
         }
 
         let _ = unsafe { KillTimer(Some(window), COUNTDOWN_TIMER) };
-
-        if let Some(icon) = self.tray_icon.borrow().as_ref() {
-            tray::change_icon(window, icon.handle());
-        }
-
-        tray::retitle(window, &self.kit.tray_tooltip());
+        self.rest_the_tray(window);
         self.count_icon.replace(None);
     }
 
@@ -792,6 +856,11 @@ impl App {
 
     fn show_update_status(&self, status: UpdateStatus) -> bool {
         self.update_status.set(status);
+
+        if let Installation::Failed(_) = self.installation.get() {
+            self.installation.set(Installation::Idle);
+        }
+
         settings_window::refresh();
         let open_menu = self.open_menu.borrow().upgrade();
 
@@ -803,11 +872,19 @@ impl App {
             return;
         };
 
-        if editor_window::warn_before_quitting() || self.is_installing.replace(true) {
+        let is_downloading = matches!(self.installation.get(), Installation::Downloading(_));
+
+        if is_downloading || editor_window::warn_before_quitting() {
             return;
         }
 
+        self.show_installation(Installation::Downloading(release.version));
         self.in_background(window, move |updates| UpdateEvent::Installed(updates.install(&release)));
+    }
+
+    fn show_installation(&self, installation: Installation) {
+        self.installation.set(installation);
+        settings_window::refresh();
     }
 
     fn in_background(&self, window: HWND, work: impl FnOnce(&Updates) -> UpdateEvent + Send + 'static) {
@@ -874,7 +951,7 @@ impl App {
     }
 
     fn fail_update(&self, window: HWND, failure: UpdateFailure) {
-        self.is_installing.set(false);
+        self.show_installation(Installation::Failed(failure));
         tray::announce_update_failure(window, failure, self.kit.texts());
         self.announced.replace(None);
     }
@@ -884,8 +961,9 @@ impl App {
             return;
         };
 
-        tray::change_icon(window, icon.handle());
-        self.recording_icon.replace(Some(icon));
+        let earlier = self.recording_icon.replace(Some(icon));
+        self.rest_the_tray(window);
+        drop(earlier);
     }
 
     fn report(&self, window: HWND, delivery: &Delivery) {
@@ -902,13 +980,12 @@ impl App {
     }
 
     fn stop_showing_recording(&self, window: HWND) {
-        if self.recording_icon.take().is_none() {
+        let Some(icon) = self.recording_icon.take() else {
             return;
-        }
+        };
 
-        if let Some(icon) = self.tray_icon.borrow().as_ref() {
-            tray::change_icon(window, icon.handle());
-        }
+        self.rest_the_tray(window);
+        drop(icon);
     }
 
     fn fit_tray_icon(&self, window: HWND, dpi: u32) {
@@ -920,8 +997,9 @@ impl App {
             return;
         };
 
-        tray::change_icon(window, icon.handle());
-        self.tray_icon.replace(Some(icon));
+        let earlier = self.tray_icon.replace(Some(icon));
+        self.rest_the_tray(window);
+        drop(earlier);
     }
 }
 
@@ -935,7 +1013,7 @@ fn preset_for(hotkey: i32) -> Option<Rect> {
 
 fn register_hotkeys(window: HWND, hotkeys: &Hotkeys) -> usize {
     let pairs = HOTKEY_IDS.into_iter().zip(hotkeys).enumerate();
-    let failed = pairs.filter(|(_, (id, hotkey))| register(window, *id, **hotkey).is_err());
+    let failed = pairs.filter(|(_, (id, hotkey))| **hotkey != NO_HOTKEY && register(window, *id, **hotkey).is_err());
 
     failed.fold(0, |failures, (index, _)| failures | 1 << index)
 }

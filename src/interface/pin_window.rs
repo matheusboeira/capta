@@ -35,7 +35,7 @@ use super::{
     },
     overlay::{self, Editing},
     picture_scene::{PictureScene, part_of, show},
-    pin_pill::{AWAY_TIMER, FADE_TIMER, PILL_HOVERED, PinPill, REVEAL_TIMER},
+    pin_pill::{AWAY_TIMER, FADE_TIMER, PILL_HOVERED, PinPill, REVEAL_TIMER, Reach},
     shimmering_reading::{SHIMMER_TIMER, ShimmeringReading, Step},
     window_state::{self, Message},
 };
@@ -44,16 +44,19 @@ use crate::{
         caption::CaptionAction,
         chrome::Label,
         pin::{PIN_MENU, Pin, PinAction, PinKind, PinLook},
-        ports::{DeliveryFailure, Destination, Receipt, SettingsStore},
+        ports::{DeliveryFailure, Destination, Receipt, SettingsStore, TextMeasure},
         session::CaptureSession,
     },
     domain::{
+        assembly::Assembly,
         backdrop::Scenery,
+        cut_away::CutAway,
         geometry::{Point, Rect, Scale},
         input::{Key, Modifiers},
         paper::{paper_around, paper_color},
         picture::{Drawings, Editable, Picture},
         selection::Handle,
+        shapes::Measure,
         texts::{Texts, texts},
     },
     infrastructure::{
@@ -61,7 +64,7 @@ use crate::{
         frame::Frame,
         gdi::from_win_rect,
         icons::{self, Icon},
-        popup_menu::{self, Entry, Menu},
+        popup_menu::{self, CaptionPlace, Entry, Menu},
         screen_areas::work_area_around,
         text_reader::TextCopy,
         theme::system_theme,
@@ -71,28 +74,23 @@ use crate::{
 const HANDLED: Option<LRESULT> = Some(LRESULT(0));
 const CURSOR_WAS_SET: Option<LRESULT> = Some(LRESULT(1));
 const PENCIL_PRESSED: u32 = WM_APP + 2;
-const PIN_MENU_ICONS: [Icon; 5] = [icons::COPY, icons::COPY, icons::COPY_TEXT, icons::SAVE, icons::CLOSE];
-const MORE_ACTIONS: [MoreAction; 7] = [
-    MoreAction::Caption(CaptionAction::ZoomOut),
-    MoreAction::Caption(CaptionAction::ActualSize),
-    MoreAction::Caption(CaptionAction::ZoomIn),
-    MoreAction::Pin(PinAction::CopyFramed),
-    MoreAction::Caption(CaptionAction::Save),
-    MoreAction::Caption(CaptionAction::CopyText),
-    MoreAction::Caption(CaptionAction::Maximize),
+const WHOLE_WANTED: u32 = WM_APP + 3;
+const PIN_MENU_ICONS: [Icon; PIN_MENU.len()] = [
+    icons::PEN,
+    icons::COPY,
+    icons::SHADOWED,
+    icons::COPY_TEXT,
+    icons::SAVE,
+    icons::RESTORE,
+    icons::MAXIMIZE,
+    icons::CLOSE,
 ];
+const ZOOM_ACTIONS: [CaptionAction; 3] = [CaptionAction::ZoomOut, CaptionAction::ActualSize, CaptionAction::ZoomIn];
 const ZOOM_STEPS: [usize; 3] = [0, 1, 2];
-const MORE_COMMANDS: [usize; 4] = [3, 4, 5, 6];
-const MORE_ICONS: [Icon; 4] = [icons::COPY, icons::SAVE, icons::COPY_TEXT, icons::MAXIMIZE];
-const SUMMARY: usize = MORE_ACTIONS.len();
-const DONE_SHOWN_MS: u32 = 1500;
+const FIRST_ACTION: usize = ZOOM_STEPS.len();
+const MENU_GROUPS: usize = 4;
+const DONE_SHOWN_MS: u32 = 2500;
 const DRAG_REACH: i32 = 4;
-
-#[derive(Clone, Copy)]
-enum MoreAction {
-    Caption(CaptionAction),
-    Pin(PinAction),
-}
 
 #[derive(Clone)]
 pub struct PinKit {
@@ -139,6 +137,40 @@ pub struct PinnedPicture {
     pub is_rearranged: bool,
     pub drawn: Option<DrawnPicture>,
     pub corner: Point,
+    pub whole: Option<WholeCapture>,
+}
+
+pub struct WholeCapture {
+    pub picture: Frame,
+    pub cuts: Vec<CutAway>,
+}
+
+impl WholeCapture {
+    fn behind(self, newer: Option<WholeCapture>, is_the_same_size: bool) -> Option<WholeCapture> {
+        match newer {
+            Some(newer) if newer.cuts.iter().any(CutAway::joins_others) => Some(newer),
+            Some(newer) => Some(WholeCapture {
+                cuts: self.cuts.into_iter().chain(newer.cuts).collect(),
+                ..self
+            }),
+            None => is_the_same_size.then_some(self),
+        }
+    }
+
+    fn corner_on_the_pin(&self) -> Point {
+        self.cuts.iter().fold(Point::default(), |corner, cut| corner.translated(cut.corner.opposite()))
+    }
+
+    fn drawings(&self, drawings: &Drawings, measure: Measure<'_>) -> Drawings {
+        let joint = self.cuts.first().map(|cut| cut.assembly.joint().clone());
+
+        Drawings {
+            shapes: self.cuts.iter().rev().fold(drawings.shapes.clone(), |shapes, cut| cut.undone(&shapes, measure)),
+            grows: true,
+            joint: joint.and_then(|joint| Assembly::of(joint).settled()),
+            ..drawings.clone()
+        }
+    }
 }
 
 impl PinnedPicture {
@@ -150,6 +182,7 @@ impl PinnedPicture {
             is_rearranged: false,
             drawn: None,
             corner: Point::default(),
+            whole: None,
         }
     }
 
@@ -197,7 +230,22 @@ impl PinnedPicture {
         })
     }
 
-    fn picture(&self) -> Picture {
+    fn whole_again(&self, fonts: &Fonts, scale: Scale) -> Option<Result<PinnedPicture>> {
+        let whole = self.whole.as_ref()?;
+        let measure = |text: &str, height: i32| fonts.measure(text, height);
+
+        let dressed = |original| PinnedPicture {
+            drawings: whole.drawings(&self.drawings, &measure),
+            is_rearranged: whole.cuts.iter().any(CutAway::joins_others),
+            ..PinnedPicture::without_drawings(original)
+        };
+
+        let original = whole.picture.region(whole.picture.bounds());
+
+        Some(original.and_then(|original| dressed(original).drawn_with(fonts, scale)))
+    }
+
+    pub fn picture(&self) -> Picture {
         let editable = (!self.drawings.is_empty()).then(|| Editable {
             original: Arc::new(self.original.image()),
             drawings: self.drawings.clone(),
@@ -225,7 +273,11 @@ pub struct ScreenPins {
 
 impl ScreenPins {
     pub fn new(kit: Rc<PinKit>) -> ScreenPins {
-        ScreenPins { kit, arrange: over_the_whole_place, once_open: |_| {} }
+        ScreenPins {
+            kit,
+            arrange: over_the_whole_place,
+            once_open: say_it_is_pinned,
+        }
     }
 
     pub fn previews(kit: Rc<PinKit>) -> ScreenPins {
@@ -318,12 +370,17 @@ struct PinnedCapture {
 unsafe extern "system" fn pin_proc(window: HWND, id: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let message = Message { window, id, wparam, lparam };
 
-    if matches!(id, PENCIL_PRESSED | WM_CLOSE) && waits_for_the_menu(message) {
+    if matches!(id, PENCIL_PRESSED | WHOLE_WANTED | WM_CLOSE) && waits_for_the_menu(message) {
         return LRESULT(0);
     }
 
     if id == PENCIL_PRESSED {
         start_drawing(window);
+        return LRESULT(0);
+    }
+
+    if id == WHOLE_WANTED {
+        bring_back_the_whole(window);
         return LRESULT(0);
     }
 
@@ -356,15 +413,52 @@ fn start_drawing(window: HWND) {
 
     let mut pin = pin.into_inner();
     pin.confirm(None);
+    pin.end_report();
     pin.window_for_drawing(editor_window::standing_of(window));
     let editing = Editing {
         is_saved: picture.is_saved.get(),
-        ..drawing_on(pin, kit, (picture.drawings, picture.is_rearranged))
+        ..drawing_on(pin, kit, (picture.drawings, picture.is_rearranged, picture.whole))
     };
     overlay::draw_in(window, capture_kit, picture.original, editing);
 }
 
-fn drawing_on(mut pin: Pin, kit: Rc<PinKit>, (drawings, was_rearranged): (Drawings, bool)) -> Editing {
+fn bring_back_the_whole(window: HWND) {
+    let Some(pinned) = window_state::state_of::<PinnedCapture>(window) else {
+        return;
+    };
+
+    let picture = match pinned.picture.whole_again(&pinned.kit.text_fonts, pinned.pin.borrow().scale()) {
+        Some(Ok(picture)) => picture,
+        Some(Err(_)) => {
+            let words = pinned.kit.words();
+            app_window::announce_failure(pinned.kit.app_window, words.capture_failed, words);
+            return;
+        }
+        None => return,
+    };
+
+    let Some(PinnedCapture { kit, picture: cut, pin, .. }) = window_state::detach(window) else {
+        return;
+    };
+
+    let pin = pin.into_inner();
+    let corner = cut.whole.as_ref().map(WholeCapture::corner_on_the_pin).unwrap_or_default();
+    let place = pin.place_of(picture.paper().translated(corner));
+    let whole = pin.cut_to(picture.original.size()).around(picture.paper());
+    show_over(window, kit, over_the_whole_place(whole, place), picture);
+}
+
+pub fn say_it_is_pinned(window: HWND) {
+    if let Some(pinned) = window_state::state_of::<PinnedCapture>(window) {
+        pinned.reveal_the_pill(window);
+        pinned.say(window, pinned.kit.words().pinned_here);
+        repaint(window);
+    }
+}
+
+type Before = (Drawings, bool, Option<WholeCapture>);
+
+fn drawing_on(mut pin: Pin, kit: Rc<PinKit>, (drawings, was_rearranged, whole): Before) -> Editing {
     Editing {
         kit: Rc::clone(&kit),
         area: pin.window(),
@@ -377,8 +471,14 @@ fn drawing_on(mut pin: Pin, kit: Rc<PinKit>, (drawings, was_rearranged): (Drawin
         pinning: Box::new(move |window, mut picture, viewport| {
             let standing = editor_window::standing_of(window);
             picture.is_rearranged |= was_rearranged;
+            let is_cut = picture.original.size() != pin.picture();
 
-            if picture.original.size() != pin.picture() {
+            picture.whole = match whole {
+                Some(whole) => whole.behind(picture.whole, !is_cut),
+                None => picture.whole,
+            };
+
+            if is_cut {
                 let paper = picture.paper();
                 let place = pin.place_of(paper.translated(picture.corner));
                 let cut = pin.cut_to(picture.original.size()).around(paper);
@@ -450,7 +550,7 @@ impl PinnedCapture {
     }
 
     fn is_warning(&self) -> bool {
-        self.pin.borrow().notice().is_some()
+        self.pin.borrow().is_warning()
     }
 
     fn has_unsaved_drawings(&self) -> bool {
@@ -555,6 +655,11 @@ impl PinnedCapture {
     fn press(&self, window: HWND, at: Point) -> Option<LRESULT> {
         self.last_press.note();
         self.hide_tip(window);
+
+        if self.pin.borrow().is_on_the_warning(at) {
+            return self.save_and_close(window);
+        }
+
         let action = self.pin.borrow().action_at(at);
 
         if action != Some(CaptionAction::Close) {
@@ -573,6 +678,15 @@ impl PinnedCapture {
         repaint(window)
     }
 
+    fn save_and_close(&self, window: HWND) -> Option<LRESULT> {
+        self.act(window, PinAction::Save);
+
+        match self.has_unsaved_drawings() {
+            true => HANDLED,
+            false => close(window),
+        }
+    }
+
     fn press_caption(&self, window: HWND, action: CaptionAction) -> Option<LRESULT> {
         match action {
             CaptionAction::ZoomOut => self.zoom(window, |pin| pin.zoom_by(-1)),
@@ -580,7 +694,7 @@ impl PinnedCapture {
             CaptionAction::ZoomIn => self.zoom(window, |pin| pin.zoom_by(1)),
             CaptionAction::Draw => ask_to_draw(window),
             CaptionAction::CopyText => self.act(window, PinAction::CopyText),
-            CaptionAction::Pin => HANDLED,
+            CaptionAction::Finish | CaptionAction::Pin => HANDLED,
             CaptionAction::Save => self.act(window, PinAction::Save),
             CaptionAction::Copy => self.act(window, PinAction::Copy),
             CaptionAction::More => self.show_more(window),
@@ -681,6 +795,11 @@ impl PinnedCapture {
             unsafe { SetTimer(Some(window), overlay::TIP_TIMER, overlay::TIP_DELAY_MS, None) };
             self.show_the_pill();
         }
+
+        if self.pin.borrow_mut().hover_the_warning(at) {
+            self.show_the_words();
+            repaint(window);
+        }
     }
 
     fn show_tip(&self, window: HWND) -> Option<LRESULT> {
@@ -769,19 +888,24 @@ impl PinnedCapture {
         };
 
         match (notice, tip) {
-            (Some(notice), _) => self.pill.say(self.painter.pill_surface(notice.area), |scene| {
-                self.painter.paint_notice(scene, notice.area.origin(), &notice);
-            }),
-            (None, Some(tip)) => self.pill.say(self.painter.tip_surface(tip.area), |scene| {
+            (Some(notice), _) => {
+                let reach = [Reach::Through, Reach::Pressed][usize::from(notice.button.is_some())];
+
+                self.pill.say((self.painter.notice_surface(notice.area), reach), |scene| {
+                    self.painter.paint_notice(scene, notice.area.origin(), &notice);
+                });
+            }
+            (None, Some(tip)) => self.pill.say((self.painter.tip_surface(tip.area), Reach::Through), |scene| {
                 let alone = Rect::sized(Point::default(), tip.area.size());
-                self.painter.paint_tip(scene, &Label { area: alone, ..tip });
+                self.painter.paint_editor_tip(scene, &Label { area: alone, ..tip });
             }),
             (None, None) => self.pill.hush(),
         }
     }
 
-    fn pick_from(&self, window: HWND, groups: &[&[Entry]], under: Option<Rect>) -> Option<usize> {
-        let menu = Menu::with(window, groups).ok().map(Rc::new);
+    fn pick_from(&self, window: HWND, groups: &[Vec<Entry>], under: Option<Rect>) -> Option<usize> {
+        let groups: Vec<&[Entry]> = groups.iter().map(Vec::as_slice).collect();
+        let menu = Menu::with(window, &groups).ok().map(Rc::new);
         self.open_menu.replace(menu.as_ref().map_or_else(Weak::new, Rc::downgrade));
         let pick = |menu: Rc<Menu>| under.map_or_else(|| menu.pick(), |button| menu.pick_under(button));
         let picked = menu.and_then(|menu| popup_menu::index_of(pick(menu)));
@@ -848,63 +972,68 @@ impl PinnedCapture {
 
     fn show_menu(&self, window: HWND) -> Option<LRESULT> {
         self.withdraw_the_warning(window);
-        let entries = pin_menu(self.kit.words().pin_menu);
-        let closing = PIN_MENU.iter().position(|action| *action == PinAction::Close).unwrap_or(entries.len());
-        let (acting, leaving) = entries.split_at(closing);
-        let picked = self.pick_from(window, &[acting, leaving], None);
-        let action = picked.and_then(|index| PIN_MENU.get(index).copied());
+        let picked = self.pick_from(window, &self.menu_of(|_| true), None);
+
+        self.act_on(window, picked)
+    }
+
+    fn show_more(&self, window: HWND) -> Option<LRESULT> {
+        let button = self.pin.borrow().menu_anchor().map(|area| area.translated(client_origin(window)));
+        let picked = self.pick_from(window, &self.menu_of(|action| !action.has_a_button()), button);
+        let button_now = self.pin.borrow().menu_anchor();
+        button_now.into_iter().for_each(|button| self.pill.forget_a_press_on(button));
+
+        self.act_on(window, picked)
+    }
+
+    fn act_on(&self, window: HWND, picked: Option<usize>) -> Option<LRESULT> {
+        let action = picked.and_then(|index| PIN_MENU.get(index.checked_sub(FIRST_ACTION)?).copied());
 
         action.and_then(|action| self.act(window, action)).or(HANDLED)
     }
 
-    fn show_more(&self, window: HWND) -> Option<LRESULT> {
-        let words = self.kit.words();
-        let steps = Entry::Steps {
-            ids: ZOOM_STEPS.map(popup_menu::command_at),
-            label: words.pin_more[0].into(),
-        };
-        let labels = [words.pin_menu[1], words.pin_menu[3], words.pin_menu[2], words.pin_more[1]];
-        let [copy_framed, save, copy_text, maximize] = more_commands(labels);
-        let groups: [&[Entry]; 4] = [&[self.summary()], &[steps], &[copy_framed, save, copy_text], &[maximize]];
-        let button = self.pin.borrow().menu_anchor();
-        let picked = self.pick_from(window, &groups, button.map(|area| area.translated(client_origin(window))));
-        let button_now = self.pin.borrow().menu_anchor();
-        button_now.into_iter().for_each(|button| self.pill.forget_a_press_on(button));
-        let action = picked.and_then(|index| MORE_ACTIONS.get(index).copied());
+    fn menu_of(&self, is_shown: impl Fn(PinAction) -> bool) -> Vec<Vec<Entry>> {
+        let [size, _] = self.pin.borrow().size_and_zoom();
+        let mut groups: [Vec<Entry>; MENU_GROUPS] = Default::default();
+        groups[0].extend([Entry::Caption { label: size, place: CaptionPlace::InTheMiddle }, self.zoom_steps()]);
+        let commands = PIN_MENU.into_iter().zip(self.kit.words().pin_menu).zip(PIN_MENU_ICONS).enumerate();
 
-        action.and_then(|action| self.do_more(window, action)).or(HANDLED)
+        for (index, ((action, label), icon)) in commands {
+            if is_shown(action) && (action != PinAction::BringBackTheWhole || self.picture.whole.is_some()) {
+                let id = popup_menu::command_at(FIRST_ACTION + index);
+                groups[action.group() + 1].push(Entry::command(id, label, icon));
+            }
+        }
+
+        groups.into_iter().filter(|group| !group.is_empty()).collect()
     }
 
-    fn do_more(&self, window: HWND, action: MoreAction) -> Option<LRESULT> {
-        match action {
-            MoreAction::Caption(action) => self.press_caption(window, action),
-            MoreAction::Pin(action) => self.act(window, action),
-        }
-    }
+    fn zoom_steps(&self) -> Entry {
+        let [_, percent] = self.pin.borrow().size_and_zoom();
 
-    fn summary(&self) -> Entry {
-        Entry::Note {
-            id: popup_menu::command_at(SUMMARY),
-            label: self.pin.borrow().summary(),
-            icon: None,
-        }
+        Entry::Steps { ids: ZOOM_STEPS.map(popup_menu::command_at), label: percent }
     }
 
     fn step_the_zoom(&self, window: HWND, wparam: WPARAM) -> Option<LRESULT> {
-        let step = popup_menu::index_of(low_word(wparam.0) as i32).filter(|index| ZOOM_STEPS.contains(index))?;
-        self.do_more(window, MORE_ACTIONS[step]);
+        let step = popup_menu::index_of(low_word(wparam.0) as i32).and_then(|index| ZOOM_ACTIONS.get(index))?;
+        self.press_caption(window, *step);
         let menu = self.open_menu.borrow().upgrade();
-        menu.iter().for_each(|menu| _ = menu.change(&self.summary()));
+        menu.iter().for_each(|menu| _ = menu.change(&self.zoom_steps()));
 
         HANDLED
     }
 
     fn act(&self, window: HWND, action: PinAction) -> Option<LRESULT> {
         match action {
+            PinAction::Draw => ask_to_draw(window),
             PinAction::Copy => self.deliver_to(window, self.kit.clipboard.as_ref(), CaptionAction::Copy),
-            PinAction::CopyFramed => self.deliver_to(window, self.kit.framed_clipboard.as_ref(), CaptionAction::Copy),
+            PinAction::CopyWithShadow => {
+                self.deliver_to(window, self.kit.framed_clipboard.as_ref(), CaptionAction::Copy)
+            }
             PinAction::CopyText => self.read_text(window),
             PinAction::Save => self.deliver_to(window, self.kit.file.as_ref(), CaptionAction::Save),
+            PinAction::BringBackTheWhole => ask_for_the_whole(window),
+            PinAction::DrawInFullScreen => show_as(window, SW_MAXIMIZE),
             PinAction::Close => close(window),
         }
     }
@@ -946,16 +1075,29 @@ impl PinnedCapture {
         }
 
         self.pin.borrow_mut().confirm(Some(action));
+
+        if action == CaptionAction::CopyText {
+            self.say(window, self.kit.words().done_in_editor[1]);
+        }
+
         unsafe { SetTimer(Some(window), overlay::REPORT_TIMER, DONE_SHOWN_MS, None) };
         self.show_the_pill();
 
         repaint(window)
     }
 
+    fn say(&self, window: HWND, text: &str) {
+        self.pin.borrow_mut().report(text.to_owned(), editor_window::standing_of(window));
+        unsafe { SetTimer(Some(window), overlay::REPORT_TIMER, DONE_SHOWN_MS, None) };
+        self.show_the_words();
+    }
+
     fn end_confirmation(&self, window: HWND) -> Option<LRESULT> {
         let _ = unsafe { KillTimer(Some(window), overlay::REPORT_TIMER) };
         self.pin.borrow_mut().confirm(None);
+        self.pin.borrow_mut().end_report();
         self.show_the_pill();
+        self.leave_when_away(window);
 
         repaint(window)
     }
@@ -999,21 +1141,16 @@ impl PinnedCapture {
     }
 }
 
-fn pin_menu(labels: [&str; 5]) -> Vec<Entry> {
-    let items = labels.into_iter().zip(PIN_MENU_ICONS).enumerate();
-
-    items.map(|(index, (label, icon))| Entry::command(popup_menu::command_at(index), label, icon)).collect()
-}
-
 fn is_under_the_pointer(window: HWND) -> bool {
     let at = cursor_position(window).translated(client_origin(window));
 
     unsafe { WindowFromPoint(POINT { x: at.x, y: at.y }) == window }
 }
 
-fn more_commands(labels: [&str; 4]) -> [Entry; 4] {
-    [0, 1, 2, 3]
-        .map(|index| Entry::command(popup_menu::command_at(MORE_COMMANDS[index]), labels[index], MORE_ICONS[index]))
+fn ask_for_the_whole(window: HWND) -> Option<LRESULT> {
+    let _ = unsafe { PostMessageW(Some(window), WHOLE_WANTED, WPARAM(0), LPARAM(0)) };
+
+    HANDLED
 }
 
 fn ask_to_draw(window: HWND) -> Option<LRESULT> {
@@ -1239,7 +1376,19 @@ mod tests {
         assert!(PinnedPicture::without_drawings(screen).picture().editable.is_none());
     }
 
+    struct Accepting;
+
+    impl Destination for Accepting {
+        fn deliver(&self, _: &Picture, _: Rect) -> std::result::Result<Receipt, DeliveryFailure> {
+            Ok(Receipt::Saved("captura.png".into()))
+        }
+    }
+
     fn pin_on_the_screen(picture: PinnedPicture) -> HWND {
+        pin_saving_to(settings_window::tests::kit().clipboard_as_is, picture)
+    }
+
+    fn pin_saving_to(file: Rc<dyn Destination>, picture: PinnedPicture) -> HWND {
         let _ = (editor_window::register_class(), pin_pill::register_class());
         let kit = settings_window::tests::kit();
         let settings = kit.settings;
@@ -1252,7 +1401,7 @@ mod tests {
             clipboard: nowhere.clone(),
             framed_clipboard: nowhere.clone(),
             text: Rc::new(TextCopy::new(HWND::default(), settings)),
-            file: nowhere,
+            file,
             new_file: Rc::new(move || new_file.clone()),
             fonts: fonts.clone(),
             text_fonts: fonts,
@@ -1263,6 +1412,14 @@ mod tests {
         show_in(window, kit, pin, picture);
 
         window
+    }
+
+    fn dispatch_what_waits() {
+        let mut message = MSG::default();
+
+        while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+            unsafe { DispatchMessageW(&message) };
+        }
     }
 
     fn is_open(window: HWND) -> bool {
@@ -1354,6 +1511,64 @@ mod tests {
         press_the_button(pin, &windows, CaptionAction::Close);
         dispatch_until(|| !is_open(pin));
         assert!(windows.into_iter().all(|window| !is_open(window)));
+    }
+
+    fn drawn_on() -> PinnedPicture {
+        let fonts = Fonts::new(TEXT_FACE).unwrap();
+        let drawings = Drawings { shapes: vec![drawn(1, Stroke::Pen)], ..Drawings::default() };
+        let picture = PinnedPicture { drawings, ..PinnedPicture::without_drawings(screen()) };
+
+        picture.drawn_with(&fonts, Scale::from_dpi(96)).unwrap()
+    }
+
+    #[test]
+    #[ignore]
+    fn save_and_close_leaves_only_when_the_drawings_were_saved() {
+        let refusing = settings_window::tests::kit().clipboard_as_is;
+
+        let stays = |file: Rc<dyn Destination>| {
+            let pin = pin_saving_to(file, drawn_on());
+            window_state::state_of::<PinnedCapture>(pin).unwrap().save_and_close(pin);
+            dispatch_what_waits();
+
+            is_open(pin)
+        };
+
+        assert_eq!((stays(refusing), stays(Rc::new(Accepting))), (true, false));
+    }
+
+    #[test]
+    #[ignore]
+    fn the_three_dots_skip_what_has_a_button_and_only_a_cut_pin_offers_the_whole_back() {
+        let whole = WholeCapture { picture: screen(), cuts: vec![CutAway::default()] };
+        let cut = PinnedPicture {
+            whole: Some(whole),
+            ..PinnedPicture::without_drawings(screen())
+        };
+
+        let counts = |picture: PinnedPicture| {
+            let pin = pin_on_the_screen(picture);
+            let pinned = window_state::state_of::<PinnedCapture>(pin).unwrap();
+            let count = |menu: Vec<Vec<Entry>>| menu.iter().flatten().count();
+
+            (count(pinned.menu_of(|_| true)), count(pinned.menu_of(|action| !action.has_a_button())))
+        };
+
+        assert_eq!(counts(PinnedPicture::without_drawings(screen())), (9, 6));
+        assert_eq!(counts(cut), (10, 7));
+    }
+
+    #[test]
+    fn a_pin_cut_twice_keeps_the_first_whole_unless_captures_were_joined_since() {
+        let whole = |left: i32| WholeCapture {
+            picture: screen(),
+            cuts: vec![CutAway { corner: Point { x: left, y: 0 }, ..CutAway::default() }],
+        };
+        let corners = |kept: Option<WholeCapture>| kept.map(|kept| kept.cuts.iter().map(|cut| cut.corner.x).collect());
+
+        assert_eq!(corners(whole(10).behind(Some(whole(20)), false)), Some(vec![10, 20]));
+        assert_eq!(corners(whole(10).behind(None, true)), Some(vec![10]));
+        assert_eq!(corners(whole(10).behind(None, false)), None::<Vec<i32>>);
     }
 
     #[test]

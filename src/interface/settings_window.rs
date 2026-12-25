@@ -32,17 +32,20 @@ use super::{
 };
 use crate::{
     application::{
-        hotkey_recording::{HotkeyChange, HotkeyRecording, Keystroke, Recorded},
+        hotkey_recording::{HotkeyChange, HotkeyRecording, Keystroke, Recorded, Taken},
         page::{Control, Piece, Tab, area_of},
         ports::TextMeasure,
         reader_page,
-        settings_page::{About, PageState, client_size, pieces, value_at},
+        settings_page::{About, HotkeyWarning, PageState, client_size, pieces, value_at},
         update::UpdateFailure,
     },
     domain::{
         geometry::{Point, Rect, Scale, Size},
         reader_parts::PartStatus,
-        settings::{DEFAULT_FILE_NAME, DEFAULT_HOTKEYS, Field, Moment, Settings, Slider, Switch, file_name},
+        settings::{
+            DEFAULT_FILE_NAME, DEFAULT_HOTKEYS, Field, Language, Moment, Settings, Slider, Startup, Switch, file_name,
+            with_tokens_of,
+        },
         texts::{Texts, texts},
     },
     infrastructure::{
@@ -72,7 +75,9 @@ struct View {
     texts: &'static Texts,
     tab: Tab,
     settings: Settings,
-    starts_with_windows: bool,
+    startup: Startup,
+    asking: Option<Switch>,
+    kept_copies: usize,
     sliding: Option<Slider>,
     recording: HotkeyRecording,
     hotkey_failures: usize,
@@ -113,10 +118,10 @@ impl Content for SettingsWindow {
 
     fn opened(&self, window: HWND) {
         if let Ok(field) = TextField::create(window, FILE_NAME_LIMIT) {
-            field.write(&self.view.borrow().settings.file_name);
             let _ = self.field.set(field);
         }
 
+        self.write_the_file_name();
         self.place_the_field(dialog::scale_of(window));
         self.resume_hotkeys();
     }
@@ -132,6 +137,11 @@ impl Content for SettingsWindow {
         let hotkeys = view.settings.hotkeys.map(keys::keycaps);
         let taken = view.recording.taken(view.hotkey_failures, &view.settings.hotkeys);
 
+        let warning = |taken: Taken| HotkeyWarning {
+            text: taken.warning(&keys::label(taken.hotkey), view.texts),
+            is_by_windows: taken.is_by_windows(),
+        };
+
         let about = About {
             last_check: app_window::last_check(self.app_window),
             ..view.about.clone()
@@ -140,14 +150,18 @@ impl Content for SettingsWindow {
         let state = PageState {
             tab: view.tab,
             settings: &view.settings,
-            starts_with_windows: view.starts_with_windows,
+            startup: view.startup,
+            asking: view.asking,
+            kept_copies: view.kept_copies,
             folder: &folder,
             video_folder: &video_folder,
             preview: &preview,
             hotkeys: &hotkeys,
             recording: view.recording.current(),
-            taken: taken.map(|hotkey| hotkey.map(keys::label)),
+            wants_a_modifier: view.recording.wants_a_modifier(),
+            taken: taken.map(|taken| taken.map(warning)),
             update: app_window::update_status(self.app_window),
+            installation: app_window::installation(self.app_window),
             about: &about,
             reader: &self.reader_statuses(view.tab),
         };
@@ -176,9 +190,12 @@ impl Content for SettingsWindow {
     }
 
     fn activate(&self, window: HWND, control: Control) {
+        let asked = self.stop_asking(window);
+
         match control {
             Control::Tab(tab) => self.choose_tab(window, tab),
-            Control::Language(language) => self.change(window, |settings| settings.language = language),
+            Control::Language(language) => self.choose_language(window, language),
+            Control::Switch(switch) if self.asks_before(switch, asked) => self.ask(window, switch),
             Control::Switch(Switch::KeepsCopies) => self.toggle_keeping_copies(window),
             Control::Switch(Switch::KeepsDrawings) => self.toggle_keeping_drawings(window),
             Control::Switch(switch) => self.change(window, |settings| toggle(settings.switched(switch))),
@@ -196,10 +213,14 @@ impl Content for SettingsWindow {
             Control::VideoEncoder(encoder) => self.change(window, |settings| settings.video_encoder = encoder),
             Control::VideoFolder => self.pick_video_folder(window),
             Control::FileName => self.with_field(TextField::take_focus),
-            Control::AddToken(token) => self.with_field(|field| field.insert(token.text())),
+            Control::AddToken(token) => {
+                let language = self.view.borrow().settings.language;
+                self.with_field(|field| field.insert(token.text(language)))
+            }
             Control::ChangeHotkey(index) => self.start_recording(window, index),
             Control::Reset(field) => self.restore(window, field),
-            Control::ResetStartup => self.toggle_startup(window),
+            Control::OpenStartupSetting => explorer::open_startup_setting(),
+            Control::FreePrintScreen => explorer::open_print_screen_setting(),
             Control::ShowThisCopy => {
                 let this_copy = self.view.borrow().about.this_copy.clone();
                 let _ = explorer::select_in_folder(Path::new(&this_copy));
@@ -213,6 +234,9 @@ impl Content for SettingsWindow {
             | Control::CloseWindow
             | Control::CaptureNow
             | Control::Search
+            | Control::ClearSearch
+            | Control::ShowAllAgain
+            | Control::UndoDelete
             | Control::Filter(_)
             | Control::DeleteAll
             | Control::Capture(_)
@@ -226,19 +250,26 @@ impl Content for SettingsWindow {
         match id {
             WM_KEYDOWN | WM_SYSKEYDOWN if self.is_recording() => return self.record(window, pressed(key_of(wparam))),
             WM_KEYUP | WM_SYSKEYUP if self.is_recording() => return self.record(window, released(key_of(wparam))),
-            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => self.start_sliding(window, point_from(lparam)),
+            WM_KEYDOWN if key_of(wparam) == VK_ESCAPE && self.stop_asking(window).is_some() => return HANDLED,
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                self.stop_asking_unless_answered(window, point_from(lparam));
+                self.start_sliding(window, point_from(lparam));
+            }
             WM_MOUSEMOVE if self.view.borrow().sliding.is_some() => return self.slide(window, point_from(lparam).x),
             WM_LBUTTONUP => {
                 self.stop_sliding(window);
                 self.stop_recording(window);
             }
             WM_CAPTURECHANGED => self.stop_sliding(window),
-            WM_ACTIVATE if low_word(wparam.0) == WA_INACTIVE => self.stop_recording(window),
-            WM_ACTIVATE => self.try_taken_hotkeys_again(window),
+            WM_ACTIVATE if low_word(wparam.0) == WA_INACTIVE => {
+                self.stop_asking(window);
+                self.stop_recording(window);
+            }
+            WM_ACTIVATE => self.see_what_windows_changed(window),
             WM_DESTROY => self.stop_recording(window),
             WM_COMMAND if wparam.0 >> 16 == TEXT_CHANGED => self.file_name_changed(window),
             WM_COMMAND if [FOCUS_TAKEN, FOCUS_LOST].contains(&(wparam.0 >> 16)) => dialog::invalidate(window),
-            WM_CTLCOLOREDIT => return Some(text_field::color_for(HDC(wparam.0 as _), theme::system_theme())),
+            WM_CTLCOLOREDIT => return Some(text_field::color_for_a_name(HDC(wparam.0 as _), theme::system_theme())),
             WM_TIMER if wparam.0 == READER_TIMER => self.follow_the_reader(window),
             WM_DPICHANGED => self.place_the_field(Scale::from_dpi(low_word(wparam.0) as i32)),
             WM_SETTINGCHANGE if is_theme_change(lparam) => self.with_field(TextField::repaint),
@@ -255,7 +286,9 @@ impl SettingsWindow {
             texts: kit.texts(),
             tab,
             settings: kit.settings.load(),
-            starts_with_windows: startup::is_on(),
+            startup: startup::state(),
+            asking: None,
+            kept_copies: 0,
             sliding: None,
             recording: HotkeyRecording::default(),
             hotkey_failures: 0,
@@ -264,7 +297,7 @@ impl SettingsWindow {
             default_video_folder: default_recordings_folder()
                 .map(|path| path.display().to_string())
                 .unwrap_or_default(),
-            about: About::default(),
+            about: about_for(tab),
         };
 
         SettingsWindow {
@@ -335,19 +368,6 @@ impl SettingsWindow {
         self.change(window, |settings| *slider.value_in(settings) = value);
     }
 
-    fn about_for(&self, tab: Tab) -> About {
-        if tab != Tab::About {
-            return About::default();
-        }
-
-        About {
-            last_check: None,
-            now: now(),
-            this_copy: current_exe().map(|path| path.display().to_string()).unwrap_or_default(),
-            older_copy: other_copies::older_copy(),
-        }
-    }
-
     fn update_older_copy(&self, window: HWND) {
         let Some(older) = self.view.borrow().about.older_copy.clone() else {
             return;
@@ -358,7 +378,7 @@ impl SettingsWindow {
             tray::announce_update_failure(self.app_window, UpdateFailure::Replacement, texts);
         }
 
-        let about = self.about_for(Tab::About);
+        let about = about_for(Tab::About);
         self.view.borrow_mut().about = about;
         dialog::invalidate(window);
     }
@@ -394,10 +414,23 @@ impl SettingsWindow {
         failures
     }
 
-    fn try_taken_hotkeys_again(&self, window: HWND) {
-        let has_taken = self.view.borrow().hotkey_failures != 0;
+    fn see_what_windows_changed(&self, window: HWND) {
+        self.view.borrow_mut().startup = startup::state();
+        dialog::invalidate(window);
 
-        if has_taken && !self.is_recording() {
+        if !self.is_recording() {
+            self.try_taken_hotkeys_again(window);
+        }
+    }
+
+    fn try_taken_hotkeys_again(&self, window: HWND) {
+        let refused = self.view.borrow().recording.refused_print_screen();
+
+        if let Some(change) = refused {
+            self.change_hotkey(window, change);
+        }
+
+        if self.view.borrow().hotkey_failures != 0 {
             self.renew_hotkeys(window);
         }
     }
@@ -423,6 +456,7 @@ impl SettingsWindow {
             return;
         }
 
+        self.view.borrow_mut().recording.forget_the_refused();
         self.change(window, |settings| change.apply(settings));
 
         if !change.is_refused(self.resume_hotkeys()) {
@@ -436,9 +470,10 @@ impl SettingsWindow {
 
     fn choose_tab(&self, window: HWND, tab: Tab) {
         self.stop_recording(window);
-        let about = self.about_for(tab);
+        let about = about_for(tab);
         self.view.borrow_mut().tab = tab;
         self.view.borrow_mut().about = about;
+        self.view.borrow_mut().recording.forget_the_refused();
 
         if self.is_typing() {
             leave_the_field(window);
@@ -471,9 +506,10 @@ impl SettingsWindow {
     fn restore(&self, window: HWND, field: Field) {
         match field {
             Field::Hotkey(index) => self.reset_hotkey(window, index),
-            Field::FileName => self.with_field(|field| field.write(DEFAULT_FILE_NAME)),
-            Field::Switch(Switch::KeepsCopies) => self.toggle_keeping_copies(window),
-            Field::Switch(Switch::KeepsDrawings) => self.toggle_keeping_drawings(window),
+            Field::FileName => {
+                self.change(window, |settings| settings.file_name = DEFAULT_FILE_NAME.into());
+                self.write_the_file_name();
+            }
             _ => self.change(window, |settings| *settings = settings.with_default(field)),
         }
     }
@@ -484,9 +520,66 @@ impl SettingsWindow {
         self.change_hotkey(window, HotkeyChange { index, from, to: DEFAULT_HOTKEYS[index] });
     }
 
+    fn choose_language(&self, window: HWND, language: Language) {
+        self.change(window, |settings| settings.language = language);
+        self.write_the_file_name();
+    }
+
+    fn write_the_file_name(&self) {
+        let name = {
+            let settings = &self.view.borrow().settings;
+            with_tokens_of(settings.language, &settings.file_name)
+        };
+
+        self.with_field(|field| field.write(&name));
+    }
+
+    fn asks_before(&self, switch: Switch, asked: Option<Switch>) -> bool {
+        let is_on = *self.view.borrow_mut().settings.switched(switch);
+
+        let loses_something = match switch {
+            Switch::KeepsCopies => self.kit.kept_copies.count() > 0,
+            Switch::KeepsDrawings => true,
+            _ => false,
+        };
+
+        is_on && loses_something && asked != Some(switch)
+    }
+
+    fn ask(&self, window: HWND, switch: Switch) {
+        let kept_copies = self.kit.kept_copies.count();
+        let mut view = self.view.borrow_mut();
+        view.asking = Some(switch);
+        view.kept_copies = kept_copies;
+        dialog::invalidate(window);
+    }
+
+    fn stop_asking(&self, window: HWND) -> Option<Switch> {
+        let asked = self.view.borrow_mut().asking.take()?;
+        dialog::invalidate(window);
+
+        Some(asked)
+    }
+
+    fn stop_asking_unless_answered(&self, window: HWND, at: Point) {
+        let asking = self.view.borrow().asking;
+        let answer = asking.and_then(|switch| self.slot_of(Control::Switch(switch), dialog::scale_of(window)));
+
+        if !answer.is_some_and(|slot| slot.contains(at)) {
+            self.stop_asking(window);
+        }
+    }
+
     fn toggle_keeping_copies(&self, window: HWND) {
         self.change(window, |settings| toggle(&mut settings.keeps_copies));
-        self.kit.kept_copies.tidy();
+        let (keeps_copies, texts) = {
+            let view = self.view.borrow();
+            (view.settings.keeps_copies, view.texts)
+        };
+
+        if !keeps_copies && !self.kit.kept_copies.send_to_the_recycle_bin() {
+            app_window::announce_failure(self.app_window, texts.copies_not_recycled, texts);
+        }
     }
 
     fn toggle_keeping_drawings(&self, window: HWND) {
@@ -525,7 +618,7 @@ impl SettingsWindow {
             app_window::announce_failure(self.app_window, texts.startup_failed, texts);
         }
 
-        self.view.borrow_mut().starts_with_windows = startup::is_on();
+        self.view.borrow_mut().startup = startup::state();
         dialog::invalidate(window);
     }
 
@@ -550,7 +643,9 @@ impl SettingsWindow {
             return;
         };
 
-        if typed == self.view.borrow().settings.file_name {
+        let typed = with_tokens_of(Language::English, &typed);
+
+        if typed == with_tokens_of(Language::English, &self.view.borrow().settings.file_name) {
             return;
         }
 
@@ -589,10 +684,24 @@ fn slider_control(slider: Slider) -> Control {
     }
 }
 
+fn about_for(tab: Tab) -> About {
+    if tab != Tab::About {
+        return About::default();
+    }
+
+    About {
+        last_check: None,
+        now: now(),
+        this_copy: current_exe().map(|path| path.display().to_string()).unwrap_or_default(),
+        older_copy: other_copies::older_copy(),
+    }
+}
+
 #[cfg(test)]
 pub mod tests {
     use std::{
         cell::Cell,
+        fs,
         path::{Path, PathBuf},
         sync::mpsc::{self, Receiver},
     };
@@ -602,7 +711,7 @@ pub mod tests {
         UI::{
             Input::KeyboardAndMouse::{VK_LEFT, VK_RETURN, VK_RIGHT, VK_TAB},
             WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_WNDPROC, PM_REMOVE,
+                CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_WNDPROC, IsWindow, PM_REMOVE,
                 PeekMessageW, SetWindowLongPtrW, WINDOW_EX_STYLE, WS_POPUP,
             },
         },
@@ -612,6 +721,7 @@ pub mod tests {
     use crate::{
         application::{
             delivery::Destinations,
+            hotkey_recording::Taker,
             page::{Look, TextStyle, controls},
             ports::{
                 AreaMemory, CaptureMemory, ChoiceMemory, CodeOutlet, CodeReader, DeliveryFailure, Destination,
@@ -624,7 +734,7 @@ pub mod tests {
             picture::Picture,
             qr::QrCode,
             reader_parts::READER,
-            settings::{ImageFormat, PRINT_SCREEN_HOTKEYS},
+            settings::{ImageFormat, PRINT_SCREEN_HOTKEYS, Token},
             toolbar::LastChoices,
         },
         infrastructure::{
@@ -737,6 +847,18 @@ pub mod tests {
         }
     }
 
+    fn no_drawings() -> KeptDrawings {
+        let folder = std::env::temp_dir().join("capta-test-no-drawings");
+
+        KeptDrawings::in_folder(folder, Rc::new(NoArea), Rc::new(DefaultSettings))
+    }
+
+    fn copies_in(folder: PathBuf) -> KeptCopies {
+        let copies = KeptCopies::new(Rc::new(NoArea), Rc::new(DefaultSettings), Rc::new(no_drawings()));
+
+        copies.in_folder(folder, |files| files.iter().all(|file| fs::remove_file(file).is_ok()))
+    }
+
     pub fn kit() -> CaptureKit {
         let fonts = Rc::new(Fonts::new(CHROME_FACE).unwrap());
 
@@ -744,12 +866,8 @@ pub mod tests {
             settings: Rc::new(DefaultSettings),
             recent_areas: Rc::new(NoArea),
             recent_captures: Rc::new(NoArea),
-            kept_copies: Rc::new(KeptCopies::new(
-                Rc::new(NoArea),
-                Rc::new(DefaultSettings),
-                Rc::new(KeptDrawings::new(Rc::new(NoArea), Rc::new(DefaultSettings))),
-            )),
-            kept_drawings: Rc::new(KeptDrawings::new(Rc::new(NoArea), Rc::new(DefaultSettings))),
+            kept_copies: Rc::new(copies_in(std::env::temp_dir().join("capta-test-no-copies"))),
+            kept_drawings: Rc::new(no_drawings()),
             video: kit_keeping_edits_in(std::env::temp_dir().join("capta-test-no-edits")),
             last_choices: Rc::new(NoArea),
             elements: Rc::new(NoElements),
@@ -769,6 +887,7 @@ pub mod tests {
                 browser: Rc::new(Nowhere),
             },
             clipboard_as_is: Rc::new(Nowhere),
+            pins_as_is: Rc::new(Nowhere),
             previews: Rc::new(Nowhere),
             previews_to_draw: Rc::new(Nowhere),
             drawings: Rc::new(Nowhere),
@@ -854,9 +973,9 @@ pub mod tests {
         fn tab_from(&self, from: Option<Control>, to: Control) {
             let order = controls(&self.pieces());
             let place = |control: Control| order.iter().position(|candidate| *candidate == control).unwrap();
-            let start = from.map_or(order.len() - 1, place);
+            let presses = from.map_or(place(to) + 1, |from| (place(to) + order.len() - place(from)) % order.len());
 
-            for _ in 0..(place(to) + order.len() - start) % order.len() {
+            for _ in 0..presses {
                 self.key(VK_TAB);
             }
         }
@@ -874,7 +993,7 @@ pub mod tests {
         }
     }
 
-    fn app_window_with(procedure: Procedure) -> HWND {
+    pub fn app_window_with(procedure: Procedure) -> HWND {
         let (kind, plain) = (w!("STATIC"), WINDOW_EX_STYLE::default());
         let window =
             unsafe { CreateWindowExW(plain, kind, None, WS_POPUP, 0, 0, 0, 0, None, None, None, None).unwrap() };
@@ -945,9 +1064,7 @@ pub mod tests {
         let kit = Rc::new(CaptureKit { reader: reader.clone(), ..kit() });
         let bench = Bench::with(HWND::default(), kit, Rc::default(), Tab::General);
         let shows = |state: &str| {
-            let look = Look::Text(state.into(), TextStyle::Hint);
-
-            bench.pieces().iter().any(|piece| piece.look == look)
+            bench.pieces().iter().any(|piece| matches!(&piece.look, Look::Text(text, _) if text == state))
         };
         let tick = || unsafe { SendMessageW(bench.window, WM_TIMER, Some(WPARAM(READER_TIMER)), None) };
         let is_following = || unsafe { KillTimer(Some(bench.window), READER_TIMER) }.is_ok();
@@ -956,13 +1073,13 @@ pub mod tests {
         bench.content.activate(bench.window, Control::Tab(Tab::Text));
         let at_rest = is_following();
         bench.content.activate(bench.window, Control::ReaderPart(READER));
-        let downloading = (shows("Baixando 43%"), is_following());
+        let downloading = (shows("Baixando, 43%"), is_following());
         reader.status.set(Some(PartStatus::Installed));
         tick();
 
         assert_eq!((asked_before, at_rest), (0, false));
         assert_eq!(downloading, (true, true));
-        assert_eq!((shows("Pronto para usar"), is_following()), (true, false));
+        assert_eq!((shows("Pronto"), is_following()), (true, false));
     }
 
     #[test]
@@ -973,6 +1090,84 @@ pub mod tests {
 
         assert_eq!(bench.store.load().hotkeys, PRINT_SCREEN_HOTKEYS);
         assert!(!bench.store.load().notifies);
+    }
+
+    fn bench_with_copies(name: &str, copies: usize) -> (Bench, PathBuf) {
+        let folder = std::env::temp_dir().join(format!("capta-test-asking-{name}"));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        (0..copies).for_each(|copy| fs::write(folder.join(format!("{copy}.png")), b"picture").unwrap());
+        let store = Rc::new(SharedSettings::default());
+        let kept_copies = Rc::new(copies_in(folder.clone()));
+        let kit = Rc::new(CaptureKit { settings: store.clone(), kept_copies, ..kit() });
+
+        (Bench::with(HWND::default(), kit, store, Tab::Capturing), folder)
+    }
+
+    #[test]
+    fn copies_go_only_after_the_second_press_and_anything_else_forgets_the_question() {
+        let (bench, folder) = bench_with_copies("copies", 2);
+        let copies = Control::Switch(Switch::KeepsCopies);
+        let press = |control| bench.content.activate(bench.window, control);
+        let asking = || bench.content.view.borrow().asking;
+        let files = || fs::read_dir(&folder).unwrap().count();
+        press(copies);
+        let first = (asking(), bench.store.load().keeps_copies, files());
+        press(Control::Switch(Switch::CapturesCursor));
+        let forgotten = asking();
+        press(copies);
+        bench.key(VK_ESCAPE);
+        let after_escape = (asking(), unsafe { IsWindow(Some(bench.window)) }.as_bool());
+        press(copies);
+        unsafe { SendMessageW(bench.window, WM_LBUTTONDOWN, None, Some(LPARAM(0))) };
+        let after_a_press_elsewhere = asking();
+        press(copies);
+        unsafe { SendMessageW(bench.window, WM_LBUTTONDOWN, None, Some(bench.center_of(copies))) };
+        unsafe { SendMessageW(bench.window, WM_LBUTTONUP, None, Some(bench.center_of(copies))) };
+        let confirmed = (asking(), bench.store.load().keeps_copies, files());
+        press(copies);
+        let _ = fs::remove_dir_all(&folder);
+
+        assert_eq!(first, (Some(Switch::KeepsCopies), true, 2));
+        assert_eq!([forgotten, after_escape.0, after_a_press_elsewhere], [None; 3]);
+        assert!(after_escape.1);
+        assert_eq!(confirmed, (None, false, 0));
+        assert_eq!((asking(), bench.store.load().keeps_copies), (None, true));
+    }
+
+    #[test]
+    fn with_no_copy_kept_the_switch_turns_off_at_once_and_the_drawings_always_ask() {
+        let (bench, folder) = bench_with_copies("nothing", 0);
+        bench.content.activate(bench.window, Control::Switch(Switch::KeepsCopies));
+        let copies = (bench.content.view.borrow().asking, bench.store.load().keeps_copies);
+        bench.content.activate(bench.window, Control::Switch(Switch::KeepsDrawings));
+        let drawings = (bench.content.view.borrow().asking, bench.store.load().keeps_drawings);
+        let _ = fs::remove_dir_all(&folder);
+
+        assert_eq!(copies, (None, false));
+        assert_eq!(drawings, (Some(Switch::KeepsDrawings), true));
+    }
+
+    #[test]
+    fn the_file_name_shows_the_tokens_of_the_language_and_is_kept_as_it_was() {
+        let bench = Bench::new(Settings::default(), Tab::Saving);
+        let shown = || bench.content.field.get().unwrap().text();
+        let in_portuguese = shown();
+        bench.content.activate(bench.window, Control::AddToken(Token::Time));
+        let added = (shown(), bench.store.load().file_name);
+        bench.content.activate(bench.window, Control::Reset(Field::FileName));
+        bench.content.activate(bench.window, Control::Language(Language::English));
+
+        assert_eq!(in_portuguese, "Captura {data} {hora}");
+        assert_eq!(added, ("Captura {data} {hora}{hora}".into(), "Captura {date} {time}{time}".into()));
+        assert_eq!((shown().as_str(), bench.store.load().file_name.as_str()), (DEFAULT_FILE_NAME, DEFAULT_FILE_NAME));
+    }
+
+    #[test]
+    fn opening_on_the_about_tab_already_says_where_this_copy_is() {
+        let bench = Bench::new(Settings::default(), Tab::About);
+
+        assert!(!bench.content.view.borrow().about.this_copy.is_empty());
     }
 
     #[test]
@@ -1033,7 +1228,7 @@ pub mod tests {
         let refused = taken();
         bench.content.activate(bench.window, Control::Reset(Field::Hotkey(0)));
 
-        assert_eq!(refused, [Some(to), None, None, None]);
+        assert_eq!(refused, [Some(Taken { hotkey: to, by: Taker::Capta(1) }), None, None, None]);
         assert_eq!(taken(), [None; 4]);
         assert_eq!(bench.store.load().hotkeys[0], DEFAULT_HOTKEYS[0]);
     }
@@ -1049,7 +1244,9 @@ pub mod tests {
         let warnings: Vec<_> = bench.pieces().into_iter().filter(is_warning).map(|piece| piece.look).collect();
         let _ = unsafe { DestroyWindow(app_window) };
 
-        assert!(matches!(&warnings[..], [Look::Text(warning, _)] if warning.ends_with("W já está em uso")));
+        assert!(
+            matches!(&warnings[..], [Look::Text(warning, _)] if warning.ends_with("W está em uso por outro programa"))
+        );
     }
 
     #[test]

@@ -4,17 +4,19 @@ use crate::domain::{
     texts::Texts,
 };
 
+pub const PADDING: i32 = 6;
+pub const FOOTER_GAP: i32 = 4;
+pub const FOOTER_HEIGHT: i32 = 42;
+pub const BUTTON: i32 = 28;
+pub const BUTTON_GAP: i32 = 4;
+pub const BUTTON_RIGHT: i32 = 4;
+pub const TEXT_LINE: i32 = 17;
+
 const WIDTH: i32 = 280;
 const TALLEST_PICTURE: i32 = 136;
 const SHORTEST_PREVIEW: i32 = 64;
 const WELL_INSET: i32 = 8;
-const FOOTER_GAP: i32 = 6;
-const BUTTON: Size = Size { width: 30, height: 28 };
-const BUTTON_GAP: i32 = 2;
-const BUTTON_RIGHT: i32 = 2;
-const PADDING: i32 = 6;
 const TEXT_LEFT: i32 = 8;
-const TEXT_LINE: i32 = 16;
 const MARGIN: i32 = 12;
 const SHOWN_MS: u32 = 5000;
 
@@ -42,11 +44,9 @@ impl CopiedCard {
     }
 
     pub fn size(&self) -> Size {
-        let below = self.scale.px(FOOTER_GAP) + self.scale.px(BUTTON.height) + self.scale.px(PADDING);
-
         Size {
             width: self.scale.px(WIDTH),
-            height: self.preview().bottom + below,
+            height: footer(self.picture, self.scale).bottom + self.scale.px(PADDING),
         }
     }
 
@@ -70,19 +70,7 @@ impl CopiedCard {
     }
 
     pub fn button(&self, action: CardAction) -> Rect {
-        let size = Size {
-            width: self.scale.px(BUTTON.width),
-            height: self.scale.px(BUTTON.height),
-        };
-        let (gap, from_the_right) = (self.scale.px(BUTTON_GAP), CARD_ACTIONS.len() as i32 - action as i32);
-        let row_end = self.scale.px(WIDTH) - self.scale.px(PADDING) - self.scale.px(BUTTON_RIGHT);
-
-        let corner = Point {
-            x: row_end + gap - from_the_right * (size.width + gap),
-            y: self.preview().bottom + self.scale.px(FOOTER_GAP),
-        };
-
-        Rect::sized(corner, size)
+        footer_button(footer(self.picture, self.scale), CARD_ACTIONS.len() as i32 - action as i32, self.scale)
     }
 
     pub fn labels(&self) -> [(String, Rect); 2] {
@@ -93,13 +81,26 @@ impl CopiedCard {
             width: self.button(CardAction::Draw).left - left,
             height: line,
         };
-        let name = self.hovered().map_or(self.texts.copied, |action| self.texts.card_actions[action as usize]);
-        let measures = format!("{} × {}", self.picture.width, self.picture.height);
+        let [first, second] = self.words();
 
         [
-            (name.into(), Rect::sized(Point { x: left, y: top }, size)),
-            (measures, Rect::sized(Point { x: left, y: top + line }, size)),
+            (first, Rect::sized(Point { x: left, y: top }, size)),
+            (second, Rect::sized(Point { x: left, y: top + line }, size)),
         ]
+    }
+
+    fn words(&self) -> [String; 2] {
+        if self.is_over_the_picture() {
+            return self.texts.draw_or_drag.map(String::from);
+        }
+
+        let name = self.hovered().map_or(self.texts.copied, |action| self.texts.card_actions[action as usize]);
+
+        [name.into(), format!("{} × {}", self.picture.width, self.picture.height)]
+    }
+
+    fn is_over_the_picture(&self) -> bool {
+        self.pointer.is_some_and(|at| self.preview().contains(at))
     }
 
     pub fn time_left(&self) -> f32 {
@@ -115,10 +116,10 @@ impl CopiedCard {
     }
 
     pub fn point_at(&mut self, pointer: Option<Point>) -> bool {
-        let before = self.hovered();
+        let before = (self.hovered(), self.is_over_the_picture());
         self.pointer = pointer;
 
-        self.hovered() != before
+        (self.hovered(), self.is_over_the_picture()) != before
     }
 
     pub fn hovered(&self) -> Option<CardAction> {
@@ -135,7 +136,7 @@ impl CopiedCard {
 
     pub fn cursor_at(&self, at: Point) -> Cursor {
         match self.is_dragged_from(at) {
-            true => Cursor::Move,
+            true => Cursor::Hand,
             false => Cursor::Arrow,
         }
     }
@@ -153,6 +154,25 @@ pub fn picture_in_well(picture: Size, scale: Scale) -> Rect {
     let (size, center) = (picture_size(picture, scale), preview_well(picture, scale).center());
 
     Rect::sized(Point { x: center.x - size.width / 2, y: center.y - size.height / 2 }, size)
+}
+
+pub fn footer(picture: Size, scale: Scale) -> Rect {
+    let preview = preview_well(picture, scale);
+    let top = preview.bottom + scale.px(FOOTER_GAP);
+
+    Rect { top, bottom: top + scale.px(FOOTER_HEIGHT), ..preview }
+}
+
+pub fn footer_button(footer: Rect, from_the_right: i32, scale: Scale) -> Rect {
+    let (side, gap) = (scale.px(BUTTON), scale.px(BUTTON_GAP));
+    let row_end = footer.right - scale.px(BUTTON_RIGHT);
+
+    let corner = Point {
+        x: row_end + gap - from_the_right * (side + gap),
+        y: footer.top + (footer.height() - side) / 2,
+    };
+
+    Rect::sized(corner, Size { width: side, height: side })
 }
 
 pub fn card_width(scale: Scale) -> i32 {
@@ -211,7 +231,7 @@ mod tests {
         assert!(buttons.iter().all(|button| button.top > card.preview().bottom && button.bottom < card.size().height));
         assert!(buttons.windows(2).all(|pair| pair[0].right < pair[1].left));
         assert!(card.labels().iter().all(|(_, area)| area.right <= buttons[0].left));
-        assert_eq!(card.size().width - buttons[3].right, 9);
+        assert_eq!(card.size().width - buttons[3].right, 12);
         assert_eq!(card.action_at(buttons[1].center()), Some(CardAction::Pin));
     }
 
@@ -241,10 +261,13 @@ mod tests {
     }
 
     #[test]
-    fn only_the_picture_is_dragged() {
-        let card = card(760, 420);
+    fn the_picture_says_it_can_be_drawn_on_or_dragged() {
+        let mut card = card(760, 420);
 
-        assert_eq!(card.cursor_at(card.preview().center()), Cursor::Move);
+        assert!(card.point_at(Some(card.preview().center())));
+        assert_eq!(card.labels().map(|(text, _)| text), ["Clique para desenhar", "ou arraste para um app"]);
+        assert_eq!(card.hovered(), None);
+        assert_eq!(card.cursor_at(card.preview().center()), Cursor::Hand);
         assert_eq!(card.cursor_at(card.button(CardAction::Save).center()), Cursor::Arrow);
     }
 }

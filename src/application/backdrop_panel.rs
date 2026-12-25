@@ -2,8 +2,8 @@ use super::{
     chrome::Label,
     color_panel::{ColorLook, ColorPanel, ColorPart, PickButton, Shades, Share, share_in},
     panel_parts::{
-        DIAL_HEIGHT, DialChrome, IconButton, LINE_HEIGHT, PADDING_Y, PANEL_WIDTH, PART_GAP, SEGMENTS_HEIGHT, Segment,
-        Segments, Stack, TEXT_HEIGHT, centered,
+        DIAL_HEIGHT, DialChrome, IconButton, LINE_HEIGHT, PADDING_Y, PANEL_WIDTH, PART_GAP, RESET_HEIGHT, ResetWord,
+        SEGMENTS_HEIGHT, Segment, Segments, Stack, TEXT_HEIGHT, centered,
     },
     size_form::FieldBox,
 };
@@ -16,11 +16,11 @@ use crate::domain::{
 pub const TILE_RADIUS: f32 = 6.0;
 
 const GAP: i32 = 10;
-const WORDS_GAP: i32 = 12;
 const TILE_COLUMNS: usize = 3;
 const TILE_ROWS: i32 = 3;
 const TILE_HEIGHT: i32 = 40;
-const MINIATURE: Size = Size { width: 37, height: 26 };
+const TILES_GAP: i32 = 7;
+const MINIATURE: Size = Size { width: 38, height: 26 };
 const NARROWEST_MINIATURE: i32 = 8;
 const FADE_HEIGHT: i32 = 29;
 const TURN_WIDTH: i32 = 32;
@@ -29,23 +29,21 @@ const SQUARE_HEIGHT: i32 = 62;
 const HUE_ROW: i32 = 18;
 const HUE_TRACK: i32 = 11;
 const FIELD_HEIGHT: i32 = 27;
-const DIAL_GAP: i32 = 2;
-const NAME_WIDTH: i32 = 50;
-const FORMAT_GAP: i32 = 8;
+const FORMAT_WIDTH: i32 = 116;
+const KIND_TEXT_HEIGHT: f32 = 12.3;
 const PAINTED_PAST_THE_EDGE: i32 = 4;
-const FORMAT_TEXT_HEIGHT: i32 = 11;
+const FORMAT_TEXT_HEIGHT: f32 = 11.5;
 const EDITOR_HEIGHT: i32 = FADE_HEIGHT + SQUARE_HEIGHT + HUE_ROW + FIELD_HEIGHT + 3 * PART_GAP;
-const TILES_HEIGHT: i32 = TILE_ROWS * TILE_HEIGHT + (TILE_ROWS - 1) * PART_GAP;
-const DIALS_HEIGHT: i32 = DIALS.len() as i32 * (DIAL_HEIGHT + DIAL_GAP) - DIAL_GAP;
+const TILES_HEIGHT: i32 = TILE_ROWS * TILE_HEIGHT + (TILE_ROWS - 1) * TILES_GAP;
+const DIALS_HEIGHT: i32 = DIALS.len() as i32 * (DIAL_HEIGHT + GAP) - GAP;
 const TALLEST: i32 = 2 * PADDING_Y
     + SEGMENTS_HEIGHT
     + TILES_HEIGHT
-    + WORDS_GAP
-    + LINE_HEIGHT
+    + RESET_HEIGHT
     + EDITOR_HEIGHT
     + DIALS_HEIGHT
     + FIELD_HEIGHT
-    + 4 * GAP;
+    + 5 * GAP;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BackdropPart {
@@ -77,7 +75,7 @@ pub struct BackdropChrome {
     pub kinds: Segments,
     pub words: Vec<Label>,
     pub tiles: Vec<Tile>,
-    pub reset: Option<IconButton>,
+    pub reset: Option<ResetWord>,
     pub editor: Option<EditorChrome>,
     pub dials: Vec<DialChrome>,
     pub format: Option<(Label, Segments)>,
@@ -123,7 +121,7 @@ struct Places {
 struct ChoicePlaces {
     tiles: [Rect; SWATCHES],
     editor: Option<EditorPlaces>,
-    reset: Rect,
+    reset: Option<Rect>,
     dials: [Rect; DIALS.len()],
     format: Rect,
 }
@@ -248,7 +246,7 @@ impl BackdropChrome {
     pub fn changed_since(&self, before: &BackdropChrome) -> Vec<Rect> {
         let same_but_for_the_dials = BackdropChrome {
             dials: self.dials.clone(),
-            reset: self.reset,
+            reset: self.reset.clone(),
             ..before.clone()
         };
 
@@ -258,8 +256,9 @@ impl BackdropChrome {
 
         let dials = self.dials.iter().zip(&before.dials).filter(|(now, before)| now != before);
         let pulled = dials.map(|(now, before)| now.area().union(before.area()));
+        let resets = [&self.reset, &before.reset].into_iter().flatten().map(|reset| reset.word.area);
 
-        pulled.chain(self.reset.map(|reset| reset.area)).map(|area| area.inflated(PAINTED_PAST_THE_EDGE)).collect()
+        pulled.chain(resets).map(|area| area.inflated(PAINTED_PAST_THE_EDGE)).collect()
     }
 }
 
@@ -315,7 +314,7 @@ impl BackdropLook<'_> {
 
         let name = match hovered {
             BackdropPart::Turn => self.colors.texts.backdrop_turn,
-            BackdropPart::Reset => self.colors.texts.back_to_default,
+            BackdropPart::Reset => self.colors.texts.backdrop_resets[usize::from(backdrop?.is_own())],
             BackdropPart::Color(ColorPart::Pick) => self.colors.texts.color_from_capture,
             _ => return None,
         };
@@ -334,11 +333,9 @@ impl BackdropLook<'_> {
             kinds: self.kinds(places.kinds, state, backdrop),
             words: self.words(places.words, state, backdrop),
             tiles: choice.map(|(backdrop, places)| self.tiles(backdrop, places)).unwrap_or_default(),
-            reset: choice.map(|(backdrop, places)| IconButton {
-                area: places.reset,
-                is_enabled: backdrop != backdrop.reset(),
-                is_hovered: state.hovered == Some(BackdropPart::Reset),
-            }),
+            reset: choice
+                .and_then(|(_, places)| places.reset)
+                .map(|area| self.colors.reset(area, state.hovered == Some(BackdropPart::Reset))),
             editor: choice.and_then(|(backdrop, places)| self.editor(state, backdrop, places.editor.as_ref()?)),
             dials: choice.map(|(backdrop, places)| self.dials(state, backdrop, places)).unwrap_or_default(),
             format: choice.map(|(backdrop, places)| self.format(places.format, state, backdrop)),
@@ -353,17 +350,17 @@ impl BackdropLook<'_> {
         let chosen = backdrop.map_or(BackdropPart::Nothing, |backdrop| BackdropPart::Kind(backdrop.kind));
         let names = self.colors.texts.backdrop_kinds;
 
-        self.segments(area, (&kind_parts(), &names, TEXT_HEIGHT), (state, chosen))
+        self.segments(area, (&kind_parts(), &names, KIND_TEXT_HEIGHT), (state, chosen))
     }
 
     fn format(&self, area: Rect, state: &BackdropPanel, backdrop: Backdrop) -> (Label, Segments) {
         let texts = self.colors.texts;
         let chosen = BackdropPart::Format(backdrop.format as usize);
         let items = (&format_parts()[..], &texts.backdrop_formats[..], FORMAT_TEXT_HEIGHT);
-        let name = Rect { right: area.left + self.px(NAME_WIDTH), ..area };
+        let name = Rect { right: self.format_track(area).left, ..area };
 
         (
-            self.colors.label(texts.backdrop_format, name, TEXT_HEIGHT),
+            self.colors.phrase(texts.backdrop_format, name, TEXT_HEIGHT),
             self.segments(self.format_track(area), items, (state, chosen)),
         )
     }
@@ -371,13 +368,13 @@ impl BackdropLook<'_> {
     fn segments(
         &self,
         track: Rect,
-        (parts, names, height): (&[BackdropPart], &[&str], i32),
+        (parts, names, height): (&[BackdropPart], &[&str], f32),
         (state, chosen): (&BackdropPanel, BackdropPart),
     ) -> Segments {
         let areas = self.colors.split(track, parts.len());
         let items = parts.iter().zip(names).zip(areas).map(|((part, name), area)| Segment {
             area,
-            text: self.colors.label(name, area, height),
+            text: self.colors.phrase(name, area, height),
             is_chosen: *part == chosen,
             is_hovered: state.hovered == Some(*part),
         });
@@ -386,7 +383,7 @@ impl BackdropLook<'_> {
     }
 
     fn words(&self, area: Rect, state: &BackdropPanel, backdrop: Option<Backdrop>) -> Vec<Label> {
-        let height = self.px(LINE_HEIGHT);
+        let height = area.height().max(self.px(LINE_HEIGHT));
 
         let line_at = |index: i32| Rect {
             top: area.top + index * height,
@@ -396,7 +393,7 @@ impl BackdropLook<'_> {
 
         let said = self.said(state, backdrop);
 
-        said.lines().zip(0..).map(|(line, index)| self.colors.label(line, line_at(index), TEXT_HEIGHT)).collect()
+        said.lines().zip(0..).map(|(line, index)| self.colors.phrase(line, line_at(index), TEXT_HEIGHT)).collect()
     }
 
     fn said(&self, state: &BackdropPanel, backdrop: Option<Backdrop>) -> &'static str {
@@ -489,7 +486,7 @@ impl BackdropLook<'_> {
     }
 
     fn format_track(&self, row: Rect) -> Rect {
-        Rect { left: row.left + self.px(NAME_WIDTH + FORMAT_GAP), ..row }
+        Rect { left: row.right - self.px(FORMAT_WIDTH), ..row }
     }
 
     fn stops(&self, bar: Rect) -> [Rect; 2] {
@@ -510,11 +507,11 @@ impl BackdropLook<'_> {
     fn choice_parts(&self, places: &ChoicePlaces) -> Vec<(BackdropPart, Rect)> {
         let tiles = places.tiles.into_iter().enumerate().map(|(swatch, area)| (BackdropPart::Swatch(swatch), area));
         let dials =
-            DIALS.iter().zip(places.dials).map(|(dial, row)| (BackdropPart::Dial(*dial), self.colors.dial_track(row)));
+            DIALS.iter().zip(places.dials).map(|(dial, row)| (BackdropPart::Dial(*dial), self.colors.dial_reach(row)));
         let formats =
             format_parts().into_iter().zip(self.colors.split(self.format_track(places.format), FORMATS.len()));
         let editor = places.editor.iter().flat_map(editor_parts);
-        let reset = [(BackdropPart::Reset, places.reset)];
+        let reset = places.reset.map(|area| (BackdropPart::Reset, area));
 
         tiles.chain(editor).chain(reset).chain(dials).chain(formats).collect()
     }
@@ -530,33 +527,30 @@ impl BackdropLook<'_> {
         };
 
         let tiles = self.tile_places(&mut stack);
-        stack.skip(WORDS_GAP);
-        let words = stack.take(LINE_HEIGHT);
         stack.skip(GAP);
-        let choice = self.choice_places(&mut stack, (tiles, words), backdrop);
-        let right = [choice.reset.left - self.px(PART_GAP), words.right][usize::from(backdrop.is_own())];
+        let line = stack.take(RESET_HEIGHT);
+        stack.skip(GAP);
+        let reset = (backdrop != backdrop.reset()).then(|| self.colors.reset_in(line));
+        let choice = self.choice_places(&mut stack, (tiles, reset), backdrop);
+        let right = reset.map_or(line.right, |reset| reset.left - self.px(PART_GAP));
 
-        Places { kinds, words: Rect { right, ..words }, choice: Some(choice) }
+        Places { kinds, words: Rect { right, ..line }, choice: Some(choice) }
     }
 
     fn choice_places(
         &self,
         stack: &mut Stack,
-        (tiles, words): ([Rect; SWATCHES], Rect),
+        (tiles, reset): ([Rect; SWATCHES], Option<Rect>),
         backdrop: Backdrop,
     ) -> ChoicePlaces {
         let editor = backdrop.is_own().then(|| self.editor_places(stack, backdrop.kind));
-        let reset =
-            editor.as_ref().map_or(self.colors.end_of_the_line(words), |editor| self.beside_the_pick(editor.pick));
 
         let dials = DIALS.map(|_| {
             let row = stack.take(DIAL_HEIGHT);
-            stack.skip(DIAL_GAP);
+            stack.skip(GAP);
 
             row
         });
-
-        stack.skip(GAP - DIAL_GAP);
 
         ChoicePlaces {
             tiles,
@@ -567,14 +561,8 @@ impl BackdropLook<'_> {
         }
     }
 
-    fn beside_the_pick(&self, pick: Rect) -> Rect {
-        let left = pick.right + self.px(PART_GAP);
-
-        Rect { left, right: left + pick.height(), ..pick }
-    }
-
     fn tile_places(&self, stack: &mut Stack) -> [Rect; SWATCHES] {
-        let gap = self.px(PART_GAP);
+        let gap = self.px(TILES_GAP);
         let (column, top, height) = (stack.column, stack.top, self.px(TILE_HEIGHT));
         let width = (column.width() - (TILE_COLUMNS as i32 - 1) * gap) / TILE_COLUMNS as i32;
         stack.top = top + TILE_ROWS * height + (TILE_ROWS - 1) * gap;
@@ -607,12 +595,7 @@ impl BackdropLook<'_> {
         stack.skip(PART_GAP);
         let row = stack.take(FIELD_HEIGHT);
         stack.skip(GAP);
-        let reset_left = row.right - row.height();
-        let pick = Rect {
-            left: reset_left - gap - row.height(),
-            right: reset_left - gap,
-            ..row
-        };
+        let pick = Rect { left: row.right - row.height(), ..row };
 
         EditorPlaces {
             fade,
@@ -670,7 +653,7 @@ mod tests {
         domain::{geometry::Scale, texts::PORTUGUESE},
     };
 
-    const PANEL: Rect = Rect { left: 60, top: 40, right: 271, bottom: 600 };
+    const PANEL: Rect = Rect { left: 60, top: 40, right: 271, bottom: 620 };
     const CARD: Size = Size { width: 853, height: 533 };
 
     struct FixedWidth;
@@ -738,7 +721,7 @@ mod tests {
     fn the_tallest_panel_is_the_one_of_your_own_gradient() {
         let format = area_of(BackdropPart::Format(0), Some(own(Kind::Gradient)));
 
-        assert_eq!(look().size(), Size { width: 211, height: 538 });
+        assert_eq!(look().size(), Size { width: 211, height: 568 });
         assert_eq!(format.bottom + SEGMENT_INSET + PADDING_Y - PANEL.top, look().size().height);
     }
 
@@ -857,8 +840,7 @@ mod tests {
     #[test]
     fn everything_goes_back_to_the_default_only_after_a_change() {
         let ready = Backdrop::default().with_swatch(4);
-        let is_enabled =
-            |backdrop| look().chrome(PANEL, &opened(backdrop), Some(backdrop)).reset.is_some_and(|it| it.is_enabled);
+        let is_enabled = |backdrop| look().chrome(PANEL, &opened(backdrop), Some(backdrop)).reset.is_some();
 
         let mixed = [own(Kind::Plain), own(Kind::Gradient)];
         let recolored = mixed.map(|first| (first, first.with_own(0, Color::from_bgra(0x12_3456))));
@@ -876,15 +858,14 @@ mod tests {
     }
 
     #[test]
-    fn the_reset_stands_beside_the_pick_or_at_the_end_of_the_line_of_a_ready_one() {
-        let ready = Some(Backdrop::default());
-        let mixed = Some(own(Kind::Plain));
-        let pick = area_of(BackdropPart::Color(ColorPart::Pick), mixed);
-        let line = look().places(PANEL, ready).words;
+    fn the_word_that_resets_ends_the_line_of_the_name_and_leaves_with_nothing_to_reset() {
+        let changed = Some(Backdrop::default().with_share(Dial::Margin, 1.0));
+        let reset = area_of(BackdropPart::Reset, changed);
+        let name = look().places(PANEL, changed).words;
 
-        assert_eq!(area_of(BackdropPart::Reset, mixed), Rect { left: pick.right + 6, right: PANEL.right - 13, ..pick });
-        assert_eq!(area_of(BackdropPart::Reset, ready).center().y, line.center().y);
-        assert_eq!(area_of(BackdropPart::Reset, ready).left, line.right + 6);
+        assert_eq!((reset.right, reset.top, reset.height()), (PANEL.right - 13, name.top, 24));
+        assert_eq!(name.right, reset.left - 6);
+        assert_eq!(look().places(PANEL, Some(Backdrop::default())).words.right, PANEL.right - 13);
     }
 
     #[test]
@@ -908,9 +889,9 @@ mod tests {
     fn the_miniature_keeps_the_shape_of_the_picture_down_to_a_narrow_strip() {
         let size_for = |card| BackdropLook { card, ..look() }.miniature();
 
-        assert_eq!(size_for(CARD), Size { width: 37, height: 23 });
+        assert_eq!(size_for(CARD), Size { width: 38, height: 23 });
         assert_eq!(size_for(Size { width: 500, height: 500 }), Size { width: 26, height: 26 });
         assert_eq!(size_for(Size { width: 1920, height: 20_000 }), Size { width: 8, height: 26 });
-        assert_eq!(size_for(Size { width: 4000, height: 10 }), Size { width: 37, height: 1 });
+        assert_eq!(size_for(Size { width: 4000, height: 10 }), Size { width: 38, height: 1 });
     }
 }

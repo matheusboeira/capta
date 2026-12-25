@@ -1,14 +1,14 @@
 use windows::Win32::Graphics::Gdi::HDC;
 
 use super::{
-    ACCENT, BLACK, BOX_RADIUS, ChromePainter, HAIRLINE, MARK_LINE, PRIMARY, SEGMENT_RADIUS, THUMB_LINE, TRACK_RADIUS,
-    WHITE, centered_square, with_viewport, write_centered, write_left,
+    ACCENT, BLACK, BOX_RADIUS, ChromePainter, DialLook, HAIRLINE, MARK_LINE, PRIMARY, SEGMENT_RADIUS, THUMB_LINE,
+    TRACK_RADIUS, WHITE, centered_square, with_viewport, write_centered, write_left,
 };
 use crate::{
     application::{
         backdrop_panel::{BackdropChrome, EditorChrome, FadeChrome, TILE_RADIUS, Tile},
         chrome::Label,
-        panel_parts::{DialChrome, IconButton, Segments},
+        panel_parts::{DialChrome, IconButton, ResetWord, Segments},
     },
     domain::{
         backdrop::{Paint, Wash},
@@ -27,14 +27,15 @@ use crate::{
 const DIVIDER_PIXELS: i32 = 1;
 const CHOSEN_GAP: i32 = 2;
 const CHOSEN_RING: i32 = 2;
-const MINIATURE_RADIUS: f32 = 3.0;
+const MINIATURE_RADIUS: f32 = 2.0;
 const MINIATURE_SHADOW: Tint = Tint { color: BLACK, opacity: 0x16 };
 const MINIATURE_SHADOW_STEPS: i32 = 3;
-const THUMB_SHADOW: Tint = Tint { color: BLACK, opacity: 0x60 };
 const SHADOW_DROP: i32 = 1;
-const RAINBOW: f32 = 22.0;
-const RAINBOW_DISC: f32 = 16.0;
-const PLUS_ICON: i32 = 13;
+const RAINBOW: f32 = 20.0;
+const RAINBOW_DISC: f32 = 13.0;
+const PLUS_ICON: i32 = 9;
+const UNDERLINE: i32 = 1;
+const UNDERLINE_GAP: i32 = 1;
 const BUTTON_ICON: i32 = 15;
 const TO_THE_RIGHT: i32 = 2;
 const DEGREES_IN_AN_EIGHTH: i32 = 45;
@@ -67,20 +68,17 @@ impl ChromePainter {
         let seam = Rect { right: chrome.panel.left + DIVIDER_PIXELS, ..chrome.panel };
 
         canvas.fill_rounded(chrome.panel, 0.0, Tint::opaque(colors.panel));
-        canvas.fill_rounded(seam, 0.0, Tint::opaque(colors.divider));
+        canvas.fill_rounded(seam, 0.0, Tint::opaque(self.window.slab));
         self.paint_segments(dc, canvas, &chrome.kinds);
-        chrome.words.iter().for_each(|line| self.write(dc, line, colors.key_text));
+        chrome.words.iter().for_each(|line| self.write(dc, line, colors.name));
         chrome.tiles.iter().for_each(|tile| self.paint_backdrop_tile(canvas, tile, miniature));
 
         if let Some(editor) = &chrome.editor {
             self.paint_editor(dc, canvas, editor);
         }
 
-        if let Some(reset) = chrome.reset {
-            self.paint_reset(canvas, reset);
-        }
-
-        chrome.dials.iter().for_each(|dial| self.paint_dial(dc, canvas, dial));
+        chrome.reset.iter().for_each(|reset| self.paint_reset(dc, canvas, reset));
+        chrome.dials.iter().for_each(|dial| self.paint_dial(dc, canvas, dial, self.dial_look()));
 
         if let Some((name, formats)) = &chrome.format {
             self.write(dc, name, self.window.text);
@@ -187,9 +185,13 @@ impl ChromePainter {
         canvas.fill_circle(stop, diameter - 2.0 * self.scale.exact_px(MARK_LINE), Tint::opaque(color));
     }
 
-    pub(super) fn paint_reset(&self, canvas: &mut ChromeCanvas, reset: IconButton) {
-        let ink = self.paint_icon_button(canvas, reset);
-        canvas.icon(icons::UNDO, centered_square(reset.area, self.scale.px(BUTTON_ICON)), ink);
+    pub(super) fn paint_reset(&self, dc: HDC, canvas: &mut ChromeCanvas, reset: &ResetWord) {
+        let ink = [self.window.link, self.window.text][usize::from(reset.is_hovered)];
+        let area = reset.word.area;
+        let foot = area.center().y + reset.word.text_height / 2 + self.scale.px(UNDERLINE_GAP);
+        let line = Rect { top: foot, bottom: foot + self.scale.px(UNDERLINE), ..area };
+        self.write(dc, &reset.word, ink);
+        canvas.fill_rounded(line, 0.0, Tint::opaque(ink));
     }
 
     fn paint_icon_button(&self, canvas: &mut ChromeCanvas, button: IconButton) -> Tint {
@@ -202,17 +204,24 @@ impl ChromePainter {
         Tint::opaque([colors.disabled, self.window.text][usize::from(button.is_enabled)])
     }
 
-    pub(super) fn paint_dial(&self, dc: HDC, canvas: &mut ChromeCanvas, dial: &DialChrome) {
-        let filled = Rect { right: dial.thumb.center().x, ..dial.track };
-        let diameter = dial.thumb.width() as f32;
-        let below = dial.thumb.translated(Point { x: 0, y: self.scale.px(SHADOW_DROP) });
+    pub(super) fn dial_look(&self) -> DialLook {
+        DialLook {
+            name: self.window.text,
+            value: self.window.column.name,
+            track: self.window.dial,
+            filled: PRIMARY,
+            knob: WHITE,
+        }
+    }
 
-        self.write(dc, &dial.name, self.window.text);
-        canvas.fill_rounded(dial.track, CIRCLE, Tint::opaque(self.window.dial));
-        canvas.fill_rounded(filled, CIRCLE, Tint::opaque(ACCENT));
-        canvas.fill_circle(below, diameter, THUMB_SHADOW);
-        canvas.fill_circle(dial.thumb, diameter, Tint::opaque(WHITE));
-        self.write(dc, &dial.value, self.window.column.key_text);
+    pub(super) fn paint_dial(&self, dc: HDC, canvas: &mut ChromeCanvas, dial: &DialChrome, look: DialLook) {
+        let filled = Rect { right: dial.thumb.center().x, ..dial.track };
+
+        self.write(dc, &dial.name, look.name);
+        canvas.fill_rounded(dial.track, CIRCLE, Tint::opaque(look.track));
+        canvas.fill_rounded(filled, CIRCLE, Tint::opaque(look.filled));
+        canvas.fill_circle(dial.thumb, dial.thumb.width() as f32, Tint::opaque(look.knob));
+        self.write(dc, &dial.value, look.value);
     }
 }
 

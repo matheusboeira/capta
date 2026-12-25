@@ -1,8 +1,8 @@
 use std::array;
 
 use crate::domain::{
-    settings::{Hotkey, Hotkeys, PRINT_SCREEN, PRINT_SCREEN_HOTKEYS, Settings},
-    texts::Texts,
+    settings::{DELETE, Hotkey, Hotkeys, NO_HOTKEY, PRINT_SCREEN, PRINT_SCREEN_HOTKEYS, Settings},
+    texts::{OTHER_PLACEHOLDER, PLACEHOLDER, Texts},
 };
 
 const PLAIN_PRINT_SCREEN: Hotkey = PRINT_SCREEN_HOTKEYS[0];
@@ -29,6 +29,47 @@ pub struct HotkeyChange {
     pub to: Hotkey,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Taker {
+    SnippingTool,
+    Capta(usize),
+    AnotherProgram,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Taken {
+    pub hotkey: Hotkey,
+    pub by: Taker,
+}
+
+impl Taken {
+    fn from(hotkey: Hotkey, index: usize, hotkeys: &Hotkeys) -> Taken {
+        let other_row = hotkeys.iter().enumerate().position(|(row, used)| row != index && *used == hotkey);
+
+        let by = match other_row {
+            Some(row) => Taker::Capta(row),
+            None if hotkey == PLAIN_PRINT_SCREEN => Taker::SnippingTool,
+            None => Taker::AnotherProgram,
+        };
+
+        Taken { hotkey, by }
+    }
+
+    pub fn is_by_windows(self) -> bool {
+        self.by == Taker::SnippingTool
+    }
+
+    pub fn warning(self, label: &str, texts: &Texts) -> String {
+        match self.by {
+            Taker::SnippingTool => texts.taken_by_windows.into(),
+            Taker::Capta(row) => {
+                texts.taken_by_capta.replace(PLACEHOLDER, label).replace(OTHER_PLACEHOLDER, texts.hotkeys[row])
+            }
+            Taker::AnotherProgram => texts.taken_by_a_program.replace(PLACEHOLDER, label),
+        }
+    }
+}
+
 impl HotkeyChange {
     pub fn apply(self, settings: &mut Settings) {
         settings.hotkeys[self.index] = self.to;
@@ -43,7 +84,9 @@ impl HotkeyChange {
     }
 
     pub fn is_taken(self, hotkeys: &[Hotkey]) -> bool {
-        hotkeys.iter().enumerate().any(|(index, hotkey)| index != self.index && *hotkey == self.to)
+        let is_used = |(index, hotkey): (usize, &Hotkey)| index != self.index && *hotkey == self.to;
+
+        self.to != NO_HOTKEY && hotkeys.iter().enumerate().any(is_used)
     }
 }
 
@@ -51,12 +94,18 @@ impl HotkeyChange {
 pub struct HotkeyRecording {
     slot: Option<(usize, Hotkey)>,
     refused: Option<HotkeyChange>,
+    had_a_lone_letter: bool,
 }
 
 impl HotkeyRecording {
     pub fn start(&mut self, index: usize, current: Hotkey) {
         self.slot = Some((index, current));
         self.refused = None;
+        self.had_a_lone_letter = false;
+    }
+
+    pub fn wants_a_modifier(&self) -> bool {
+        self.had_a_lone_letter && self.slot.is_some()
     }
 
     pub fn current(&self) -> Option<usize> {
@@ -67,12 +116,22 @@ impl HotkeyRecording {
         self.refused = Some(change);
     }
 
-    pub fn taken(&self, failures: usize, hotkeys: &Hotkeys) -> [Option<Hotkey>; 4] {
+    pub fn forget_the_refused(&mut self) {
+        self.refused = None;
+    }
+
+    pub fn refused_print_screen(&self) -> Option<HotkeyChange> {
+        self.refused.filter(|change| change.to == PLAIN_PRINT_SCREEN && self.slot.is_none())
+    }
+
+    pub fn taken(&self, failures: usize, hotkeys: &Hotkeys) -> [Option<Taken>; 4] {
         array::from_fn(|index| {
             let refused = self.refused.filter(|change| change.index == index).map(|change| change.to);
             let failed = has_failed(failures, index).then_some(hotkeys[index]);
 
-            refused.or(failed).filter(|_| self.current() != Some(index))
+            let taken = refused.or(failed).filter(|_| self.current() != Some(index));
+
+            taken.map(|hotkey| Taken::from(hotkey, index, hotkeys))
         })
     }
 
@@ -95,13 +154,17 @@ impl HotkeyRecording {
     }
 
     fn choose(&mut self, hotkey: Hotkey) -> Recorded {
-        let Some((index, from)) = self.slot.filter(|_| hotkey.is_usable()) else {
+        let is_erasing = hotkey.key == DELETE && hotkey.is_held_with_nothing();
+        let to = [hotkey, NO_HOTKEY][usize::from(is_erasing)];
+
+        let Some((index, from)) = self.slot.filter(|_| is_erasing || hotkey.is_usable()) else {
+            self.had_a_lone_letter = self.slot.is_some();
             return Recorded::Ignored;
         };
 
         self.slot = None;
 
-        Recorded::Chosen(HotkeyChange { index, from, to: hotkey })
+        Recorded::Chosen(HotkeyChange { index, from, to })
     }
 }
 
@@ -184,7 +247,9 @@ mod tests {
         let mut recording = HotkeyRecording::default();
         recording.refuse(HotkeyChange { index: 1, from: SHIFT_PRINT_SCREEN, to: CONTROL_K });
 
-        assert_eq!(recording.taken(0, &PRINT_SCREEN_HOTKEYS), [None, Some(CONTROL_K), None, None]);
+        let taken = Taken { hotkey: CONTROL_K, by: Taker::AnotherProgram };
+
+        assert_eq!(recording.taken(0, &PRINT_SCREEN_HOTKEYS), [None, Some(taken), None, None]);
 
         recording.start(0, PRINT_SCREEN_HOTKEYS[0]);
 
@@ -195,16 +260,76 @@ mod tests {
     fn a_hotkey_windows_did_not_give_is_taken_until_its_row_records_another() {
         let [area, screen, window, record] = DEFAULT_HOTKEYS;
         let mut recording = HotkeyRecording::default();
+        let by_a_program = |hotkey| Some(Taken { hotkey, by: Taker::AnotherProgram });
+        let taken = [by_a_program(area), None, by_a_program(window), by_a_program(record)];
 
-        assert_eq!(recording.taken(0b1101, &DEFAULT_HOTKEYS), [Some(area), None, Some(window), Some(record)]);
+        assert_eq!(recording.taken(0b1101, &DEFAULT_HOTKEYS), taken);
 
         recording.refuse(HotkeyChange { index: 2, from: window, to: screen });
 
-        assert_eq!(recording.taken(0b0100, &DEFAULT_HOTKEYS), [None, None, Some(screen), None]);
+        let by_the_second_row = Some(Taken { hotkey: screen, by: Taker::Capta(1) });
+
+        assert_eq!(recording.taken(0b0100, &DEFAULT_HOTKEYS), [None, None, by_the_second_row, None]);
 
         recording.start(2, window);
 
-        assert_eq!(recording.taken(0b1100, &DEFAULT_HOTKEYS), [None, None, None, Some(record)]);
+        assert_eq!(recording.taken(0b1100, &DEFAULT_HOTKEYS), [None, None, None, by_a_program(record)]);
+    }
+
+    #[test]
+    fn each_taker_has_its_own_words() {
+        let texts = texts(Language::Portuguese);
+        let words = |by| Taken { hotkey: CONTROL_K, by }.warning("Ctrl+K", texts);
+
+        assert_eq!(words(Taker::SnippingTool), "PrtSc é da Ferramenta de Captura");
+        assert_eq!(words(Taker::Capta(1)), "Ctrl+K já é de Capturar a tela inteira");
+        assert_eq!(words(Taker::AnotherProgram), "Ctrl+K está em uso por outro programa");
+    }
+
+    #[test]
+    fn only_a_print_screen_that_no_row_of_capta_uses_belongs_to_the_snipping_tool() {
+        let print_screen = PRINT_SCREEN_HOTKEYS[0];
+        let mut recording = HotkeyRecording::default();
+        let change = HotkeyChange { index: 1, from: DEFAULT_HOTKEYS[1], to: print_screen };
+        recording.refuse(change);
+
+        assert!(recording.taken(0, &DEFAULT_HOTKEYS)[1].unwrap().is_by_windows());
+        assert_eq!(recording.taken(0, &PRINT_SCREEN_HOTKEYS)[1].unwrap().by, Taker::Capta(0));
+        assert_eq!(recording.refused_print_screen(), Some(change));
+
+        recording.forget_the_refused();
+
+        assert_eq!(recording.refused_print_screen(), None);
+    }
+
+    #[test]
+    fn delete_alone_leaves_the_row_without_a_hotkey_and_with_ctrl_it_is_one() {
+        let delete = Hotkey { key: DELETE, ..NO_HOTKEY };
+        let with_control = Hotkey { is_control: true, ..delete };
+        let chosen = |hotkey| recording_second().take(Keystroke::Press(hotkey));
+        let change = |to| Recorded::Chosen(HotkeyChange { index: 1, from: SHIFT_PRINT_SCREEN, to });
+
+        assert_eq!(chosen(delete), change(NO_HOTKEY));
+        assert_eq!(chosen(with_control), change(with_control));
+    }
+
+    #[test]
+    fn two_rows_can_be_without_a_hotkey() {
+        let hotkeys = [NO_HOTKEY, SHIFT_PRINT_SCREEN, CONTROL_K, NO_HOTKEY];
+        let change = HotkeyChange { index: 1, from: SHIFT_PRINT_SCREEN, to: NO_HOTKEY };
+
+        assert!(!change.is_taken(&hotkeys));
+    }
+
+    #[test]
+    fn a_letter_pressed_alone_asks_for_ctrl_or_alt_until_the_recording_ends() {
+        let mut recording = recording_second();
+        let at_first = recording.wants_a_modifier();
+        recording.take(Keystroke::Press(PLAIN_K));
+        let after_a_letter = recording.wants_a_modifier();
+        recording.take(Keystroke::Press(CONTROL_K));
+
+        assert_eq!([at_first, after_a_letter, recording.wants_a_modifier()], [false, true, false]);
     }
 
     #[test]

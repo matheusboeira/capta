@@ -1,7 +1,7 @@
 use crate::domain::{
     shapes::{Backing, Stroke, Tool},
     texts::Texts,
-    toolbar::Button,
+    toolbar::{Button, others_like},
 };
 
 pub fn tip_text(button: Button, texts: &Texts) -> &'static str {
@@ -20,7 +20,7 @@ pub fn tip_text(button: Button, texts: &Texts) -> &'static str {
         Button::Backdrop => texts.backdrop,
         Button::Join => texts.join.tool,
         Button::Seam(seam) => texts.strip.seams[seam as usize],
-        Button::DefaultSeam => texts.back_to_default,
+        Button::Duplicate => texts.duplicate,
         Button::Delete => texts.delete,
         Button::Undo => texts.undo,
         Button::Redo => texts.redo,
@@ -73,6 +73,19 @@ pub fn with_shift_hint(tip: &str, button: Button, texts: &Texts) -> String {
     shift_hint(tool, texts).map_or_else(|| tip.to_owned(), |hint| format!("{tip} · {hint}"))
 }
 
+pub fn with_others_like(tip: &str, tool: Tool, texts: &Texts) -> Option<String> {
+    let names: Vec<&str> = others_like(tool).map(|other| name_and_key(tool_tip(other, texts)).0).collect();
+    let (last, first) = names.split_last()?;
+    let [also, and] = texts.also;
+
+    let listed = match first {
+        [] => (*last).to_owned(),
+        first => format!("{} {and} {last}", first.join(", ")),
+    };
+
+    Some(format!("{tip} · {also} {listed}"))
+}
+
 fn shift_hint(tool: Tool, texts: &Texts) -> Option<&'static str> {
     match tool {
         Tool::Stroke(Stroke::Pen | Stroke::Line | Stroke::Arrow | Stroke::Marker) => Some(texts.shift_straight),
@@ -123,6 +136,16 @@ mod tests {
 
         assert_eq!(with_shift_hint("Desfazer (Ctrl+Z)", Button::Undo, &PORTUGUESE), "Desfazer (Ctrl+Z)");
         assert_eq!(with_shift_hint("Texto (T)", Button::Tool(Tool::Text), &PORTUGUESE), "Texto (T)");
+    }
+
+    #[test]
+    fn the_tip_of_a_family_in_an_editor_names_the_others_of_it() {
+        let [pixelate, arrow] = [Stroke::Pixelate, Stroke::Arrow].map(Tool::Stroke);
+        let of = |tool, texts| with_others_like(tool_tip(tool, texts), tool, texts);
+
+        assert_eq!(of(pixelate, &PORTUGUESE).unwrap(), "Pixelar (X) · também Destacar, Desfocar e Lupa");
+        assert_eq!(of(arrow, &ENGLISH).unwrap(), "Arrow (A) · also Line");
+        assert_eq!(of(Tool::Text, &PORTUGUESE), None);
     }
 
     #[test]

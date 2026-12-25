@@ -25,7 +25,7 @@ pub enum Button {
     Backdrop,
     Join,
     Seam(Seam),
-    DefaultSeam,
+    Duplicate,
     Delete,
     Undo,
     Redo,
@@ -87,8 +87,7 @@ const COLORS: [Button; PALETTE.len() + 1] = [
 const SIZES: [Button; 3] = [Button::Size(0), Button::Size(1), Button::Size(2)];
 const ZOOMS: [Button; 3] = [Button::Zoom(0), Button::Zoom(1), Button::Zoom(2)];
 const GLASSES: [Button; 2] = [Button::Round(false), Button::Round(true)];
-const SEAMS: [Button; 4] =
-    [Button::Seam(Seam::Bare), Button::Seam(Seam::Torn), Button::Seam(Seam::Dashed), Button::DefaultSeam];
+const SEAMS: [Button; 3] = [Button::Seam(Seam::Bare), Button::Seam(Seam::Torn), Button::Seam(Seam::Dashed)];
 const HISTORY: [Button; 2] = [Button::Undo, Button::Redo];
 const SCREEN_ENDINGS: &[&[Button]] =
     &[&[Button::Record, Button::Scroll], &[Button::CopyText, Button::Pin, Button::Save, Button::Copy, Button::Close]];
@@ -520,6 +519,12 @@ fn group_options(is_picked: bool) -> Slots {
     }
 
     [COLORS.to_vec(), SIZES.to_vec(), vec![Button::Delete]]
+}
+
+pub fn others_like(tool: Tool) -> impl Iterator<Item = Tool> {
+    let family = FAMILIES_WITH_VARIANTS.into_iter().find(|family| family.contains(&tool)).unwrap_or_default();
+
+    family.iter().copied().filter(move |other| *other != tool)
 }
 
 pub fn has_color(tool: Tool) -> bool {

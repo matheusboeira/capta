@@ -27,10 +27,10 @@ use crate::{
     },
     domain::{
         geometry::{Scale, Size},
-        settings::{DEFAULT_HOTKEYS, PRINT_SCREEN_HOTKEYS, Settings},
+        settings::{DEFAULT_HOTKEYS, Hotkeys, PRINT_SCREEN_HOTKEYS, Settings, Startup},
         texts::texts,
     },
-    infrastructure::{explorer, keys, startup},
+    infrastructure::{explorer, keys, screenshots, startup},
 };
 
 const CLASS_NAME: PCWSTR = w!("capta.welcome");
@@ -40,8 +40,8 @@ struct Welcome {
     app_window: HWND,
     kit: Rc<CaptureKit>,
     settings: RefCell<Settings>,
-    starts_with_windows: Cell<bool>,
-    is_print_screen_taken: Cell<bool>,
+    startup: Cell<Startup>,
+    is_waiting_for_print_screen: Cell<bool>,
 }
 
 pub fn register_class() -> Result<()> {
@@ -65,8 +65,10 @@ impl Content for Welcome {
         let state = WelcomeState {
             settings: &settings,
             keycaps: &keys::keycaps(settings.hotkeys[AREA_HOTKEY]),
-            starts_with_windows: self.starts_with_windows.get(),
-            is_print_screen_taken: self.is_print_screen_taken.get(),
+            shortcut: &keys::label(settings.hotkeys[AREA_HOTKEY]),
+            startup: self.startup.get(),
+            is_waiting_for_print_screen: self.is_waiting_for_print_screen.get(),
+            now: screenshots::now(),
         };
 
         welcome_page::pieces(&state, texts(settings.language), scale, measure)
@@ -76,6 +78,7 @@ impl Content for Welcome {
         match control {
             Control::PrintScreen => self.toggle_print_screen(window),
             Control::Startup => self.toggle_startup(window),
+            Control::OpenStartupSetting => explorer::open_startup_setting(),
             Control::Language(language) => self.change(window, |settings| settings.language = language),
             Control::CloseWindow => {
                 let _ = unsafe { DestroyWindow(window) };
@@ -89,8 +92,8 @@ impl Content for Welcome {
     }
 
     fn handle(&self, message: Message) -> Option<LRESULT> {
-        if message.id == WM_ACTIVATE && low_word(message.wparam.0) != WA_INACTIVE && self.is_print_screen_taken.get() {
-            self.try_print_screen_again(message.window);
+        if message.id == WM_ACTIVATE && low_word(message.wparam.0) != WA_INACTIVE {
+            self.see_what_windows_changed(message.window);
         }
 
         None
@@ -103,8 +106,8 @@ impl Welcome {
             app_window,
             settings: RefCell::new(kit.settings.load()),
             kit,
-            starts_with_windows: Cell::new(startup::is_on()),
-            is_print_screen_taken: Cell::new(false),
+            startup: Cell::new(startup::state()),
+            is_waiting_for_print_screen: Cell::new(false),
         }
     }
 
@@ -121,22 +124,49 @@ impl Welcome {
         dialog::invalidate(window);
     }
 
-    fn toggle_print_screen(&self, window: HWND) {
-        let was_on = uses_print_screen(&self.settings.borrow());
-        let hotkeys = [PRINT_SCREEN_HOTKEYS, DEFAULT_HOTKEYS][usize::from(was_on)];
-        self.change(window, |settings| settings.hotkeys = hotkeys);
-        self.try_print_screen_again(window);
+    fn see_what_windows_changed(&self, window: HWND) {
+        self.startup.set(startup::state());
+        dialog::invalidate(window);
 
-        if self.is_print_screen_taken.get() {
+        if self.is_waiting_for_print_screen.get() {
+            self.take_print_screen(window);
+        }
+    }
+
+    fn toggle_print_screen(&self, window: HWND) {
+        dialog::invalidate(window);
+
+        if self.is_waiting_for_print_screen.replace(false) {
+            return;
+        }
+
+        if uses_print_screen(&self.settings.borrow()) {
+            self.use_hotkeys(window, DEFAULT_HOTKEYS);
+            return;
+        }
+
+        self.take_print_screen(window);
+
+        if self.is_waiting_for_print_screen.get() {
             explorer::open_print_screen_setting();
         }
     }
 
-    fn try_print_screen_again(&self, window: HWND) {
-        let failures = unsafe { SendMessageW(self.app_window, RESUME_HOTKEYS, None, None) }.0 as usize;
-        let is_taken = uses_print_screen(&self.settings.borrow()) && has_failed(failures, AREA_HOTKEY);
-        self.is_print_screen_taken.set(is_taken);
-        dialog::invalidate(window);
+    fn take_print_screen(&self, window: HWND) {
+        let former = self.kit.settings.load().hotkeys;
+        let is_taken = has_failed(self.use_hotkeys(window, PRINT_SCREEN_HOTKEYS), AREA_HOTKEY);
+
+        if is_taken {
+            self.use_hotkeys(window, former);
+        }
+
+        self.is_waiting_for_print_screen.set(is_taken);
+    }
+
+    fn use_hotkeys(&self, window: HWND, hotkeys: Hotkeys) -> usize {
+        self.change(window, |settings| settings.hotkeys = hotkeys);
+
+        unsafe { SendMessageW(self.app_window, RESUME_HOTKEYS, None, None) }.0 as usize
     }
 
     fn toggle_startup(&self, window: HWND) {
@@ -145,17 +175,23 @@ impl Welcome {
             app_window::announce_failure(self.app_window, texts.startup_failed, texts);
         }
 
-        self.starts_with_windows.set(startup::is_on());
+        self.startup.set(startup::state());
         dialog::invalidate(window);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::{
+        Foundation::{LPARAM, WPARAM},
+        UI::WindowsAndMessaging::DefWindowProcW,
+    };
+
     use super::*;
     use crate::{
+        application::ports::SettingsStore,
         domain::settings::Language,
-        interface::settings_window::tests::{SharedSettings, kit},
+        interface::settings_window::tests::{SharedSettings, app_window_with, kit},
     };
 
     #[test]
@@ -172,5 +208,44 @@ mod tests {
         unsafe { DestroyWindow(window).unwrap() };
 
         assert_eq!((saved.language, saved.notifies), (Language::English, false));
+    }
+
+    unsafe extern "system" fn with_print_screen_taken(
+        window: HWND,
+        id: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match id {
+            RESUME_HOTKEYS => LRESULT(1 << AREA_HOTKEY),
+            _ => unsafe { DefWindowProcW(window, id, wparam, lparam) },
+        }
+    }
+
+    #[test]
+    fn the_old_keys_stay_until_windows_lets_print_screen_go() {
+        let store = Rc::new(SharedSettings::default());
+        let kit = Rc::new(CaptureKit { settings: store.clone(), ..kit() });
+        let app_window = app_window_with(with_print_screen_taken);
+        let mut welcome = Welcome::new(app_window, kit);
+        welcome.take_print_screen(HWND::default());
+        let while_taken = (welcome.is_waiting_for_print_screen.get(), store.load().hotkeys);
+        unsafe { DestroyWindow(app_window).unwrap() };
+        welcome.app_window = HWND::default();
+        welcome.see_what_windows_changed(HWND::default());
+
+        assert_eq!(while_taken, (true, DEFAULT_HOTKEYS));
+        assert_eq!((welcome.is_waiting_for_print_screen.get(), store.load().hotkeys), (false, PRINT_SCREEN_HOTKEYS));
+    }
+
+    #[test]
+    fn a_second_press_while_waiting_gives_up_on_print_screen() {
+        let store = Rc::new(SharedSettings::default());
+        let kit = Rc::new(CaptureKit { settings: store.clone(), ..kit() });
+        let welcome = Welcome::new(HWND::default(), kit);
+        welcome.is_waiting_for_print_screen.set(true);
+        welcome.toggle_print_screen(HWND::default());
+
+        assert_eq!((welcome.is_waiting_for_print_screen.get(), store.load().hotkeys), (false, DEFAULT_HOTKEYS));
     }
 }

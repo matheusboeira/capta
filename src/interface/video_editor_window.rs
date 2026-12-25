@@ -16,7 +16,7 @@ use windows::{
                 SW_RESTORE, SetTimer, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CLOSE,
                 WM_COMMAND, WM_CTLCOLOREDIT, WM_ENDSESSION, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDBLCLK,
                 WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT,
-                WM_QUERYENDSESSION, WM_SETCURSOR, WM_SIZE, WM_TIMER,
+                WM_QUERYENDSESSION, WM_SETCURSOR, WM_SIZE, WM_SYSKEYDOWN, WM_TIMER,
             },
         },
     },
@@ -26,8 +26,8 @@ use windows::{
 use super::{
     editor_window,
     messages::{
-        WM_MOUSELEAVE, ask_for_leave_notice, client_origin, cursor_position, held_modifiers, is_modifier_key, key_from,
-        low_word, point_from, show_cursor, wheel_delta, whole_notches,
+        WM_MOUSELEAVE, ask_for_leave_notice, client_origin, cursor_position, held_modifiers, is_held_down,
+        is_modifier_key, key_from, low_word, point_from, show_cursor, wheel_delta, whole_notches,
     },
     overlay::{TIP_DELAY_MS, TIP_TIMER},
     picture_scene::show,
@@ -50,7 +50,7 @@ use crate::{
         texts::texts,
     },
     infrastructure::{
-        clipboard,
+        clipboard, explorer,
         fonts::Fonts,
         frame::Frame,
         gdi::{from_win_rect, win_rect},
@@ -67,8 +67,7 @@ const FILM_HAS_NEWS: u32 = WM_APP + 3;
 const JOB_TIMER: usize = 2;
 const JOB_MS: u32 = 33;
 const NOTICE_TIMER: usize = 3;
-const NOTICE_MS: u32 = 3_000;
-const LONG_NOTICE_MS: u32 = 8_000;
+const NOTICE_MS: u32 = 8_000;
 const LONGEST_TEXT: usize = 200;
 const HEAD_REACH: i32 = 8;
 const OUTLINE_REACH: i32 = 6;
@@ -166,7 +165,7 @@ fn create(kit: &Rc<VideoKit>, footage: Footage, recollection: Recollection, work
     window_state::become_window_of(window, state, editing_proc);
 
     if is_original_gone {
-        unsafe { SetTimer(Some(window), NOTICE_TIMER, LONG_NOTICE_MS, None) };
+        unsafe { SetTimer(Some(window), NOTICE_TIMER, NOTICE_MS, None) };
     }
 
     Ok((window, area))
@@ -204,6 +203,7 @@ impl EditingWindow {
         match id {
             WM_PAINT => self.paint(window),
             FILM_HAS_NEWS => self.hear_the_film(window),
+            WM_LBUTTONDBLCLK if self.editor.borrow().takes_one_press_at(point_from(lparam)) => HANDLED,
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => self.press(window, point_from(lparam)),
             WM_MOUSEMOVE => self.move_pointer(window, point_from(lparam)),
             WM_LBUTTONUP => self.release(window),
@@ -212,6 +212,7 @@ impl EditingWindow {
             WM_MOUSEWHEEL => self.turn_wheel(window, wheel_delta(wparam)),
             WM_SETCURSOR => self.set_cursor(window),
             WM_KEYDOWN if is_modifier_key(wparam) => None,
+            WM_KEYDOWN | WM_SYSKEYDOWN if self.is_a_key_held_over_the_warning(lparam) => HANDLED,
             WM_KEYDOWN => self.key(window, wparam),
             WM_COMMAND => self.hear_the_field(window, wparam.0 >> 16),
             WM_CTLCOLOREDIT => Some(self.color_the_field(wparam)),
@@ -226,6 +227,10 @@ impl EditingWindow {
             WM_TIMER => self.take_time(window, wparam.0),
             _ => None,
         }
+    }
+
+    fn is_a_key_held_over_the_warning(&self, lparam: LPARAM) -> bool {
+        is_held_down(lparam) && self.editor.borrow().is_warning()
     }
 
     fn take_time(&self, window: HWND, timer: usize) -> Option<LRESULT> {
@@ -434,6 +439,10 @@ impl EditingWindow {
                 self.follow_the_rendering(window);
                 self.refresh(window)
             }
+            Reaction::ShowInFolder => {
+                let _ = self.editor.borrow().told_file().map(explorer::select_in_folder);
+                HANDLED
+            }
             Reaction::Write => {
                 self.refresh(window);
                 self.field.take_focus();
@@ -451,8 +460,9 @@ impl EditingWindow {
     }
 
     fn follow_the_rendering(&self, window: HWND) {
-        if self.editor.borrow().is_rendering() {
-            unsafe { SetTimer(Some(window), JOB_TIMER, JOB_MS, None) };
+        match self.editor.borrow().is_rendering() {
+            true => _ = unsafe { SetTimer(Some(window), JOB_TIMER, JOB_MS, None) },
+            false => _ = unsafe { KillTimer(Some(window), JOB_TIMER) },
         }
     }
 
@@ -469,12 +479,17 @@ impl EditingWindow {
 
         if outcome == Outcome::Pending {
             let row = self.editor.borrow().transport();
-            repaint_area(window, row.gif.union(row.save));
+            repaint_area(window, row.copy.1.union(row.save));
             return HANDLED;
         }
 
         let _ = unsafe { KillTimer(Some(window), JOB_TIMER) };
         self.end_notice_later(window);
+
+        if self.editor.borrow_mut().closes_now() {
+            window_state::close(window);
+            return HANDLED;
+        }
 
         self.refresh(window)
     }
@@ -718,7 +733,7 @@ pub mod tests {
     use crate::{
         application::{
             ports::SettingsNotSaved,
-            video_editor::{Control, Saving, TOOLS},
+            video_editor::{Control, TOOLS},
         },
         domain::{
             geometry::Size,
@@ -770,13 +785,16 @@ pub mod tests {
 
         while !is_enough() {
             assert!(began.elapsed() < LONGEST_WAIT, "it took too long");
-            let mut message = MSG::default();
-
-            while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
-                unsafe { DispatchMessageW(&message) };
-            }
-
+            dispatch_what_waits();
             std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn dispatch_what_waits() {
+        let mut message = MSG::default();
+
+        while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+            unsafe { DispatchMessageW(&message) };
         }
     }
 
@@ -847,7 +865,7 @@ pub mod tests {
         assert!(editing.editor.borrow().has_unsaved_changes());
 
         click(window, place(Control::Save));
-        pump_until(|| editing.editor.borrow().saving() == Saving::Done);
+        pump_until(|| editing.editor.borrow().told_file().is_some());
         let edited = folder.join("take (editado).mp4");
         assert!(edited.exists());
         assert!(!editing.editor.borrow().has_unsaved_changes());
@@ -865,10 +883,67 @@ pub mod tests {
         std::fs::remove_file(&video).unwrap();
         let window = opened_again(&edited);
         let editing = window_state::state_of::<EditingWindow>(window).unwrap();
-        assert!(editing.editor.borrow().notice().is_some() && described(editing).is_empty());
+        assert!(editing.editor.borrow().notice_look().is_some() && described(editing).is_empty());
         assert_eq!(editing.editor.borrow().name(), "take (editado).mp4");
         unsafe { DestroyWindow(window) }.unwrap();
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    #[ignore]
+    fn a_double_click_a_held_esc_and_a_failed_save_keep_the_edit_and_a_cancelled_one_leaves_no_file() {
+        let folder = std::env::temp_dir().join("capta-video-editor-closing");
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let video = folder.join("take.mp4");
+        assert!(with_media_foundation(|_| record_a_white_screen_with_a_tone_after_the_cue(&video)));
+        let window = opened_on(&video);
+        let editing = window_state::state_of::<EditingWindow>(window).unwrap();
+        let is_open = || unsafe { IsWindow(Some(window)) }.as_bool();
+        let layout = *editing.editor.borrow().layout();
+        let [close, ..] = editing.editor.borrow().window_buttons().map(|(_, area)| area.center());
+        click(window, layout.sound_button().center());
+
+        let save = place_of(editing, Control::Save);
+        click(window, save);
+        assert!(editing.editor.borrow().is_rendering());
+        tell(window, WM_LBUTTONDBLCLK, save);
+        assert!(editing.editor.borrow().is_rendering());
+        click(window, save);
+        assert!(!editing.editor.borrow().is_rendering());
+        assert_eq!(files_named(&folder, "take"), ["take.mp4"]);
+
+        click(window, close);
+        dispatch_what_waits();
+        tell(window, WM_LBUTTONDBLCLK, close);
+        dispatch_what_waits();
+        assert!(is_open() && editing.editor.borrow().is_warning());
+
+        click(window, layout.picture().center());
+        assert!(!editing.editor.borrow().is_warning());
+
+        for held in [0, 1 << 30, 1 << 30] {
+            unsafe { SendMessageW(window, WM_KEYDOWN, Some(WPARAM(0x1B)), Some(LPARAM(held))) };
+            dispatch_what_waits();
+        }
+
+        assert!(is_open() && editing.editor.borrow().is_warning());
+
+        std::fs::remove_file(&video).unwrap();
+        let save_and_close = editing.editor.borrow().notice_look().unwrap().button.unwrap().area.center();
+        click(window, save_and_close);
+        pump_until(|| !editing.editor.borrow().is_rendering());
+        dispatch_what_waits();
+        assert!(is_open() && editing.editor.borrow().has_unsaved_changes());
+
+        unsafe { DestroyWindow(window) }.unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    fn files_named(folder: &Path, start: &str) -> Vec<String> {
+        let names = std::fs::read_dir(folder).unwrap().map(|file| file.unwrap().file_name().into_string().unwrap());
+
+        names.filter(|name| name.starts_with(start)).collect()
     }
 
     fn described(editing: &EditingWindow) -> Vec<(String, Rect, Option<String>)> {

@@ -1,6 +1,6 @@
 use std::{
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver},
+    sync::mpsc::{self, Receiver, TryRecvError},
     thread,
 };
 
@@ -33,7 +33,7 @@ impl Look {
     }
 }
 
-pub fn read_whole_thumbnails(files: Vec<PathBuf>, frame: Size, but: Look) -> Arriving<Option<Image>> {
+pub fn read_other_thumbnails(files: Vec<PathBuf>, frame: Size, but: Look) -> Arriving<Option<Image>> {
     in_the_background(files, move |file| {
         let size = saved_captures::details(file)?.size;
         let is_the_same = |image: Image| Look::of(size, &image.bgra_pixels) == but;
@@ -42,7 +42,7 @@ pub fn read_whole_thumbnails(files: Vec<PathBuf>, frame: Size, but: Look) -> Arr
             return None;
         }
 
-        saved_captures::thumbnail(file, size.shrunk_to_fit(frame)).ok()
+        saved_captures::thumbnail(file, frame).ok()
     })
 }
 
@@ -52,6 +52,21 @@ pub fn read_texts(files: Vec<PathBuf>, language: Language) -> Arriving<String> {
 
         image.and_then(|image| text_reader::read(&image, language).ok()).unwrap_or_default()
     })
+}
+
+pub fn received<T>(arriving: Option<&Arriving<T>>) -> (Vec<(PathBuf, T)>, bool) {
+    let mut found = Vec::new();
+
+    let Some(arriving) = arriving else {
+        return (found, true);
+    };
+
+    loop {
+        match arriving.try_recv() {
+            Ok(one) => found.push(one),
+            Err(reason) => return (found, reason == TryRecvError::Disconnected),
+        }
+    }
 }
 
 fn in_the_background<T: Send + 'static>(
@@ -93,7 +108,7 @@ mod tests {
         assert!(texts.iter().all(|(_, text)| text.is_empty()) && texts.len() == files.len());
     }
     #[test]
-    fn a_whole_thumbnail_keeps_its_proportions_and_the_capture_already_open_is_left_out() {
+    fn the_capture_already_open_is_left_out_of_the_others() {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let folder = std::env::temp_dir();
         let name = |index: u32| folder.join(format!("capta-test-shelf-{}-{index}.png", std::process::id()));
@@ -102,10 +117,10 @@ mod tests {
         files.iter().zip([1, 2]).for_each(|(file, shade)| write_png(&picture(shade), file, SCREENSHOT).unwrap());
         let opened = Look::of(Size { width: 200, height: 40 }, &picture(1).bgra_pixels);
         let read: Vec<_> =
-            read_whole_thumbnails(files.clone(), Size { width: 50, height: 40 }, opened).iter().collect();
+            read_other_thumbnails(files.clone(), Size { width: 50, height: 40 }, opened).iter().collect();
         files.iter().for_each(|file| std::fs::remove_file(file).unwrap());
         let sizes = read.iter().map(|(_, image)| image.as_ref().map(|image| (image.width, image.height)));
 
-        assert_eq!(sizes.collect::<Vec<_>>(), [None, Some((50, 10))]);
+        assert_eq!(sizes.collect::<Vec<_>>(), [None, Some((50, 40))]);
     }
 }

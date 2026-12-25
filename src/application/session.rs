@@ -1,11 +1,13 @@
 mod cuts;
 mod joins;
+mod notices;
 mod reading;
 mod searching;
 
 use std::rc::Rc;
 
 pub use joins::WantedCapture;
+use notices::Hints;
 
 use super::{
     backdrop_panel::{BackdropChrome, BackdropLook, BackdropPanel, BackdropPart},
@@ -21,7 +23,7 @@ use super::{
     gathering::{Gathering, toggled, touched_by},
     join_panel::{JoinChrome, JoinPanel},
     loupe::loupe_at,
-    notice::{Notices, discard_notice, report_saying},
+    notice::Notices,
     picking::{Grab, Picking},
     picture_map::Mark,
     ports::{ElementFinder, TextMeasure},
@@ -31,15 +33,16 @@ use super::{
     text_card::TextCard,
     text_editing::{TextEditing, TextPart},
     text_preview::TextPreview,
-    tips::{blocked_tip, tip_text, with_shift_hint},
+    tips::{blocked_tip, tip_text, with_others_like, with_shift_hint},
     toolbar_view::ToolbarView,
     viewport::Viewport,
     window_targets::WindowTargets,
 };
 use crate::domain::{
-    assembly::{Assembly, Reassembled, Seam},
+    assembly::{Assembly, Reassembled},
     backdrop::{Backdrop, Dial},
     code_content::CodeContent,
+    cut_away::CutAway,
     drawing_sizes::{self, badge_diameter, preset_thickness, wheeled_thickness},
     exact_size::placed,
     gaps::gaps,
@@ -212,6 +215,7 @@ pub struct CaptureSession {
     shown_colors: Option<ColorChrome>,
     backdrop_panel: BackdropPanel,
     is_panel_tip_shown: bool,
+    is_crop_tip_shown: bool,
     shown_backdrop: ShownBackdrop,
     cutting: Cutting,
     shown_cut: Option<CutChrome>,
@@ -226,6 +230,9 @@ pub struct CaptureSession {
     is_area_locked: bool,
     records_when_picked: bool,
     notices: Notices,
+    hints: Hints,
+    is_only_here: bool,
+    leaves_once_kept: bool,
     is_on_a_pin: bool,
     is_whole_size_told: bool,
     has_paper: bool,
@@ -280,6 +287,7 @@ impl CaptureSession {
             shown_colors: None,
             backdrop_panel: BackdropPanel::default(),
             is_panel_tip_shown: false,
+            is_crop_tip_shown: false,
             shown_backdrop: ShownBackdrop::default(),
             cutting: Cutting::default(),
             shown_cut: None,
@@ -294,6 +302,9 @@ impl CaptureSession {
             is_area_locked: false,
             records_when_picked: false,
             notices: Notices::default(),
+            hints: Hints::default(),
+            is_only_here: false,
+            leaves_once_kept: false,
             is_on_a_pin: false,
             is_whole_size_told: false,
             has_paper: false,
@@ -389,6 +400,7 @@ impl CaptureSession {
 
     pub fn draw_on_a_page(&mut self) {
         self.is_whole_size_told = true;
+        self.is_only_here = !self.is_on_a_pin;
         self.stand_the_tools_in_a_column();
     }
 
@@ -425,11 +437,7 @@ impl CaptureSession {
         let backdrop = self.layers.backdrop();
         let shown = backdrop.map_or(area, |backdrop| backdrop.canvas(area));
 
-        let is_needed = |shape: &&(dyn Shape + 'static)| {
-            shape.bounds().intersection(shown).is_some() || shape.spotlit().is_some() || shape.number().is_some()
-        };
-
-        let visible = self.shapes().filter(|shape| shape.is_visible()).filter(is_needed);
+        let visible = self.shapes().filter(|shape| shape.is_visible()).filter(|shape| is_needed_in(shown, *shape));
         let moved = visible.map(|shape| Layer::from(shape.reshaped(shape.bounds().translated(by), &measure)));
         let shapes: Vec<Layer> = moved.collect();
         let picture = Rect::sized(Point::default(), kept.size());
@@ -443,16 +451,30 @@ impl CaptureSession {
         }
     }
 
+    pub fn cut_away(&self, area: Option<Rect>) -> Option<CutAway> {
+        let assembly = self.layers.assembly();
+
+        if area.is_none() && !assembly.has_cuts() {
+            return None;
+        }
+
+        let area = area.unwrap_or(self.bounds);
+        let shown = self.layers.backdrop().map_or(area, |backdrop| backdrop.canvas(area));
+        let is_left_out = |shape: &&Layer| shape.is_visible() && !is_needed_in(shown, shape.as_ref());
+
+        Some(CutAway {
+            corner: area.intersection(self.bounds).unwrap_or(area).origin(),
+            left_out: self.layers.shapes().iter().filter(is_left_out).cloned().collect(),
+            assembly: assembly.clone(),
+        })
+    }
+
     pub fn viewport(&self) -> Viewport {
         self.viewport
     }
 
     pub fn place_toolbar(&mut self, arrange: impl FnOnce(Bar) -> Bar) {
         self.bar = arrange(self.new_bar());
-    }
-
-    pub fn keep_as_saved(&mut self) {
-        self.layers.keep_as_saved();
     }
 
     pub fn is_saved(&self) -> bool {
@@ -479,6 +501,7 @@ impl CaptureSession {
         self.color_panel.hover(None);
         self.backdrop_panel.hover(None);
         self.join_panel.hover(None);
+        self.hover_the_notice(None);
     }
 
     pub fn takes_the_wheel(&self) -> bool {
@@ -518,6 +541,11 @@ impl CaptureSession {
         self.pointer = Some(at);
         self.hide_tip();
         self.show_finding(None);
+        self.forget_the_press_in_vain();
+
+        if let Some(reaction) = self.press_on_the_notice(at) {
+            return reaction;
+        }
 
         if let Some(reaction) = self.press_on_form(at) {
             return reaction;
@@ -646,6 +674,8 @@ impl CaptureSession {
         }
 
         let dragged_area = DRAGGED_AREAS[usize::from(modifiers.is_shift)];
+
+        self.tell_of_a_drag_in_vain(pixel);
 
         if let Some(drag) = self.drag {
             let pulled_area = PULLED_AREAS[usize::from(modifiers.is_control && !modifiers.is_shift)];
@@ -799,6 +829,7 @@ impl CaptureSession {
             (Key::F, false, false) => self.push(Button::Pin),
             (Key::G, false, false) => self.push(Button::Record),
             (Key::D, false, false) => self.push(Button::Backdrop),
+            (Key::D, true, false) if self.is_in_an_editor() => self.duplicate_chosen(),
             (Key::J, false, false) => self.push(Button::Join),
             (_, false, false) => self.choose_tool_by_key(key),
             _ => Reaction::Continue,
@@ -878,56 +909,6 @@ impl CaptureSession {
         self.put_tool_down();
 
         had_tool
-    }
-
-    pub fn close(&mut self) -> Reaction {
-        if self.is_on_a_pin {
-            return self.finish(Ending::Pin);
-        }
-
-        if self.notices.notice().is_some() || !self.warn_of_unsaved_drawings() {
-            return Reaction::Finish(Ending::Cancel);
-        }
-
-        Reaction::Continue
-    }
-
-    pub fn warn_of_unsaved_drawings(&mut self) -> bool {
-        self.finish_editing();
-        let discarded = self.layers.shapes().len();
-
-        if self.layers.is_empty() || self.layers.is_saved() {
-            return false;
-        }
-
-        if self.notices.notice().is_none() {
-            self.hide_tip();
-            let notice = self.placed_notice(discarded);
-            self.hide_report();
-            self.show_notice(Some(notice));
-        }
-
-        true
-    }
-
-    pub fn notice(&self) -> Option<&Label> {
-        self.notices.notice()
-    }
-
-    pub fn report_done(&mut self, text: String) {
-        let report = self.placed(report_saying(text, self.chrome_measure.as_ref(), self.scale));
-        self.show_notice(None);
-        self.hide_report();
-        self.show_report(Some(report));
-    }
-
-    pub fn hide_report(&mut self) {
-        self.show_report(None);
-        self.show_finding(None);
-    }
-
-    pub fn report(&self) -> Option<&Label> {
-        self.notices.report()
     }
 
     pub fn type_unit(&mut self, unit: u16) {
@@ -1043,6 +1024,7 @@ impl CaptureSession {
     pub fn show_tip(&mut self) {
         self.bar_hover.show_tip(self.notices.notice().is_none());
         self.is_panel_tip_shown = self.notices.notice().is_none() && self.hovered_panel_button().is_some();
+        self.is_crop_tip_shown = self.notices.notice().is_none() && self.hovered_grip().is_some();
         self.refresh_tip();
     }
 
@@ -1059,6 +1041,7 @@ impl CaptureSession {
         self.refresh_cuts();
         self.refresh_joins();
         self.refresh_lenses();
+        self.refresh_hint();
         let on_window = std::mem::take(&mut self.dirty_on_window);
         let on_picture = std::mem::take(&mut self.dirty);
 
@@ -1085,6 +1068,10 @@ impl CaptureSession {
     }
 
     pub fn cursor_at(&self, at: Point, modifiers: Modifiers) -> Cursor {
+        if self.is_on_the_notice(at) {
+            return Cursor::Arrow;
+        }
+
         if let Some(drag) = self.drag {
             return drag.cursor();
         }
@@ -1181,6 +1168,7 @@ impl CaptureSession {
         let area = self.chosen_area()?;
 
         Some(Chrome {
+            look: self.bar.look(),
             outlined: self.outlined(area),
             grips: self.grips(area),
             label: self.labeled(area).map(|area| self.area_label(area)),
@@ -1259,6 +1247,7 @@ impl CaptureSession {
 
     fn window_chrome(&self, window: Rect) -> Chrome {
         Chrome {
+            look: self.bar.look(),
             outlined: None,
             grips: None,
             label: self.measures.is_none().then(|| self.label(window)),
@@ -1501,6 +1490,7 @@ impl CaptureSession {
 
         if !self.is_area_locked {
             self.begin_drag(at);
+            self.note_a_press_in_vain(at);
         }
     }
 
@@ -1983,7 +1973,7 @@ impl CaptureSession {
             Button::Backdrop => self.toggle_backdrops(),
             Button::Join => self.toggle_joining(),
             Button::Seam(seam) => self.choose_seam(seam),
-            Button::DefaultSeam => self.choose_seam(Seam::default()),
+            Button::Duplicate => self.duplicate_chosen(),
             Button::Delete => self.delete_picked(),
             Button::Undo => self.undo(),
             Button::Redo => self.redo(),
@@ -2780,6 +2770,7 @@ impl CaptureSession {
         self.hover_code(at);
         self.hover_text(at);
         self.hover_cuts(at);
+        self.hover_the_notice(Some(at));
 
         if hovered == self.bar_hover.hovered() {
             return;
@@ -2795,6 +2786,7 @@ impl CaptureSession {
         self.hover_backdrops(at);
         self.hover_joins(at);
         self.is_panel_tip_shown &= self.hovered_panel_button().is_some();
+        self.is_crop_tip_shown &= self.hovered_grip().is_some();
         self.refresh_tip();
     }
 
@@ -2815,40 +2807,6 @@ impl CaptureSession {
         self.refresh_tip();
     }
 
-    fn show_notice(&mut self, notice: Option<Label>) {
-        let changed = self.notices.show_notice(notice);
-        self.dirty_on_window.extend(changed);
-    }
-
-    fn show_report(&mut self, report: Option<Label>) {
-        let changed = self.notices.show_report(report);
-        self.dirty_on_window.extend(changed);
-    }
-
-    fn placed_notice(&self, discarded: usize) -> Label {
-        let is_only_rearranged = self.layers.backdrop().is_none() && self.is_rearranged();
-        let of_the_picture = [self.texts.discards[0], self.texts.strip.discards[0]][usize::from(is_only_rearranged)];
-        let words = [of_the_picture, self.texts.discards[1], self.texts.discards[2]];
-
-        self.placed(discard_notice(discarded, words, self.chrome_measure.as_ref(), self.scale))
-    }
-
-    fn placed(&self, notice: Label) -> Label {
-        let (beside, size) = (self.notice_anchor(), notice.area.size());
-        let origin = self.bar.notice_origin(beside, size, self.stage());
-
-        Label { area: Rect::sized(origin, size), ..notice }
-    }
-
-    fn notice_anchor(&self) -> Rect {
-        let toolbar = self.chosen_area().and_then(|area| self.shown_toolbar(area)).map(|toolbar| toolbar.panel);
-        let card = self.text_card().map(|card| card.panel);
-        let loupe = self.loupe().map(|loupe| loupe.panel);
-        let pointer = self.pointer.unwrap_or_default();
-
-        toolbar.or(card).or(loupe).unwrap_or(Rect::spanning(pointer, pointer))
-    }
-
     fn hide_tip(&mut self) {
         self.hide_panel_tip();
         self.bar_hover.hide_tip();
@@ -2857,6 +2815,7 @@ impl CaptureSession {
     fn hide_panel_tip(&mut self) {
         self.refresh_tip();
         self.is_panel_tip_shown = false;
+        self.is_crop_tip_shown = false;
     }
 
     fn refresh_tip(&mut self) {
@@ -3269,35 +3228,70 @@ impl CaptureSession {
     }
 
     fn tip(&self, area: Rect) -> Option<Label> {
-        self.panel_tip().or_else(|| self.bar_tip(area))
+        self.panel_tip().or_else(|| self.bar_tip(area)).or_else(|| self.crop_tip(area))
     }
 
     fn panel_tip(&self) -> Option<Label> {
         let (name, place) = self.hovered_panel_button().filter(|_| self.is_panel_tip_shown)?;
         let anchor = Anchor { button: place, panel: place };
         let bounds = self.side_area().map_or(self.stage(), |area| area.union(self.stage()));
-        let origin = Floating.tip_origin(anchor, self.label_size(name), self.scale.px(PANEL_TIP_GAP), bounds);
+        let tip = self.tip_saying(name.to_owned());
+        let origin = Floating.tip_origin(anchor, tip.area.size(), self.scale.px(PANEL_TIP_GAP), bounds);
 
-        Some(self.tip_label(name.to_owned(), origin))
+        Some(Label { area: Rect::sized(origin, tip.area.size()), ..tip })
     }
 
-    fn tip_label(&self, text: String, origin: Point) -> Label {
+    fn tip_saying(&self, text: String) -> Label {
+        if self.is_in_an_editor() {
+            return chrome::editor_tip(text, self.chrome_measure.as_ref(), self.scale);
+        }
+
         Label {
-            area: Rect::sized(origin, self.label_size(&text)),
+            area: Rect::sized(Point::default(), self.label_size(&text)),
             text,
             text_height: self.scale.px(LABEL_TEXT_HEIGHT),
         }
+    }
+
+    fn told_about(&self, button: Button) -> String {
+        let told = if self.toolbar().is_enabled(button) { tip_text } else { blocked_tip };
+        let tip = told(button, self.texts);
+
+        let others = match button {
+            Button::Tool(tool) if self.is_in_an_editor() => with_others_like(tip, tool, self.texts),
+            _ => None,
+        };
+
+        others.unwrap_or_else(|| with_shift_hint(tip, button, self.texts))
+    }
+
+    fn crop_tip(&self, area: Rect) -> Option<Label> {
+        let handle = self.hovered_grip().filter(|_| self.is_crop_tip_shown)?;
+        let at = handle.point_on(self.shown(area));
+        let grip = Rect::spanning(at, at).inflated(self.scale.px(GRIP_REACH));
+        let tip = self.tip_saying(self.texts.drag_to_crop.to_owned());
+        let anchor = Anchor { button: grip, panel: grip };
+        let origin = Floating.tip_origin(anchor, tip.area.size(), self.scale.px(PANEL_TIP_GAP), self.stage());
+
+        Some(Label { area: Rect::sized(origin, tip.area.size()), ..tip })
+    }
+
+    fn hovered_grip(&self) -> Option<Handle> {
+        let is_free = self.is_in_an_editor() && self.drag.is_none() && !self.is_rearranging();
+        let at = self.pointer.filter(|at| is_free && self.viewport.stage().contains(*at))?;
+        let handle = self.handle_under(self.chosen_area()?, self.on_picture(at))?;
+
+        Some(handle).filter(|handle| *handle != Handle::BODY && !self.is_off_the_picture(at))
     }
 
     fn bar_tip(&self, area: Rect) -> Option<Label> {
         let has_panel_open = self.color_panel.is_open() || self.size_form.is_open();
         let (button, place) = self.bar_hover.tip_on().filter(|_| !has_panel_open)?;
         let anchor = Anchor { button: place, panel: self.panel_around(area, place) };
-        let told = if self.toolbar().is_enabled(button) { tip_text } else { blocked_tip };
-        let text = with_shift_hint(told(button, self.texts), button, self.texts);
-        let origin = self.bar.tip_origin(anchor, self.label_size(&text), self.stage());
+        let tip = self.tip_saying(self.told_about(button));
+        let origin = self.bar.tip_origin(anchor, tip.area.size(), self.stage());
 
-        Some(self.tip_label(text, origin))
+        Some(Label { area: Rect::sized(origin, tip.area.size()), ..tip })
     }
 
     fn panel_around(&self, area: Rect, place: Rect) -> Rect {
@@ -3471,6 +3465,10 @@ fn room_beside(at: Point, areas: [Rect; 2]) -> i32 {
     let [area, around] = areas.map(|area| area.right);
 
     [around, area][usize::from(at.x < area)] - at.x
+}
+
+fn is_needed_in(shown: Rect, shape: &dyn Shape) -> bool {
+    shape.bounds().intersection(shown).is_some() || shape.spotlit().is_some() || shape.number().is_some()
 }
 
 #[cfg(test)]
@@ -4068,7 +4066,7 @@ mod tests {
     const ONE_DISCARDED: &str = "Feche de novo (Esc) para descartar o desenho";
 
     fn notice_text(session: &CaptureSession) -> Option<&str> {
-        session.notice().map(|notice| notice.text.as_str())
+        session.notice().map(|notice| notice.words.text.as_str())
     }
 
     #[test]
@@ -4139,9 +4137,9 @@ mod tests {
         let mut saved = with_line();
         saved.keep_as_saved();
 
-        assert!(on_a_pin.warn_of_unsaved_drawings() && on_a_pin.warn_of_unsaved_drawings());
-        assert_eq!(notice_text(&on_a_pin), Some(ONE_DISCARDED));
-        assert!(!saved.warn_of_unsaved_drawings() && !selected().warn_of_unsaved_drawings());
+        assert!(on_a_pin.warn_before_closing() && on_a_pin.warn_before_closing());
+        assert_eq!(notice_text(&on_a_pin), Some("Fechar de novo descarta o desenho"));
+        assert!(!saved.warn_before_closing() && !selected().warn_before_closing());
         assert_eq!(saved.notice(), None);
     }
 
@@ -5573,8 +5571,9 @@ mod tests {
     fn the_buttons_with_no_words_of_the_background_panel_have_a_tip_under_them() {
         let mut session = dressed();
         press_part(&mut session, BackdropPart::Swatch(OWN));
+        press_part(&mut session, BackdropPart::Format(1));
         let buttons = [BackdropPart::Turn, BackdropPart::Color(ColorPart::Pick), BackdropPart::Reset];
-        let names = [PORTUGUESE.backdrop_turn, PORTUGUESE.color_from_capture, PORTUGUESE.back_to_default];
+        let names = [PORTUGUESE.backdrop_turn, PORTUGUESE.color_from_capture, PORTUGUESE.backdrop_resets[1]];
 
         for (button, name) in buttons.into_iter().zip(names) {
             let at = part_of_backdrops(&session, button);
@@ -5596,6 +5595,7 @@ mod tests {
     #[test]
     fn a_press_or_a_pointer_gone_takes_the_tip_of_a_panel_away() {
         let mut session = dressed();
+        press_part(&mut session, BackdropPart::Format(1));
         let reset = part_of_backdrops(&session, BackdropPart::Reset);
         let shown = tip_over_the_panel(&mut session, reset).map(|tip| tip.area);
         session.take_dirty();
@@ -5612,6 +5612,7 @@ mod tests {
     #[test]
     fn a_key_that_closes_a_panel_takes_its_tip_from_the_screen() {
         let mut session = dressed();
+        press_part(&mut session, BackdropPart::Format(1));
         let reset = part_of_backdrops(&session, BackdropPart::Reset);
         let shown = tip_over_the_panel(&mut session, reset).map(|tip| tip.area);
         session.take_dirty();
@@ -6067,7 +6068,7 @@ mod tests {
         let report = session.report().map(|report| report.area).unwrap_or_default();
 
         assert_eq!((session.notice(), report.top), (None, warning.top));
-        assert!(session.take_dirty().contains(&report));
+        assert!(session.take_dirty().iter().any(|area| area.union(report) == *area));
         assert_eq!(session.close(), Reaction::Continue);
         assert!(session.notice().is_some() && session.report().is_none());
 

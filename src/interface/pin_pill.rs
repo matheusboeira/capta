@@ -19,7 +19,8 @@ use windows::{
 use super::{
     chrome_painter::ChromePainter,
     floating_window::{
-        Surface, create_layered_window_of, create_unreachable_window_of, present, present_faded, register,
+        Surface, create_layered_window_of, create_unreachable_window_of, let_the_mouse_through, present, present_faded,
+        register, take_the_mouse,
     },
     messages::{WM_MOUSELEAVE, ask_for_leave_notice, client_origin, packed, point_from, show_cursor},
     window_state::{self, Message},
@@ -46,6 +47,12 @@ const FADE_STEP: u8 = 32;
 const WHOLE: u8 = u8::MAX;
 const HANDLED: Option<LRESULT> = Some(LRESULT(0));
 const CURSOR_WAS_SET: Option<LRESULT> = Some(LRESULT(1));
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    Through,
+    Pressed,
+}
 
 pub struct PinPill {
     pin: HWND,
@@ -182,8 +189,13 @@ impl PinPill {
         }
     }
 
-    pub fn say(&self, words: Surface, paint: impl FnOnce(&mut Frame)) {
+    pub fn say(&self, (words, reach): (Surface, Reach), paint: impl FnOnce(&mut Frame)) {
         if let Some(window) = self.words {
+            match reach {
+                Reach::Through => let_the_mouse_through(window),
+                Reach::Pressed => take_the_mouse(window),
+            }
+
             let _ = present(window, self.on_the_screen(words), paint);
             let _ = unsafe { ShowWindow(window, SW_SHOWNOACTIVATE) };
         }

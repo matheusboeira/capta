@@ -1,18 +1,22 @@
 use super::{chrome::Label, pin::PinKind, ports::TextMeasure};
 use crate::domain::geometry::{Point, Rect, Scale, Size};
 
-const WINDOW_BUTTON_WIDTH: i32 = 46;
-const WORD_WIDTH: i32 = 52;
-const ICON_WIDTH: i32 = 36;
+const WINDOW_BUTTON_WIDTH: i32 = 42;
+const PERCENT_WIDTH: i32 = 69;
+const ZOOM_WIDTH: i32 = 25;
+const PAGE_ICON_WIDTH: i32 = 30;
+const PIN_ICON_WIDTH: i32 = 32;
+const ROUND_WIDTH: i32 = 28;
+const WORD_PADDING: i32 = 15;
 const TITLE_ICON: i32 = 16;
 const TITLE_ICON_LEFT: i32 = 12;
 const TITLE_GAP: i32 = 10;
 const AFTER_THE_COLUMN: i32 = 14;
-const TEXT_HEIGHT: i32 = 12;
-const TEXT_DROP: i32 = 1;
+const TEXT_HEIGHT: f32 = 12.5;
+const PERCENT_HEIGHT: f32 = 12.0;
 const DIVIDER: Size = Size { width: 1, height: 18 };
-const DIVIDER_GAP: i32 = 12;
-const TOOLS_GAP: i32 = 6;
+const BEFORE_A_DIVIDER: i32 = 4;
+const AFTER_A_DIVIDER: i32 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptionAction {
@@ -20,6 +24,7 @@ pub enum CaptionAction {
     ActualSize,
     ZoomIn,
     Draw,
+    Finish,
     CopyText,
     Pin,
     Save,
@@ -37,40 +42,84 @@ pub enum WindowState {
     Maximized,
 }
 
-pub type Groups = &'static [&'static [CaptionAction]];
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Before {
+    Space(i32),
+    Divider,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Group {
+    pub before: Before,
+    pub icon_width: i32,
+    pub is_primary: bool,
+    pub actions: &'static [CaptionAction],
+}
+
+pub type Groups = &'static [Group];
 
 pub type StateActions = [Groups; 2];
 
 pub const ZOOM: [CaptionAction; 3] = [CaptionAction::ZoomOut, CaptionAction::ActualSize, CaptionAction::ZoomIn];
 
-const PAGE_ENDINGS: [CaptionAction; 4] =
-    [CaptionAction::CopyText, CaptionAction::Pin, CaptionAction::Save, CaptionAction::Copy];
+const PAGE_ENDINGS: Group = Group {
+    before: Before::Space(0),
+    icon_width: PAGE_ICON_WIDTH,
+    is_primary: false,
+    actions: &[CaptionAction::CopyText, CaptionAction::Pin, CaptionAction::Save],
+};
 
-const PAGE_RESTORED: [CaptionAction; 3] = [CaptionAction::Minimize, CaptionAction::Maximize, CaptionAction::Close];
+const PAGE_COPY: Group = Group {
+    before: Before::Space(4),
+    icon_width: ROUND_WIDTH,
+    is_primary: true,
+    actions: &[CaptionAction::Copy],
+};
 
-const PAGE_MAXIMIZED: [CaptionAction; 3] = [CaptionAction::Minimize, CaptionAction::Restore, CaptionAction::Close];
+const PIN_PENCIL: Group = Group { actions: &[CaptionAction::Draw], ..PIN_ENDINGS };
 
-pub const PAGE_ACTIONS: StateActions =
-    [&[&ZOOM, &PAGE_ENDINGS, &PAGE_RESTORED], &[&ZOOM, &PAGE_ENDINGS, &PAGE_MAXIMIZED]];
+const PIN_ENDINGS: Group = Group {
+    icon_width: PIN_ICON_WIDTH,
+    actions: &[CaptionAction::CopyText, CaptionAction::Save, CaptionAction::Copy],
+    ..PAGE_ENDINGS
+};
 
-const PIN_RESTORED: [CaptionAction; 4] =
-    [CaptionAction::Draw, CaptionAction::Minimize, CaptionAction::Maximize, CaptionAction::Close];
+const PIN_FINISH: Group = Group {
+    before: Before::Divider,
+    is_primary: true,
+    actions: &[CaptionAction::Finish],
+    ..PIN_ENDINGS
+};
 
-const PIN_MAXIMIZED: [CaptionAction; 4] =
-    [CaptionAction::Draw, CaptionAction::Minimize, CaptionAction::Restore, CaptionAction::Close];
+const RESTORED: Group = Group {
+    before: Before::Space(4),
+    actions: &[CaptionAction::Minimize, CaptionAction::Maximize, CaptionAction::Close],
+    ..PIN_ENDINGS
+};
 
-const PIN_ENDINGS: [CaptionAction; 3] = [CaptionAction::CopyText, CaptionAction::Save, CaptionAction::Copy];
+const MAXIMIZED: Group = Group {
+    actions: &[CaptionAction::Minimize, CaptionAction::Restore, CaptionAction::Close],
+    ..RESTORED
+};
 
-pub const PIN_ACTIONS: StateActions = [&[&PIN_RESTORED], &[&PIN_MAXIMIZED]];
+const AFTER_THE_COPY: Before = Before::Space(12);
 
-pub const DRAWING_PIN_ACTIONS: StateActions = [&[&PIN_ENDINGS, &PIN_RESTORED], &[&PIN_ENDINGS, &PIN_MAXIMIZED]];
+pub const PAGE_ACTIONS: StateActions = [
+    &[PAGE_ENDINGS, PAGE_COPY, Group { before: AFTER_THE_COPY, ..RESTORED }],
+    &[PAGE_ENDINGS, PAGE_COPY, Group { before: AFTER_THE_COPY, ..MAXIMIZED }],
+];
+
+pub const PIN_ACTIONS: StateActions = [&[PIN_PENCIL, RESTORED], &[PIN_PENCIL, MAXIMIZED]];
+
+pub const DRAWING_PIN_ACTIONS: StateActions =
+    [&[PIN_ENDINGS, PIN_FINISH, RESTORED], &[PIN_ENDINGS, PIN_FINISH, MAXIMIZED]];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CaptionButton {
     pub action: CaptionAction,
     pub area: Rect,
     pub is_hovered: bool,
-    pub is_lit: bool,
+    pub is_primary: bool,
     pub is_done: bool,
     pub text: Option<Label>,
 }
@@ -90,7 +139,6 @@ pub struct TitleBar {
 #[derive(Clone, Copy, Default)]
 pub struct CaptionState {
     pub hovered: Option<CaptionAction>,
-    pub lit: Option<CaptionAction>,
     pub done: Option<CaptionAction>,
     pub is_tip_shown: bool,
 }
@@ -102,51 +150,44 @@ pub struct TitleRow<'a> {
     pub measure: &'a dyn TextMeasure,
     pub title: Option<&'a str>,
     pub info: Option<String>,
+    pub finish: &'static str,
     pub tools: &'static [CaptionAction],
     pub actions: Groups,
 }
 
-impl CaptionAction {
-    fn width(self) -> i32 {
-        match self {
-            CaptionAction::Minimize | CaptionAction::Maximize | CaptionAction::Restore | CaptionAction::Close => {
-                WINDOW_BUTTON_WIDTH
-            }
-            CaptionAction::ActualSize => WORD_WIDTH,
-            _ => ICON_WIDTH,
-        }
-    }
+struct Placed {
+    action: CaptionAction,
+    area: Rect,
+    is_primary: bool,
 }
 
 impl<'a> TitleRow<'a> {
     pub fn fitted(self) -> TitleRow<'a> {
         let drops: [fn(TitleRow<'a>) -> TitleRow<'a>; 3] = [
             |row| TitleRow { title: None, ..row },
-            |row| TitleRow { tools: &[], ..row },
             |row| TitleRow { info: None, ..row },
+            |row| TitleRow { tools: &[], ..row },
         ];
 
         drops.into_iter().fold(self, |row, drop| if row.fits() { row } else { drop(row) })
     }
 
     pub fn action_at(&self, at: Point) -> Option<CaptionAction> {
-        self.places().into_iter().find(|(_, area)| area.contains(at)).map(|(action, _)| action)
+        self.places().into_iter().find(|placed| placed.area.contains(at)).map(|placed| placed.action)
     }
 
     pub fn area_of(&self, wanted: CaptionAction) -> Option<Rect> {
-        self.places().into_iter().find(|(action, _)| *action == wanted).map(|(_, area)| area)
+        self.places().into_iter().find(|placed| placed.action == wanted).map(|placed| placed.area)
     }
 
     pub fn buttons(&self, state: CaptionState, words: impl Fn(CaptionAction) -> Option<String>) -> Vec<CaptionButton> {
-        let text_height = self.scale.px(TEXT_HEIGHT);
-
-        let button = |(action, area)| CaptionButton {
+        let button = |Placed { action, area, is_primary }| CaptionButton {
             action,
             area,
             is_hovered: state.hovered == Some(action),
-            is_lit: state.lit == Some(action),
+            is_primary,
             is_done: state.done == Some(action),
-            text: words(action).map(|text| Label { text, area: self.dropped(area), text_height }),
+            text: words(action).map(|text| Label { text, area, text_height: self.text_height_of(action) }),
         };
 
         self.places().into_iter().map(button).collect()
@@ -179,70 +220,90 @@ impl<'a> TitleRow<'a> {
     }
 
     pub fn dividers(&self) -> Vec<Rect> {
-        let between_the_groups = self.group_starts().into_iter().skip(1).map(|start| start - self.divider_room());
-        let lefts = between_the_groups.map(|left| left + self.scale.px(DIVIDER_GAP));
+        let starts = self.actions.iter().zip(self.group_starts());
+        let divided = starts.filter(|(group, _)| group.before == Before::Divider);
+        let size = Size {
+            width: self.scale.px(DIVIDER.width),
+            height: self.scale.px(DIVIDER.height),
+        };
 
-        self.tools_divider().into_iter().chain(lefts.map(|left| self.divider_at(left))).collect()
-    }
+        let at = |start: i32| Point {
+            x: start - self.scale.px(AFTER_A_DIVIDER) - size.width,
+            y: self.area.top + (self.area.height() - size.height) / 2,
+        };
 
-    fn tools_divider(&self) -> Option<Rect> {
-        let left = self.labels_end() + self.scale.px(DIVIDER_GAP);
-
-        (!self.tools.is_empty()).then(|| self.divider_at(left))
+        divided.map(|(_, start)| Rect::sized(at(start), size)).collect()
     }
 
     pub fn narrowest(&self) -> i32 {
         self.icon().right - self.area.left + self.scale.px(TITLE_GAP) + self.actions_width()
     }
 
-    fn divider_at(&self, left: i32) -> Rect {
-        let size = Size {
-            width: self.scale.px(DIVIDER.width),
-            height: self.scale.px(DIVIDER.height),
-        };
-
-        let origin = Point {
-            x: left,
-            y: self.area.top + (self.area.height() - size.height) / 2,
-        };
-
-        Rect::sized(origin, size)
+    pub fn zoom_width(&self) -> i32 {
+        self.tools_width()
     }
 
     fn fits(&self) -> bool {
         let (title, info) = self.labels();
 
-        title.is_some() == self.title.is_some() && info.is_some() == self.info.is_some()
+        title.is_some() == self.title.is_some() && info.is_some() == self.info.is_some() && self.has_room_for_tools()
     }
 
-    fn places(&self) -> Vec<(CaptionAction, Rect)> {
-        let after_divider = self.tools_divider().map_or(self.area.left, |divider| divider.right);
-        let tools = self.side_by_side(self.tools, after_divider + self.scale.px(TOOLS_GAP));
+    fn has_room_for_tools(&self) -> bool {
+        self.tools_start() + self.tools_width() <= self.actions_start()
+    }
+
+    fn tools_start(&self) -> i32 {
+        self.labels_end() + self.scale.px(TITLE_GAP)
+    }
+
+    fn places(&self) -> Vec<Placed> {
+        let zoom = Group { actions: self.tools, ..PAGE_ENDINGS };
         let starts = self.actions.iter().zip(self.group_starts());
         let groups = starts.flat_map(|(group, start)| self.side_by_side(group, start));
 
-        tools.into_iter().chain(groups).collect()
+        self.side_by_side(&zoom, self.tools_start()).into_iter().chain(groups).collect()
     }
 
-    fn side_by_side(&self, actions: &[CaptionAction], first: i32) -> Vec<(CaptionAction, Rect)> {
+    fn side_by_side(&self, group: &Group, first: i32) -> Vec<Placed> {
         let place = |left: &mut i32, action: &CaptionAction| {
             let area = Rect {
                 left: *left,
-                right: *left + self.scale.px(action.width()),
+                right: *left + self.width_in(group, *action),
                 ..self.area
             };
             *left = area.right;
 
-            Some((*action, area))
+            Some(Placed { action: *action, area, is_primary: group.is_primary })
         };
 
-        actions.iter().scan(first, place).collect()
+        group.actions.iter().scan(first, place).collect()
+    }
+
+    fn width_in(&self, group: &Group, action: CaptionAction) -> i32 {
+        match action {
+            CaptionAction::Minimize | CaptionAction::Maximize | CaptionAction::Restore | CaptionAction::Close => {
+                self.scale.px(WINDOW_BUTTON_WIDTH)
+            }
+            CaptionAction::Finish => {
+                self.measure.measure(self.finish, self.text_height_of(action)).width + 2 * self.scale.px(WORD_PADDING)
+            }
+            CaptionAction::ActualSize => self.scale.px(PERCENT_WIDTH),
+            CaptionAction::ZoomOut | CaptionAction::ZoomIn => self.scale.px(ZOOM_WIDTH),
+            _ => self.scale.px(group.icon_width),
+        }
+    }
+
+    fn text_height_of(&self, action: CaptionAction) -> i32 {
+        let is_a_percentage = action == CaptionAction::ActualSize;
+
+        self.scale.nearest_px([TEXT_HEIGHT, PERCENT_HEIGHT][usize::from(is_a_percentage)])
     }
 
     fn group_starts(&self) -> Vec<i32> {
-        let place = |left: &mut i32, group: &&[CaptionAction]| {
-            let start = *left;
-            *left += self.width_of(group) + self.divider_room();
+        let place = |left: &mut i32, group: &Group| {
+            let start = *left + self.room_before(group);
+            *left = start + self.width_of(group);
 
             Some(start)
         };
@@ -250,23 +311,25 @@ impl<'a> TitleRow<'a> {
         self.actions.iter().scan(self.actions_start(), place).collect()
     }
 
+    fn room_before(&self, group: &Group) -> i32 {
+        match group.before {
+            Before::Space(width) => self.scale.px(width),
+            Before::Divider => {
+                [BEFORE_A_DIVIDER, DIVIDER.width, AFTER_A_DIVIDER].map(|width| self.scale.px(width)).iter().sum()
+            }
+        }
+    }
+
     fn actions_start(&self) -> i32 {
         self.area.right - self.actions_width()
     }
 
     fn actions_width(&self) -> i32 {
-        let buttons: i32 = self.actions.iter().map(|group| self.width_of(group)).sum();
-        let dividers = self.actions.len().saturating_sub(1) as i32;
-
-        buttons + dividers * self.divider_room()
+        self.actions.iter().map(|group| self.room_before(group) + self.width_of(group)).sum()
     }
 
-    fn divider_room(&self) -> i32 {
-        2 * self.scale.px(DIVIDER_GAP) + self.scale.px(DIVIDER.width)
-    }
-
-    fn width_of(&self, actions: &[CaptionAction]) -> i32 {
-        actions.iter().map(|action| self.scale.px(action.width())).sum()
+    fn width_of(&self, group: &Group) -> i32 {
+        group.actions.iter().map(|action| self.width_in(group, *action)).sum()
     }
 
     fn labels_end(&self) -> i32 {
@@ -280,27 +343,21 @@ impl<'a> TitleRow<'a> {
     }
 
     fn tools_width(&self) -> i32 {
-        if self.tools.is_empty() {
-            return 0;
-        }
+        let zoom = Group { actions: self.tools, ..PAGE_ENDINGS };
 
-        self.scale.px(DIVIDER_GAP) + self.scale.px(DIVIDER.width) + self.scale.px(TOOLS_GAP) + self.width_of(self.tools)
+        [0, self.scale.px(TITLE_GAP)][usize::from(!self.tools.is_empty())] + self.width_of(&zoom)
     }
 
     fn label(&self, text: &str, left: i32) -> Option<Label> {
-        let text_height = self.scale.px(TEXT_HEIGHT);
+        let text_height = self.scale.nearest_px(TEXT_HEIGHT);
         let gap = self.scale.px(TITLE_GAP);
         let width = self.measure.measure(text, text_height).width;
         let fits = left + width + gap <= self.labels_limit();
 
         fits.then(|| Label {
             text: text.to_string(),
-            area: self.dropped(Rect { left, right: left + width, ..self.area }),
+            area: Rect { left, right: left + width, ..self.area },
             text_height,
         })
-    }
-
-    fn dropped(&self, area: Rect) -> Rect {
-        area.translated(Point { x: 0, y: self.scale.px(TEXT_DROP) })
     }
 }

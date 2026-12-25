@@ -139,6 +139,12 @@ pub fn color_for(dc: HDC, theme: Theme) -> LRESULT {
     paint_over(dc, palette.text, palette.field)
 }
 
+pub fn color_for_a_name(dc: HDC, theme: Theme) -> LRESULT {
+    let palette = palette_for(theme);
+
+    paint_over(dc, palette.text, palette.name_field)
+}
+
 pub fn paint_over(dc: HDC, text: Color, field: Color) -> LRESULT {
     unsafe {
         SetTextColor(dc, colorref(text));

@@ -1,11 +1,12 @@
 use super::{
     page::{
-        BUTTON_HEIGHT, CARD_PADDING, Control, GLYPH_SIZE, GROUP_GAP, GROUP_LABEL_GAP, GROUP_LABEL_HEIGHT, Glyph,
-        HINT_HEIGHT, HINT_TOP, Look, Page, Piece, ROW_HEIGHT, RowButton, SEGMENT_HEIGHT, SMALL_TEXT, SWITCH, SideTab,
-        TABS, TITLE_HEIGHT, TITLE_TEXT, TITLE_TOP, TRAILING_GAP, Tab, TextStyle, WELL_PADDING,
+        BUTTON_TEXT, CARD_PADDING, Control, GLYPH_SIZE, Glyph, HAIRLINE, HINT_HEIGHT, Look, Page, Piece, ROW_HEIGHT,
+        RowButton, Rows, SMALL_KEY_TEXT, SMALL_TEXT, SideTab, TABS, TITLE_HEIGHT, TITLE_TEXT, TRAILING_GAP, Tab,
+        TextStyle, Words,
     },
     ports::TextMeasure,
     tips::{name_and_key, tool_tip},
+    update::{Installation, UpdateFailure},
 };
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
@@ -14,16 +15,19 @@ use crate::domain::{
     release::{BUILD_NAME, OlderCopy, UpdateStatus, Version},
     settings::{
         COLOR_FORMATS, ColorFormat, FRAME_RATES, Field, FrameRate, IMAGE_FORMATS, ImageFormat, Moment, Settings,
-        Slider, Switch, TOKENS, VIDEO_ENCODERS, VIDEO_FORMATS, VIDEO_QUALITIES, VideoEncoder, VideoFormat,
+        Slider, Startup, Switch, TOKENS, VIDEO_ENCODERS, VIDEO_FORMATS, VIDEO_QUALITIES, VideoEncoder, VideoFormat,
         VideoQuality,
     },
     shapes::{Color, Stroke, Tool},
     texts::{PATH, PLACEHOLDER, Texts, VERSION},
 };
 
+pub(super) const CONTENT_TOP: i32 = 47;
+pub(super) const GAP: i32 = 9;
+pub(super) const GROUP_SPACE: i32 = 4;
+
+const CLIENT: Size = Size { width: 728, height: 652 };
 const SIDEBAR_WIDTH: i32 = 168;
-const CONTENT_WIDTH: i32 = 560;
-const WIDTH: i32 = SIDEBAR_WIDTH + CONTENT_WIDTH;
 const PADDING: i32 = 20;
 const CONTENT_LEFT: i32 = SIDEBAR_WIDTH + PADDING;
 const SIDE_TABS_TOP: i32 = 12;
@@ -32,93 +36,94 @@ const SIDE_TAB_HEIGHT: i32 = 36;
 const SIDE_TAB_GAP: i32 = 2;
 const HEADING_TOP: i32 = 16;
 const HEADING_HEIGHT: i32 = 28;
-const PANEL_TOP: i32 = 60;
-const APP_ROWS: i32 = 2;
-const AFTER_ROWS: i32 = 4;
-const CAPTURE_ROWS: i32 = 4;
-const LOUPE_ROW: i32 = 1;
-const WHERE_ROWS: i32 = 2;
-const FILE_ROWS: i32 = 3;
-const UPDATE_ROWS: i32 = 2;
-const NEWS_ROW_HEIGHT: i32 = 27;
-const NEWS_PADDING: i32 = 8;
-const MARK_GAP: i32 = 10;
-const HOTKEY_ROWS: i32 = 4;
-const KEY_GROUPS: i32 = 2;
-const KEY_ROWS: i32 = 11;
-const HOTKEYS_HEIGHT: i32 = HOTKEY_ROWS * HOTKEY_ROW_HEIGHT
-    + KEY_GROUPS * (GROUP_GAP + GROUP_LABEL_HEIGHT + GROUP_LABEL_GAP + 2 * KEY_CARD_PADDING)
-    + KEY_ROWS * KEY_ROW_HEIGHT;
-const RECORDING_HEIGHT: i32 =
-    2 * (GROUP_LABEL_HEIGHT + GROUP_LABEL_GAP) + GROUP_GAP + (VIDEO_ROWS + SOUND_ROWS) * ROW_HEIGHT;
+const RECORDING_GAP: i32 = 7;
+const RECORDING_ROW: i32 = 52;
+const HOTKEYS_GAP: i32 = 6;
+const HOTKEY_ROW: i32 = 42;
+const HOTKEY_ROW_WITH_HINT: i32 = 50;
+const HOTKEY_BUTTON_GAP: i32 = 12;
+const NEWS_LINE: i32 = 20;
+const NEWS_STEP: f32 = 28.6;
+const NEWS_PADDING: i32 = 14;
+const MARK_GAP: i32 = 12;
 const SWATCH_SIZE: i32 = 10;
 const SWATCH_GAP: i32 = 6;
 const RESET_SIZE: i32 = 24;
 const RESET_GAP: i32 = 4;
-const STARTS_WITH_WINDOWS_BY_DEFAULT: bool = true;
-const KEY_HEIGHT: i32 = 26;
-const KEY_PADDING: i32 = 8;
+const KEY_HEIGHT: i32 = 27;
+const KEY_PADDING: i32 = 9;
 const KEY_GAP: i32 = 4;
-const HOTKEY_ROW_HEIGHT: i32 = 46;
-const KEY_COLUMNS: i32 = 2;
-const KEY_COLUMN_GAP: i32 = 32;
-const KEY_ROW_HEIGHT: i32 = 25;
-const KEY_ROW_GAP: i32 = 3;
-const KEY_CARD_PADDING: i32 = 5;
+const PROMPT_HEIGHT: i32 = 30;
+const PROMPT_PADDING: i32 = 10;
+const SMALL_KEY_HEIGHT: f32 = 21.5;
+const SMALL_KEY_PADDING: i32 = 8;
+const KEY_ROW_STEP: f32 = 25.5;
+const KEY_CARD_PADDING: i32 = 9;
+const KEY_COLUMN_GAP: i32 = 28;
+const DRAWING_COLUMNS: usize = 3;
+const CAPTURE_COLUMNS: usize = 2;
+const EDITOR_COLUMNS: usize = 3;
+const NOTE_GAP: i32 = 14;
+const HOTKEYS_NOTE_HEIGHT: i32 = 17;
 const COPY_KEY: &str = "Enter";
 const APP_NAME: &str = "capta";
 const LAST_AREA_KEY: &str = "U";
-const STACKED_TEXT_TOP: i32 = (HOTKEY_ROW_HEIGHT - TITLE_HEIGHT - HINT_HEIGHT) / 2;
-const FILE_NAME_HEIGHT: i32 = 108;
+const FILE_NAME_HEIGHT: i32 = 109;
 const FILE_TITLE_TOP: i32 = 12;
-const FIELD_TOP: i32 = 38;
+const FIELD_TOP: i32 = 40;
 const FIELD_HEIGHT: i32 = 32;
 const FIELD_GAP: i32 = 8;
-const PREVIEW_TOP: i32 = 78;
-const SLIDER: Size = Size { width: 180, height: 28 };
-const SLIDER_KNOB: i32 = 18;
+const PREVIEW_TOP: i32 = 80;
+const TOKEN_BUTTON_PADDING: i32 = 17;
+const SLIDER: Size = Size { width: 164, height: 28 };
+const SLIDER_KNOB: i32 = 14;
 const SLIDER_TRACK_HEIGHT: i32 = 4;
-const WIDEST_SLIDER_VALUE: &str = "100";
+const SLIDER_GAP: i32 = 7;
+const SLIDER_VALUE: Size = Size { width: 44, height: 30 };
 const FORMAT_LABELS: [&str; 2] = ["PNG", "JPEG"];
 const COLOR_FORMAT_LABELS: [&str; 3] = ["HEX", "RGB", "HSL"];
 const FRAME_RATE_LABELS: [&str; 3] = ["15", "30", "60"];
 const VIDEO_FORMAT_LABELS: [&str; 2] = ["MP4 H.264", "MP4 H.265"];
-const VIDEO_ROWS: i32 = 7;
-const SOUND_ROWS: i32 = 2;
 const FULL_HD: Size = Size { width: 1920, height: 1080 };
-const BITS_PER_BYTE: u64 = 8;
-const SECONDS_PER_MINUTE: u64 = 60;
-const BYTES_PER_MEGABYTE: u64 = 1_000_000;
-const DRAWING_TOOLS: [Tool; 13] = [
+const DRAWING_TOOLS: [Tool; 12] = [
     Tool::Stroke(Stroke::Pen),
-    Tool::Stroke(Stroke::Marker),
     Tool::Stroke(Stroke::Arrow),
     Tool::Stroke(Stroke::Line),
     Tool::Stroke(Stroke::Rectangle),
     Tool::Stroke(Stroke::Ellipse),
+    Tool::Stroke(Stroke::Marker),
     Tool::Text,
     Tool::Badge,
+    Tool::Stroke(Stroke::Magnifier),
     Tool::Stroke(Stroke::Pixelate),
     Tool::Stroke(Stroke::Blur),
     Tool::Stroke(Stroke::Spotlight),
-    Tool::Stroke(Stroke::Magnifier),
-    Tool::Select,
 ];
 const EXAMPLE_COLOR: Color = Color { red: 0xF9, green: 0x73, blue: 0x16 };
 
 pub struct PageState<'a> {
     pub tab: Tab,
     pub settings: &'a Settings,
-    pub starts_with_windows: bool,
+    pub startup: Startup,
+    pub asking: Option<Switch>,
+    pub kept_copies: usize,
     pub folder: &'a str,
     pub video_folder: &'a str,
     pub preview: &'a str,
     pub hotkeys: &'a [Vec<String>; 4],
     pub recording: Option<usize>,
-    pub taken: [Option<String>; 4],
+    pub wants_a_modifier: bool,
+    pub taken: [Option<HotkeyWarning>; 4],
     pub update: UpdateStatus,
+    pub installation: Installation,
     pub about: &'a About,
     pub reader: &'a [PartStatus],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HotkeyWarning {
+    pub text: String,
+    pub is_by_windows: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -131,8 +136,8 @@ pub struct About {
 
 pub fn client_size(scale: Scale) -> Size {
     Size {
-        width: scale.px(WIDTH),
-        height: scale.px(PANEL_TOP + HOTKEYS_HEIGHT.max(RECORDING_HEIGHT) + PADDING),
+        width: scale.px(CLIENT.width),
+        height: scale.px(CLIENT.height),
     }
 }
 
@@ -142,7 +147,7 @@ pub fn pieces(state: &PageState, texts: &Texts, scale: Scale, measure: &dyn Text
         measure,
         settings: state.settings,
         left: scale.px(CONTENT_LEFT),
-        width: content_width(scale),
+        width: scale.px(CLIENT.width - PADDING) - scale.px(CONTENT_LEFT),
         pieces: Vec::new(),
     };
 
@@ -151,11 +156,11 @@ pub fn pieces(state: &PageState, texts: &Texts, scale: Scale, measure: &dyn Text
 
     match state.tab {
         Tab::General => page.general(state, texts),
-        Tab::Capturing => page.capturing(state.settings, texts),
+        Tab::Capturing => page.capturing(state, texts),
         Tab::Hotkeys => page.hotkeys(state, texts),
         Tab::Saving => page.saving(state, texts),
         Tab::Recording => page.recording(state, texts),
-        Tab::Text => page.reader(scale.px(PANEL_TOP), state.reader, &texts.reader),
+        Tab::Text => page.reader(scale.px(CONTENT_TOP + GAP), state.reader, &texts.reader),
         Tab::About => page.about(state, texts),
     }
 
@@ -165,34 +170,60 @@ pub fn pieces(state: &PageState, texts: &Texts, scale: Scale, measure: &dyn Text
 struct UpdateLine {
     hint: String,
     style: TextStyle,
-    button: String,
-    control: Option<Control>,
+    button: RowButton,
 }
 
-fn update_line(status: UpdateStatus, about: &About, texts: &Texts) -> UpdateLine {
-    let check = |hint: String, style: TextStyle, button: &str| UpdateLine {
-        hint,
-        style,
-        button: button.into(),
-        control: Some(Control::CheckUpdates),
-    };
+impl UpdateLine {
+    fn new(hint: String, style: TextStyle, button: RowButton) -> UpdateLine {
+        UpdateLine { hint, style, button }
+    }
 
-    match status {
-        UpdateStatus::Unknown => check(texts.not_checked.into(), TextStyle::Hint, texts.check_now),
-        UpdateStatus::Checking => UpdateLine {
-            hint: texts.checking_updates.into(),
-            style: TextStyle::Hint,
-            button: texts.checking.into(),
-            control: None,
-        },
-        UpdateStatus::Current => check(checked_label(about, texts), TextStyle::Hint, texts.check_now),
-        UpdateStatus::Available(version) => UpdateLine {
-            hint: texts.update_ready.replace(PLACEHOLDER, &version.to_string()),
-            style: TextStyle::Hint,
-            button: texts.update_now.replace(PLACEHOLDER, &version.to_string()),
-            control: Some(Control::InstallUpdate),
-        },
-        UpdateStatus::Unreachable => check(texts.check_failed.into(), TextStyle::Warning, texts.retry_check),
+    fn of(state: &PageState, texts: &Texts) -> UpdateLine {
+        match (state.installation, state.update) {
+            (Installation::Downloading(version), _) => {
+                let hint = texts.installing.replace(PLACEHOLDER, &version.to_string());
+                let button = RowButton {
+                    look: Look::Button(texts.installing_now.into()),
+                    control: None,
+                };
+
+                UpdateLine::new(hint, TextStyle::Progress, button)
+            }
+            (Installation::Failed(failure), UpdateStatus::Available(_)) => UpdateLine::failed(failure, texts),
+            (_, UpdateStatus::Available(version)) => UpdateLine::available(version, texts),
+            (_, UpdateStatus::Unreachable) => {
+                let button = RowButton::new(texts.retry_check, Control::CheckUpdates);
+
+                UpdateLine::new(texts.check_failed.into(), TextStyle::Warning, button)
+            }
+            (_, UpdateStatus::Checking) => {
+                let button = RowButton { look: Look::Button(texts.checking.into()), control: None };
+
+                UpdateLine::new(texts.checking_updates.into(), TextStyle::Hint, button)
+            }
+            (_, UpdateStatus::Unknown) => UpdateLine::at_rest(texts.not_checked.into(), texts),
+            (_, UpdateStatus::Current) => UpdateLine::at_rest(checked_label(state.about, texts), texts),
+        }
+    }
+
+    fn at_rest(hint: String, texts: &Texts) -> UpdateLine {
+        let look = Look::GlyphButton(Glyph::Refresh, texts.check_now.into());
+
+        UpdateLine::new(hint, TextStyle::Hint, RowButton { look, control: Some(Control::CheckUpdates) })
+    }
+
+    fn available(version: Version, texts: &Texts) -> UpdateLine {
+        let [hint, label] =
+            [texts.update_ready, texts.update_now].map(|text| text.replace(PLACEHOLDER, &version.to_string()));
+        let look = Look::PrimaryButton(Glyph::Refresh, label);
+
+        UpdateLine::new(hint, TextStyle::Hint, RowButton { look, control: Some(Control::InstallUpdate) })
+    }
+
+    fn failed(failure: UpdateFailure, texts: &Texts) -> UpdateLine {
+        let button = RowButton::new(texts.retry_check, Control::InstallUpdate);
+
+        UpdateLine::new(texts.install_failures[failure as usize].into(), TextStyle::Warning, button)
     }
 }
 
@@ -203,6 +234,10 @@ fn checked_label(about: &About, texts: &Texts) -> String {
     sentence.replace(PLACEHOLDER, &moment_label(checked, about.now, texts))
 }
 
+fn folder_of(file: &str) -> &str {
+    file.rsplit_once('\\').map_or(file, |(folder, _)| folder)
+}
+
 fn older_copy_label(copy: &OlderCopy, texts: &Texts) -> String {
     let place = match copy.version {
         Some(version) => texts.copy_at.replace(VERSION, &version.to_string()),
@@ -210,16 +245,6 @@ fn older_copy_label(copy: &OlderCopy, texts: &Texts) -> String {
     };
 
     place.replace(PATH, &copy.path) + ["", texts.copy_updates_itself][usize::from(copy.updates_itself)]
-}
-
-fn megabytes_a_minute(settings: &Settings) -> u64 {
-    u64::from(settings.recording_plan(FULL_HD).bitrate + settings.sound_bitrate()) * SECONDS_PER_MINUTE
-        / BITS_PER_BYTE
-        / BYTES_PER_MEGABYTE
-}
-
-fn content_width(scale: Scale) -> i32 {
-    scale.px(CONTENT_WIDTH) - 2 * scale.px(PADDING)
 }
 
 pub fn slider_track(slider: Rect, scale: Scale) -> Rect {
@@ -270,7 +295,11 @@ struct KeyHint {
 
 impl KeyHint {
     fn of(tip: &'static str) -> KeyHint {
-        let (name, key) = name_and_key(tip);
+        KeyHint::named(name_and_key(tip).0, tip)
+    }
+
+    fn named(name: &'static str, tip: &'static str) -> KeyHint {
+        let key = name_and_key(tip).1;
 
         KeyHint {
             name,
@@ -279,15 +308,34 @@ impl KeyHint {
     }
 }
 
-type Toggle<'a> = (&'a str, &'a str, Switch, bool);
+#[derive(Clone, Copy)]
+struct Toggle<'a> {
+    title: &'a str,
+    hint: &'a str,
+    switch: Switch,
+    is_on: bool,
+}
+
+impl<'a> Toggle<'a> {
+    fn new((title, hint): (&'a str, &'a str), switch: Switch, is_on: bool) -> Toggle<'a> {
+        Toggle { title, hint, switch, is_on }
+    }
+}
+
+struct Choice<'a> {
+    title: &'a str,
+    hint: &'a str,
+    field: Field,
+}
 
 struct HotkeyRow<'a> {
-    top: i32,
+    row: Rect,
     index: usize,
     name: &'a str,
     keycaps: &'a [String],
     is_recording: bool,
-    warning: Option<String>,
+    warning: Option<&'a str>,
+    is_by_windows: bool,
 }
 
 impl Page<'_> {
@@ -310,45 +358,52 @@ impl Page<'_> {
         }
     }
 
-    fn heading_row(&self) -> Rect {
-        Rect {
-            left: self.px(CONTENT_LEFT),
-            top: self.px(HEADING_TOP),
-            right: self.px(WIDTH - PADDING),
-            bottom: self.px(HEADING_TOP + HEADING_HEIGHT),
-        }
-    }
-
     fn heading(&mut self, text: &str) {
-        self.text(self.heading_row(), text, TextStyle::Heading);
+        let area = Rect {
+            left: self.left,
+            top: self.px(HEADING_TOP),
+            right: self.left + self.width,
+            bottom: self.px(HEADING_TOP + HEADING_HEIGHT),
+        };
+
+        self.text(area, text, TextStyle::Heading);
     }
 
-    fn toggles(&mut self, card: Rect, first: i32, toggles: &[Toggle]) {
-        for (index, toggle) in (first..).zip(toggles) {
-            self.toggle(self.row_at(card, index), toggle);
+    pub(super) fn group(&mut self, top: i32, label: &str, heights: &[i32]) -> Rows {
+        self.group_spaced(top, GAP, (label, heights))
+    }
+
+    fn group_spaced(&mut self, top: i32, gap: i32, (label, heights): (&str, &[i32])) -> Rows {
+        let label = self.group_label(top, label);
+
+        self.rows(label.bottom + self.px(gap), heights)
+    }
+
+    pub(super) fn after_a_space(&self, card: Rect, gap: i32) -> i32 {
+        card.bottom + self.px(2 * gap + GROUP_SPACE)
+    }
+
+    fn toggles(&mut self, rows: &[Rect], toggles: &[Toggle]) {
+        for (row, toggle) in rows.iter().zip(toggles) {
+            self.toggle(*row, toggle);
         }
     }
 
-    fn toggle(&mut self, row: Rect, &(title, hint, switch, is_on): &Toggle) {
-        self.row_text(row, title, hint);
-        self.reset_after_title(row, title, Some(Field::Switch(switch)));
-        self.switch(row, Control::Switch(switch), is_on);
+    fn toggle(&mut self, row: Rect, toggle: &Toggle) {
+        let words = Words::new(toggle.title, &[toggle.hint]);
+        self.row_with_switch(row, &words, Control::Switch(toggle.switch), toggle.is_on);
     }
 
-    fn reset_after_title(&mut self, row: Rect, title: &str, field: Option<Field>) {
-        let line = self.card_line(row, TITLE_TOP, TITLE_HEIGHT);
+    fn reset_after_title(&mut self, row: Rect, title: &str, field: Field) {
+        let line = self.title_line(row, 1);
         self.reset_after(line, line.left + self.width_of(title, TITLE_TEXT), field);
     }
 
-    fn reset_after(&mut self, line: Rect, end: i32, field: Option<Field>) {
-        let Some(field) = field.filter(|field| !self.settings.is_default(*field)) else {
+    fn reset_after(&mut self, line: Rect, end: i32, field: Field) {
+        if self.settings.is_default(field) {
             return;
-        };
+        }
 
-        self.reset_button(line, end, Control::Reset(field));
-    }
-
-    fn reset_button(&mut self, line: Rect, end: i32, control: Control) {
         let side = self.px(RESET_SIZE);
 
         let corner = Point {
@@ -356,110 +411,144 @@ impl Page<'_> {
             y: line.top + (line.height() - side) / 2,
         };
 
-        self.add(Rect::sized(corner, Size { width: side, height: side }), Look::Reset, Some(control));
-    }
-
-    fn startup_row(&mut self, row: Rect, is_on: bool, texts: &Texts) {
-        self.row_text(row, texts.startup, texts.startup_hint);
-        let line = self.card_line(row, TITLE_TOP, TITLE_HEIGHT);
-
-        if is_on != STARTS_WITH_WINDOWS_BY_DEFAULT {
-            self.reset_button(line, line.left + self.width_of(texts.startup, TITLE_TEXT), Control::ResetStartup);
-        }
-
-        self.switch(row, Control::Startup, is_on);
+        self.add(Rect::sized(corner, Size { width: side, height: side }), Look::Reset, Some(Control::Reset(field)));
     }
 
     fn general(&mut self, state: &PageState, texts: &Texts) {
         let settings = state.settings;
-        let app = self.group(self.px(PANEL_TOP), texts.app_group, APP_ROWS);
-        let language = self.row_at(app, 0);
-        self.row_text(language, texts.language, texts.language_hint);
-        self.reset_after_title(language, texts.language, Some(Field::Language));
-        self.languages(language, settings.language);
-
-        self.startup_row(self.row_at(app, 1), state.starts_with_windows, texts);
-        let after = self.group(self.next_group_top(app), texts.after_group, AFTER_ROWS);
+        let app = self.group(self.px(CONTENT_TOP + GAP), texts.app_group, &[ROW_HEIGHT; 2]);
+        self.language_row(app.rows[0], texts);
+        self.startup_row(app.rows[1], state.startup, texts);
+        let after = self.group(self.after_a_space(app.card, GAP), texts.after_group, &[ROW_HEIGHT; 2]);
 
         let toggles = [
-            (texts.shows_copy, texts.shows_copy_hint, Switch::ShowsCopy, settings.shows_copy),
-            (texts.keeps_copies, texts.keeps_copies_hint, Switch::KeepsCopies, settings.keeps_copies),
-            (texts.keeps_drawings, texts.keeps_drawings_hint, Switch::KeepsDrawings, settings.keeps_drawings),
-            (texts.notifies, texts.notifies_hint, Switch::Notifies, settings.notifies),
+            Toggle::new((texts.shows_copy, texts.shows_copy_hint), Switch::ShowsCopy, settings.shows_copy),
+            Toggle::new((texts.notifies, texts.notifies_hint), Switch::Notifies, settings.notifies),
         ];
 
-        self.toggles(after, 0, &toggles);
+        self.toggles(&after.rows, &toggles);
     }
 
-    fn capturing(&mut self, settings: &Settings, texts: &Texts) {
-        let card = self.rows(self.px(PANEL_TOP), CAPTURE_ROWS);
-        let loupe_hint = [texts.shows_loupe_hint, ""][usize::from(settings.shows_loupe)];
+    fn capturing(&mut self, state: &PageState, texts: &Texts) {
+        let settings = state.settings;
+        let area = self.group(self.px(CONTENT_TOP + GAP), texts.area_group, &[ROW_HEIGHT; 5]);
+        let on = Toggle::new;
 
         let toggles = [
-            (texts.remembers_area, texts.remembers_area_hint, Switch::RemembersArea, settings.remembers_area),
-            (texts.shows_loupe, loupe_hint, Switch::ShowsLoupe, settings.shows_loupe),
-            (texts.captures_cursor, texts.captures_cursor_hint, Switch::CapturesCursor, settings.captures_cursor),
-            (texts.detects_elements, texts.detects_elements_hint, Switch::DetectsElements, settings.detects_elements),
+            on((texts.remembers_area, texts.remembers_area_hint), Switch::RemembersArea, settings.remembers_area),
+            on((texts.shows_loupe, texts.shows_loupe_hint), Switch::ShowsLoupe, settings.shows_loupe),
+            on((texts.captures_cursor, texts.captures_cursor_hint), Switch::CapturesCursor, settings.captures_cursor),
+            on(
+                (texts.detects_elements, texts.detects_elements_hint),
+                Switch::DetectsElements,
+                settings.detects_elements,
+            ),
+            on((texts.shrinks_zoomed, texts.shrinks_zoomed_hint), Switch::ShrinksZoomed, settings.shrinks_zoomed),
         ];
 
-        self.toggles(card, 0, &toggles);
-
-        if settings.shows_loupe {
-            self.loupe_color(self.row_at(card, LOUPE_ROW), settings.color_format, texts);
+        for (row, toggle) in area.rows.iter().zip(&toggles) {
+            match toggle.switch {
+                Switch::ShowsLoupe if toggle.is_on => self.loupe(*row, toggle, texts),
+                _ => self.toggle(*row, toggle),
+            }
         }
 
-        self.all_captures(self.next_group_top(card), texts);
+        self.recent_captures(area.card.bottom + self.px(GAP), state, texts);
     }
 
-    fn all_captures(&mut self, top: i32, texts: &Texts) {
-        let card = self.rows(top, 1);
-        let lines = [(texts.recent_menu, TextStyle::Title), (texts.recent_hint, TextStyle::Hint)];
+    fn recent_captures(&mut self, top: i32, state: &PageState, texts: &Texts) {
+        let settings = state.settings;
+        let recent = self.group(top, texts.recent_menu, &[ROW_HEIGHT; 3]);
+        let words = Words::new(texts.latest_captures, &[texts.recent_hint]);
+        self.row_with_button(recent.rows[0], &words, RowButton::new(texts.all_captures_menu, Control::AllCaptures));
+        let copies =
+            Toggle::new((texts.keeps_copies, texts.keeps_copies_hint), Switch::KeepsCopies, settings.keeps_copies);
+        self.kept_row(recent.rows[1], &copies, state, texts);
+        let hints = (texts.keeps_drawings, texts.keeps_drawings_hint);
+        let drawings = Toggle::new(hints, Switch::KeepsDrawings, settings.keeps_drawings);
+        self.kept_row(recent.rows[2], &drawings, state, texts);
+    }
 
-        let button = RowButton {
-            glyph: None,
-            label: texts.all_captures_menu,
-            control: Some(Control::AllCaptures),
+    fn kept_row(&mut self, row: Rect, toggle: &Toggle, state: &PageState, texts: &Texts) {
+        if state.asking != Some(toggle.switch) {
+            self.toggle(row, toggle);
+            return;
+        }
+
+        let warning = match toggle.switch {
+            Switch::KeepsCopies => texts.recycles_copies[usize::from(state.kept_copies != 1)],
+            _ => texts.erases_drawings,
         };
 
-        self.row_with_button(card, lines, &button);
+        let warning = warning.replace(PLACEHOLDER, &state.kept_copies.to_string());
+        let words = Words::new(toggle.title, &[&warning]).styled(TextStyle::Warning);
+        let look = Look::SoftDangerButton(texts.turn_off_and_delete.into());
+        self.row_with_button(row, &words, RowButton { look, control: Some(Control::Switch(toggle.switch)) });
+    }
+
+    fn loupe(&mut self, row: Rect, toggle: &Toggle, texts: &Texts) {
+        let switch = self.switch_area(row);
+        let before_switch = Rect {
+            right: switch.left - self.px(TRAILING_GAP) + self.px(CARD_PADDING),
+            ..row
+        };
+        let chosen = self.settings.color_format;
+        let label = |format: ColorFormat| COLOR_FORMAT_LABELS[format as usize];
+        let option = |format: ColorFormat| (Control::ColorFormat(format), label(format), format == chosen);
+        let options = COLOR_FORMATS.map(option);
+        self.words_beside(self.segments_area(before_switch, &options), row, &Words::new(toggle.title, &[""]));
+        let example = texts.loupe_color.replace(PLACEHOLDER, &chosen.write(EXAMPLE_COLOR));
+        let line = self.example_color(row, &example);
+        self.reset_after(line, line.left + self.width_of(&example, SMALL_TEXT), Field::ColorFormat);
+        self.segments(before_switch, &options);
+        self.add(switch, Look::Switch(toggle.is_on), Some(Control::Switch(toggle.switch)));
+    }
+
+    fn example_color(&mut self, row: Rect, example: &str) -> Rect {
+        let line = self.hint_line(row, 1, 0);
+        let side = self.px(SWATCH_SIZE);
+        let corner = Point { x: line.left, y: line.top + (line.height() - side) / 2 };
+        self.add(Rect::sized(corner, Size { width: side, height: side }), Look::Swatch(EXAMPLE_COLOR), None);
+        let text = Rect { left: corner.x + side + self.px(SWATCH_GAP), ..line };
+        self.text(text, example, TextStyle::Hint);
+
+        text
     }
 
     fn about(&mut self, state: &PageState, texts: &Texts) {
-        let settings = &state.settings;
-        let updates = self.rows(self.px(PANEL_TOP), UPDATE_ROWS + i32::from(settings.checks_updates));
-        self.version_row(self.row_at(updates, 0), state, texts);
+        let settings = state.settings;
+        let count = 2 + usize::from(settings.checks_updates);
+        let updates = self.rows(self.px(CONTENT_TOP + GAP), &[ROW_HEIGHT; 3][..count]);
+        self.version_row(updates.rows[0], state, texts);
+        let checks = (texts.checks_updates, texts.checks_updates_hint);
+        let installs = (texts.installs_updates, texts.installs_updates_hint);
 
         let toggles = [
-            (texts.checks_updates, texts.checks_updates_hint, Switch::ChecksUpdates, settings.checks_updates),
-            (texts.installs_updates, texts.installs_updates_hint, Switch::InstallsUpdates, settings.installs_updates),
+            Toggle::new(checks, Switch::ChecksUpdates, settings.checks_updates),
+            Toggle::new(installs, Switch::InstallsUpdates, settings.installs_updates),
         ];
 
-        self.toggles(updates, 1, &toggles[..1 + usize::from(settings.checks_updates)]);
-        let news = self.news(self.next_group_top(updates), texts);
-        self.copies(self.next_group_top(news), state.about, texts);
+        self.toggles(&updates.rows[1..], &toggles);
+        let news = self.news(self.after_a_space(updates.card, GAP), texts);
+        self.copies(self.after_a_space(news, GAP), state.about, texts);
     }
 
     fn version_row(&mut self, row: Rect, state: &PageState, texts: &Texts) {
-        let line = update_line(state.update, state.about, texts);
-
-        let button = RowButton {
-            glyph: Some(Glyph::Refresh),
-            label: &line.button,
-            control: line.control,
-        };
-
+        let line = UpdateLine::of(state, texts);
         let title = format!("{APP_NAME} {BUILD_NAME}");
-        self.row_with_button(row, [(&title, TextStyle::Title), (&line.hint, line.style)], &button);
+        self.row_with_button(row, &Words::new(&title, &[&line.hint]).styled(line.style), line.button);
     }
 
     fn news(&mut self, top: i32, texts: &Texts) -> Rect {
         let title = texts.news_group.replace(PLACEHOLDER, &Version::of_this_build().to_string());
-        let card_top = self.group_label(top, &title);
-        let height = texts.news.len() as i32 * NEWS_ROW_HEIGHT + 2 * NEWS_PADDING;
-        let card = self.card(card_top, self.px(height));
+        let label = self.group_label(top, &title);
+        let last = (texts.news.len() - 1) as f32 * NEWS_STEP;
+        let height = self.scale.exact_px(last) as i32 + self.px(NEWS_LINE + 2 * NEWS_PADDING);
+        let card = self.card(label.bottom + self.px(GAP), height);
 
-        for (index, news) in (0..).zip(texts.news) {
-            let line = self.card_line(card, NEWS_PADDING + index * NEWS_ROW_HEIGHT, NEWS_ROW_HEIGHT);
+        for (index, news) in texts.news.into_iter().enumerate() {
+            let top = card.top + self.px(NEWS_PADDING) + self.scale.exact_px(index as f32 * NEWS_STEP) as i32;
+            let line = self.inner_line(card, top, NEWS_LINE);
             let side = self.px(GLYPH_SIZE);
             let corner = Point { x: line.left, y: line.top + (line.height() - side) / 2 };
             let mark = Rect::sized(corner, Size { width: side, height: side });
@@ -470,356 +559,394 @@ impl Page<'_> {
         card
     }
 
+    fn inner_line(&self, card: Rect, top: i32, height: i32) -> Rect {
+        Rect {
+            left: card.left + self.px(CARD_PADDING),
+            top,
+            right: card.right - self.px(CARD_PADDING),
+            bottom: top + self.px(height),
+        }
+    }
+
     fn copies(&mut self, top: i32, about: &About, texts: &Texts) {
-        let card = self.group(top, texts.computer_group, 1 + i32::from(about.older_copy.is_some()));
+        let count = 1 + usize::from(about.older_copy.is_some());
+        let card = self.group(top, texts.computer_group, &[ROW_HEIGHT; 2][..count]);
 
         let show = RowButton {
-            glyph: Some(Glyph::Folder),
-            label: texts.show_in_folder,
+            look: Look::GlyphButton(Glyph::Folder, texts.show_in_folder.into()),
             control: Some(Control::ShowThisCopy),
         };
 
-        let this = [(texts.this_copy, TextStyle::Title), (&about.this_copy, TextStyle::Path)];
-        self.row_with_button(self.row_at(card, 0), this, &show);
+        let this = Words::new(texts.this_copy, &[folder_of(&about.this_copy)]).styled(TextStyle::Path);
+        self.row_with_button(card.rows[0], &this, show);
 
         let Some(older) = &about.older_copy else {
             return;
         };
 
-        let update = RowButton {
-            glyph: None,
-            label: texts.update_copy,
-            control: Some(Control::UpdateOlderCopy),
-        };
-
         let place = older_copy_label(older, texts);
-        let older = [(texts.older_copy, TextStyle::Title), (place.as_str(), TextStyle::Path)];
-        self.row_with_button(self.row_at(card, 1), older, &update);
-    }
-
-    fn loupe_color(&mut self, row: Rect, chosen: ColorFormat, texts: &Texts) {
-        let example = texts.loupe_color.replace(PLACEHOLDER, &chosen.write(EXAMPLE_COLOR));
-        let line = self.example_color(row, &example);
-        self.reset_after(line, line.left + self.width_of(&example, SMALL_TEXT), Some(Field::ColorFormat));
-        let switch = self.trailing(row, self.size(SWITCH.width, SWITCH.height));
-        let before_switch = Rect {
-            right: switch.left - self.px(TRAILING_GAP) + self.px(CARD_PADDING),
-            ..row
-        };
-        let label = |format: ColorFormat| COLOR_FORMAT_LABELS[format as usize];
-        let option = |format: ColorFormat| (Control::ColorFormat(format), label(format), format == chosen);
-        self.segments(before_switch, &COLOR_FORMATS.map(option));
+        let words = Words::new(texts.older_copy, &[&place]).styled(TextStyle::Path);
+        self.row_with_button(card.rows[1], &words, RowButton::new(texts.update_copy, Control::UpdateOlderCopy));
     }
 
     fn hotkeys(&mut self, state: &PageState, texts: &Texts) {
-        let height = texts.hotkeys.len() as i32 * self.px(HOTKEY_ROW_HEIGHT);
-        let card = self.card(self.px(PANEL_TOP), height);
-        let mut top = card.top;
+        let warnings: [Option<&str>; 4] = std::array::from_fn(|index| match state.recording == Some(index) {
+            true => state.wants_a_modifier.then_some(texts.letter_alone),
+            false => state.taken[index].as_ref().map(|warning| warning.text.as_str()),
+        });
 
-        for (index, name) in texts.hotkeys.into_iter().enumerate() {
-            let row = HotkeyRow {
-                top,
+        let heights = warnings.map(|warning| [HOTKEY_ROW, HOTKEY_ROW_WITH_HINT][usize::from(warning.is_some())]);
+        let card = self.rows(self.px(CONTENT_TOP + HOTKEYS_GAP), &heights);
+
+        for (index, row) in card.rows.iter().enumerate() {
+            let hotkey = HotkeyRow {
+                row: *row,
                 index,
-                name,
+                name: texts.hotkeys[index],
                 keycaps: &state.hotkeys[index],
                 is_recording: state.recording == Some(index),
-                warning: state.taken[index].as_ref().map(|hotkey| format!("{hotkey} {}", texts.hotkey_refused)),
+                warning: warnings[index],
+                is_by_windows: state.taken[index].as_ref().is_some_and(|warning| warning.is_by_windows),
             };
 
-            self.hotkey_row(card, &row, texts);
-            top += self.px(HOTKEY_ROW_HEIGHT);
+            self.hotkey_row(&hotkey, texts);
         }
 
-        let drawing = DRAWING_TOOLS.map(|tool| KeyHint::of(tool_tip(tool, texts)));
-        let card = self.key_hints(self.next_group_top(card), texts.drawing_keys_group, &drawing);
+        self.key_lists(card.card.bottom + self.px(HOTKEYS_GAP), texts);
+    }
+
+    fn key_lists(&mut self, top: i32, texts: &Texts) {
+        let gap = self.px(HOTKEYS_GAP);
+        let note = Rect {
+            bottom: top + self.px(HOTKEYS_NOTE_HEIGHT),
+            ..self.full_width(top)
+        };
+        self.text(note, texts.hotkeys_note, TextStyle::Hint);
+        let mut drawing: Vec<KeyHint> = DRAWING_TOOLS.map(|tool| KeyHint::of(tool_tip(tool, texts))).into();
+        drawing.push(KeyHint::named(texts.select_key, texts.select));
+        let label = self.group_label(note.bottom + gap, texts.drawing_keys_group);
+        let card = self.key_hints(label.bottom + gap, DRAWING_COLUMNS, &drawing);
 
         let capturing = [
             KeyHint { name: name_and_key(texts.copy).0, keys: vec![COPY_KEY] },
+            KeyHint::of(texts.save),
+            KeyHint::of(texts.copy_text),
             KeyHint::of(texts.pin),
             KeyHint { name: texts.last_area, keys: vec![LAST_AREA_KEY] },
-            KeyHint::of(texts.undo),
             KeyHint::of(texts.measure),
-            KeyHint::of(texts.backdrop),
-            KeyHint::of(texts.join.tool),
-            KeyHint::of(texts.strip.tool),
         ];
 
-        self.key_hints(self.next_group_top(card), texts.capture_keys_group, &capturing);
+        let label = self.group_label(card.bottom + gap, texts.capture_keys_group);
+        let card = self.key_hints(label.bottom + gap, CAPTURE_COLUMNS, &capturing);
+        let tips = [texts.backdrop, texts.join.tool, texts.strip.tool];
+        let editing: Vec<_> =
+            texts.editor_keys.into_iter().zip(tips).map(|(name, tip)| KeyHint::named(name, tip)).collect();
+        let label = self.noted_group_label(card.bottom + gap, texts.editor_keys_group, texts.editor_keys_hint);
+        self.key_hints(label.bottom + gap, EDITOR_COLUMNS, &editing);
     }
 
-    fn key_hints(&mut self, top: i32, label: &str, hints: &[KeyHint]) -> Rect {
-        let rows = (hints.len() as i32 + KEY_COLUMNS - 1) / KEY_COLUMNS;
-        let card_top = self.group_label(top, label);
-        let card = self.card(card_top, self.px(rows * KEY_ROW_HEIGHT + 2 * KEY_CARD_PADDING));
-        let gap = self.px(KEY_COLUMN_GAP);
-        let width = (card.width() - 2 * self.px(CARD_PADDING) - (KEY_COLUMNS - 1) * gap) / KEY_COLUMNS;
-        let size = Size { width, height: self.px(KEY_ROW_HEIGHT) };
+    fn noted_group_label(&mut self, top: i32, label: &str, note: &str) -> Rect {
+        let area = self.group_label(top, label);
+        let left = area.left + self.width_of(label, BUTTON_TEXT) + self.px(NOTE_GAP);
+        self.text(Rect { left, ..area }, note, TextStyle::Note);
 
-        for (index, hint) in (0..).zip(hints) {
+        area
+    }
+
+    fn full_width(&self, top: i32) -> Rect {
+        Rect {
+            left: self.left,
+            top,
+            right: self.left + self.width,
+            bottom: top,
+        }
+    }
+
+    fn key_hints(&mut self, top: i32, columns: usize, hints: &[KeyHint]) -> Rect {
+        let rows = hints.len().div_ceil(columns);
+        let scale = self.scale;
+        let row_top = |row: usize| scale.exact_px(row as f32 * KEY_ROW_STEP).round() as i32;
+        let height = scale.exact_px(SMALL_KEY_HEIGHT).round() as i32;
+        let (padding, gap) = (self.px(KEY_CARD_PADDING), self.px(KEY_COLUMN_GAP));
+        let card = self.card(top, row_top(rows - 1) + height + 2 * padding);
+        let inner = self.inner_line(card, card.top + padding, 0);
+        let width = (inner.width() - (columns as i32 - 1) * gap) / columns as i32;
+
+        for (index, hint) in hints.iter().enumerate() {
+            let column = (index % columns) as i32;
+
             let corner = Point {
-                x: card.left + self.px(CARD_PADDING) + index % KEY_COLUMNS * (width + gap),
-                y: card.top + self.px(KEY_CARD_PADDING) + index / KEY_COLUMNS * size.height,
+                x: inner.left + column * (width + gap),
+                y: inner.top + row_top(index / columns),
             };
 
-            self.key_hint(Rect::sized(corner, size), hint);
+            self.key_hint(Rect::sized(corner, Size { width, height }), hint);
         }
 
         card
     }
 
     fn key_hint(&mut self, row: Rect, hint: &KeyHint) {
-        let keys_left = self.keycaps(row, row.right, &hint.keys);
-        self.text(Rect { right: keys_left - self.px(TRAILING_GAP), ..row }, hint.name, TextStyle::Title);
-    }
-
-    fn hotkey_row(&mut self, card: Rect, hotkey: &HotkeyRow, texts: &Texts) {
-        let top = hotkey.top;
-        let row = Rect { top, bottom: top + self.px(HOTKEY_ROW_HEIGHT), ..card };
-
-        if hotkey.index > 0 {
-            self.divider_above(row);
-        }
-
-        let button_width = self.button_width(texts.change_hotkey);
-        let button = self.trailing(row, Size { width: button_width, height: self.px(BUTTON_HEIGHT) });
-        let control = Some(Control::ChangeHotkey(hotkey.index));
-        self.add(button, Look::Button(texts.change_hotkey.into()), control);
-        let keys_left = self.hotkey_keys(row, button.left - self.px(TRAILING_GAP), hotkey, texts);
-
-        let label = Rect {
-            left: row.left + self.px(CARD_PADDING),
-            right: keys_left - self.px(TRAILING_GAP),
-            ..row
-        };
-
-        let name = self.hotkey_name(label, hotkey);
-        let field = (!hotkey.is_recording).then_some(Field::Hotkey(hotkey.index));
-        self.reset_after(name, name.left + self.width_of(hotkey.name, TITLE_TEXT), field);
-    }
-
-    fn hotkey_keys(&mut self, row: Rect, right: i32, hotkey: &HotkeyRow, texts: &Texts) -> i32 {
-        if hotkey.is_recording {
-            return self.keycap(row, right, texts.press_keys, Look::Prompt);
-        }
-
-        self.keycaps(row, right, hotkey.keycaps)
-    }
-
-    fn keycaps<T: AsRef<str>>(&mut self, row: Rect, right: i32, keys: &[T]) -> i32 {
         let gap = self.px(KEY_GAP);
+        let size = self.scale.exact_px(SMALL_KEY_TEXT).round() as i32;
 
-        keys.iter().rev().fold(right, |right, key| self.keycap(row, right, key.as_ref(), Look::Key) - gap) + gap
+        let left = hint.keys.iter().rev().fold(row.right + gap, |right, key| {
+            let width = self.measure.measure(key, size).width + 2 * self.px(SMALL_KEY_PADDING);
+            let area = Rect { left: right - gap - width, right: right - gap, ..row };
+            self.add(area, Look::SmallKey((*key).into()), None);
+
+            area.left
+        });
+
+        self.text(Rect { right: left - gap, ..row }, hint.name, TextStyle::KeyName);
     }
 
-    fn keycap(&mut self, row: Rect, right: i32, text: &str, look: fn(String) -> Look) -> i32 {
-        let height = self.px(KEY_HEIGHT).min(row.height() - self.px(KEY_ROW_GAP));
-        let width = (self.width_of(text, SMALL_TEXT) + 2 * self.px(KEY_PADDING)).max(height);
-        let corner = Point { x: right - width, y: row.top + (row.height() - height) / 2 };
-        self.add(Rect::sized(corner, Size { width, height }), look(text.into()), None);
+    fn hotkey_row(&mut self, hotkey: &HotkeyRow, texts: &Texts) {
+        let trailing = match hotkey.is_recording {
+            true => self.prompt(hotkey.row, texts),
+            false => self.hotkey_keys(hotkey, texts),
+        };
 
-        corner.x
+        let hints: Vec<&str> = hotkey.warning.into_iter().collect();
+        self.words_beside(trailing, hotkey.row, &Words::new(hotkey.name, &hints).styled(TextStyle::Warning));
+
+        if !hotkey.is_recording {
+            let name = self.title_line(hotkey.row, hints.len());
+            let end = name.left + self.width_of(hotkey.name, TITLE_TEXT);
+            self.reset_after(name, end, Field::Hotkey(hotkey.index));
+        }
     }
 
-    fn hotkey_name(&mut self, label: Rect, hotkey: &HotkeyRow) -> Rect {
-        let Some(warning) = &hotkey.warning else {
-            self.text(label, hotkey.name, TextStyle::Title);
-            return label;
+    fn prompt(&mut self, row: Rect, texts: &Texts) -> Rect {
+        let width = self.width_of(texts.press_keys, BUTTON_TEXT) + 2 * self.px(PROMPT_PADDING);
+        let area = self.trailing(row, Size { width, height: self.px(PROMPT_HEIGHT) });
+        self.add(area, Look::Prompt(texts.press_keys.into()), None);
+
+        area
+    }
+
+    fn hotkey_keys(&mut self, hotkey: &HotkeyRow, texts: &Texts) -> Rect {
+        let change = Control::ChangeHotkey(hotkey.index);
+
+        let button = match hotkey.is_by_windows {
+            true => RowButton::new(texts.open_in_windows, Control::FreePrintScreen),
+            false => RowButton::new(texts.change_hotkey, change),
         };
 
-        let top = label.top + self.px(STACKED_TEXT_TOP);
-        let name = Rect { top, bottom: top + self.px(TITLE_HEIGHT), ..label };
-        self.text(name, hotkey.name, TextStyle::Title);
-
-        let below = Rect {
-            top: name.bottom,
-            bottom: name.bottom + self.px(HINT_HEIGHT),
-            ..label
+        let area = self.button_area(hotkey.row, &button);
+        self.button(area, button);
+        let right = area.left - self.px(HOTKEY_BUTTON_GAP);
+        let keys = Rect {
+            left: self.keycaps(hotkey.row, right, hotkey.keycaps, texts),
+            right,
+            ..area
         };
 
-        self.text(below, warning, TextStyle::Warning);
+        if hotkey.is_by_windows {
+            self.add(keys, Look::PressArea, Some(change));
+        }
 
-        name
+        keys
+    }
+
+    fn keycaps(&mut self, row: Rect, right: i32, keys: &[String], texts: &Texts) -> i32 {
+        if keys.is_empty() {
+            let left = right - self.width_of(texts.no_hotkey, SMALL_TEXT);
+            self.text(Rect { left, right, ..row }, texts.no_hotkey, TextStyle::Hint);
+
+            return left;
+        }
+
+        let gap = self.px(KEY_GAP);
+        let height = self.px(KEY_HEIGHT);
+
+        keys.iter().rev().fold(right + gap, |right, key| {
+            let width = self.width_of(key, SMALL_TEXT) + 2 * self.px(KEY_PADDING);
+            let corner = Point {
+                x: right - gap - width,
+                y: row.top + (row.height() - height) / 2,
+            };
+            self.add(Rect::sized(corner, Size { width, height }), Look::Key(key.clone()), None);
+
+            corner.x
+        })
     }
 
     fn saving(&mut self, state: &PageState, texts: &Texts) {
-        let place = self.group(self.px(PANEL_TOP), texts.where_group, WHERE_ROWS);
-        let (title, hint) = (texts.asks_where_to_save, texts.asks_where_to_save_hint);
-        self.toggle(self.row_at(place, 0), &(title, hint, Switch::AsksWhereToSave, state.settings.asks_where_to_save));
-        self.folder(self.row_at(place, 1), state, texts);
-        self.file(self.next_group_top(place), state, texts);
+        let place = self.group(self.px(CONTENT_TOP + GAP), texts.where_group, &[ROW_HEIGHT; 2]);
+        let asks = (texts.asks_where_to_save, texts.asks_where_to_save_hint);
+        self.toggle(place.rows[0], &Toggle::new(asks, Switch::AsksWhereToSave, state.settings.asks_where_to_save));
+        self.folder(place.rows[1], state, texts);
+        let top = self.after_a_space(place.card, GAP);
+        let file = self.group(top, texts.file_group, &[FILE_NAME_HEIGHT, ROW_HEIGHT, ROW_HEIGHT]);
+        self.file_name(file.rows[0], state, texts);
+        let choice = Choice {
+            title: texts.image_format,
+            hint: texts.image_format_hint,
+            field: Field::Format,
+        };
+        let chosen = state.settings.format;
+        let option = |format: ImageFormat| (Control::Format(format), FORMAT_LABELS[format as usize], format == chosen);
+        self.choice(file.rows[1], &choice, &IMAGE_FORMATS.map(option));
+        self.jpeg_quality(file.rows[2], state, texts);
     }
 
-    fn file(&mut self, top: i32, state: &PageState, texts: &Texts) {
-        let card_top = self.group_label(top, texts.file_group);
-        let card = self.card(card_top, self.px(FILE_NAME_HEIGHT + FILE_ROWS * ROW_HEIGHT));
-        self.file_name(card, state, texts);
-        let below_name = Rect { top: card.top + self.px(FILE_NAME_HEIGHT), ..card };
-        let [format, quality, shrinking] = [0, 1, 2].map(|index| self.row_at(below_name, index));
+    fn choice(&mut self, row: Rect, choice: &Choice, options: &[(Control, &str, bool)]) {
+        self.words_beside(self.segments_area(row, options), row, &Words::new(choice.title, &[choice.hint]));
+        self.reset_after_title(row, choice.title, choice.field);
+        self.segments(row, options);
+    }
 
-        for row in [format, quality, shrinking] {
-            self.divider_above(row);
+    fn folder(&mut self, row: Rect, state: &PageState, texts: &Texts) {
+        if !state.settings.asks_where_to_save {
+            let words = Words::new(texts.folder, &[state.folder]).styled(TextStyle::Path);
+            self.folder_row(row, &words, (Field::Folder, Control::Folder), texts);
+            return;
         }
 
-        self.image_format(format, state.settings.format, texts);
-        self.jpeg_quality(quality, state, texts);
-        let (title, hint) = (texts.shrinks_zoomed, texts.shrinks_zoomed_hint);
-        self.toggle(shrinking, &(title, hint, Switch::ShrinksZoomed, state.settings.shrinks_zoomed));
+        let button = RowButton {
+            look: Look::Button(texts.change_folder.into()),
+            control: None,
+        };
+        self.row_with_button(row, &Words::new(texts.folder, &[texts.folder_when_asking]).dimmed(), button);
     }
 
-    fn image_format(&mut self, row: Rect, chosen: ImageFormat, texts: &Texts) {
-        self.row_text(row, texts.image_format, texts.image_format_hint);
-        self.reset_after_title(row, texts.image_format, Some(Field::Format));
-        let option = |format: ImageFormat| (Control::Format(format), FORMAT_LABELS[format as usize], format == chosen);
-        self.segments(row, &IMAGE_FORMATS.map(option));
+    fn folder_row(&mut self, row: Rect, words: &Words, (field, change): (Field, Control), texts: &Texts) {
+        self.row_with_button(row, words, RowButton::new(texts.change_folder, change));
+        self.reset_after_title(row, words.title.0, field);
     }
 
     fn recording(&mut self, state: &PageState, texts: &Texts) {
         let settings = state.settings;
-        let video = self.group(self.px(PANEL_TOP), texts.video_group, VIDEO_ROWS);
-        let [quality, rate, format, encoder, smaller, clicks, folder] =
-            [0, 1, 2, 3, 4, 5, 6].map(|index| self.row_at(video, index));
-
-        let hint = texts.video_quality_hint.replace(PLACEHOLDER, &megabytes_a_minute(settings).to_string());
-        self.row_text(quality, texts.video_quality, &hint);
-        self.reset_after_title(quality, texts.video_quality, Some(Field::VideoQuality));
-        let chosen = settings.video_quality;
-        let option = |quality: VideoQuality| {
-            (Control::VideoQuality(quality), texts.video_qualities[quality as usize], quality == chosen)
-        };
-        self.segments(quality, &VIDEO_QUALITIES.map(option));
-
-        self.row_text(rate, texts.video_rate, texts.video_rate_hint);
-        self.reset_after_title(rate, texts.video_rate, Some(Field::VideoRate));
-        let chosen = settings.video_rate;
-        let option = |rate: FrameRate| (Control::VideoRate(rate), FRAME_RATE_LABELS[rate as usize], rate == chosen);
-        self.segments(rate, &FRAME_RATES.map(option));
-
-        self.row_text(format, texts.video_format, texts.video_format_hint);
-        self.reset_after_title(format, texts.video_format, Some(Field::VideoFormat));
-        let chosen = settings.video_format;
-        let option = |format: VideoFormat| {
-            (Control::VideoFormat(format), VIDEO_FORMAT_LABELS[format as usize], format == chosen)
-        };
-        self.segments(format, &VIDEO_FORMATS.map(option));
-
-        self.row_text(encoder, texts.video_encoder, texts.video_encoder_hint);
-        self.reset_after_title(encoder, texts.video_encoder, Some(Field::VideoEncoder));
-        let chosen = settings.video_encoder;
-        let option = |encoder: VideoEncoder| {
-            (Control::VideoEncoder(encoder), texts.video_encoders[encoder as usize], encoder == chosen)
-        };
-        self.segments(encoder, &VIDEO_ENCODERS.map(option));
-        self.smaller_share(smaller, settings.smaller_share, texts);
-        let (title, hint) = (texts.marks_clicks, texts.marks_clicks_hint);
-        self.toggle(clicks, &(title, hint, Switch::MarksClicks, settings.marks_clicks));
-        self.video_folder(folder, state, texts);
-
-        let sound = self.group(self.next_group_top(video), texts.sound_group, SOUND_ROWS);
+        let top = self.px(CONTENT_TOP + RECORDING_GAP);
+        let video = self.group_spaced(top, RECORDING_GAP, (texts.video_group, &[RECORDING_ROW; 5]));
+        self.video_choices([video.rows[0], video.rows[1]], texts);
+        let computer = (texts.hears_computer, texts.hears_computer_hint);
+        let microphone = (texts.hears_microphone, texts.hears_microphone_hint);
 
         let toggles = [
-            (texts.hears_computer, texts.hears_computer_hint, Switch::HearsComputer, settings.hears_computer),
-            (texts.hears_microphone, texts.hears_microphone_hint, Switch::HearsMicrophone, settings.hears_microphone),
+            Toggle::new((texts.marks_clicks, texts.marks_clicks_hint), Switch::MarksClicks, settings.marks_clicks),
+            Toggle::new(computer, Switch::HearsComputer, settings.hears_computer),
+            Toggle::new(microphone, Switch::HearsMicrophone, settings.hears_microphone),
         ];
 
-        self.toggles(sound, 0, &toggles);
+        self.toggles(&video.rows[2..], &toggles);
+        let top = self.after_a_space(video.card, RECORDING_GAP);
+        let file = self.group_spaced(top, RECORDING_GAP, (texts.file_group, &[RECORDING_ROW; 4]));
+        self.smaller_share(file.rows[0], settings.smaller_share, texts);
+        let words = Words::new(texts.video_folder, &[state.video_folder]).styled(TextStyle::Path);
+        self.folder_row(file.rows[1], &words, (Field::VideoFolder, Control::VideoFolder), texts);
+        self.video_file_choices([file.rows[2], file.rows[3]], texts);
     }
 
-    fn video_folder(&mut self, row: Rect, state: &PageState, texts: &Texts) {
-        let button_width = self.button_width(texts.change_folder);
-        let button = self.trailing(row, Size { width: button_width, height: self.px(BUTTON_HEIGHT) });
-        self.add(button, Look::Button(texts.change_folder.into()), Some(Control::VideoFolder));
-        self.card_text(row, TITLE_TOP, TITLE_HEIGHT, texts.video_folder, TextStyle::Title);
-        self.reset_after_title(row, texts.video_folder, Some(Field::VideoFolder));
-        let path = self.card_line(row, HINT_TOP, HINT_HEIGHT);
-        self.text(Rect { right: button.left - self.px(TRAILING_GAP), ..path }, state.video_folder, TextStyle::Path);
+    fn video_choices(&mut self, [quality, rate]: [Rect; 2], texts: &Texts) {
+        let settings = self.settings;
+        let megabytes = settings.megabytes_a_minute(FULL_HD).to_string();
+
+        let choice = Choice {
+            title: texts.video_quality,
+            hint: &texts.video_quality_hint.replace(PLACEHOLDER, &megabytes),
+            field: Field::VideoQuality,
+        };
+
+        let chosen = settings.video_quality;
+        let label = |quality: VideoQuality| texts.video_qualities[quality as usize];
+        let option = |quality: VideoQuality| (Control::VideoQuality(quality), label(quality), quality == chosen);
+        self.choice(quality, &choice, &VIDEO_QUALITIES.map(option));
+        let choice = Choice {
+            title: texts.video_rate,
+            hint: texts.video_rate_hint,
+            field: Field::VideoRate,
+        };
+        let chosen = settings.video_rate;
+        let option = |rate: FrameRate| (Control::VideoRate(rate), FRAME_RATE_LABELS[rate as usize], rate == chosen);
+        self.choice(rate, &choice, &FRAME_RATES.map(option));
     }
 
-    fn folder(&mut self, row: Rect, state: &PageState, texts: &Texts) {
-        let is_disabled = state.settings.asks_where_to_save;
-        let button_width = self.button_width(texts.change_folder);
-        let button = self.trailing(row, Size { width: button_width, height: self.px(BUTTON_HEIGHT) });
-        self.add(button, Look::Button(texts.change_folder.into()), (!is_disabled).then_some(Control::Folder));
-        self.card_text(row, TITLE_TOP, TITLE_HEIGHT, texts.folder, TextStyle::Title);
-        self.reset_after_title(row, texts.folder, (!is_disabled).then_some(Field::Folder));
-        let path = self.card_line(row, HINT_TOP, HINT_HEIGHT);
-        self.text(Rect { right: button.left - self.px(TRAILING_GAP), ..path }, state.folder, TextStyle::Path);
+    fn video_file_choices(&mut self, [format, encoder]: [Rect; 2], texts: &Texts) {
+        let settings = self.settings;
+        let choice = Choice {
+            title: texts.video_format,
+            hint: texts.video_format_hint,
+            field: Field::VideoFormat,
+        };
+        let chosen = settings.video_format;
+        let label = |format: VideoFormat| VIDEO_FORMAT_LABELS[format as usize];
+        let option = |format: VideoFormat| (Control::VideoFormat(format), label(format), format == chosen);
+        self.choice(format, &choice, &VIDEO_FORMATS.map(option));
 
-        if is_disabled {
-            self.add(row, Look::Veil, None);
-        }
+        let choice = Choice {
+            title: texts.video_encoder,
+            hint: texts.video_encoder_hint,
+            field: Field::VideoEncoder,
+        };
+
+        let chosen = settings.video_encoder;
+        let label = |encoder: VideoEncoder| texts.video_encoders[encoder as usize];
+        let option = |encoder: VideoEncoder| (Control::VideoEncoder(encoder), label(encoder), encoder == chosen);
+        self.choice(encoder, &choice, &VIDEO_ENCODERS.map(option));
     }
 
-    fn file_name(&mut self, card: Rect, state: &PageState, texts: &Texts) {
-        let title = self.card_line(card, FILE_TITLE_TOP, TITLE_HEIGHT);
+    fn file_name(&mut self, row: Rect, state: &PageState, texts: &Texts) {
+        let title = self.inner_line(row, row.top + self.px(FILE_TITLE_TOP), TITLE_HEIGHT);
         self.text(title, texts.file_name, TextStyle::Title);
-        self.reset_after(title, title.left + self.width_of(texts.file_name, TITLE_TEXT), Some(Field::FileName));
-        let line = self.card_line(card, FIELD_TOP, FIELD_HEIGHT);
-        let widths = TOKENS.map(|token| self.button_width(texts.adds_tokens[token as usize]) + self.px(FIELD_GAP));
+        self.reset_after(title, title.left + self.width_of(texts.file_name, TITLE_TEXT), Field::FileName);
+        let line = self.inner_line(row, row.top + self.px(FIELD_TOP), FIELD_HEIGHT);
+        let labels = TOKENS.map(|token| texts.adds_tokens[token as usize]);
+        let padding = 2 * self.px(TOKEN_BUTTON_PADDING);
+        let widths = labels.map(|label| self.width_of(label, BUTTON_TEXT) + padding + self.px(FIELD_GAP));
         let field = Rect { right: line.right - widths.iter().sum::<i32>(), ..line };
         self.add(field, Look::Field, Some(Control::FileName));
         let mut left = field.right;
 
-        for (token, width) in TOKENS.into_iter().zip(widths) {
+        for ((token, label), width) in TOKENS.into_iter().zip(labels).zip(widths) {
             let button = Rect { left: left + self.px(FIELD_GAP), right: left + width, ..line };
-            self.add(button, Look::Button(texts.adds_tokens[token as usize].into()), Some(Control::AddToken(token)));
+            self.add(button, Look::Button(label.into()), Some(Control::AddToken(token)));
             left = button.right;
         }
 
-        let preview = format!("{} {}", texts.preview, state.preview);
-        self.card_text(card, PREVIEW_TOP, HINT_HEIGHT, &preview, TextStyle::Hint);
-    }
-
-    fn example_color(&mut self, row: Rect, example: &str) -> Rect {
-        let line = self.card_line(row, HINT_TOP, HINT_HEIGHT);
-        let side = self.px(SWATCH_SIZE);
-        let corner = Point { x: line.left, y: line.top + (line.height() - side) / 2 };
-        self.add(Rect::sized(corner, Size { width: side, height: side }), Look::Swatch(EXAMPLE_COLOR), None);
-        let text = Rect { left: corner.x + side + self.px(SWATCH_GAP), ..line };
-        self.text(text, example, TextStyle::Hint);
-
-        text
+        let preview = self.inner_line(row, row.top + self.px(PREVIEW_TOP), HINT_HEIGHT + HAIRLINE);
+        self.text(preview, &texts.preview.replace(PLACEHOLDER, state.preview), TextStyle::Hint);
     }
 
     fn jpeg_quality(&mut self, row: Rect, state: &PageState, texts: &Texts) {
-        let is_disabled = state.settings.format != ImageFormat::Jpeg;
+        let words = Words::new(texts.jpeg_quality, &[texts.jpeg_quality_hint]);
         let quality = state.settings.jpeg_quality;
-        self.row_text(row, texts.jpeg_quality, texts.jpeg_quality_hint);
-        self.reset_after_title(row, texts.jpeg_quality, (!is_disabled).then_some(Field::JpegQuality));
-        let value = self.slider_value(row, quality.to_string());
-        let slider = self.slider_before(row, value);
-        self.add(slider, Look::Slider(quality, Slider::JpegQuality), (!is_disabled).then_some(Control::JpegQuality));
+        let look = Look::Slider(quality, Slider::JpegQuality);
 
-        if is_disabled {
-            self.add(row, Look::Veil, None);
+        if state.settings.format == ImageFormat::Jpeg {
+            self.reset_after_title(row, texts.jpeg_quality, Field::JpegQuality);
+            self.slider_row(row, &words, (look, Some(Control::JpegQuality)), quality.to_string());
+            return;
         }
+
+        let slider = self.slider_row(row, &words.dimmed(), (look, None), quality.to_string());
+        self.veil(slider);
     }
 
     fn smaller_share(&mut self, row: Rect, share: u8, texts: &Texts) {
-        self.row_text(row, texts.smaller_share, texts.smaller_share_hint);
-        self.reset_after_title(row, texts.smaller_share, Some(Field::SmallerShare));
-        let value = self.slider_value(row, format!("{share}%"));
-        let slider = self.slider_before(row, value);
-        self.add(slider, Look::Slider(share, Slider::SmallerShare), Some(Control::SmallerShare));
+        let words = Words::new(texts.smaller_share, &[texts.smaller_share_hint]);
+        let slider = (Look::Slider(share, Slider::SmallerShare), Some(Control::SmallerShare));
+        self.reset_after_title(row, texts.smaller_share, Field::SmallerShare);
+        self.slider_row(row, &words, slider, format!("{share}%"));
     }
 
-    fn slider_value(&mut self, card: Rect, value: String) -> Rect {
-        let height = self.px(SEGMENT_HEIGHT + 2 * WELL_PADDING);
-        let well = self.trailing(card, Size { width: self.segment_width(WIDEST_SLIDER_VALUE), height });
-        self.add(well, Look::Well, None);
-        self.add(well.deflated(self.px(WELL_PADDING)), Look::Segment(value, false), None);
-
-        well
-    }
-
-    fn slider_before(&self, card: Rect, next: Rect) -> Rect {
+    fn slider_row(&mut self, row: Rect, words: &Words, slider: (Look, Option<Control>), value: String) -> Rect {
+        let well = self.trailing(row, self.size(SLIDER_VALUE.width, SLIDER_VALUE.height));
         let size = self.size(SLIDER.width, SLIDER.height);
 
         let corner = Point {
-            x: next.left - self.px(TRAILING_GAP) - size.width,
-            y: card.top + (card.height() - size.height) / 2,
+            x: well.left - self.px(SLIDER_GAP) - size.width,
+            y: row.top + (row.height() - size.height) / 2,
         };
 
-        Rect::sized(corner, size)
+        let track = Rect::sized(corner, size);
+        self.words_beside(track, row, words);
+        self.add(track, slider.0, slider.1);
+        self.add(well, Look::Well, None);
+        self.add(well, Look::Segment(value, false), None);
+
+        Rect { left: track.left, ..well }
     }
 }
 
@@ -843,8 +970,8 @@ mod tests {
     }
 
     const STANDARD_DPI: i32 = 96;
+    const BOTTOM_PADDING: i32 = 16;
     const NEWS_VERSION: &str = "0.15.2";
-    const KEYS_OF_THE_HINTS: usize = DRAWING_TOOLS.len() + 9;
 
     fn scale() -> Scale {
         Scale::from_dpi(STANDARD_DPI)
@@ -873,43 +1000,55 @@ mod tests {
     }
 
     fn bare_bench(update: UpdateStatus) -> Bench {
-        Bench {
-            recording: None,
-            taken: Taken::default(),
-            update,
-            about: About::default(),
-        }
+        Bench { update, ..Bench::default() }
     }
 
-    type Taken = [Option<String>; 4];
+    type Taken = [Option<HotkeyWarning>; 4];
 
+    #[derive(Default)]
     struct Bench {
         recording: Option<usize>,
+        wants_a_modifier: bool,
         taken: Taken,
         update: UpdateStatus,
+        installation: Installation,
         about: About,
+        startup: Startup,
+        asking: Option<Switch>,
+        kept_copies: usize,
     }
 
     fn page_on_bench(tab: Tab, settings: &Settings, bench: Bench) -> Vec<Piece> {
         let keycaps = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
         let hotkeys = [&["PrtSc"][..], &["Shift", "PrtSc"], &["Alt", "PrtSc"], &["Ctrl", "Shift", "G"]].map(keycaps);
 
-        let state = PageState {
+        pieces(&state_on(tab, settings, &hotkeys, &bench), &PORTUGUESE, scale(), &TenPixelsPerCharacter)
+    }
+
+    fn state_on<'a>(
+        tab: Tab,
+        settings: &'a Settings,
+        hotkeys: &'a [Vec<String>; 4],
+        bench: &'a Bench,
+    ) -> PageState<'a> {
+        PageState {
             tab,
             settings,
-            starts_with_windows: true,
+            startup: bench.startup,
+            asking: bench.asking,
+            kept_copies: bench.kept_copies,
             folder: "C:\\Fotos",
             video_folder: "C:\\Videos",
             preview: "x.png",
-            hotkeys: &hotkeys,
+            hotkeys,
             recording: bench.recording,
-            taken: bench.taken,
+            wants_a_modifier: bench.wants_a_modifier,
+            taken: bench.taken.clone(),
             update: bench.update,
+            installation: bench.installation,
             about: &bench.about,
-            reader: &vec![PartStatus::Missing; READER_PARTS.len()],
-        };
-
-        pieces(&state, &PORTUGUESE, scale(), &TenPixelsPerCharacter)
+            reader: &[PartStatus::Missing; READER_PARTS.len()],
+        }
     }
 
     fn looks(pieces: &[Piece]) -> Vec<&Look> {
@@ -917,9 +1056,8 @@ mod tests {
     }
 
     #[test]
-    fn the_capture_tab_turns_on_and_off_what_happens_while_capturing() {
+    fn the_capture_tab_turns_on_and_off_what_happens_while_capturing_and_what_is_kept() {
         let page = page_of(Tab::Capturing, &Settings { remembers_area: true, ..Settings::default() });
-        let card = areas_of(&page, &Look::Card)[0];
 
         assert_eq!(
             switches(&page),
@@ -927,11 +1065,39 @@ mod tests {
                 (Control::Switch(Switch::RemembersArea), true),
                 (Control::Switch(Switch::ShowsLoupe), false),
                 (Control::Switch(Switch::CapturesCursor), false),
-                (Control::Switch(Switch::DetectsElements), true)
+                (Control::Switch(Switch::DetectsElements), true),
+                (Control::Switch(Switch::ShrinksZoomed), false),
+                (Control::Switch(Switch::KeepsCopies), true),
+                (Control::Switch(Switch::KeepsDrawings), true)
             ]
         );
+    }
 
-        assert_eq!(card.height(), CAPTURE_ROWS * scale().px(ROW_HEIGHT));
+    #[test]
+    fn turning_off_the_copies_says_how_many_go_to_the_recycle_bin_beside_the_button_that_confirms_it() {
+        let asking = |kept_copies: usize| {
+            let asking = Some(Switch::KeepsCopies);
+            page_on_bench(Tab::Capturing, &Settings::default(), Bench { asking, kept_copies, ..Bench::default() })
+        };
+        let page = asking(23);
+        let warning = |text: &str| Look::Text(text.into(), TextStyle::Warning);
+        let button = page.iter().find(|piece| piece.control == Some(Control::Switch(Switch::KeepsCopies))).unwrap();
+
+        assert!(looks(&page).contains(&&warning("Desligar manda as 23 cópias guardadas para a Lixeira")));
+        assert!(looks(&asking(1)).contains(&&warning("Desligar manda a cópia guardada para a Lixeira")));
+        assert_eq!(button.look, Look::SoftDangerButton("Desligar e apagar".into()));
+        assert!(switches(&page).contains(&(Control::Switch(Switch::KeepsDrawings), true)));
+    }
+
+    #[test]
+    fn turning_off_the_drawings_says_they_are_erased_for_good() {
+        let bench = Bench { asking: Some(Switch::KeepsDrawings), ..Bench::default() };
+        let page = page_on_bench(Tab::Capturing, &Settings::default(), bench);
+        let warning = Look::Text(PORTUGUESE.erases_drawings.into(), TextStyle::Warning);
+
+        assert!(PORTUGUESE.erases_drawings.contains("de vez"));
+        assert!(looks(&page).contains(&&warning));
+        assert_eq!(page.iter().filter(|piece| matches!(piece.look, Look::SoftDangerButton(_))).count(), 1);
     }
 
     #[test]
@@ -962,7 +1128,7 @@ mod tests {
             notifies: false,
             ..Settings::default()
         };
-        let page = page_of(Tab::General, &settings);
+        let page = page_on_bench(Tab::General, &settings, Bench { startup: Startup::On, ..Bench::default() });
 
         assert!(looks(&page).contains(&&Look::Segment("English".into(), true)));
         assert!(looks(&page).contains(&&Look::Segment("Português".into(), false)));
@@ -971,61 +1137,47 @@ mod tests {
             [
                 (Control::Startup, true),
                 (Control::Switch(Switch::ShowsCopy), true),
-                (Control::Switch(Switch::KeepsCopies), true),
-                (Control::Switch(Switch::KeepsDrawings), true),
                 (Control::Switch(Switch::Notifies), false)
             ]
         );
     }
 
     #[test]
-    fn only_a_changed_field_shows_the_reset_right_after_its_title() {
-        let page = page_of(Tab::Capturing, &Settings { detects_elements: false, ..Settings::default() });
+    fn only_a_changed_field_shows_the_reset_right_after_its_title_and_no_switch_has_one() {
+        let settings = Settings {
+            video_rate: FrameRate::Sixty,
+            hears_microphone: true,
+            ..Settings::default()
+        };
+        let page = page_of(Tab::Recording, &settings);
 
         let resets: Vec<Control> =
             controls(&page).into_iter().filter(|control| matches!(control, Control::Reset(_))).collect();
 
-        let reset = area_of(&page, Control::Reset(Field::Switch(Switch::DetectsElements))).unwrap();
-        let title = last_area_of(&page, Look::Text(PORTUGUESE.detects_elements.into(), TextStyle::Title));
-        let title_end = title.left + 10 * PORTUGUESE.detects_elements.chars().count() as i32;
-        let pair = [Control::Reset(Field::Switch(Switch::DetectsElements)), Control::Switch(Switch::DetectsElements)];
+        let reset = area_of(&page, Control::Reset(Field::VideoRate)).unwrap();
+        let title = last_area_of(&page, Look::Text(PORTUGUESE.video_rate.into(), TextStyle::Title));
+        let title_end = title.left + 10 * PORTUGUESE.video_rate.chars().count() as i32;
 
-        assert_eq!(resets, [Control::Reset(Field::Switch(Switch::DetectsElements))]);
+        assert_eq!(resets, [Control::Reset(Field::VideoRate)]);
         assert_eq!(reset.left - title_end, scale().px(RESET_GAP));
         assert_eq!(reset.top + reset.bottom, title.top + title.bottom);
-        assert!(controls(&page).windows(2).any(|neighbors| neighbors == pair));
     }
 
     #[test]
-    fn starting_with_windows_is_on_by_default_so_only_turning_it_off_shows_its_reset() {
-        let hotkeys = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+    fn a_startup_turned_off_in_windows_sends_there_instead_of_showing_a_switch() {
+        let page_when =
+            |startup| page_on_bench(Tab::General, &Settings::default(), Bench { startup, ..Bench::default() });
+        let blocked = page_when(Startup::TurnedOffByWindows);
+        let button = blocked.iter().find(|piece| piece.control == Some(Control::OpenStartupSetting)).unwrap();
+        let warning = Look::Text("Desligado nas configurações do Windows".into(), TextStyle::Warning);
 
-        let state = PageState {
-            tab: Tab::General,
-            settings: &Settings::default(),
-            starts_with_windows: false,
-            folder: "C:\\Fotos",
-            video_folder: "C:\\Videos",
-            preview: "x.png",
-            hotkeys: &hotkeys,
-            recording: None,
-            taken: Taken::default(),
-            update: UpdateStatus::Unknown,
-            about: &About::default(),
-            reader: &[],
-        };
-
-        let page = pieces(&state, &PORTUGUESE, scale(), &TenPixelsPerCharacter);
-        let title = last_area_of(&page, Look::Text(PORTUGUESE.startup.into(), TextStyle::Title));
-        let reset = area_of(&page, Control::ResetStartup).unwrap();
-
-        assert_eq!(reset.left, title.left + 10 * PORTUGUESE.startup.chars().count() as i32 + scale().px(RESET_GAP));
-        assert!(controls(&page).windows(2).any(|pair| pair == [Control::ResetStartup, Control::Startup]));
-        assert_eq!(area_of(&page_of(Tab::General, &Settings::default()), Control::ResetStartup), None);
+        assert_eq!(button.look, Look::Button("Abrir no Windows".into()));
+        assert!(looks(&blocked).contains(&&warning) && area_of(&blocked, Control::Startup).is_none());
+        assert!(switches(&page_when(Startup::Off)).contains(&(Control::Startup, false)));
     }
 
     #[test]
-    fn the_file_name_reset_follows_its_title_and_a_veiled_folder_has_none() {
+    fn the_file_name_reset_follows_its_title_and_a_folder_out_of_use_has_none() {
         let settings = Settings {
             folder: Some("D:\\Capturas".into()),
             file_name: "tela".into(),
@@ -1075,8 +1227,8 @@ mod tests {
         assert_eq!(cards.len(), 2);
         assert!(labels.iter().zip(&cards).all(|(label, card)| label.left == card.left && label.bottom < card.top));
         assert!(labels[1].top > cards[0].bottom);
-        assert_eq!(switches, [1, 4]);
-        assert_eq!(dividers, [1, 3]);
+        assert_eq!(switches, [1, 2]);
+        assert_eq!(dividers, [1, 1]);
     }
 
     fn side_tabs(pieces: &[Piece]) -> Vec<(Rect, &SideTab)> {
@@ -1134,8 +1286,6 @@ mod tests {
                 Control::Language(Language::English),
                 Control::Startup,
                 Control::Switch(Switch::ShowsCopy),
-                Control::Switch(Switch::KeepsCopies),
-                Control::Switch(Switch::KeepsDrawings),
                 Control::Switch(Switch::Notifies),
             ]
         );
@@ -1146,9 +1296,11 @@ mod tests {
         let page = page_of(Tab::Saving, &Settings { asks_where_to_save: false, ..Settings::default() });
 
         assert!(looks(&page).contains(&&Look::Text("C:\\Fotos".into(), TextStyle::Path)));
-        assert!(looks(&page).contains(&&Look::Text("Fica assim: x.png".into(), TextStyle::Hint)));
-        let reset = Control::Reset(Field::Switch(Switch::AsksWhereToSave));
-        let place = [reset, Control::Switch(Switch::AsksWhereToSave), Control::Folder, Control::FileName];
+        assert!(
+            looks(&page)
+                .contains(&&Look::Text("Fica assim: x.png. Vale também para os vídeos".into(), TextStyle::Hint))
+        );
+        let place = [Control::Switch(Switch::AsksWhereToSave), Control::Folder, Control::FileName];
         assert_eq!(controls(&page)[TABS.len()..][..place.len()], place);
         assert_eq!(areas_of(&page, &Look::Veil).len(), 1);
     }
@@ -1167,16 +1319,16 @@ mod tests {
     }
 
     #[test]
-    fn the_recording_tab_offers_quality_rate_format_encoder_smaller_copy_size_clicks_its_own_folder_and_sounds() {
+    fn the_recording_tab_offers_the_picture_and_the_sounds_first_and_the_file_after() {
         let page = page_of(Tab::Recording, &Settings::default());
         let qualities = VIDEO_QUALITIES.map(Control::VideoQuality);
         let rates = FRAME_RATES.map(Control::VideoRate);
         let formats = VIDEO_FORMATS.map(Control::VideoFormat);
         let encoders = VIDEO_ENCODERS.map(Control::VideoEncoder);
         let sounds = [Switch::HearsComputer, Switch::HearsMicrophone].map(Control::Switch);
-        let rest = [Control::SmallerShare, Control::Switch(Switch::MarksClicks), Control::VideoFolder];
-        let choices = qualities.into_iter().chain(rates).chain(formats).chain(encoders);
-        let expected: Vec<Control> = choices.chain(rest).chain(sounds).collect();
+        let video = qualities.into_iter().chain(rates).chain([Control::Switch(Switch::MarksClicks)]).chain(sounds);
+        let file = [Control::SmallerShare, Control::VideoFolder].into_iter().chain(formats).chain(encoders);
+        let expected: Vec<Control> = video.chain(file).collect();
 
         assert_eq!(controls(&page)[TABS.len()..], expected);
         assert!(looks(&page).contains(&&Look::Segment("Normal".into(), true)));
@@ -1213,17 +1365,16 @@ mod tests {
     }
 
     #[test]
-    fn asking_where_to_save_is_the_default_and_veils_the_folder_taking_its_button_away() {
+    fn asking_where_to_save_is_the_default_and_says_so_in_the_place_of_the_folder() {
         let page = page_of(Tab::Saving, &Settings::default());
-        let path = page.iter().find(|piece| piece.look == Look::Text("C:\\Fotos".into(), TextStyle::Path)).unwrap();
-        let veil = areas_of(&page, &Look::Veil)[0];
-        let asking = area_of(&page, Control::Switch(Switch::AsksWhereToSave)).unwrap();
+        let button = last_area_of(&page, Look::Button("Alterar…".into()));
+        let veils = areas_of(&page, &Look::Veil);
 
-        assert!(looks(&page).contains(&&Look::Switch(true)));
-        assert_eq!(veil.intersection(asking), None);
+        assert!(looks(&page).contains(&&Look::Text("Pasta das capturas".into(), TextStyle::Dimmed)));
+        assert!(looks(&page).contains(&&Look::Text("Você escolhe a pasta a cada captura".into(), TextStyle::Hint)));
+        assert!(!looks(&page).contains(&&Look::Text("C:\\Fotos".into(), TextStyle::Path)));
+        assert!(veils.iter().any(|veil| veil.intersection(button) == Some(button)));
         assert_eq!(controls(&page)[TABS.len()..][..2], [Control::Switch(Switch::AsksWhereToSave), Control::FileName]);
-        assert_eq!(veil.intersection(path.area), Some(path.area));
-        assert!(page.iter().position(|piece| piece.look == Look::Veil) > page.iter().position(|piece| piece == path));
     }
 
     fn last_area_of(pieces: &[Piece], look: Look) -> Rect {
@@ -1231,50 +1382,99 @@ mod tests {
     }
 
     #[test]
-    fn each_key_is_its_own_keycap_and_the_hotkey_being_recorded_asks_for_keys() {
+    fn each_key_is_its_own_keycap_and_the_hotkey_being_recorded_asks_for_keys_with_no_button() {
         let page = hotkeys_page(Some(1), Taken::default());
         let keycaps = page.iter().filter(|piece| matches!(piece.look, Look::Key(_))).count();
         let alt = areas_of(&page, &Look::Key("Alt".into()))[0];
         let print_screen = last_area_of(&page, Look::Key("PrtSc".into()));
 
-        assert_eq!(keycaps, 6 + KEYS_OF_THE_HINTS);
+        assert_eq!(keycaps, 6);
         assert!(looks(&page).contains(&&Look::Prompt("Aperte as teclas (Esc cancela)".into())));
         assert!(alt.right < print_screen.left && alt.top == print_screen.top);
-        assert_eq!(controls(&page)[TABS.len()..], [0, 1, 2, 3].map(Control::ChangeHotkey));
+        assert_eq!(controls(&page)[TABS.len()..], [0, 2, 3].map(Control::ChangeHotkey));
     }
 
     #[test]
-    fn every_drawing_tool_and_capture_key_is_listed_in_two_columns() {
+    fn a_letter_pressed_alone_is_answered_under_the_row_being_recorded() {
+        let bench = Bench {
+            recording: Some(1),
+            wants_a_modifier: true,
+            ..Bench::default()
+        };
+        let page = page_on_bench(Tab::Hotkeys, &Settings::default(), bench);
+        let warning = last_area_of(&page, Look::Text("Use Ctrl ou Alt junto com a letra".into(), TextStyle::Warning));
+        let title = last_area_of(&page, Look::Text(PORTUGUESE.hotkeys[1].into(), TextStyle::Title));
+
+        assert!(title.bottom <= warning.top + 1 && title.left == warning.left);
+    }
+
+    #[test]
+    fn print_screen_held_by_windows_offers_its_setting_and_the_keys_still_change() {
+        let warning = HotkeyWarning {
+            text: PORTUGUESE.taken_by_windows.into(),
+            is_by_windows: true,
+        };
+        let page = hotkeys_page(None, [Some(warning), None, None, None]);
+        let button = page.iter().find(|piece| piece.control == Some(Control::FreePrintScreen)).unwrap();
+        let change = area_of(&page, Control::ChangeHotkey(0)).unwrap();
+
+        assert_eq!(button.look, Look::Button("Abrir no Windows".into()));
+        assert!(change.right < button.area.left);
+        assert_eq!(
+            control_at(&page, areas_of(&page, &Look::Key("PrtSc".into()))[0].center()),
+            Some(Control::ChangeHotkey(0))
+        );
+    }
+
+    #[test]
+    fn a_row_with_no_hotkey_says_so_where_its_keys_would_be() {
+        let mut hotkeys: [Vec<String>; 4] = Default::default();
+        hotkeys[1] = vec!["PrtSc".into()];
+        let settings = Settings::default();
+        let bench = Bench::default();
+        let state = state_on(Tab::Hotkeys, &settings, &hotkeys, &bench);
+        let page = pieces(&state, &PORTUGUESE, scale(), &TenPixelsPerCharacter);
+        let change = area_of(&page, Control::ChangeHotkey(0)).unwrap();
+        let empty = areas_of(&page, &Look::Text("Sem atalho".into(), TextStyle::Hint));
+
+        assert_eq!(empty.len(), 3);
+        assert!(empty[0].right < change.left && empty[0].top < change.top);
+    }
+
+    #[test]
+    fn every_drawing_tool_and_key_of_a_capture_and_of_the_editor_is_listed() {
         let page = hotkeys_page(None, Taken::default());
         let cards = areas_of(&page, &Look::Card);
-        let name = |text: &str| last_area_of(&page, Look::Text(text.into(), TextStyle::Title));
-        let key = |text: &str| last_area_of(&page, Look::Key(text.into()));
-        let (pen, marker, arrow) = (name("Caneta"), name("Marca-texto"), name("Seta"));
-        let is_beside = |name: Rect, key: Rect| name.right + scale().px(TRAILING_GAP) == key.left && name.top < key.top;
+        let name = |text: &str| last_area_of(&page, Look::Text(text.into(), TextStyle::KeyName));
+        let key = |text: &str| last_area_of(&page, Look::SmallKey(text.into()));
+        let is_beside = |name: Rect, key: Rect| name.right < key.left && name.top == key.top;
+        let (pen, arrow, line, rectangle) = (name("Caneta"), name("Seta"), name("Linha"), name("Retângulo"));
+        let listed = |tool: &Tool| DRAWING_TOOLS.contains(tool) || *tool == Tool::Select;
 
-        assert_eq!(cards.len(), 3);
-        assert!(TOOL_ORDER.iter().all(|tool| DRAWING_TOOLS.contains(tool)));
-        assert!(pen.top == marker.top && pen.right < marker.left && pen.left == arrow.left && pen.bottom == arrow.top);
-        assert!(is_beside(name("Copiar"), key("Enter")) && is_beside(name("Fixar na tela"), key("F")));
-        assert!(is_beside(name("Área anterior"), key("U")) && is_beside(name("Desfazer"), key("Ctrl")));
-        assert_eq!(key("Ctrl").right + scale().px(KEY_GAP), key("Z").left);
-        assert_eq!(cards[2].right - key("Z").right, scale().px(CARD_PADDING));
-        assert!(is_beside(name("Medir distâncias"), key("Alt")));
-        assert!(is_beside(name("Juntar capturas"), key("J")) && is_beside(name("Tirar uma faixa"), key("K")));
+        assert_eq!(cards.len(), 4);
+        assert!(TOOL_ORDER.iter().all(listed));
+        assert!(pen.top == arrow.top && arrow.top == line.top && pen.right < arrow.left && arrow.right < line.left);
+        assert!(pen.left == rectangle.left && pen.bottom < rectangle.top);
+        assert!(is_beside(name("Selecionar"), key("V")) && is_beside(name("Copiar"), key("Enter")));
+        assert!(is_beside(name("Copiar o texto"), key("C")) && is_beside(name("Fixar na tela"), key("F")));
+        assert!(is_beside(name("Área anterior"), key("U")) && is_beside(name("Medir distâncias"), key("Alt")));
+        assert!(is_beside(name("Fundo"), key("D")) && is_beside(name("Juntar"), key("J")));
+        assert!(cards[3].right - key("K").right <= scale().px(CARD_PADDING) + EDITOR_COLUMNS as i32);
     }
 
     #[test]
     fn every_taken_hotkey_is_named_under_its_row_title() {
-        let page = hotkeys_page(None, [None, None, Some("Ctrl + F9".into()), Some("Ctrl + F8".into())]);
+        let warning = |text: &str| Some(HotkeyWarning { text: text.into(), is_by_windows: false });
+        let page = hotkeys_page(None, [None, None, warning("Ctrl + F9 em uso"), warning("Ctrl + F8 em uso")]);
         let warnings = page.iter().filter(|piece| matches!(piece.look, Look::Text(_, TextStyle::Warning))).count();
 
         assert_eq!(warnings, 2);
 
-        for (index, warning) in [(2, "Ctrl + F9 já está em uso"), (3, "Ctrl + F8 já está em uso")] {
+        for (index, warning) in [(2, "Ctrl + F9 em uso"), (3, "Ctrl + F8 em uso")] {
             let title = last_area_of(&page, Look::Text(PORTUGUESE.hotkeys[index].into(), TextStyle::Title));
             let warning = last_area_of(&page, Look::Text(warning.into(), TextStyle::Warning));
 
-            assert!(title.bottom <= warning.top && title.left == warning.left);
+            assert!(title.bottom <= warning.top + 1 && title.left == warning.left);
         }
     }
 
@@ -1300,7 +1500,6 @@ mod tests {
                 Control::AddToken(Token::Time),
                 Control::Format(ImageFormat::Png),
                 Control::Format(ImageFormat::Jpeg),
-                Control::Switch(Switch::ShrinksZoomed),
             ]
         );
     }
@@ -1318,7 +1517,7 @@ mod tests {
         let value = last_area_of(&page, Look::Segment("75".into(), false));
 
         assert_eq!(areas_of(&page, &Look::Veil).len(), 1);
-        assert!(slider.right < value.left && slider.top + slider.bottom == value.top + value.bottom);
+        assert!(slider.right < value.left && slider.center().y == value.center().y);
 
         assert_eq!(
             controls(&page)[TABS.len() + 4..],
@@ -1328,7 +1527,6 @@ mod tests {
                 Control::Format(ImageFormat::Jpeg),
                 Control::Reset(Field::JpegQuality),
                 Control::JpegQuality,
-                Control::Switch(Switch::ShrinksZoomed)
             ]
         );
     }
@@ -1351,7 +1549,7 @@ mod tests {
         assert_eq!(swatch.top + swatch.bottom, example.top + example.bottom);
         assert!(looks(&page).contains(&&Look::Segment("RGB".into(), true)));
         assert!(looks(&page).contains(&&Look::Segment("HEX".into(), false)));
-        assert_eq!(switch.left - last_segment.right, scale().px(TRAILING_GAP + WELL_PADDING));
+        assert_eq!(switch.left - last_segment.right, scale().px(TRAILING_GAP + 2));
         assert!(!looks(&without_loupe).iter().any(|look| matches!(look, Look::Swatch(_))));
     }
 
@@ -1375,7 +1573,7 @@ mod tests {
     #[test]
     fn every_tab_fits_inside_the_window() {
         let window = client_size(scale());
-        let bottom = window.height - scale().px(PADDING);
+        let bottom = window.height - scale().px(BOTTOM_PADDING);
 
         for tab in TABS {
             let page = page_of(tab, &Settings::default());
@@ -1387,9 +1585,13 @@ mod tests {
     }
 
     fn update_button(pieces: &[Piece]) -> (&Piece, String) {
-        let button = pieces.iter().find(|piece| matches!(piece.look, Look::GlyphButton(Glyph::Refresh, _))).unwrap();
-        let Look::GlyphButton(_, label) = &button.look else {
-            unreachable!();
+        let button = &pieces[version_title(pieces) + 2];
+
+        let label = match &button.look {
+            Look::GlyphButton(Glyph::Refresh, label) => label,
+            Look::PrimaryButton(Glyph::Refresh, label) => label,
+            Look::Button(label) => label,
+            _ => panic!("no button after the version"),
         };
 
         (button, label.clone())
@@ -1471,6 +1673,27 @@ mod tests {
     }
 
     #[test]
+    fn an_update_on_its_way_says_so_and_one_that_failed_offers_the_same_again() {
+        let newer = Version::parse("0.16.0").unwrap();
+        let page = |installation| {
+            let update = UpdateStatus::Available(newer);
+            page_on_bench(Tab::About, &Settings::default(), Bench { update, installation, ..Bench::default() })
+        };
+        let downloading = page(Installation::Downloading(newer));
+        let failed = page(Installation::Failed(UpdateFailure::Download));
+        let hint = |page: &[Piece]| hint_after(page, version_title(page));
+        let on_its_way = "Baixando a 0.16.0. O capta fecha e abre sozinho no fim";
+        let not_downloaded = "Não foi possível baixar. Verifique a conexão e tente de novo.";
+
+        assert_eq!(hint(&downloading), (on_its_way.into(), TextStyle::Progress));
+        assert_eq!((update_button(&downloading).0.control, update_button(&downloading).1), (None, "Baixando…".into()));
+        assert_eq!(hint(&failed), (not_downloaded.into(), TextStyle::Warning));
+        assert_eq!(update_button(&failed).0.look, Look::Button("Tentar de novo".into()));
+        assert_eq!(update_button(&failed).0.control, Some(Control::InstallUpdate));
+        assert!(matches!(update_button(&page(Installation::Idle)).0.look, Look::PrimaryButton(..)));
+    }
+
+    #[test]
     fn a_button_ends_its_row_and_the_texts_stop_short_of_it() {
         let pieces = update_page(UpdateStatus::Unreachable);
         let button = update_button(&pieces).0.area;
@@ -1479,7 +1702,7 @@ mod tests {
         let texts = [&pieces[title], &pieces[title + 1]];
 
         assert_eq!(card.right - button.right, scale().px(CARD_PADDING));
-        assert_eq!(button.top + button.bottom, 2 * card.top + scale().px(ROW_HEIGHT));
+        assert_eq!(button.top + button.bottom, 2 * (card.top + scale().px(HAIRLINE)) + scale().px(ROW_HEIGHT));
         assert!(texts.iter().all(|text| text.area.right + TRAILING_GAP == button.left));
     }
 
@@ -1524,7 +1747,7 @@ mod tests {
         let place = |text: &str| Look::Text(text.into(), TextStyle::Path);
         let show = Look::GlyphButton(Glyph::Folder, "Mostrar na pasta".into());
 
-        assert!(looks(&alone).contains(&&place("C:\\capta.exe")) && looks(&alone).contains(&&show));
+        assert!(looks(&alone).contains(&&place("C:")) && looks(&alone).contains(&&show));
         assert_eq!(area_of(&alone, Control::UpdateOlderCopy), None);
         assert!(looks(&both).contains(&&place("0.8.3 em D:\\capta.exe")));
         assert_eq!(controls(&both)[TABS.len() + 3..], [Control::ShowThisCopy, Control::UpdateOlderCopy]);

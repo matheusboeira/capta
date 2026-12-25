@@ -1,26 +1,27 @@
 use super::{ports::TextMeasure, video_layout::EditorLayout};
 use crate::domain::geometry::{Point, Rect, Size};
 
-pub const TEXT: i32 = 12;
-pub const CLOCK_TEXT: i32 = 14;
-pub const BUTTON_TEXT: i32 = 13;
-pub const BUTTON_ICON: i32 = 15;
+pub const TEXT: f32 = 12.0;
+pub const HINT_TEXT: f32 = 13.0;
+pub const CLOCK_TEXT: f32 = 13.5;
+pub const BUTTON_TEXT: f32 = 13.0;
+pub const BUTTON_ICON: i32 = 16;
+pub const CANCEL_ICON: i32 = 13;
 
 const GAP: i32 = 12;
 const PICKED_GAP: i32 = 10;
-const LEFT: i32 = 6;
-const PLAY: i32 = 36;
-const KEPT_HEIGHT: i32 = 24;
-const KEPT_PADDING: i32 = 10;
-const DIVIDER: Size = Size { width: 1, height: 20 };
+const LEFT: i32 = 14;
+const PLAY: i32 = 32;
+const DIVIDER: Size = Size { width: 1, height: 18 };
 const FIELD: Size = Size { width: 150, height: 28 };
 const FIELD_PADDING: i32 = 9;
 const WHOLE_HEIGHT: i32 = 28;
 const WHOLE_PADDING: i32 = 12;
 const BUTTON_HEIGHT: i32 = 32;
-const BUTTON_PADDING: i32 = 14;
+const BUTTON_PADDING: i32 = 17;
 const SAVE_WIDTH: i32 = 142;
-const BUTTON_ICON_GAP: i32 = 7;
+const BUTTON_ICON_GAP: i32 = 8;
+const CANCEL_GAP: i32 = 9;
 
 pub type Piece = (String, Rect);
 
@@ -33,7 +34,7 @@ pub struct PickedWords {
 
 pub struct TransportWords {
     pub clock: [String; 2],
-    pub kept: String,
+    pub kept: Option<String>,
     pub hint: &'static str,
     pub picked: Option<PickedWords>,
     pub copy: &'static str,
@@ -52,12 +53,12 @@ pub struct PickedPieces {
 pub struct Transport {
     pub play: Rect,
     pub clock: [Piece; 2],
-    pub kept: Piece,
+    pub kept: Option<Piece>,
     pub divider: Rect,
     pub hint: Option<Piece>,
     pub picked: Option<PickedPieces>,
     pub copy: Piece,
-    pub gif: Rect,
+    pub gif: Piece,
     pub save: Rect,
 }
 
@@ -86,11 +87,15 @@ impl Row<'_> {
         area
     }
 
-    fn wide(&self, text: &str, height: i32) -> i32 {
-        self.lettering.plain.measure(text, self.px(height)).width
+    fn text(&self, height: f32) -> i32 {
+        self.layout.scale.exact_px(height).round() as i32
     }
 
-    fn words(&mut self, text: String, height: i32, gap: i32) -> Piece {
+    fn wide(&self, text: &str, height: f32) -> i32 {
+        self.lettering.plain.measure(text, self.text(height)).width
+    }
+
+    fn words(&mut self, text: String, height: f32, gap: i32) -> Piece {
         let area = self.take(self.wide(&text, height), self.px(FIELD.height), gap);
 
         (text, area)
@@ -103,8 +108,15 @@ impl Row<'_> {
         (text, area)
     }
 
+    fn least_width(&self, words: &PickedWords) -> i32 {
+        let name = self.lettering.strong.measure(&words.name, self.text(TEXT)).width + self.px(PICKED_GAP);
+        let field = [0, self.px(FIELD.width + PICKED_GAP)][usize::from(words.has_field)];
+
+        name + field + self.wide(words.whole, TEXT) + 2 * self.px(WHOLE_PADDING)
+    }
+
     fn picked(&mut self, words: PickedWords, end: i32) -> PickedPieces {
-        let width = self.lettering.strong.measure(&words.name, self.px(TEXT)).width;
+        let width = self.lettering.strong.measure(&words.name, self.text(TEXT)).width;
         let name = self.take(width, self.px(FIELD.height), PICKED_GAP);
         let field = words.has_field.then(|| self.take(self.px(FIELD.width), self.px(FIELD.height), PICKED_GAP));
         let whole = self.wide(words.whole, TEXT) + 2 * self.px(WHOLE_PADDING);
@@ -130,11 +142,13 @@ impl Transport {
         let play = row.take(row.px(PLAY), row.px(PLAY), GAP);
         let [now, total] = words.clock;
         let clock = [row.words(now, CLOCK_TEXT, 0), row.words(total, CLOCK_TEXT, GAP)];
-        let kept = row.pill(words.kept, [KEPT_PADDING, KEPT_HEIGHT, GAP]);
         let divider = row.take(row.px(DIVIDER.width).max(1), row.px(DIVIDER.height), GAP);
         let [copy, gif, save] = endings(&row, [words.copy, words.gif]);
         let end = copy.left - row.px(GAP);
-        let fits = row.next + row.wide(words.hint, TEXT) <= end;
+        let least = words.picked.as_ref().map_or(0, |picked| row.least_width(picked));
+        let fits_with = |kept: &String| row.next + row.wide(kept, HINT_TEXT) + row.px(GAP) + least <= end;
+        let kept = words.kept.filter(fits_with).map(|kept| row.words(kept, HINT_TEXT, GAP));
+        let fits = row.next + row.wide(words.hint, HINT_TEXT) <= end;
         let has_hint = fits && words.picked.is_none();
 
         Transport {
@@ -142,10 +156,10 @@ impl Transport {
             clock,
             kept,
             divider,
-            hint: has_hint.then(|| row.words(words.hint.into(), TEXT, 0)),
+            hint: has_hint.then(|| row.words(words.hint.into(), HINT_TEXT, 0)),
             picked: words.picked.map(|picked| row.picked(picked, end)),
             copy: (words.copy.into(), copy),
-            gif,
+            gif: (words.gif.into(), gif),
             save,
         }
     }
@@ -173,6 +187,18 @@ fn endings(row: &Row, [copy, gif]: [&str; 2]) -> [Rect; 3] {
     let gif = before(save, gif, 2 * BUTTON_PADDING);
 
     [before(gif, copy, 2 * BUTTON_PADDING + BUTTON_ICON + BUTTON_ICON_GAP), gif, save]
+}
+
+pub fn words_and_cancel(layout: &EditorLayout, button: Rect, words_width: i32) -> [Rect; 2] {
+    let (side, gap) = (layout.scale.px(CANCEL_ICON), layout.scale.px(CANCEL_GAP));
+    let left = button.left + (button.width() - side - gap - words_width) / 2;
+    let words = Rect { left, right: left + words_width, ..button };
+    let corner = Point {
+        x: words.right + gap,
+        y: button.top + (button.height() - side) / 2,
+    };
+
+    [words, Rect::sized(corner, Size { width: side, height: side })]
 }
 
 pub fn icon_and_words(layout: &EditorLayout, button: Rect, words_width: i32) -> [Rect; 2] {
@@ -224,8 +250,8 @@ mod tests {
 
         let words = TransportWords {
             clock: ["0:16".into(), " / 0:24".into()],
-            kept: "0:21".into(),
-            hint: "Arraste as pontas azuis para cortar. Clique em um desenho para mudar.",
+            kept: Some("Fica com 0:21".into()),
+            hint: "Puxe as pontas azuis para cortar o começo e o fim.",
             picked: picked.map(|name| PickedWords {
                 name: name.into(),
                 has_field: true,
@@ -233,7 +259,7 @@ mod tests {
                 whole: "Mostrar no vídeo todo",
             }),
             copy: "Copiar",
-            gif: "GIF",
+            gif: "Criar GIF",
         };
 
         Transport::new(&layout, Lettering { plain: &SevenWide, strong: &SevenWide }, words)
@@ -243,9 +269,11 @@ mod tests {
     fn the_row_starts_at_the_play_button_and_ends_at_the_save_button() {
         let row = transport(1280, None);
 
-        assert_eq!([row.play.left, row.clock[0].1.left], [62, 110]);
-        assert_eq!([row.save.left, row.save.right], [1114, 1256]);
-        assert_eq!([row.gif.left, row.gif.right, row.copy.1.right], [1056, 1102, 1044]);
+        let gif = row.gif.1;
+
+        assert_eq!([row.play.left, row.clock[0].1.left], [70, 114]);
+        assert_eq!([row.save.left, row.save.right], [1118, 1260]);
+        assert_eq!([gif.left, gif.right, row.copy.1.right], [1018, 1106, 1006]);
         assert!(row.hint.is_some() && row.picked.is_none());
     }
 
@@ -254,6 +282,7 @@ mod tests {
         let (wide, narrow) = (transport(1280, Some("Texto")), transport(980, Some("Texto")));
         let end = |row: &Transport| row.picked.as_ref().unwrap().whole.1.right;
 
+        assert!(wide.kept.is_some() && narrow.kept.is_none());
         assert!(wide.picked.as_ref().unwrap().stay.is_some());
         assert!(narrow.picked.as_ref().unwrap().stay.is_none());
         assert!(end(&narrow) <= narrow.copy.1.left && end(&wide) <= wide.copy.1.left);
@@ -261,7 +290,7 @@ mod tests {
     }
 
     #[test]
-    fn a_button_centers_its_icon_and_words_together() {
+    fn a_button_centers_its_icon_and_words_or_its_percentage_and_x_together() {
         let layout = EditorLayout {
             window: Size { width: 1280, height: 800 },
             scale: Scale::from_dpi(96),
@@ -271,6 +300,9 @@ mod tests {
         let button = Rect { left: 0, top: 0, right: 142, bottom: 32 };
         let [icon, words] = icon_and_words(&layout, button, 80);
 
-        assert_eq!([icon.left, button.right - words.right], [20, 20]);
+        let [percent, cancel] = words_and_cancel(&layout, button, 30);
+
+        assert_eq!([icon.left, button.right - words.right], [19, 19]);
+        assert_eq!([percent.left, button.right - cancel.right, cancel.left - percent.right], [45, 45, 9]);
     }
 }

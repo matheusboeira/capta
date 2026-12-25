@@ -54,8 +54,8 @@ impl ChromePainter {
     fn draw_text_card(&self, dc: HDC, canvas: &mut ChromeCanvas, card: &TextCard, fonts: &CardFonts) {
         let radius = self.scale.exact_px(card.radius as f32);
         let colors = &self.window.floating;
-        let quiet = self.window.titles[1].info;
-        canvas.fill_rounded(card.panel, radius, Tint::opaque(self.window.surface));
+        let quiet = colors.quiet;
+        canvas.fill_rounded(card.panel, radius, Tint::opaque(colors.surface));
         canvas.outline_rounded(card.panel, radius, Tint::opaque(colors.edge), self.scale.exact_px(HAIRLINE));
         card.divider.iter().for_each(|divider| canvas.fill_rounded(*divider, 0.0, Tint::opaque(colors.edge)));
         card.icon.iter().for_each(|icon| canvas.icon(icons::COPY_TEXT, *icon, Tint::opaque(quiet)));

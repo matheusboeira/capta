@@ -1,14 +1,18 @@
 use super::{
-    page::{Control, HINT_HEIGHT, HINT_TOP, Look, Page, ROW_HEIGHT, RowButton, TRAILING_GAP, TextStyle},
+    page::{BUTTON_TEXT, Control, HAIRLINE, Look, Page, RowButton, TITLE_HEIGHT, TextStyle, Words},
     ports::ReaderInstaller,
+    settings_page::GAP,
 };
 use crate::domain::{
-    geometry::Rect,
+    geometry::{Rect, Size},
     reader_parts::{PartStatus, READER, READER_PARTS, ReaderPart},
     texts::{PLACEHOLDER, ReaderTexts},
 };
 
-const LINE_STEP: i32 = HINT_HEIGHT + 1;
+const READER_ROW: i32 = 92;
+const EXTRA_ROW: i32 = 54;
+const READY_MARK: i32 = 15;
+const READY_GAP: i32 = 6;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Access {
@@ -25,48 +29,38 @@ struct PartRow {
 }
 
 impl PartRow {
-    fn hint(&self, resting: [&'static str; 2], texts: &ReaderTexts) -> (&'static str, TextStyle) {
-        if self.access == Access::NeedsReader {
-            return (texts.needs_reader, TextStyle::Hint);
-        }
+    fn hint(&self, texts: &ReaderTexts) -> (String, TextStyle) {
+        let plain = |hint: &str| (hint.to_owned(), TextStyle::Hint);
 
-        match self.status {
-            PartStatus::Missing => (resting[0], TextStyle::Hint),
-            PartStatus::Installed => (resting[1], TextStyle::Hint),
-            PartStatus::Downloading(_) if self.index == READER => (resting[0], TextStyle::Hint),
-            PartStatus::Downloading(_) => (texts.cancels, TextStyle::Hint),
-            PartStatus::NotDownloaded => (texts.not_downloaded, TextStyle::Warning),
-            PartStatus::NotRemoved => (texts.not_removed, TextStyle::Warning),
+        match (self.access, self.status) {
+            (Access::NeedsReader, _) => plain(texts.needs_reader),
+            (_, PartStatus::Downloading(percent)) => (progress(percent, texts), TextStyle::Progress),
+            (_, PartStatus::NotDownloaded) => (texts.not_downloaded.into(), TextStyle::Warning),
+            (_, PartStatus::NotRemoved) => (texts.not_removed.into(), TextStyle::Warning),
+            (_, PartStatus::Installed) => plain(texts.installed),
+            (Access::Waiting, PartStatus::Missing) => plain(texts.waits),
+            (Access::Free, PartStatus::Missing) => plain(texts.missing),
         }
     }
 
-    fn state_without_a_button(&self, texts: &ReaderTexts) -> Option<String> {
-        let is_offered = matches!(self.status, PartStatus::Missing | PartStatus::NotDownloaded);
-
-        if self.index != READER || is_offered {
-            return None;
-        }
-
-        Some(if self.status.is_installed() { texts.ready.into() } else { self.button(texts) })
-    }
-
-    fn button(&self, texts: &ReaderTexts) -> String {
-        match self.status {
+    fn button(&self, texts: &ReaderTexts) -> RowButton {
+        let label = match self.status {
             PartStatus::Missing | PartStatus::NotDownloaded => {
                 texts.download.replace(PLACEHOLDER, &self.part.megabytes().to_string())
             }
-            PartStatus::Downloading(percent) => texts.downloading.replace(PLACEHOLDER, &percent.to_string()),
+            PartStatus::Downloading(_) => texts.cancel.into(),
             PartStatus::Installed | PartStatus::NotRemoved => texts.remove.into(),
-        }
-    }
+        };
 
-    fn veiled(&self, row: Rect, button: Rect) -> Option<Rect> {
-        match self.access {
-            Access::Free => None,
-            Access::Waiting => Some(button),
-            Access::NeedsReader => Some(row),
+        RowButton {
+            look: Look::Button(label),
+            control: (self.access == Access::Free).then_some(Control::ReaderPart(self.index)),
         }
     }
+}
+
+fn progress(percent: u8, texts: &ReaderTexts) -> String {
+    texts.downloading.replace(PLACEHOLDER, &percent.to_string())
 }
 
 pub fn press(installer: &dyn ReaderInstaller, part: usize) {
@@ -113,53 +107,63 @@ impl Page<'_> {
             return;
         };
 
-        let card = self.reader_card(top, reader, texts);
+        let card = self.rows(top, &[READER_ROW]);
+        self.reader_row(card.rows[0], reader, texts);
 
         if extras.is_empty() {
             return;
         }
 
-        let group = self.group(self.next_group_top(card), texts.extras_group, extras.len() as i32);
+        let heights = vec![EXTRA_ROW; extras.len()];
+        let group = self.group(self.after_a_space(card.card, GAP), texts.extras_group, &heights);
 
-        for (index, extra) in (0..).zip(extras) {
-            self.part_row(self.row_at(group, index), extra, [texts.missing, texts.ready], texts);
+        for (row, extra) in group.rows.iter().zip(extras) {
+            let (hint, style) = extra.hint(texts);
+            let words = [hint.as_str()];
+            let words = Words::new(extra.part.name(self.settings.language), &words).styled(style);
+            self.row_with_button(*row, &words, extra.button(texts));
         }
     }
 
-    fn reader_card(&mut self, top: i32, reader: &PartRow, texts: &ReaderTexts) -> Rect {
-        let [first, rest @ ..] = texts.hint;
-        let card = self.card(top, self.px(ROW_HEIGHT + rest.len() as i32 * LINE_STEP));
-        let button = self.part_row(card, reader, [first, first], texts);
+    fn reader_row(&mut self, row: Rect, reader: &PartRow, texts: &ReaderTexts) {
+        let words = Words::new(reader.part.name(self.settings.language), &texts.hint);
 
-        for (index, line) in (1..).zip(rest) {
-            let area = self.card_line(card, HINT_TOP + index * LINE_STEP, HINT_HEIGHT);
-            self.text(Rect { right: button.left - self.px(TRAILING_GAP), ..area }, line, TextStyle::Hint);
+        match reader.status {
+            PartStatus::Missing => {
+                self.row_with_button(row, &words, reader.button(texts));
+            }
+            PartStatus::NotDownloaded => {
+                let failed = Words { hints: vec![texts.not_downloaded], ..words };
+                self.row_with_button(row, &failed.styled(TextStyle::Warning), reader.button(texts));
+            }
+            PartStatus::Downloading(percent) => {
+                let state = self.state(row, &progress(percent, texts), TextStyle::Progress);
+                self.words_beside(state, row, &words);
+            }
+            PartStatus::Installed | PartStatus::NotRemoved => {
+                let state = self.ready(row, texts);
+                self.words_beside(state, row, &words);
+            }
         }
-
-        card
     }
 
-    fn part_row(&mut self, row: Rect, part: &PartRow, resting: [&'static str; 2], texts: &ReaderTexts) -> Rect {
-        let title = part.part.name(self.settings.language);
-        let lines = [(title, TextStyle::Title), part.hint(resting, texts)];
+    fn state(&mut self, row: Rect, text: &str, style: TextStyle) -> Rect {
+        let width = self.width_of(text, BUTTON_TEXT) + self.px(HAIRLINE);
+        let area = self.trailing(row, Size { width, height: self.px(TITLE_HEIGHT) });
+        self.text(area, text, style);
 
-        if let Some(state) = part.state_without_a_button(texts) {
-            return self.row_with_state(row, lines, &state);
-        }
+        area
+    }
 
-        let button = RowButton {
-            glyph: None,
-            label: &part.button(texts),
-            control: (part.access == Access::Free).then_some(Control::ReaderPart(part.index)),
-        };
+    fn ready(&mut self, row: Rect, texts: &ReaderTexts) -> Rect {
+        let words = self.state(row, texts.ready, TextStyle::Ready);
+        let side = self.px(READY_MARK);
+        let right = words.left - self.px(READY_GAP);
+        let top = words.top + (words.height() - side) / 2;
+        let mark = Rect { left: right - side, top, right, bottom: top + side };
+        self.add(mark, Look::ReadyMark, None);
 
-        let button_area = self.row_with_button(row, lines, &button);
-
-        if let Some(veiled) = part.veiled(row, button_area) {
-            self.add(veiled, Look::Veil, None);
-        }
-
-        button_area
+        Rect { left: mark.left, ..words }
     }
 }
 
@@ -173,11 +177,12 @@ mod tests {
             page::{Piece, Tab, area_of, controls},
             ports::TextMeasure,
             settings_page::{About, PageState, client_size, pieces},
+            update::Installation,
         },
         domain::{
             geometry::{Scale, Size},
             release::UpdateStatus,
-            settings::Settings,
+            settings::{Settings, Startup},
             texts::PORTUGUESE,
         },
     };
@@ -197,14 +202,18 @@ mod tests {
         let state = PageState {
             tab: Tab::Text,
             settings: &Settings::default(),
-            starts_with_windows: true,
+            startup: Startup::On,
+            asking: None,
+            kept_copies: 0,
             folder: "",
             video_folder: "",
             preview: "",
             hotkeys: &Default::default(),
             recording: None,
+            wants_a_modifier: false,
             taken: Default::default(),
             update: UpdateStatus::Unknown,
+            installation: Installation::Idle,
             about: &About::default(),
             reader: statuses,
         };
@@ -264,31 +273,36 @@ mod tests {
     #[test]
     fn once_the_reader_is_there_it_stays_and_every_extra_can_be_downloaded() {
         let page = page_with(&every_part_but(READER, PartStatus::Installed, PartStatus::Missing));
+        let ready = texts_in(&page, PORTUGUESE.reader.ready, TextStyle::Ready)[0];
+        let mark = page.iter().find(|piece| piece.look == Look::ReadyMark).unwrap().area;
 
         assert_eq!(part_controls(&page), (FIRST_EXTRA..READER_PARTS.len()).collect::<Vec<_>>());
-        assert_eq!(texts_in(&page, PORTUGUESE.reader.ready, TextStyle::Hint).len(), 1);
+        assert!(mark.right < ready.left && (mark.top + mark.bottom - ready.top - ready.bottom).abs() <= 1);
         assert!(matches!(label_of(&page, FIRST_EXTRA), Look::Button(label) if label.starts_with("Baixar (")));
         assert!(veils(&page).is_empty());
     }
 
     #[test]
-    fn while_a_part_downloads_only_its_button_answers() {
-        let page = page_with(&every_part_but(FIRST_EXTRA, PartStatus::Downloading(43), PartStatus::Installed));
+    fn while_a_part_downloads_only_its_button_answers_and_the_others_say_they_wait() {
+        let mut statuses = every_part_but(FIRST_EXTRA, PartStatus::Downloading(43), PartStatus::Missing);
+        statuses[READER] = PartStatus::Installed;
+        let page = page_with(&statuses);
+        let others = READER_PARTS.len() - 2;
 
         assert_eq!(part_controls(&page), [FIRST_EXTRA]);
-        assert_eq!(label_of(&page, FIRST_EXTRA), &Look::Button("Baixando 43%".into()));
-        assert_eq!(texts_in(&page, PORTUGUESE.reader.cancels, TextStyle::Hint).len(), 1);
-        assert_eq!(veils(&page).len(), READER_PARTS.len() - 2);
+        assert_eq!(label_of(&page, FIRST_EXTRA), &Look::Button("Cancelar".into()));
+        assert_eq!(texts_in(&page, "Baixando, 43%", TextStyle::Progress).len(), 1);
+        assert_eq!(texts_in(&page, "Espera o outro download terminar", TextStyle::Hint).len(), others);
+        assert_eq!(veils(&page).len(), others);
     }
 
     #[test]
     fn the_download_of_the_reader_shows_how_far_it_is_and_cannot_be_stopped() {
         let page = page_with(&every_part_but(READER, PartStatus::Downloading(43), PartStatus::Missing));
-        let progress = texts_in(&page, "Baixando 43%", TextStyle::Hint)[0];
+        let progress = texts_in(&page, "Baixando, 43%", TextStyle::Progress)[0];
         let card = page.iter().find(|piece| piece.look == Look::Card).unwrap().area;
 
         assert!(part_controls(&page).is_empty());
-        assert!(texts_in(&page, PORTUGUESE.reader.cancels, TextStyle::Hint).is_empty());
         assert!(progress.right < card.right && progress.top > card.top && progress.bottom < card.bottom);
     }
 
@@ -322,7 +336,7 @@ mod tests {
         let scale = Scale::from_dpi(STANDARD_DPI);
         let page = page_with(&every_part(PartStatus::Installed));
         let cards: Vec<Rect> = page.iter().filter(|piece| piece.look == Look::Card).map(|piece| piece.area).collect();
-        let bottom_of_seven = cards[1].top + 7 * scale.px(ROW_HEIGHT);
+        let bottom_of_seven = cards[1].top + 7 * scale.px(EXTRA_ROW + HAIRLINE);
 
         assert!(bottom_of_seven < client_size(scale).height);
     }

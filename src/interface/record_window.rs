@@ -92,7 +92,8 @@ const NEAR_THE_PANEL: i32 = 40;
 const SELECT_GAP: i32 = 4;
 const SOUND_SWITCHES: [Switch; 2] = [Switch::HearsComputer, Switch::HearsMicrophone];
 const FADE_AFTER: Duration = Duration::from_secs(3);
-const DISCARD_QUESTION: Duration = Duration::from_secs(3);
+const DISCARD_QUESTION: Duration = Duration::from_secs(5);
+const DOUBLE_PRESS: Duration = Duration::from_millis(500);
 const OPAQUE: u8 = 0xFF;
 const FADED: u8 = 0x5A;
 
@@ -375,8 +376,12 @@ impl LiveRecording {
         self.layout.recording_panel(self.look())
     }
 
+    fn button_at(&self, at: Point) -> Option<PanelControl> {
+        self.panel().control_at(at).filter(|control| control.is_a_button())
+    }
+
     fn hold(&self, window: HWND, at: Point) -> Option<LRESULT> {
-        let control = self.panel().control_at(at);
+        let control = self.button_at(at);
         self.press.start(control);
         self.pressed.set(control);
         self.hide_tip(window);
@@ -492,7 +497,7 @@ impl LiveRecording {
 
     fn show_panel_cursor(&self) -> Option<LRESULT> {
         let at = cursor().translated(self.shown_panel.get().origin().opposite());
-        let is_pointing = self.is_hidden.get() || self.panel().control_at(at).is_some();
+        let is_pointing = self.is_hidden.get() || self.button_at(at).is_some();
         show_cursor([Cursor::Arrow, Cursor::Hand][usize::from(is_pointing)]);
 
         CURSOR_SET
@@ -648,7 +653,9 @@ impl LiveRecording {
         let control = PanelControl::Select(choice);
         let select = self.panel().area_of(control)?;
         let chosen = choice.chosen_in(self.options.get());
-        let menu = Menu::of_choices(window, &choice.labels(self.layout.texts), chosen).ok()?;
+        let texts = self.layout.texts;
+        let rows = choice.rows(texts, &self.kit.settings.load(), self.recording.borrow().area().size());
+        let menu = Menu::of_choices(window, choice.name(texts), &rows, chosen).ok()?;
         self.open_select.set(Some(control));
         self.refresh(window);
         let picked = pick_keeping_the_front_window(window, &menu, self.clear_of_the_panel(select));
@@ -693,12 +700,12 @@ impl LiveRecording {
     }
 
     fn click(&self, window: HWND, at: Point) -> Option<LRESULT> {
-        match self.press.finish(self.panel().control_at(at))? {
+        match self.press.finish(self.button_at(at))? {
             PanelControl::Start => self.start(window),
             PanelControl::Stop => self.finish(window),
             PanelControl::Cancel => self.cancel(window),
             PanelControl::Keep => self.take_the_question_back(window),
-            PanelControl::Delete => self.discard(window),
+            PanelControl::Delete => self.delete(window),
             PanelControl::Lock => self.toggle_lock(window),
             PanelControl::Hide => self.show_or_hide(window, true),
             PanelControl::Pause => self.pause(window),
@@ -706,7 +713,7 @@ impl LiveRecording {
             PanelControl::Sound(sound) => self.toggle(window, SOUND_SWITCHES[sound as usize]),
             PanelControl::Clicks => self.toggle(window, Switch::MarksClicks),
             PanelControl::Select(choice) => self.open_select(window, choice),
-            PanelControl::Manual | PanelControl::Down | PanelControl::Up => HANDLED,
+            PanelControl::Signs | PanelControl::Way(_) => HANDLED,
         }
     }
 
@@ -862,8 +869,15 @@ impl LiveRecording {
             return HANDLED;
         };
 
-        let _ = clipboard::copy_file(window, &path);
-        let recorded = Recorded { path: path.clone(), area, size, length, first_frame };
+        let is_copied = clipboard::copy_file(window, &path).is_ok();
+        let recorded = Recorded {
+            path: path.clone(),
+            area,
+            size,
+            length,
+            first_frame,
+            is_copied,
+        };
 
         if !video_card::show(&kit, recorded, texts) {
             recorder::tell_of_the_video(kit.app_window, &path);
@@ -898,6 +912,15 @@ impl LiveRecording {
         self.refresh(window);
 
         HANDLED
+    }
+
+    fn delete(&self, window: HWND) -> Option<LRESULT> {
+        if self.discard_asked_at.get().is_none_or(|asked_at| asked_at.elapsed() < DOUBLE_PRESS) {
+            self.refresh(window);
+            return HANDLED;
+        }
+
+        self.discard(window)
     }
 
     fn discard(&self, window: HWND) -> Option<LRESULT> {
@@ -1215,7 +1238,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_check_deletes_a_recording_and_a_double_click_on_the_trash_keeps_it() {
+    fn only_delete_ends_a_recording_and_a_double_click_on_the_trash_keeps_it() {
         let double_click = |panel: HWND| {
             let trash = place_of(panel, PanelControl::Cancel);
             click(panel, trash);
@@ -1224,13 +1247,18 @@ mod tests {
             assert!(!is_asking(panel));
         };
 
-        let trash_then_check = |panel: HWND| {
+        let trash_then_delete = |panel: HWND| {
             click_the_trash(panel);
+            click(panel, place_of(panel, PanelControl::Delete));
+            assert!(is_asking(panel));
+
+            let live = window_state::state_of::<LiveRecording>(panel).unwrap();
+            live.discard_asked_at.set(Instant::now().checked_sub(DOUBLE_PRESS));
             click(panel, place_of(panel, PanelControl::Delete));
         };
 
         assert!(end_of(true, double_click).is_empty());
-        assert_eq!(end_of(true, trash_then_check), ["discarded"]);
+        assert_eq!(end_of(true, trash_then_delete), ["discarded"]);
         assert_eq!(end_of(false, click_the_trash), ["discarded"]);
     }
 
@@ -1248,7 +1276,7 @@ mod tests {
             assert!(!is_asking(panel));
 
             click_the_trash(panel);
-            live.hold(panel, live.panel().area_of(PanelControl::Pause).unwrap().center());
+            live.hold(panel, live.panel().pieces[2].area.center());
             assert!(!is_asking(panel));
         });
 

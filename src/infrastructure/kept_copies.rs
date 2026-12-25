@@ -9,6 +9,7 @@ use std::{
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 
 use super::{
+    explorer,
     kept_drawings::{DrawingsToKeep, KeptDrawings, fingerprint},
     screenshots,
 };
@@ -19,11 +20,14 @@ use crate::{
 
 const COPIES_FOLDER: &str = "copies";
 
+pub type RecycleBin = fn(&[PathBuf]) -> bool;
+
 pub struct KeptCopies {
     folder: PathBuf,
     memory: Rc<dyn CaptureMemory>,
     settings: Rc<dyn SettingsStore>,
     drawings: Rc<KeptDrawings>,
+    recycle_bin: RecycleBin,
     writing: RefCell<Vec<JoinHandle<()>>>,
 }
 
@@ -38,8 +42,43 @@ impl KeptCopies {
             memory,
             settings,
             drawings,
+            recycle_bin: explorer::recycle,
             writing: RefCell::new(Vec::new()),
         }
+    }
+
+    #[cfg(test)]
+    pub fn in_folder(mut self, folder: PathBuf, recycle_bin: RecycleBin) -> KeptCopies {
+        self.folder = folder;
+        self.recycle_bin = recycle_bin;
+
+        self
+    }
+
+    pub fn count(&self) -> usize {
+        self.finished_copies().len()
+    }
+
+    pub fn send_to_the_recycle_bin(&self) -> bool {
+        self.finish_writing();
+        let copies = self.finished_copies();
+
+        if copies.is_empty() {
+            return true;
+        }
+
+        let marks: Vec<_> = copies.iter().filter_map(|copy| fingerprint(copy)).collect();
+        let is_done = (self.recycle_bin)(&copies);
+        marks.into_iter().for_each(|copy| self.drawings.forget(copy));
+
+        is_done
+    }
+
+    fn finished_copies(&self) -> Vec<PathBuf> {
+        let entries = fs::read_dir(&self.folder).into_iter().flatten();
+        let files = entries.filter_map(|entry| entry.ok().map(|entry| entry.path()));
+
+        files.filter(|file| file.is_file() && screenshots::finished_path_of(file).is_none()).collect()
     }
 
     pub fn is_copy(&self, file: &Path) -> bool {
@@ -51,7 +90,7 @@ impl KeptCopies {
             return;
         };
 
-        let listed = self.listed_copies();
+        let listed = self.memory.recall_captures();
         let files = entries.filter_map(|entry| entry.ok().map(|entry| entry.path()));
         let is_kept = |file: &PathBuf| {
             listed.contains(file) || screenshots::finished_path_of(file).is_some_and(|done| listed.contains(&done))
@@ -64,20 +103,13 @@ impl KeptCopies {
         }
     }
 
-    fn listed_copies(&self) -> Vec<PathBuf> {
-        match self.settings.load().keeps_copies {
-            true => self.memory.recall_captures(),
-            false => Vec::new(),
-        }
-    }
-
     pub fn finish_writing(&self) {
         for writing in self.writing.take() {
             let _ = writing.join();
         }
     }
 
-    fn keep(&self, picture: &Picture) {
+    pub fn keep(&self, picture: &Picture) {
         if !self.settings.load().keeps_copies {
             return;
         }
@@ -171,6 +203,8 @@ mod tests {
         },
     };
 
+    const BIN: &str = "bin";
+
     struct ListMemory(RefCell<Vec<PathBuf>>);
 
     impl CaptureMemory for ListMemory {
@@ -230,6 +264,7 @@ mod tests {
                 memory: memory.clone(),
                 settings: settings.clone(),
                 drawings: drawings.clone(),
+                recycle_bin: into_the_bin_beside,
                 writing: RefCell::new(Vec::new()),
             });
 
@@ -255,6 +290,18 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.folder);
         }
+    }
+
+    fn into_the_bin_beside(files: &[PathBuf]) -> bool {
+        files.iter().all(|file| {
+            let bin = file.parent().unwrap().join(BIN);
+
+            fs::create_dir_all(&bin).is_ok() && fs::rename(file, bin.join(file.file_name().unwrap())).is_ok()
+        })
+    }
+
+    fn no_bin(_files: &[PathBuf]) -> bool {
+        false
     }
 
     fn pixel() -> Image {
@@ -337,7 +384,7 @@ mod tests {
         assert_eq!(bench.drawings.find(&copy).unwrap().drawings.shapes[0].number(), Some(4));
 
         bench.settings.0.set(false);
-        bench.copies.tidy();
+        bench.copies.send_to_the_recycle_bin();
 
         assert!(!copy.exists());
         assert_eq!(fs::read_dir(bench.folder.join("drawings")).unwrap().count(), 0);
@@ -378,14 +425,36 @@ mod tests {
     }
 
     #[test]
-    fn turning_copies_off_deletes_the_kept_ones() {
+    fn turning_copies_off_sends_the_finished_ones_to_the_recycle_bin() {
         let bench = Bench::new("off");
         bench.copy(Ok(Receipt::Copied));
-        bench.copy(Ok(Receipt::Copied));
+        bench.copy_without_waiting(Ok(Receipt::Copied));
+        bench.copies.finish_writing();
+        fs::write(bench.folder.join("half.png.capta-tmp"), b"half").unwrap();
+        let kept = bench.copies.count();
         bench.settings.0.set(false);
-        bench.copies.tidy();
+        let is_done = bench.copies.send_to_the_recycle_bin();
 
-        assert_eq!(bench.files(), 0);
+        assert_eq!((kept, is_done, bench.copies.count()), (2, true, 0));
+        assert_eq!(fs::read_dir(bench.folder.join(BIN)).unwrap().count(), 2);
+        assert!(bench.folder.join("half.png.capta-tmp").exists());
+    }
+
+    #[test]
+    fn copies_the_recycle_bin_refused_are_told_and_stay() {
+        let bench = Bench::new("refused-by-the-bin");
+        bench.copy(Ok(Receipt::Copied));
+        let copies = KeptCopies {
+            folder: bench.folder.clone(),
+            memory: bench.memory.clone(),
+            settings: bench.settings.clone(),
+            drawings: bench.drawings.clone(),
+            recycle_bin: no_bin,
+            writing: RefCell::default(),
+        };
+
+        assert!(!copies.send_to_the_recycle_bin());
+        assert_eq!(copies.count(), 1);
     }
 
     #[test]

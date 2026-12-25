@@ -3,16 +3,19 @@ use std::path::PathBuf;
 use windows::core::{PCWSTR, Result, w};
 
 use super::registry;
+use crate::domain::settings::Startup;
 
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+const WINDOWS_CHOICES_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run");
 const VALUE_NAME: PCWSTR = w!("capta");
+const TURNED_OFF_BIT: u8 = 1;
 
-pub fn is_on() -> bool {
-    is_on_at(RUN_KEY)
+pub fn state() -> Startup {
+    state_at(RUN_KEY, WINDOWS_CHOICES_KEY)
 }
 
 pub fn toggle() -> Result<()> {
-    match is_on() {
+    match is_on_at(RUN_KEY) {
         true => registry::delete(RUN_KEY, VALUE_NAME),
         false => turn_on_at(RUN_KEY),
     }
@@ -22,6 +25,20 @@ pub fn started_copy() -> Option<PathBuf> {
     let command = registry::read_text(RUN_KEY, VALUE_NAME)?;
 
     Some(PathBuf::from(command.trim_matches('"')))
+}
+
+fn state_at(run: PCWSTR, windows_choices: PCWSTR) -> Startup {
+    match (is_on_at(run), is_turned_off_by_windows(windows_choices)) {
+        (false, _) => Startup::Off,
+        (true, false) => Startup::On,
+        (true, true) => Startup::TurnedOffByWindows,
+    }
+}
+
+fn is_turned_off_by_windows(key: PCWSTR) -> bool {
+    let choice = registry::read_bytes(key, VALUE_NAME).unwrap_or_default();
+
+    choice.first().is_some_and(|flags| flags & TURNED_OFF_BIT != 0)
 }
 
 fn is_on_at(key: PCWSTR) -> bool {
@@ -47,7 +64,7 @@ fn command() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::infrastructure::registry::tests::clean_up;
+    use crate::infrastructure::registry::tests::{clean_up, write_bytes};
 
     const TEST_KEY: PCWSTR = w!("Software\\capta-tests\\startup");
 
@@ -63,6 +80,25 @@ mod tests {
         assert!(was_off);
         assert!(is_registered);
         assert!(!is_still_on);
+    }
+
+    #[test]
+    fn windows_can_turn_off_a_startup_that_capta_registered() {
+        let (run, choices) = (w!("Software\\capta-tests\\run"), w!("Software\\capta-tests\\startup-choices"));
+        let state = || state_at(run, choices);
+        write_bytes(choices, VALUE_NAME, &[3, 0, 0, 0]);
+        let not_registered = state();
+        turn_on_at(run).unwrap();
+        let turned_off = state();
+        write_bytes(choices, VALUE_NAME, &[2, 0, 0, 0]);
+        let allowed = state();
+        registry::delete(choices, VALUE_NAME).unwrap();
+        let never_touched = state();
+        clean_up(run);
+        clean_up(choices);
+
+        assert_eq!([not_registered, turned_off], [Startup::Off, Startup::TurnedOffByWindows]);
+        assert_eq!([allowed, never_touched], [Startup::On, Startup::On]);
     }
 
     #[test]

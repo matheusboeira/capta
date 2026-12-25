@@ -16,8 +16,8 @@ pub fn with_newest<T: PartialEq + Clone>(items: &[T], newest: T, kept: usize) ->
     iter::once(newest.clone()).chain(older).take(kept).collect()
 }
 
-pub fn capture_label(size: Size, saved_at: Moment, now: Moment, texts: &Texts) -> String {
-    format!("{}\t{}", size_label(size), moment_label(saved_at, now, texts))
+pub fn day_and_time_label(saved_at: Moment, now: Moment, texts: &Texts) -> String {
+    format!("{}, {}", day_label(saved_at, now, texts), time_label(saved_at))
 }
 
 pub fn size_label(size: Size) -> String {
@@ -43,6 +43,10 @@ pub fn time_label(moment: Moment) -> String {
     format!("{:02}:{:02}", moment.hour, moment.minute)
 }
 
+pub fn day_and_year(moment: Moment, texts: &Texts) -> String {
+    format!("{}/{}", date_label(moment, texts), moment.year)
+}
+
 fn date_label(saved_at: Moment, texts: &Texts) -> String {
     let day = format!("{:02}", saved_at.day);
     let month = format!("{:02}", saved_at.month);
@@ -55,7 +59,6 @@ mod tests {
     use super::*;
     use crate::domain::{settings::Language, texts::texts};
 
-    const SIZE: Size = Size { width: 1280, height: 720 };
     const SAVED_AT: Moment = Moment { year: 2026, month: 3, day: 9, hour: 8, minute: 5, second: 41 };
 
     fn item(number: i32) -> Size {
@@ -82,10 +85,11 @@ mod tests {
     }
 
     #[test]
-    fn a_capture_saved_today_shows_its_time() {
+    fn a_capture_is_named_by_its_day_and_its_time() {
         let later = Moment { hour: 17, ..SAVED_AT };
 
-        assert_eq!(capture_label(SIZE, SAVED_AT, later, texts(Language::Portuguese)), "1280 × 720\t08:05");
+        assert_eq!(day_and_time_label(SAVED_AT, later, texts(Language::Portuguese)), "Hoje, 08:05");
+        assert_eq!(moment_label(SAVED_AT, later, texts(Language::Portuguese)), "08:05");
     }
 
     #[test]
@@ -100,7 +104,7 @@ mod tests {
     fn a_capture_saved_another_day_shows_its_date_in_the_language_order() {
         let next_month = Moment { month: 4, ..SAVED_AT };
 
-        assert_eq!(capture_label(SIZE, SAVED_AT, next_month, texts(Language::Portuguese)), "1280 × 720\t09/03");
-        assert_eq!(capture_label(SIZE, SAVED_AT, next_month, texts(Language::English)), "1280 × 720\t03/09");
+        assert_eq!(moment_label(SAVED_AT, next_month, texts(Language::Portuguese)), "09/03");
+        assert_eq!(moment_label(SAVED_AT, next_month, texts(Language::English)), "03/09");
     }
 }

@@ -2,9 +2,12 @@ use std::{cell::RefCell, rc::Rc};
 
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM},
         Graphics::{
-            Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmFlush, DwmSetWindowAttribute},
+            Dwm::{
+                DWMWA_COLOR_DEFAULT, DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmFlush,
+                DwmSetWindowAttribute,
+            },
             Gdi::{BeginPaint, BitBlt, EndPaint, InvalidateRect, PAINTSTRUCT, SRCCOPY},
         },
         System::LibraryLoader::GetModuleHandleW,
@@ -46,8 +49,10 @@ use crate::{
         app_icon::executable_icon,
         fonts::{Fonts, HEADING_FACE},
         frame::Frame,
+        gdi::colorref,
         screen_areas,
         theme::{self, Theme},
+        window_frame::color_title_bar,
     },
 };
 
@@ -240,6 +245,8 @@ fn paint_title_bar(window: HWND, theme: Theme) {
     let is_dark = BOOL::from(theme == Theme::Dark);
     let size = size_of::<BOOL>() as u32;
     let _ = unsafe { DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const is_dark).cast(), size) };
+    let colors = [colorref(palette_for(theme).background), COLORREF(DWMWA_COLOR_DEFAULT)];
+    color_title_bar(window, colors[theme as usize]);
 }
 
 fn show(window: HWND) {
@@ -435,7 +442,10 @@ mod tests {
             page::area_of,
             welcome_page::{self, WelcomeState},
         },
-        domain::{settings::Settings, texts::PORTUGUESE},
+        domain::{
+            settings::{Moment, Settings, Startup},
+            texts::PORTUGUESE,
+        },
         infrastructure::fonts::CHROME_FACE,
     };
 
@@ -450,8 +460,10 @@ mod tests {
             let state = WelcomeState {
                 settings: &Settings::default(),
                 keycaps: &[],
-                starts_with_windows: true,
-                is_print_screen_taken: false,
+                shortcut: "",
+                startup: Startup::On,
+                is_waiting_for_print_screen: false,
+                now: Moment::default(),
             };
 
             welcome_page::pieces(&state, &PORTUGUESE, scale, measure)

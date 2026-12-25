@@ -3,12 +3,13 @@ use std::rc::Rc;
 use windows::Win32::Graphics::Gdi::HDC;
 
 use super::{
-    ACCENT, BOX_RADIUS, CAPTION_LINE, CHIP_FILLS, CLOSE_HOVER, ChromePainter, TRACK_RADIUS, WHITE, centered,
-    centered_square, with_viewport, write_centered,
+    ACCENT, BOX_RADIUS, CAPTION_LINE, CLOSE_HOVER, ChromePainter, DialLook, ICON_LINE, PRIMARY, WHITE, centered,
+    centered_square, paint_lined, with_viewport, write_centered,
 };
 use crate::{
     application::{
         carrying::{JoinedChrome, RemoveButton},
+        chrome::Label,
         join_panel::{CaptureTile, JoinChrome, PasteButton, Switch},
     },
     domain::{
@@ -27,10 +28,14 @@ use crate::{
 const DIVIDER_PIXELS: i32 = 1;
 const WAY_ICONS: [Icon; 3] = [icons::SIDE_BY_SIDE, icons::STACKED, icons::IN_A_GRID];
 const TILE_RADIUS: f32 = 6.0;
+const PASTE_RADIUS: f32 = 6.0;
 const RING: f32 = 2.0;
-const VEILS: [u8; 2] = [0x2E, 0x00];
-const THUMBNAIL_RADIUS: f32 = 2.0;
-const KNOB: i32 = 14;
+const THUMBNAIL_RADIUS: f32 = 3.0;
+const PLUS_ICON: i32 = 12;
+const PLUS_LINE: f32 = 2.4;
+const PLUS_INK: Color = Color { red: 0x1B, green: 0x1B, blue: 0x1B };
+const LEAVE_ICON: i32 = 10;
+const KNOB: i32 = 13;
 const KNOB_INSET: i32 = 2;
 const OUTLINE: f32 = 2.0;
 const REMOVE_FILLS: [Tint; 2] = [
@@ -61,66 +66,80 @@ impl ChromePainter {
     }
 
     fn paint_join_parts(&self, dc: HDC, canvas: &mut ChromeCanvas, chrome: &JoinChrome, thumbnails: &[Rc<Image>]) {
-        let (colors, line) = (&self.window.column, self.scale.exact_px(CAPTION_LINE));
+        let colors = &self.window.column;
         let seam = Rect { right: chrome.panel.left + DIVIDER_PIXELS, ..chrome.panel };
 
         canvas.fill_rounded(chrome.panel, 0.0, Tint::opaque(colors.panel));
-        canvas.fill_rounded(seam, 0.0, Tint::opaque(colors.divider));
-        canvas.fill_rounded(chrome.divider, 0.0, Tint::opaque(colors.divider));
+        canvas.fill_rounded(seam, 0.0, Tint::opaque(self.window.slab));
+        canvas.fill_rounded(chrome.divider, 0.0, Tint::opaque(self.window.panel_line));
         self.paint_segments(dc, canvas, &chrome.ways);
 
         for (icon, area) in WAY_ICONS.into_iter().zip(&chrome.way_icons) {
-            canvas.icon_lined(icon, *area, Tint::opaque(self.window.text), line);
+            paint_lined(canvas, (icon, ICON_LINE), *area, Tint::opaque(self.window.text));
         }
 
         self.write(dc, &chrome.title, self.window.text);
-        self.write(dc, &chrome.count, colors.key_text);
+        chrome.count.iter().for_each(|count| self.write(dc, count, colors.name));
 
         for (tile, thumbnail) in chrome.tiles.iter().zip(thumbnails) {
             self.paint_capture_tile(dc, canvas, tile, thumbnail);
         }
 
         self.paint_paste(dc, canvas, &chrome.paste);
-        self.paint_dial(dc, canvas, &chrome.gap);
-        self.paint_even(dc, canvas, &chrome.even);
-        self.paint_reset(canvas, chrome.reset);
+        let look = [self.dial_look(), self.window.resting][usize::from(chrome.note.is_some())];
+        self.paint_dial(dc, canvas, &chrome.gap, look);
+        self.paint_even(dc, canvas, &chrome.even, look);
+        chrome.note.iter().for_each(|note| self.write(dc, note, colors.name));
+        chrome.reset.iter().for_each(|reset| self.paint_reset(dc, canvas, reset));
     }
 
     fn paint_capture_tile(&self, dc: HDC, canvas: &mut ChromeCanvas, tile: &CaptureTile, thumbnail: &Image) {
-        let (radius, colors) = (self.scale.exact_px(TILE_RADIUS), &self.window.column);
-        let fill = [self.window.groove, colors.hover][usize::from(tile.is_hovered)];
+        let (radius, ring) = (self.scale.exact_px(TILE_RADIUS), self.scale.exact_px(RING));
         let place = centered(tile.area, Size { width: thumbnail.width, height: thumbnail.height });
-        canvas.fill_rounded(tile.area, radius, Tint::opaque(fill));
+        canvas.fill_rounded(tile.area, radius, Tint::opaque(self.window.groove));
         canvas.picture(thumbnail, place.origin(), self.scale.exact_px(THUMBNAIL_RADIUS));
 
-        let Some(badge) = &tile.place else {
-            canvas.fill_rounded(tile.area, radius, Tint { color: fill, opacity: VEILS[usize::from(tile.is_hovered)] });
-            return;
-        };
+        if let Some(plus) = tile.plus {
+            canvas.outline_rounded(tile.area, radius, Tint::opaque(self.window.titles[1].zoom), ring);
+            canvas.fill_rounded(plus, CIRCLE, Tint::opaque(WHITE));
+            let icon = centered_square(plus, self.scale.px(PLUS_ICON));
+            paint_lined(canvas, (icons::PLUS, PLUS_LINE), icon, Tint::opaque(PLUS_INK));
+        }
 
-        canvas.outline_rounded(tile.area, radius, Tint::opaque(ACCENT), self.scale.exact_px(RING));
-        canvas.fill_rounded(badge.area, CIRCLE, Tint::opaque(CHIP_FILLS[0]));
+        if let Some(badge) = &tile.place {
+            canvas.outline_rounded(tile.area, radius, Tint::opaque(ACCENT), ring);
+            canvas.fill_rounded(badge.area, CIRCLE, Tint::opaque(PRIMARY));
+            self.paint_badge(dc, canvas, badge, tile.is_leaving);
+        }
+    }
+
+    fn paint_badge(&self, dc: HDC, canvas: &mut ChromeCanvas, badge: &Label, is_leaving: bool) {
+        if is_leaving {
+            let icon = centered_square(badge.area, self.scale.px(LEAVE_ICON));
+            return paint_lined(canvas, (icons::CLOSE, PLUS_LINE), icon, Tint::opaque(WHITE));
+        }
+
         write_centered(dc, &badge.text, badge.area, self.font_of(badge), colorref(WHITE));
     }
 
     fn paint_paste(&self, dc: HDC, canvas: &mut ChromeCanvas, paste: &PasteButton) {
         let colors = &self.window.column;
-        let radius = self.scale.exact_px(TRACK_RADIUS);
         let ink = [colors.disabled, self.window.text][usize::from(paste.is_enabled)];
-        let fill = [colors.key, colors.hover][usize::from(paste.is_enabled && paste.is_hovered)];
-        canvas.fill_rounded(paste.area, radius, Tint::opaque(fill));
-        canvas.icon_lined(icons::PASTE, paste.icon, Tint::opaque(ink), self.scale.exact_px(CAPTION_LINE));
+        let fill = [self.window.slab, colors.hover][usize::from(paste.is_enabled && paste.is_hovered)];
+        canvas.fill_rounded(paste.area, self.scale.exact_px(PASTE_RADIUS), Tint::opaque(fill));
+        paint_lined(canvas, (icons::PASTE, ICON_LINE), paste.icon, Tint::opaque(ink));
         self.write(dc, &paste.text, ink);
+        paste.key.iter().for_each(|key| self.write(dc, key, self.window.slab_key));
     }
 
-    fn paint_even(&self, dc: HDC, canvas: &mut ChromeCanvas, even: &Switch) {
+    fn paint_even(&self, dc: HDC, canvas: &mut ChromeCanvas, even: &Switch, look: DialLook) {
         let (side, inset) = (self.scale.px(KNOB), self.scale.px(KNOB_INSET));
         let left = [even.area.left + inset, even.area.right - inset - side][usize::from(even.is_on)];
         let knob = centered_square(Rect { left, right: left + side, ..even.area }, side);
-        let track = [self.window.dial, ACCENT][usize::from(even.is_on)];
-        self.write(dc, &even.name, self.window.text);
+        let track = [look.track, look.filled][usize::from(even.is_on)];
+        self.write(dc, &even.name, look.name);
         canvas.fill_rounded(even.area, CIRCLE, Tint::opaque(track));
-        canvas.fill_circle(knob, side as f32, Tint::opaque(WHITE));
+        canvas.fill_circle(knob, side as f32, Tint::opaque(look.knob));
     }
 
     pub fn paint_joined(&self, scene: &mut Frame, origin: Point, chrome: &JoinedChrome, carried: Option<&Image>) {

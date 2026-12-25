@@ -5,67 +5,85 @@ use super::{
 };
 
 const WIDTH: i32 = 56;
-const END: i32 = 8;
-const BEFORE_THE_DIVIDER: i32 = 9;
-const AFTER_THE_DIVIDER: i32 = 5;
-const BETWEEN_PARTS: i32 = 4;
-const AROUND_A_DIVIDER: i32 = 6;
-const DIVIDER: Grid = Grid { columns: 1, cell: Size { width: 26, height: 1 }, gap: 0 };
-const ABOUT_DATA: Grid = Grid { columns: 1, cell: Size { width: 56, height: 40 }, gap: 0 };
-const COLORS: Grid = Grid { columns: 2, cell: Size { width: 24, height: 24 }, gap: 0 };
-const CHOICES: Grid = Grid { columns: 2, cell: Size { width: 26, height: 28 }, gap: 0 };
+const END: i32 = 10;
+const AROUND_A_DIVIDER: i32 = 5;
+const ABOVE_THE_COLORS: i32 = 4;
+const BELOW_THE_COLORS: i32 = 3;
+const DIVIDER: Grid = Grid {
+    columns: 1,
+    cell: Size { width: 26, height: 1 },
+    gap: Size { width: 0, height: 0 },
+};
+const ABOUT_DATA: Grid = Grid { cell: Size { width: 56, height: 40 }, ..DIVIDER };
+const COLORS: Grid = Grid { columns: 2, cell: Size { width: 24, height: 24 }, ..DIVIDER };
+const CHOICES: Grid = Grid {
+    columns: 2,
+    cell: Size { width: 25, height: 25 },
+    gap: Size { width: 2, height: 2 },
+};
+const SIZES: Grid = Grid { columns: 3, cell: Size { width: 17, height: 22 }, ..DIVIDER };
+const ZOOMS: Grid = Grid {
+    columns: 2,
+    cell: Size { width: 25, height: 22 },
+    gap: Size { width: 2, height: 0 },
+};
+const ABOVE_THE_ZOOMS: i32 = 8;
+const HISTORY: Grid = Grid {
+    columns: 2,
+    cell: Size { width: 24, height: 24 },
+    gap: Size { width: 1, height: 1 },
+};
+const SEAMS: Grid = Grid {
+    columns: 1,
+    cell: Size { width: 32, height: 28 },
+    gap: Size { width: 1, height: 1 },
+};
+const SEAM_TITLE: i32 = 17;
 const TOOL_COUNT: usize = 8;
 const PICTURE_TOOLS: [Button; 3] = [Button::Backdrop, Button::Join, Button::Tool(Tool::Strip)];
-const SIZES_IN_A_ROW: Grid = Grid { columns: 3, cell: Size { width: 18, height: 24 }, gap: 0 };
-const HISTORY_IN_A_ROW: Grid = Grid { columns: 2, cell: Size { width: 26, height: 28 }, gap: 0 };
 const COLOR_COUNT: usize = 8;
 const SIZE_COUNT: usize = 3;
-const SEAMS: Grid = Grid { columns: 1, cell: Size { width: 32, height: 28 }, gap: 0 };
 const MOST_CHOICES: usize = 4;
 const HISTORY_COUNT: usize = 2;
-const NOTICE_LIFT: i32 = 3;
+const NOTICE_LIFT: i32 = 21;
+const TIP_GAP: i32 = 10;
 const ABOUT_DATA_HEIGHT: i32 = 10;
 const GOING_ON: char = '…';
 
-const BEFORE_THE_PICTURE: i32 = BEFORE_THE_DIVIDER + DIVIDER.cell.height + AFTER_THE_DIVIDER;
-const STACKS: [Stack; 2] = [ROOMY, SNUG];
-
-const ROOMY: Stack = Stack {
-    tools: Grid { columns: 1, cell: Size { width: 36, height: 36 }, gap: 0 },
-    before_the_picture: BEFORE_THE_PICTURE,
-    sizes: Grid { columns: 1, cell: Size { width: 24, height: 24 }, gap: 0 },
-    history: Grid { columns: 1, cell: Size { width: 34, height: 34 }, gap: 0 },
-};
-
 const SNUG: Stack = Stack {
-    tools: Grid { columns: 1, cell: Size { width: 32, height: 32 }, gap: 0 },
-    sizes: SIZES_IN_A_ROW,
-    history: HISTORY_IN_A_ROW,
-    ..ROOMY
+    top: 8,
+    tools: Grid {
+        columns: 1,
+        cell: Size { width: 32, height: 31 },
+        gap: Size { width: 0, height: 1 },
+    },
+    before_the_history: 29,
 };
 
 const COMPACT: Stack = Stack {
-    tools: Grid { columns: 2, cell: Size { width: 26, height: 28 }, gap: 0 },
-    before_the_picture: 0,
-    sizes: SIZES_IN_A_ROW,
-    history: HISTORY_IN_A_ROW,
+    top: 10,
+    tools: Grid {
+        columns: 2,
+        cell: Size { width: 26, height: 31 },
+        gap: Size { width: 2, height: 4 },
+    },
+    before_the_history: 4,
 };
 
 #[derive(Clone, Copy)]
 struct Grid {
     columns: usize,
     cell: Size,
-    gap: i32,
+    gap: Size,
 }
 
 type OptionPart = (Vec<Button>, Grid, Point);
 
 #[derive(Clone, Copy)]
 struct Stack {
+    top: i32,
     tools: Grid,
-    before_the_picture: i32,
-    sizes: Grid,
-    history: Grid,
+    before_the_history: i32,
 }
 
 pub struct Spine {
@@ -84,16 +102,19 @@ pub fn compact_height(scale: Scale) -> i32 {
     scale.px(COMPACT.height())
 }
 
-fn divider_room() -> i32 {
-    2 * AROUND_A_DIVIDER + DIVIDER.cell.height
-}
-
 fn in_a_column(groups: &[Vec<Button>]) -> [Vec<Button>; 3] {
     let Some((history, tools)) = groups.split_last() else {
         return Default::default();
     };
 
     [tools.concat(), PICTURE_TOOLS.to_vec(), history.clone()]
+}
+
+fn with_a_copy_before_the_bin(button: Button) -> Vec<Button> {
+    match button {
+        Button::Delete => vec![Button::Duplicate, Button::Delete],
+        other => vec![other],
+    }
 }
 
 fn has_buttons(parts: Option<&[OptionPart]>) -> bool {
@@ -104,21 +125,22 @@ impl Grid {
     fn height(self, count: usize) -> i32 {
         let rows = count.div_ceil(self.columns) as i32;
 
-        rows * (self.cell.height + self.gap) - self.gap
+        rows * (self.cell.height + self.gap.height) - self.gap.height
     }
 
     fn places(self, count: usize) -> impl Iterator<Item = Rect> {
         let columns = self.columns.min(count).max(1);
-        let width = columns as i32 * self.cell.width;
+        let step = Size {
+            width: self.cell.width + self.gap.width,
+            height: self.cell.height + self.gap.height,
+        };
+        let width = columns as i32 * step.width - self.gap.width;
         let left = (WIDTH - width) / 2;
 
         (0..count).map(move |index| {
             let (row, column) = ((index / columns) as i32, (index % columns) as i32);
 
-            let corner = Point {
-                x: left + column * self.cell.width,
-                y: row * (self.cell.height + self.gap),
-            };
+            let corner = Point { x: left + column * step.width, y: row * step.height };
 
             Rect::sized(corner, self.cell)
         })
@@ -126,47 +148,61 @@ impl Grid {
 }
 
 impl Stack {
-    fn picture_tools(self) -> i32 {
-        END + self.tools.height(TOOL_COUNT) + self.before_the_picture
+    fn picture_divider(self) -> i32 {
+        self.top + self.tools.height(TOOL_COUNT) + AROUND_A_DIVIDER
     }
 
-    fn picture_divider(self) -> Option<i32> {
-        (self.before_the_picture > 0).then(|| END + self.tools.height(TOOL_COUNT) + BEFORE_THE_DIVIDER)
+    fn picture_tools(self) -> i32 {
+        below(self.picture_divider())
     }
 
     fn divider(self) -> i32 {
-        self.picture_tools() + self.tools.height(PICTURE_TOOLS.len()) + BEFORE_THE_DIVIDER
+        self.picture_tools() + self.tools.height(PICTURE_TOOLS.len()) + AROUND_A_DIVIDER
     }
 
     fn colors(self) -> i32 {
-        self.divider() + DIVIDER.cell.height + AFTER_THE_DIVIDER
+        self.divider() + DIVIDER.cell.height + ABOVE_THE_COLORS
+    }
+
+    fn effects(self) -> i32 {
+        below(self.divider())
     }
 
     fn about_data(self) -> i32 {
-        self.colors() + CHOICES.height(EFFECTS.len())
+        self.effects() + CHOICES.height(EFFECTS.len())
+    }
+
+    fn zooms(self) -> i32 {
+        self.about_data() + ABOVE_THE_ZOOMS
+    }
+
+    fn sizes_divider(self) -> i32 {
+        self.colors() + COLORS.height(COLOR_COUNT) + BELOW_THE_COLORS
     }
 
     fn sizes(self) -> i32 {
-        self.colors() + COLORS.height(COLOR_COUNT) + divider_room()
+        below(self.sizes_divider())
+    }
+
+    fn choices_divider(self) -> i32 {
+        self.sizes() + SIZES.height(SIZE_COUNT) + AROUND_A_DIVIDER
     }
 
     fn choices(self) -> i32 {
-        self.sizes() + self.sizes.height(SIZE_COUNT) + divider_room()
-    }
-
-    fn divider_tops(self) -> [i32; 3] {
-        let above = |part: i32| part - AROUND_A_DIVIDER - DIVIDER.cell.height;
-
-        [self.divider(), above(self.sizes()), above(self.choices())]
+        below(self.choices_divider())
     }
 
     fn height(self) -> i32 {
-        self.choices() + CHOICES.height(MOST_CHOICES) + BETWEEN_PARTS + self.history_height()
+        self.choices() + CHOICES.height(MOST_CHOICES) + self.before_the_history + history_height()
     }
+}
 
-    fn history_height(self) -> i32 {
-        self.history.height(HISTORY_COUNT) + END
-    }
+fn below(divider: i32) -> i32 {
+    divider + DIVIDER.cell.height + AROUND_A_DIVIDER
+}
+
+fn history_height() -> i32 {
+    HISTORY.height(HISTORY_COUNT) + END
 }
 
 impl Spine {
@@ -183,9 +219,9 @@ impl Spine {
     }
 
     fn stack_in(&self, panel: Rect) -> Stack {
-        let fits = |stack: &Stack| panel.height() >= self.scale.px(stack.height());
+        let is_snug = panel.height() >= snug_height(self.scale);
 
-        STACKS.into_iter().find(fits).unwrap_or(COMPACT)
+        [COMPACT, SNUG][usize::from(is_snug)]
     }
 
     fn placed(&self, buttons: &[Button], grid: Grid, corner: Point) -> Vec<(Button, Rect)> {
@@ -201,13 +237,13 @@ impl Spine {
     fn fixed_parts(&self, stack: Stack, panel: Rect) -> [(Grid, Point); 3] {
         let history = Point {
             x: panel.left,
-            y: panel.bottom - self.scale.px(stack.history_height()),
+            y: panel.bottom - self.scale.px(history_height()),
         };
 
         [
-            (stack.tools, self.down(panel, END)),
+            (stack.tools, self.down(panel, stack.top)),
             (stack.tools, self.down(panel, stack.picture_tools())),
-            (stack.history, history),
+            (HISTORY, history),
         ]
     }
 
@@ -215,21 +251,25 @@ impl Spine {
         let offered = options.slots.concat();
         let is_a_color = |one: &Button| matches!(one, Button::Color(_) | Button::AnyColor);
         let is_an_effect = |one: &Button| matches!(one, Button::Variant(tool) if EFFECTS.contains(tool));
-        let is_a_size = |one: &Button| matches!(one, Button::Size(_) | Button::Zoom(_));
+        let is_a_size = |one: &Button| matches!(one, Button::Size(_));
+        let is_a_zoom = |one: &Button| matches!(one, Button::Zoom(_));
         let (colors, others): (Vec<_>, Vec<_>) = offered.into_iter().partition(is_a_color);
         let (effects, others): (Vec<_>, Vec<_>) = others.into_iter().partition(is_an_effect);
         let (sizes, others): (Vec<_>, Vec<_>) = others.into_iter().partition(is_a_size);
-        let is_a_seam = |one: &Button| matches!(one, Button::Seam(_) | Button::DefaultSeam);
-        let (seams, choices): (Vec<_>, Vec<_>) = others.into_iter().partition(is_a_seam);
+        let (zooms, others): (Vec<_>, Vec<_>) = others.into_iter().partition(is_a_zoom);
+        let is_a_seam = |one: &Button| matches!(one, Button::Seam(_));
+        let (seams, others): (Vec<_>, Vec<_>) = others.into_iter().partition(is_a_seam);
+        let choices = others.into_iter().flat_map(with_a_copy_before_the_bin).collect();
         let about_data = options.at_the_end.button().into_iter().collect();
         let down = |top: i32| self.down(panel, top);
 
         vec![
             (colors, COLORS, down(stack.colors())),
-            (effects, CHOICES, down(stack.colors())),
+            (effects, CHOICES, down(stack.effects())),
             (about_data, ABOUT_DATA, down(stack.about_data())),
-            (seams, SEAMS, down(stack.colors())),
-            (sizes, stack.sizes, down(stack.sizes())),
+            (seams, SEAMS, down(stack.effects() + SEAM_TITLE)),
+            (zooms, ZOOMS, down(stack.zooms())),
+            (sizes, SIZES, down(stack.sizes())),
             (choices, CHOICES, down(stack.choices())),
         ]
     }
@@ -237,18 +277,25 @@ impl Spine {
     fn dividers(&self, parts: &[OptionPart], stack: Stack, panel: Rect) -> Vec<Rect> {
         let shown = [
             !parts.is_empty(),
-            has_buttons(parts.get(0..4)) && has_buttons(parts.get(4..5)),
             has_buttons(parts.get(0..5)) && has_buttons(parts.get(5..6)),
+            has_buttons(parts.get(0..6)) && has_buttons(parts.get(6..7)),
         ];
 
-        let tops = shown.into_iter().zip(stack.divider_tops()).filter(|(is_shown, _)| *is_shown).map(|(_, top)| top);
+        let tops = [stack.divider(), stack.sizes_divider(), stack.choices_divider()];
+        let tops = shown.into_iter().zip(tops).filter(|(is_shown, _)| *is_shown).map(|(_, top)| top);
 
-        stack
-            .picture_divider()
+        [stack.picture_divider()]
             .into_iter()
             .chain(tops)
             .flat_map(|top| DIVIDER.places(1).map(move |place| self.scaled(place).translated(self.down(panel, top))))
             .collect()
+    }
+
+    fn seam_title(&self, options: &Options, stack: Stack, panel: Rect) -> Option<Rect> {
+        let offers_seams = options.slots.iter().flatten().any(|button| matches!(button, Button::Seam(_)));
+        let corner = self.down(panel, stack.effects());
+
+        offers_seams.then(|| Rect::sized(corner, Size { width: panel.width(), height: self.scale.px(SEAM_TITLE) }))
     }
 
     fn scaled(&self, place: Rect) -> Rect {
@@ -284,7 +331,7 @@ impl Placement for Spine {
 
         Layout {
             panel,
-            title: None,
+            title: options.and_then(|options| self.seam_title(options, stack, panel)),
             buttons: fixed.chain(chosen).collect(),
             dividers: self.dividers(&parts, stack, panel),
         }
@@ -294,19 +341,19 @@ impl Placement for Spine {
         self.panel(place.bounds)
     }
 
-    fn tip_origin(&self, anchor: Anchor, tip: Size, gap: i32, bounds: Rect) -> Point {
+    fn tip_origin(&self, anchor: Anchor, tip: Size, _gap: i32, bounds: Rect) -> Point {
         let centered = anchor.button.center().y - tip.height / 2;
 
         Point {
-            x: anchor.panel.right + gap,
+            x: anchor.panel.right + self.scale.px(TIP_GAP),
             y: centered.min(bounds.bottom - tip.height).max(bounds.top),
         }
     }
 
-    fn notice_origin(&self, _beside: Rect, notice: Size, gap: i32, bounds: Rect) -> Point {
+    fn notice_origin(&self, _beside: Rect, notice: Size, _gap: i32, bounds: Rect) -> Point {
         Point {
             x: bounds.left + (bounds.width() - notice.width) / 2,
-            y: (bounds.bottom - NOTICE_LIFT * gap - notice.height).max(bounds.top),
+            y: (bounds.bottom - self.scale.px(NOTICE_LIFT) - notice.height).max(bounds.top),
         }
     }
 
@@ -371,14 +418,14 @@ mod tests {
         let layout = spine(TALL, in_hand(PEN));
 
         assert_eq!(layout.panel, Rect { left: 0, top: 36, right: 56, bottom: TALL });
-        assert_eq!(area_of(&layout, Button::Tool(Tool::Select)), Rect { left: 10, top: 44, right: 46, bottom: 80 });
-        assert_eq!(area_of(&layout, Button::Tool(PEN)), Rect { left: 10, top: 80, right: 46, bottom: 116 });
-        assert_eq!(layout.dividers.iter().map(|divider| divider.top).collect::<Vec<_>>(), [341, 464, 572]);
-        assert_eq!(area_of(&layout, Button::Backdrop), Rect { left: 10, top: 347, right: 46, bottom: 383 });
-        assert_eq!(area_of(&layout, Button::Color(0)).center(), Point { x: 16, y: 482 });
-        assert_eq!(area_of(&layout, Button::Color(1)).center(), Point { x: 40, y: 482 });
-        assert_eq!(area_of(&layout, Button::Size(0)).center(), Point { x: 28, y: 591 });
-        assert_eq!(area_of(&layout, Button::Redo), Rect { left: 11, top: 778, right: 45, bottom: 812 });
+        assert_eq!(area_of(&layout, Button::Tool(Tool::Select)), Rect { left: 12, top: 44, right: 44, bottom: 75 });
+        assert_eq!(area_of(&layout, Button::Tool(PEN)), Rect { left: 12, top: 76, right: 44, bottom: 107 });
+        assert_eq!(layout.dividers.iter().map(|divider| divider.top).collect::<Vec<_>>(), [304, 410, 514]);
+        assert_eq!(area_of(&layout, Button::Backdrop), Rect { left: 12, top: 310, right: 44, bottom: 341 });
+        assert_eq!(area_of(&layout, Button::Color(0)).center(), Point { x: 16, y: 427 });
+        assert_eq!(area_of(&layout, Button::Color(1)).center(), Point { x: 40, y: 427 });
+        assert_eq!(area_of(&layout, Button::Size(0)).center(), Point { x: 10, y: 531 });
+        assert_eq!(area_of(&layout, Button::Redo), Rect { left: 28, top: 786, right: 52, bottom: 810 });
         assert_eq!(layout.title, None);
     }
 
@@ -404,10 +451,9 @@ mod tests {
         let top = |button: Button| area_of(&lens, button).top;
 
         assert_eq!(pixelate.dividers, rectangle.dividers[..3]);
-        assert_eq!(lens.dividers, rectangle.dividers);
-        assert_eq!(top(Button::Variant(PIXELATE)), area_of(&rectangle, Button::Color(0)).top);
-        assert_eq!(top(Button::Zoom(0)), area_of(&rectangle, Button::Size(0)).top);
-        assert!(top(Button::Zoom(2)) < lens.dividers[3].top && lens.dividers[3].top < top(Button::Round(false)));
+        assert_eq!(lens.dividers, [&rectangle.dividers[..2], &rectangle.dividers[3..]].concat());
+        assert!(top(Button::Variant(PIXELATE)) > lens.dividers[1].top);
+        assert!(top(Button::Zoom(2)) < lens.dividers[2].top && lens.dividers[2].top < top(Button::Round(false)));
     }
 
     #[test]
@@ -422,7 +468,7 @@ mod tests {
     fn every_button_has_its_own_place_inside_the_spine_however_short_the_window_is() {
         for dpi in [96, 120, 144, 168, 192] {
             let scale = Scale::from_dpi(dpi);
-            let heights = [434, 440, snug_height(scale) * 96 / dpi, 740, 900];
+            let heights = [compact_height(scale) * 96 / dpi + 36, snug_height(scale) * 96 / dpi, 740, 900];
             let subjects = TOOL_ORDER
                 .into_iter()
                 .chain([Tool::Strip])
@@ -457,7 +503,7 @@ mod tests {
 
         assert_eq!(
             [36 + 764, 36 + 763, 36 + 632, 36 + 631].map(columns),
-            [(true, 4), (true, 4), (true, 4), (false, 3)]
+            [(true, 4), (true, 4), (true, 4), (false, 4)]
         );
     }
 
@@ -466,8 +512,7 @@ mod tests {
         let layout = spine(TALL, in_hand(Tool::Strip));
         let seams = [Seam::Bare, Seam::Torn, Seam::Dashed].map(|seam| area_of(&layout, Button::Seam(seam)));
 
-        assert_eq!(seams.map(|seam| seam.top), [470, 498, 526]);
-        assert_eq!(area_of(&layout, Button::DefaultSeam).top, 554);
+        assert_eq!(seams.map(|seam| seam.top), [433, 462, 491]);
         assert!(seams.iter().all(|seam| seam.center().x == 28));
         assert_eq!(layout.dividers.len(), 2);
     }
@@ -492,8 +537,8 @@ mod tests {
             spine_at(Scale::from_dpi(96), room, &contents(in_hand(PIXELATE), OptionsEnd::Button(Button::HideData)));
         let words = spine.phrased(Button::HideData, "Esconder os 3 dados".into());
 
-        assert_eq!(area_of(&layout, Button::HideData), Rect { left: 0, top: 526, right: 56, bottom: 566 });
-        assert!(area_of(&layout, Button::Size(0)).top > 566);
+        assert_eq!(area_of(&layout, Button::HideData), Rect { left: 0, top: 468, right: 56, bottom: 508 });
+        assert!(area_of(&layout, Button::Size(0)).top > 508);
         assert_eq!(words.as_deref(), Some("Esconder\nos 3 dados"));
         assert_eq!(spine.phrased(Button::FindData, "Procurar dados".into()).as_deref(), Some("Procurar\ndados"));
         assert_eq!(spine.phrased(Button::FindData, "Procurando…".into()).as_deref(), Some("Procurando"));
@@ -511,7 +556,7 @@ mod tests {
             Spine::new(Scale::from_dpi(96)).tip_origin(anchor, tip, 6, bounds)
         };
 
-        assert_eq!(beside(Button::Tool(PEN)), Point { x: 62, y: 86 });
+        assert_eq!(beside(Button::Tool(PEN)), Point { x: 66, y: 79 });
         assert!(beside(Button::Redo).y + 24 <= TALL);
     }
 }

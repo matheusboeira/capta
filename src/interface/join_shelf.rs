@@ -43,14 +43,14 @@ impl JoinShelf {
             same.unwrap_or(ShelvedCapture { file, ..ShelvedCapture::default() })
         };
         let first = ShelvedCapture {
-            thumbnail: small_copy(opened, opened.bounds(), opened.size().shrunk_to_fit(frame)).ok(),
+            thumbnail: filled(opened, frame).ok(),
             source: Some(0),
             ..ShelvedCapture::default()
         };
         let others: Vec<ShelvedCapture> = files.into_iter().take(TILE_COUNT).map(known_as).collect();
         let missing = others.iter().filter(|one| one.thumbnail.is_none()).map(|one| one.file.clone()).collect();
         let look = Look::of(opened.size(), opened.pixels());
-        self.coming.replace(Some(captures_reader::read_whole_thumbnails(missing, frame, look)));
+        self.coming.replace(Some(captures_reader::read_other_thumbnails(missing, frame, look)));
         self.captures.replace(std::iter::once(first).chain(others).collect());
     }
 
@@ -121,6 +121,15 @@ impl JoinShelf {
 
         captures.iter().filter(|capture| capture.thumbnail.is_some()).take(TILE_COUNT).cloned().collect()
     }
+}
+
+fn filled(opened: &Frame, frame: Size) -> Result<Rc<Image>> {
+    let (part, size) = match opened.size().part_to_fill(frame) {
+        Some(part) => (part, frame),
+        None => (opened.bounds(), opened.size().shrunk_to_fit(frame)),
+    };
+
+    small_copy(opened, part, size)
 }
 
 pub fn small_copy(picture: &Frame, part: Rect, size: Size) -> Result<Rc<Image>> {

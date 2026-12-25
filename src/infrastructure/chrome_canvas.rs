@@ -252,11 +252,14 @@ impl<'a> ChromeCanvas<'a> {
         self.stroke(&path, &stroke, tint, transform);
     }
 
-    pub fn icon_solid(&mut self, icon: Icon, area: Rect, tint: Tint, line_width: f32) {
+    pub fn icon_filled(&mut self, icon: Icon, area: Rect, tint: Tint) {
         if let Some(path) = icon.path().and_then(|path| path.transform(self.icon_transform(area))) {
             self.fill(&path, tint);
         }
+    }
 
+    pub fn icon_solid(&mut self, icon: Icon, area: Rect, tint: Tint, line_width: f32) {
+        self.icon_filled(icon, area, tint);
         self.icon_lined(icon, area, tint, line_width);
     }
 

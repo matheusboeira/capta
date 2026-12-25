@@ -4,8 +4,8 @@ use windows::{
     Win32::{
         Foundation::ERROR_FILE_NOT_FOUND,
         System::Registry::{
-            HKEY_CURRENT_USER, REG_DWORD, REG_ROUTINE_FLAGS, REG_SZ, REG_VALUE_TYPE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
-            RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+            HKEY_CURRENT_USER, REG_DWORD, REG_ROUTINE_FLAGS, REG_SZ, REG_VALUE_TYPE, RRF_RT_REG_BINARY,
+            RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
         },
     },
     core::{PCWSTR, Result},
@@ -29,6 +29,16 @@ pub fn read_number(key: PCWSTR, name: PCWSTR) -> Option<u32> {
     read(key, name, RRF_RT_REG_DWORD, Some((&raw mut number).cast()), &mut size)?;
 
     Some(number)
+}
+
+pub fn read_bytes(key: PCWSTR, name: PCWSTR) -> Option<Vec<u8>> {
+    let mut size = 0;
+    read(key, name, RRF_RT_REG_BINARY, None, &mut size)?;
+    let mut bytes = vec![0u8; size as usize];
+    read(key, name, RRF_RT_REG_BINARY, Some(bytes.as_mut_ptr().cast()), &mut size)?;
+    bytes.truncate(size as usize);
+
+    Some(bytes)
 }
 
 pub fn write_text(key: PCWSTR, name: PCWSTR, text: &str) -> Result<()> {
@@ -61,13 +71,17 @@ fn write(key: PCWSTR, name: PCWSTR, kind: REG_VALUE_TYPE, data: *const c_void, s
 #[cfg(test)]
 pub mod tests {
     use windows::{
-        Win32::System::Registry::{RegDeleteKeyW, RegDeleteTreeW},
+        Win32::System::Registry::{REG_BINARY, RegDeleteKeyW, RegDeleteTreeW},
         core::w,
     };
 
     use super::*;
 
     const TEST_ROOT: PCWSTR = w!("Software\\capta-tests");
+
+    pub fn write_bytes(key: PCWSTR, name: PCWSTR, bytes: &[u8]) {
+        write(key, name, REG_BINARY, bytes.as_ptr().cast(), bytes.len() as u32).unwrap();
+    }
 
     pub fn clean_up(key: PCWSTR) {
         unsafe {

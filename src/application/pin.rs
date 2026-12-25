@@ -2,13 +2,14 @@ use std::rc::Rc;
 
 use super::{
     caption::{CaptionAction, TitleBar, WindowState},
-    chrome::{LABEL_TEXT_HEIGHT, Label, label_size},
-    notice::discard_notice,
+    chrome::{Label, editor_tip},
+    notice::{Notice, NoticeWriter, discarding},
     page_window::Room,
     picture_map::{PictureMap, rail_beside, rail_width},
     pill::{Pill, PillButtons},
     ports::TextMeasure,
     scroll_bars::{BOTH_AXES, ScrollBars},
+    session::Ending,
     viewport::{ACTUAL_SIZE, PIN_ZOOMS, SCROLL_AXES, Viewport, room_around_a_framed_picture, share},
     window_bar::WindowBar,
 };
@@ -24,19 +25,44 @@ use crate::domain::{
 const SHORTEST_VIEW: i32 = 48;
 const SMALLEST_SIDE: i32 = 1;
 const SMALLEST_WHOLE_PREVIEW: i32 = 50;
-const NOTICE_GAP: i32 = 12;
+const NOTICE_GAP: i32 = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PinAction {
+    Draw,
     Copy,
-    CopyFramed,
+    CopyWithShadow,
     CopyText,
     Save,
+    BringBackTheWhole,
+    DrawInFullScreen,
     Close,
 }
 
-pub const PIN_MENU: [PinAction; 5] =
-    [PinAction::Copy, PinAction::CopyFramed, PinAction::CopyText, PinAction::Save, PinAction::Close];
+pub const PIN_MENU: [PinAction; 8] = [
+    PinAction::Draw,
+    PinAction::Copy,
+    PinAction::CopyWithShadow,
+    PinAction::CopyText,
+    PinAction::Save,
+    PinAction::BringBackTheWhole,
+    PinAction::DrawInFullScreen,
+    PinAction::Close,
+];
+
+impl PinAction {
+    pub fn has_a_button(self) -> bool {
+        matches!(self, PinAction::Draw | PinAction::Copy | PinAction::Close)
+    }
+
+    pub fn group(self) -> usize {
+        match self {
+            PinAction::Draw | PinAction::Copy | PinAction::CopyWithShadow | PinAction::CopyText | PinAction::Save => 0,
+            PinAction::BringBackTheWhole | PinAction::DrawInFullScreen => 1,
+            PinAction::Close => 2,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PinKind {
@@ -165,7 +191,8 @@ pub struct Pin {
     is_pointed_at: bool,
     pill: Pill,
     scroll_bars: ScrollBars,
-    notice: Option<Label>,
+    warning: Option<Notice>,
+    report: Option<Notice>,
     scale: Scale,
     measure: Rc<dyn TextMeasure>,
 }
@@ -184,7 +211,8 @@ impl Pin {
             is_pointed_at: false,
             pill: Pill::new(scale),
             scroll_bars: ScrollBars::new(BOTH_AXES, scale),
-            notice: None,
+            warning: None,
+            report: None,
             scale,
             measure,
         }
@@ -362,7 +390,8 @@ impl Pin {
 
         self.viewport = viewport;
         self.bar.stretch(window.width, state);
-        self.notice = None;
+        self.warning = None;
+        self.report = None;
     }
 
     pub fn turn_wheel(&mut self, steps: i32, modifiers: Modifiers) {
@@ -456,36 +485,61 @@ impl Pin {
     }
 
     pub fn cursor_at(&self, at: Point) -> Cursor {
+        if self.is_on_the_warning(at) {
+            return Cursor::Arrow;
+        }
+
         let is_body = self.state == WindowState::Restored && self.is_bare_picture_at(at);
 
         [Cursor::Arrow, Cursor::Move][usize::from(is_body)]
     }
 
     pub fn warn_of(&mut self, drawings: &Drawings, standing: Standing) -> bool {
-        if self.notice.is_some() {
+        if self.is_warning() {
             return false;
         }
 
-        let [backdrop, one, many] = self.look.words.pin_discards;
-        let of_the_picture = [self.look.words.strip.discards[1], backdrop][usize::from(drawings.backdrop.is_some())];
-        let words = [of_the_picture, one, many];
-        let notice = discard_notice(drawings.shapes.len(), words, self.measure.as_ref(), self.scale);
+        let words = self.look.words;
+        let [backdrop, one, many] = words.pin_discards;
+        let of_the_picture = [words.strip.discards, backdrop][usize::from(drawings.backdrop.is_some())];
+        let text = discarding(drawings.shapes.len(), [of_the_picture, one, many]);
+        let notice = self.notice_writer().closing(text, (words.keep_and_close[0], Ending::Save));
         self.settle_the_pill(standing);
-        let area = self.place_of_a_notice(notice.area.size());
-        self.notice = Some(Label { area, ..notice });
+        self.warning = Some(self.placed(notice));
 
         true
     }
 
+    pub fn report(&mut self, text: String, standing: Standing) {
+        self.settle_the_pill(standing);
+        self.report = Some(self.placed(self.notice_writer().done(text)));
+    }
+
+    pub fn end_report(&mut self) {
+        self.report = None;
+    }
+
+    pub fn is_warning(&self) -> bool {
+        self.warning.is_some()
+    }
+
     pub fn withdraw_the_warning(&mut self) -> bool {
-        self.notice.take().is_some()
+        self.warning.take().is_some()
     }
 
-    pub fn notice(&self) -> Option<&Label> {
-        self.notice.as_ref()
+    pub fn is_on_the_warning(&self, at: Point) -> bool {
+        self.warning.as_ref().is_some_and(|warning| warning.ending_at(at).is_some())
     }
 
-    pub fn notice_inside(&self) -> Option<&Label> {
+    pub fn hover_the_warning(&mut self, at: Option<Point>) -> bool {
+        self.warning.as_mut().is_some_and(|warning| warning.hover(at))
+    }
+
+    pub fn notice(&self) -> Option<&Notice> {
+        self.warning.as_ref().or(self.report.as_ref())
+    }
+
+    pub fn notice_inside(&self) -> Option<&Notice> {
         self.notice().filter(|notice| self.viewport.stage().union(notice.area) == self.viewport.stage())
     }
 
@@ -521,17 +575,13 @@ impl Pin {
         let action = self.pill.tip_on()?;
         let text = tip_text(action, self.look.words)?;
         let middle = self.pill.place_of(action)?.center().x;
-        let size = label_size(text, self.measure.as_ref(), self.scale);
+        let tip = editor_tip(text.into(), self.measure.as_ref(), self.scale);
 
-        Some(Label {
-            text: text.into(),
-            area: self.pill.place_beyond(size, middle),
-            text_height: self.scale.px(LABEL_TEXT_HEIGHT),
-        })
+        Some(Label { area: self.pill.place_beyond(tip.area.size(), middle), ..tip })
     }
 
-    pub fn summary(&self) -> String {
-        self.bar.summary()
+    pub fn size_and_zoom(&self) -> [String; 2] {
+        self.bar.size_and_zoom()
     }
 
     pub fn scroll_bars(&self) -> Vec<Rect> {
@@ -541,6 +591,16 @@ impl Pin {
     fn settle_the_pill(&mut self, Standing { window, work }: Standing) {
         let pin = Rect::sized(Point::default(), window.size());
         self.pill.settle(pin, work.translated(window.origin().opposite()));
+    }
+
+    fn notice_writer(&self) -> NoticeWriter<'_> {
+        NoticeWriter { measure: self.measure.as_ref(), scale: self.scale }
+    }
+
+    fn placed(&self, notice: Notice) -> Notice {
+        let place = self.place_of_a_notice(notice.area.size());
+
+        notice.at(place.origin())
     }
 
     fn place_of_a_notice(&self, size: Size) -> Rect {
@@ -801,6 +861,7 @@ fn centered(spare: i32, view: i32, shown: i32) -> i32 {
 
 fn tip_text(action: CaptionAction, words: &'static Texts) -> Option<&'static str> {
     match action {
+        CaptionAction::Finish => None,
         CaptionAction::Draw => Some(words.pin_tips[0]),
         CaptionAction::Copy => Some(words.copy),
         CaptionAction::More => Some(words.pin_tips[1]),
@@ -901,7 +962,7 @@ mod tests {
         assert_eq!(corner_on_screen(pin.window(), pin.viewport()), PLACE.origin());
         assert_eq!(pin.viewport().percent(), 100);
         assert_eq!((hovered.window(), hovered.title_bar().is_none()), (PLACE, true));
-        assert_eq!((pill.panel.right, pill.panel.bottom), (PLACE.width(), -10));
+        assert_eq!((pill.panel.right, pill.panel.bottom), (PLACE.width(), -8));
         assert_eq!(hovered.action_at(draw.center()), Some(CaptionAction::Draw));
         assert_eq!(pin.action_at(draw.center()), None);
         assert!(!hovered.maximizes_on_double_click(draw.center()) && !hovered.moves_natively_at(draw.center()));
@@ -921,7 +982,7 @@ mod tests {
             pin.pill().unwrap().panel.top
         };
 
-        assert_eq!([pill_at(300), pill_at(20), pill_at(632)], [-42, 410, -42]);
+        assert_eq!([pill_at(300), pill_at(20), pill_at(632)], [-42, 408, -42]);
     }
 
     #[test]
@@ -946,7 +1007,7 @@ mod tests {
         let panel = pin.pill().unwrap().panel;
 
         assert_eq!((pin.window(), pin.viewport().stage().size()), (small, small.size()));
-        assert_eq!((panel.right, panel.bottom), (small.width(), -10));
+        assert_eq!((panel.right, panel.bottom), (small.width(), -8));
     }
 
     #[test]
@@ -1077,7 +1138,7 @@ mod tests {
 
         let (window, viewport) = drawn_on(&mut pin, standing(&page_pin()));
 
-        assert_eq!(window.width(), 56 + 20 + 800 + 20 + 96);
+        assert_eq!(window.width(), 56 + 20 + 800 + 20 + 94);
         assert_eq!(corner_on_screen(window, viewport).x, window.left + 56 + 20);
         assert_eq!(pin.room_for_drawing().map(window.size(), window.size()).map(|map| map.rail().left), Some(896));
         assert!(pin_over(PLACE).room_for_drawing().map(window.size(), window.size()).is_none());
@@ -1297,7 +1358,7 @@ mod tests {
         let mut pin = pin_over(PLACE);
 
         assert!(pin.warn_of(&drawings(2), STANDING));
-        assert_eq!(pin.notice().map(|notice| notice.text.as_str()), Some("Fechar de novo descarta 2 desenhos"));
+        assert_eq!(pin.notice().map(|notice| notice.words.text.as_str()), Some("Fechar de novo descarta 2 desenhos"));
         assert!(!pin.warn_of(&drawings(2), STANDING));
         assert!(pin.withdraw_the_warning() && pin.warn_of(&drawings(1), STANDING));
     }
@@ -1306,12 +1367,12 @@ mod tests {
     fn closing_after_only_a_cut_does_not_speak_of_a_background() {
         let mut pin = pin_over(PLACE);
         pin.warn_of(&drawings(0), STANDING);
-        let of_a_cut = pin.notice().map(|notice| notice.text.clone());
+        let of_a_cut = pin.notice().map(|notice| notice.words.text.clone());
         pin.withdraw_the_warning();
         pin.warn_of(&Drawings { backdrop: Some(Backdrop::default()), ..drawings(0) }, STANDING);
 
         assert_eq!(of_a_cut.as_deref(), Some("Fechar de novo descarta o que mudou"));
-        assert_eq!(pin.notice().map(|notice| notice.text.as_str()), Some("Fechar de novo descarta o fundo"));
+        assert_eq!(pin.notice().map(|notice| notice.words.text.as_str()), Some("Fechar de novo descarta o fundo"));
     }
 
     fn drawings(count: usize) -> Drawings {
@@ -1331,7 +1392,7 @@ mod tests {
         pin.warn_of(&drawings(1), Standing { window: small, work: WORK });
 
         assert_eq!(large.notice_inside(), large.notice());
-        assert_eq!((pin.notice_inside(), pin.notice().map(|notice| notice.area.top)), (None, Some(20)));
+        assert_eq!((pin.notice_inside(), pin.notice().map(|notice| notice.area.top)), (None, Some(18)));
     }
 
     #[test]

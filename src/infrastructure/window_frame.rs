@@ -3,8 +3,8 @@ use windows::{
         Foundation::{COLORREF, HWND, POINT, SIZE},
         Graphics::{
             Dwm::{
-                DWM_WINDOW_CORNER_PREFERENCE, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-                DwmFlush, DwmSetWindowAttribute,
+                DWM_WINDOW_CORNER_PREFERENCE, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE,
+                DWMWCP_ROUND, DWMWINDOWATTRIBUTE, DwmFlush, DwmSetWindowAttribute,
             },
             Gdi::{AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION},
         },
@@ -62,6 +62,14 @@ pub fn show_layered_at(window: HWND, scene: &Frame, corner: Point, opacity: u8) 
 }
 
 pub fn color_border(window: HWND, color: COLORREF) {
+    paint_part(window, DWMWA_BORDER_COLOR, color);
+}
+
+pub fn color_title_bar(window: HWND, color: COLORREF) {
+    paint_part(window, DWMWA_CAPTION_COLOR, color);
+}
+
+fn paint_part(window: HWND, part: DWMWINDOWATTRIBUTE, color: COLORREF) {
     let size = size_of_val(&color) as u32;
-    let _ = unsafe { DwmSetWindowAttribute(window, DWMWA_BORDER_COLOR, (&raw const color).cast(), size) };
+    let _ = unsafe { DwmSetWindowAttribute(window, part, (&raw const color).cast(), size) };
 }

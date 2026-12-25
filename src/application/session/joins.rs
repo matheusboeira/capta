@@ -144,7 +144,7 @@ impl CaptureSession {
     }
 
     pub(super) fn hovered_join_button(&self) -> Option<(&'static str, Rect)> {
-        self.join_look().hovered_button(self.join_area()?, &self.join_panel)
+        self.join_look().hovered_button(self.join_area()?, &self.join_panel, &self.loose_joint())
     }
 
     pub fn join_chrome(&self) -> Option<JoinChrome> {
@@ -161,7 +161,7 @@ impl CaptureSession {
         self.show_notice(None);
         self.layers.end_step();
 
-        match self.join_look().part_at(area, &self.join_panel, at) {
+        match self.join_look().part_at(area, (&self.join_panel, &self.loose_joint()), at) {
             Some(JoinPart::Way(way)) => {
                 self.change_joint(|joint| joint.arranged(way), Layers::rearrange);
             }
@@ -174,7 +174,7 @@ impl CaptureSession {
             Some(JoinPart::Tile(tile)) => self.press_a_tile(tile),
             Some(JoinPart::Paste) if self.can_paste() => self.paste_a_capture(),
             Some(JoinPart::Gap) => {
-                let grip = self.join_look().grip_at(area, &self.loose_joint(), at);
+                let grip = self.join_look().grip_at(area, (&self.join_panel, &self.loose_joint()), at);
                 self.join_panel.grab(grip);
                 self.pull_the_gap(at);
             }
@@ -209,7 +209,8 @@ impl CaptureSession {
             return false;
         };
 
-        let share = self.join_look().share_at(area, Point { x: at.x + grip, ..at });
+        let share =
+            self.join_look().share_at(area, (&self.join_panel, &self.loose_joint()), Point { x: at.x + grip, ..at });
         let gap = self.join_panel.pull(share);
         self.change_joint(|joint| joint.spaced(gap), Layers::space);
 
@@ -307,7 +308,7 @@ impl CaptureSession {
 
     pub(super) fn hover_joins(&mut self, at: Point) {
         let area = self.join_area().filter(|_| !self.is_pulling_the_gap());
-        let part = area.and_then(|area| self.join_look().part_at(area, &self.join_panel, at));
+        let part = area.and_then(|area| self.join_look().part_at(area, (&self.join_panel, &self.loose_joint()), at));
 
         if part != self.join_panel.hovered() && !self.is_pulling_the_gap() {
             self.layers.end_step();
@@ -523,13 +524,13 @@ mod tests {
         let even = chrome(&session).even.area.center();
         press(&mut session, even);
         let changed = looks(&session);
-        let reset = chrome(&session).reset;
-        press(&mut session, reset.area.center());
+        let reset = chrome(&session).reset.unwrap().word.area.center();
+        press(&mut session, reset);
 
-        assert_eq!((reset.is_enabled, changed), (true, (Arrangement::Column, 80, true)));
-        assert_eq!((looks(&session), chrome(&session).reset.is_enabled), (first, false));
+        assert_eq!(changed, (Arrangement::Column, 80, true));
+        assert_eq!((looks(&session), chrome(&session).reset), (first, None));
         assert_eq!(sources(&session), [0, 1]);
-        press(&mut session, reset.area.center());
+        press(&mut session, reset);
         session.key(Key::Z, CONTROL);
         assert_eq!(looks(&session), changed);
     }
@@ -537,11 +538,13 @@ mod tests {
     #[test]
     fn the_reset_of_the_panel_has_a_tip() {
         let mut session = joining();
-        let reset = session.join_chrome().unwrap().reset.area.center();
+        let below = session.join_chrome().unwrap().ways.items[Arrangement::Column as usize].area.center();
+        press(&mut session, below);
+        let reset = session.join_chrome().unwrap().reset.unwrap().word.area.center();
         session.move_to(reset, NO_MODIFIERS);
         session.show_tip();
 
-        assert_eq!(session.chrome().unwrap().tip.map(|tip| tip.text), Some(session.texts.back_to_default.to_owned()));
+        assert_eq!(session.chrome().unwrap().tip.map(|tip| tip.text), Some(session.texts.join.resets.to_owned()));
     }
 
     #[test]

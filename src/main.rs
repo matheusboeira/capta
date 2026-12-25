@@ -218,7 +218,8 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         text_fonts: text_fonts.clone(),
     });
 
-    let pins = Rc::new(ScreenPins::new(pin_kit.clone()));
+    let pins_as_is: Rc<dyn Destination> = Rc::new(ScreenPins::new(pin_kit.clone()));
+    let pins = Rc::new(KeepingCopy::new(pins_as_is.clone(), kept_copies.clone()));
     let drawings = Rc::new(ScreenPins::new(pin_kit.clone()).with_the_pencil());
 
     let saved_as_is = Rc::new(PinKit {
@@ -273,6 +274,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         settings,
         destinations,
         clipboard_as_is,
+        pins_as_is,
         previews: Rc::new(ScreenPins::previews(saved_as_is.clone())),
         previews_to_draw: Rc::new(ScreenPins::previews(saved_as_is).with_the_pencil()),
         drawings,

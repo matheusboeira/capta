@@ -83,6 +83,14 @@ impl Composition {
         self.composed.as_ref().unwrap_or(&self.original)
     }
 
+    pub fn uncut_picture(&self) -> Result<Frame> {
+        if self.assembly.has_cuts() {
+            return self.compose(&self.assembly.uncut());
+        }
+
+        self.picture().region(self.picture().bounds())
+    }
+
     pub fn into_picture(self) -> Frame {
         self.composed.unwrap_or(self.original)
     }
@@ -244,6 +252,15 @@ mod tests {
         colors.dedup();
 
         colors
+    }
+
+    #[test]
+    fn the_uncut_picture_has_the_strip_that_was_taken_out() {
+        let mut composition = started();
+        composition.follow(&without_the_middle(Seam::Bare)).unwrap();
+
+        assert_eq!(row_colors(&composition.uncut_picture().unwrap()), row_colors(&striped()));
+        assert_eq!(composition.picture().size(), Size { width: 60, height: 60 });
     }
 
     #[test]

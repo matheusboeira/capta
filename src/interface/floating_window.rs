@@ -3,9 +3,9 @@ use windows::{
         Foundation::HWND,
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{
-            CreateWindowExW, IDC_ARROW, LoadCursorW, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE,
-            WNDCLASS_STYLES, WNDCLASSEXW, WNDPROC, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-            WS_EX_TRANSPARENT, WS_POPUP,
+            CreateWindowExW, GWL_EXSTYLE, GetWindowLongPtrW, IDC_ARROW, LoadCursorW, SetWindowDisplayAffinity,
+            SetWindowLongPtrW, WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE, WNDCLASS_STYLES, WNDCLASSEXW, WNDPROC,
+            WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
         },
     },
     core::{PCWSTR, Result, w},
@@ -130,4 +130,17 @@ fn create_styled(style: WINDOW_EX_STYLE, class: PCWSTR, area: Rect, owner: Optio
     let _ = unsafe { SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE) };
 
     Ok(window)
+}
+
+pub fn let_the_mouse_through(window: HWND) {
+    restyle(window, |style| style | WS_EX_TRANSPARENT.0 as isize);
+}
+
+pub fn take_the_mouse(window: HWND) {
+    restyle(window, |style| style & !(WS_EX_TRANSPARENT.0 as isize));
+}
+
+fn restyle(window: HWND, changed: impl FnOnce(isize) -> isize) {
+    let style = unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) };
+    unsafe { SetWindowLongPtrW(window, GWL_EXSTYLE, changed(style)) };
 }

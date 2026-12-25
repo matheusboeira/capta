@@ -33,7 +33,7 @@ use windows::{
 };
 
 use super::{
-    chrome_canvas::{CIRCLE, ChromeCanvas, Tint},
+    chrome_canvas::{ChromeCanvas, Tint},
     fonts::{CHROME_FACE, Fonts},
     frame::Frame,
     gdi::{colorref, from_win_rect, win_rect},
@@ -46,6 +46,7 @@ use crate::{
     application::ports::TextMeasure,
     domain::{
         geometry::{Point, Rect, Scale, Size},
+        image::Image,
         shapes::{Color, Font},
     },
 };
@@ -61,18 +62,29 @@ const ROW_HEIGHT: i32 = 32;
 const DIVIDER_HEIGHT: i32 = 9;
 const DIVIDER_THICKNESS: i32 = 1;
 const LABEL_TEXT: i32 = 14;
-const SHORTCUT_TEXT: i32 = 13;
+const SHORTCUT_TEXT: i32 = 12;
 const ICON_SIDE: i32 = 16;
 const ICON_LEFT: i32 = 10;
 const ICONED_LABEL_LEFT: i32 = 38;
 const PLAIN_LABEL_LEFT: i32 = 14;
 const ASIDE_GAP: i32 = 28;
 const RIGHT_PADDING: i32 = 10;
+const PICTURE: Size = Size { width: 62, height: 40 };
+const PICTURE_RADIUS: f32 = 4.0;
+const PICTURE_EDGE: f32 = 1.0;
+const PICTURE_GAP: i32 = 12;
+const PICTURE_ROW: Size = Size { width: 252, height: 52 };
+const PICTURE_LINE_GAP: i32 = 1;
+const CAPTION_HEIGHTS: [i32; 3] = [27, 29, 26];
+const CAPTION_DROPS: [i32; 3] = [0, 0, 2];
 const HOVER_INSET: i32 = 4;
 const HOVER_RADIUS: f32 = 6.0;
 const STEP_INSET: i32 = 2;
+const STEP_SIDE: i32 = 10;
+const STEP_ICON: i32 = 15;
+const STEPS_ROW: Size = Size { width: 253, height: 34 };
 const NARROWEST_MENU: i32 = 200;
-const NARROWEST_SELECT: i32 = 112;
+const NARROWEST_SELECT: i32 = 224;
 const STEPS: usize = 3;
 const MIDDLE_STEP: usize = 1;
 const MENU_CLASS: &str = "#32768";
@@ -82,42 +94,55 @@ struct MenuPalette {
     background: Color,
     text: Color,
     muted: Color,
+    dimmed: Color,
     hover: Color,
     divider: Tint,
     edge: Color,
+    picture_edge: Color,
 }
 
 const DARK: MenuPalette = MenuPalette {
-    background: Color { red: 0x2C, green: 0x2C, blue: 0x2C },
+    background: Color { red: 0x1C, green: 0x20, blue: 0x25 },
     text: Color { red: 0xFF, green: 0xFF, blue: 0xFF },
-    muted: Color { red: 0xA3, green: 0xA3, blue: 0xA3 },
-    hover: Color { red: 0x3D, green: 0x3D, blue: 0x3D },
-    divider: Tint {
-        color: Color { red: 0xFF, green: 0xFF, blue: 0xFF },
-        opacity: 0x1A,
-    },
-    edge: Color { red: 0x3D, green: 0x3D, blue: 0x3D },
+    muted: Color { red: 0xA2, green: 0xA9, blue: 0xB4 },
+    dimmed: Color { red: 0x8A, green: 0x91, blue: 0x9C },
+    hover: Color { red: 0x2B, green: 0x30, blue: 0x37 },
+    divider: Tint::opaque(Color { red: 0x2B, green: 0x30, blue: 0x37 }),
+    edge: Color { red: 0x3A, green: 0x40, blue: 0x48 },
+    picture_edge: Color { red: 0x50, green: 0x57, blue: 0x60 },
 };
 
 const LIGHT: MenuPalette = MenuPalette {
     background: Color { red: 0xF9, green: 0xF9, blue: 0xF9 },
     text: Color { red: 0x1A, green: 0x1A, blue: 0x1A },
     muted: Color { red: 0x5D, green: 0x5D, blue: 0x5D },
+    dimmed: Color { red: 0x76, green: 0x76, blue: 0x76 },
     hover: Color { red: 0xEA, green: 0xEA, blue: 0xEA },
     divider: Tint {
         color: Color { red: 0x00, green: 0x00, blue: 0x00 },
         opacity: 0x1A,
     },
     edge: Color { red: 0xE3, green: 0xE3, blue: 0xE3 },
+    picture_edge: Color { red: 0xC8, green: 0xC8, blue: 0xC8 },
 };
 
 const PALETTES: [MenuPalette; 2] = [DARK, LIGHT];
+
+#[derive(Clone, Copy)]
+pub enum CaptionPlace {
+    OverTheIcons,
+    OverTheLabels,
+    InTheMiddle,
+}
 
 pub enum Entry {
     Command { id: i32, label: String, icon: Option<Icon> },
     Staying { id: i32, label: String, icon: Icon },
     Note { id: i32, label: String, icon: Option<Icon> },
-    Submenu { label: String, icon: Icon, entries: Vec<Entry> },
+    Choice { id: i32, label: String, is_chosen: bool },
+    Caption { label: String, place: CaptionPlace },
+    Picture { id: i32, title: String, detail: String, picture: Option<Rc<Image>> },
+    Submenu { label: String, icon: Icon, groups: Vec<Vec<Entry>> },
     Steps { ids: [i32; STEPS], label: String },
 }
 
@@ -129,13 +154,15 @@ impl Entry {
     fn has_icon(&self) -> bool {
         match self {
             Entry::Command { icon, .. } | Entry::Note { icon, .. } => icon.is_some(),
-            Entry::Staying { .. } | Entry::Submenu { .. } | Entry::Steps { .. } => true,
+            Entry::Choice { is_chosen, .. } => *is_chosen,
+            Entry::Caption { .. } => false,
+            Entry::Picture { .. } | Entry::Staying { .. } | Entry::Submenu { .. } | Entry::Steps { .. } => true,
         }
     }
 }
 
-struct Item<'a> {
-    name: &'a str,
+struct Item {
+    name: String,
     id: u32,
     state: MENU_ITEM_STATE,
     submenu: Option<HMENU>,
@@ -143,10 +170,10 @@ struct Item<'a> {
     stays: bool,
 }
 
-impl Item<'_> {
-    fn enabled(name: &str, id: i32) -> Item<'_> {
+impl Item {
+    fn enabled(name: &str, id: i32) -> Item {
         Item {
-            name,
+            name: name.into(),
             id: id as u32,
             state: MFS_ENABLED,
             submenu: None,
@@ -155,19 +182,19 @@ impl Item<'_> {
         }
     }
 
-    fn staying(name: &str, id: i32) -> Item<'_> {
+    fn staying(name: &str, id: i32) -> Item {
         Item { stays: true, ..Item::enabled(name, id) }
     }
 
-    fn opening(name: &str, submenu: HMENU) -> Item<'_> {
+    fn opening(name: &str, submenu: HMENU) -> Item {
         Item { submenu: Some(submenu), ..Item::enabled(name, NO_COMMAND) }
     }
 
-    fn disabled(name: &str, id: i32) -> Item<'_> {
+    fn disabled(name: &str, id: i32) -> Item {
         Item { state: MFS_DISABLED, ..Item::enabled(name, id) }
     }
 
-    fn divider() -> Item<'static> {
+    fn divider() -> Item {
         Item {
             kind: MFT_OWNERDRAW | MFT_SEPARATOR,
             ..Item::enabled("", NO_COMMAND)
@@ -207,6 +234,7 @@ impl Style {
 }
 
 struct HoverShape {
+    sides: i32,
     inset: i32,
     radius: f32,
 }
@@ -216,12 +244,16 @@ trait Piece {
     fn height(&self) -> i32;
     fn paint(&self, frame: &mut Frame, style: &Style, ink: Color);
 
-    fn hover_band(&self, row: Rect, _pointer: Option<Point>) -> Rect {
+    fn hover_band(&self, row: Rect, _pointer: Option<Point>, _scale: Scale) -> Rect {
         row
     }
 
     fn hover_shape(&self) -> HoverShape {
-        HoverShape { inset: 0, radius: HOVER_RADIUS }
+        HoverShape { sides: HOVER_INSET, inset: 0, radius: HOVER_RADIUS }
+    }
+
+    fn rests_lit(&self) -> bool {
+        false
     }
 
     fn steps(&self) -> Option<[u32; STEPS]> {
@@ -326,6 +358,148 @@ impl Piece for Command {
     }
 }
 
+struct Caption {
+    text: String,
+    place: CaptionPlace,
+    left: i32,
+}
+
+impl Caption {
+    fn left_of(&self, menu_width: i32, style: &Style) -> i32 {
+        match self.place {
+            CaptionPlace::OverTheIcons => style.scale.px(ICON_LEFT),
+            CaptionPlace::OverTheLabels => style.scale.px(self.left),
+            CaptionPlace::InTheMiddle => (menu_width - style.text_width(&self.text, SHORTCUT_TEXT)) / 2,
+        }
+    }
+}
+
+impl Piece for Caption {
+    fn width(&self, style: &Style) -> i32 {
+        let side = style.scale.px(RIGHT_PADDING);
+        let narrowest = style.text_width(&self.text, SHORTCUT_TEXT) + 2 * side;
+
+        self.left_of(narrowest, style) + narrowest - side
+    }
+
+    fn height(&self) -> i32 {
+        CAPTION_HEIGHTS[self.place as usize]
+    }
+
+    fn paint(&self, frame: &mut Frame, style: &Style, _: Color) {
+        let height = style.scale.px(SHORTCUT_TEXT);
+        let font = Font { color: style.palette.muted, height };
+        let size = style.fonts.measure(&self.text, height);
+
+        let at = Point {
+            x: self.left_of(frame.size().width, style),
+            y: (frame.size().height - size.height) / 2 + style.scale.px(CAPTION_DROPS[self.place as usize]),
+        };
+
+        style.fonts.write(frame.dc(), at, &self.text, font);
+    }
+}
+
+struct PictureRow {
+    title: String,
+    detail: String,
+    picture: Option<Rc<Image>>,
+}
+
+impl PictureRow {
+    fn text_left(style: &Style) -> i32 {
+        style.scale.px(ICON_LEFT + PICTURE.width + PICTURE_GAP)
+    }
+
+    fn paint_picture(&self, frame: &mut Frame, style: &Style) {
+        let (size, radius) = (thumbnail_size(style.scale), style.scale.exact_px(PICTURE_RADIUS));
+        let corner = Point {
+            x: style.scale.px(ICON_LEFT),
+            y: (frame.size().height - size.height) / 2,
+        };
+        let area = Rect::sized(corner, size);
+        let edge = Tint::opaque(style.palette.picture_edge);
+        let mut canvas = ChromeCanvas::new(frame, Point::default());
+        canvas.fill_rounded(area, radius, Tint::opaque(style.palette.hover));
+
+        if let Some(picture) = &self.picture {
+            let at = centered_in(area, Size { width: picture.width, height: picture.height });
+            canvas.picture_within(picture, at.origin(), (at, radius));
+        }
+
+        canvas.outline_rounded(area, radius, edge, style.scale.exact_px(PICTURE_EDGE));
+    }
+}
+
+impl Piece for PictureRow {
+    fn width(&self, style: &Style) -> i32 {
+        let widest = style.text_width(&self.title, LABEL_TEXT).max(style.text_width(&self.detail, SHORTCUT_TEXT));
+        let taken = PictureRow::text_left(style) + widest + style.scale.px(RIGHT_PADDING);
+
+        taken.max(style.scale.px(PICTURE_ROW.width))
+    }
+
+    fn height(&self) -> i32 {
+        PICTURE_ROW.height
+    }
+
+    fn paint(&self, frame: &mut Frame, style: &Style, ink: Color) {
+        self.paint_picture(frame, style);
+        let scale = style.scale;
+        let [title, detail] = [(ink, LABEL_TEXT), (style.palette.muted, SHORTCUT_TEXT)]
+            .map(|(color, height)| Font { color, height: scale.px(height) });
+        let title_height = style.fonts.measure(&self.title, title.height).height;
+        let detail_height = style.fonts.measure(&self.detail, detail.height).height;
+        let below = title_height + scale.px(PICTURE_LINE_GAP);
+        let at = Point {
+            x: PictureRow::text_left(style),
+            y: (frame.size().height - below - detail_height) / 2,
+        };
+
+        style.fonts.write(frame.dc(), at, &self.title, title);
+        style.fonts.write(frame.dc(), Point { y: at.y + below, ..at }, &self.detail, detail);
+    }
+}
+
+pub fn thumbnail_size(scale: Scale) -> Size {
+    Size {
+        width: scale.px(PICTURE.width),
+        height: scale.px(PICTURE.height),
+    }
+}
+
+struct ListedChoice {
+    command: Command,
+    is_chosen: bool,
+}
+
+impl ListedChoice {
+    fn new(label: &str, is_chosen: bool, left: i32) -> ListedChoice {
+        ListedChoice {
+            command: Command::new(label, is_chosen.then_some(icons::CHECK), left),
+            is_chosen,
+        }
+    }
+}
+
+impl Piece for ListedChoice {
+    fn width(&self, style: &Style) -> i32 {
+        self.command.width(style)
+    }
+
+    fn height(&self) -> i32 {
+        self.command.height()
+    }
+
+    fn rests_lit(&self) -> bool {
+        self.is_chosen
+    }
+
+    fn paint(&self, frame: &mut Frame, style: &Style, ink: Color) {
+        self.command.paint(frame, style, ink);
+    }
+}
+
 struct Stepper {
     label: String,
     commands: [u32; STEPS],
@@ -333,17 +507,24 @@ struct Stepper {
 
 impl Piece for Stepper {
     fn width(&self, style: &Style) -> i32 {
-        STEPS as i32 * (style.text_width(&self.label, LABEL_TEXT) + 2 * style.scale.px(PLAIN_LABEL_LEFT))
+        style.scale.px(STEPS_ROW.width)
     }
 
     fn height(&self) -> i32 {
-        ROW_HEIGHT
+        STEPS_ROW.height
     }
 
     fn paint(&self, frame: &mut Frame, style: &Style, ink: Color) {
-        let [less, middle, more] = thirds(frame.bounds());
-        let side = style.scale.px(ICON_SIDE);
+        let [less, middle, more] = steps_in(frame.bounds(), style.scale);
+        let side = style.scale.px(STEP_ICON);
+        let inset = style.scale.px(STEP_INSET);
+        let held = Rect {
+            top: middle.top + inset,
+            bottom: middle.bottom - inset,
+            ..middle
+        };
         let mut canvas = ChromeCanvas::new(frame, Point::default());
+        canvas.fill_rounded(held, style.scale.exact_px(HOVER_RADIUS), Tint::opaque(style.palette.hover));
         canvas.icon(icons::MINUS, square_in(less, side), Tint::opaque(ink));
         canvas.icon(icons::PLUS, square_in(more, side), Tint::opaque(ink));
         let font = Font { color: ink, height: style.scale.px(LABEL_TEXT) };
@@ -352,14 +533,14 @@ impl Piece for Stepper {
         style.write_centered(frame, middle.left + (middle.width() - width) / 2, &self.label, font);
     }
 
-    fn hover_band(&self, row: Rect, pointer: Option<Point>) -> Rect {
-        let step = pointer.filter(|at| row.contains(*at)).map_or(MIDDLE_STEP, |at| step_at(row, at.x));
+    fn hover_band(&self, row: Rect, pointer: Option<Point>, scale: Scale) -> Rect {
+        let step = pointer.filter(|at| row.contains(*at)).map_or(MIDDLE_STEP, |at| step_at(row, at.x, scale));
 
-        thirds(row)[step]
+        steps_in(row, scale)[step]
     }
 
     fn hover_shape(&self) -> HoverShape {
-        HoverShape { inset: STEP_INSET, radius: CIRCLE }
+        HoverShape { sides: 0, inset: STEP_INSET, radius: HOVER_RADIUS }
     }
 
     fn steps(&self) -> Option<[u32; STEPS]> {
@@ -367,25 +548,30 @@ impl Piece for Stepper {
     }
 }
 
-fn thirds(row: Rect) -> [Rect; STEPS] {
-    let edge = |index: usize| row.left + row.width() * index as i32 / STEPS as i32;
+fn steps_in(row: Rect, scale: Scale) -> [Rect; STEPS] {
+    let side = scale.px(STEP_SIDE);
+    let edge = |index: usize| row.left + side + (row.width() - 2 * side) * index as i32 / STEPS as i32;
 
     [0, 1, 2].map(|index| Rect { left: edge(index), right: edge(index + 1), ..row })
 }
 
-fn step_at(row: Rect, x: i32) -> usize {
-    let step = (x - row.left) * STEPS as i32 / row.width().max(1);
+fn step_at(row: Rect, x: i32, scale: Scale) -> usize {
+    let [_, middle, more] = steps_in(row, scale);
 
-    step.clamp(0, MIDDLE_STEP as i32 * 2) as usize
+    [middle, more].into_iter().filter(|step| x >= step.left).count()
 }
 
 fn square_in(area: Rect, side: i32) -> Rect {
+    centered_in(area, Size { width: side, height: side })
+}
+
+fn centered_in(area: Rect, size: Size) -> Rect {
     let corner = Point {
-        x: area.left + (area.width() - side) / 2,
-        y: area.top + (area.height() - side) / 2,
+        x: area.left + (area.width() - size.width) / 2,
+        y: area.top + (area.height() - size.height) / 2,
     };
 
-    Rect::sized(corner, Size { width: side, height: side })
+    Rect::sized(corner, size)
 }
 
 struct Opener {
@@ -461,20 +647,20 @@ impl Row {
         let mut canvas = ChromeCanvas::new(&mut frame, Point::default());
         canvas.fill_rounded(whole, 0.0, Tint::opaque(palette.background));
 
-        if has(state, ODS_SELECTED) && !is_disabled {
-            let (lit, shape) = (self.piece.hover_band(whole, pointer), self.piece.hover_shape());
+        if (has(state, ODS_SELECTED) || self.piece.rests_lit()) && !is_disabled {
+            let (lit, shape) = (self.piece.hover_band(whole, pointer, scale), self.piece.hover_shape());
 
             let band = Rect {
-                left: lit.left + scale.px(HOVER_INSET),
+                left: lit.left + scale.px(shape.sides),
                 top: lit.top + scale.px(shape.inset),
-                right: lit.right - scale.px(HOVER_INSET),
+                right: lit.right - scale.px(shape.sides),
                 bottom: lit.bottom - scale.px(shape.inset),
             };
 
             canvas.fill_rounded(band, scale.exact_px(shape.radius), Tint::opaque(palette.hover));
         }
 
-        let ink = if is_disabled { palette.muted } else { palette.text };
+        let ink = if is_disabled { palette.dimmed } else { palette.text };
         self.piece.paint(&mut frame, &self.style, ink);
 
         Ok(frame)
@@ -581,18 +767,18 @@ fn label_left<'a>(mut entries: impl Iterator<Item = &'a Entry>) -> i32 {
 impl Menu {
     pub fn with(owner: HWND, groups: &[&[Entry]]) -> Result<Menu> {
         let menu = Menu::new(owner, Style::for_dpi(unsafe { GetDpiForWindow(owner) })?)?;
-        menu.fill(groups)?;
+        menu.fill(menu.handle, groups)?;
 
         Ok(menu)
     }
 
-    pub fn of_choices(owner: HWND, labels: &[String], chosen: usize) -> Result<Menu> {
+    pub fn of_choices(owner: HWND, title: &str, labels: &[String], chosen: usize) -> Result<Menu> {
         let style = Style {
             narrowest: NARROWEST_SELECT,
             ..Style::for_dpi(unsafe { GetDpiForWindow(owner) })?
         };
         let menu = Menu::new(owner, style)?;
-        menu.fill(&[&choices(labels, chosen)])?;
+        menu.fill(menu.handle, &[&titled_choices(title, labels, chosen)])?;
 
         Ok(menu)
     }
@@ -619,20 +805,34 @@ impl Menu {
     pub fn change(&self, entry: &Entry) -> bool {
         let (item, piece) = made_of(entry, ICONED_LABEL_LEFT);
 
-        let Some(shown) = items_of(self.handle).into_iter().find(|shown| shown.wID == item.id) else {
+        let Some((menu, shown)) = self.shown_as(item.id) else {
             return false;
         };
 
         let lit = shown.fState.0 & MFS_HILITE.0;
         let item = Item { state: MENU_ITEM_STATE(item.state.0 | lit), ..item };
         let info = MENUITEMINFOW { fMask: MIIM_STATE | MIIM_DATA, ..self.info(&item, piece) };
-        let changed = unsafe { SetMenuItemInfoW(self.handle, item.id, false, &info) };
+        let changed = unsafe { SetMenuItemInfoW(menu, item.id, false, &info) };
 
-        for (window, _) in open_menus().into_iter().filter(|(_, menu)| *menu == self.handle) {
+        for (window, _) in open_menus().into_iter().filter(|(_, open)| *open == menu) {
             let _ = unsafe { InvalidateRect(Some(window), None, false) };
         }
 
         changed.is_ok()
+    }
+
+    pub fn has_submenu(&self, menu: HMENU) -> bool {
+        self.submenus().any(|submenu| submenu == menu)
+    }
+
+    fn submenus(&self) -> impl Iterator<Item = HMENU> {
+        items_of(self.handle).into_iter().map(|item| item.hSubMenu).filter(|submenu| !submenu.is_invalid())
+    }
+
+    fn shown_as(&self, id: u32) -> Option<(HMENU, MENUITEMINFOW)> {
+        let item_in = |menu: HMENU| items_of(menu).into_iter().find(|item| item.wID == id).map(|item| (menu, item));
+
+        iter::once(self.handle).chain(self.submenus()).find_map(item_in)
     }
 
     fn new(owner: HWND, style: Style) -> Result<Menu> {
@@ -655,8 +855,7 @@ impl Menu {
         })
     }
 
-    fn fill(&self, groups: &[&[Entry]]) -> Result<()> {
-        let handle = self.handle;
+    fn fill(&self, handle: HMENU, groups: &[&[Entry]]) -> Result<()> {
         let filled: Vec<&[Entry]> = groups.iter().copied().filter(|group| !group.is_empty()).collect();
         let left = label_left(filled.iter().flat_map(|group| group.iter()));
 
@@ -678,16 +877,17 @@ impl Menu {
     fn append(&self, menu: HMENU, entry: &Entry, left: i32) -> Result<()> {
         let (item, piece) = made_of(entry, left);
 
-        let Entry::Submenu { label, entries, .. } = entry else {
+        let Entry::Submenu { label, groups, .. } = entry else {
             return self.insert(menu, item, piece);
         };
 
-        self.append_submenu(menu, label, entries, piece)
+        self.append_submenu(menu, label, groups, piece)
     }
 
-    fn append_submenu(&self, menu: HMENU, label: &str, entries: &[Entry], opener: Box<dyn Piece>) -> Result<()> {
+    fn append_submenu(&self, menu: HMENU, label: &str, groups: &[Vec<Entry>], opener: Box<dyn Piece>) -> Result<()> {
         let submenu = popup(self.background)?;
-        let filled = self.append_all(submenu, entries, label_left(entries.iter()));
+        let groups: Vec<&[Entry]> = groups.iter().map(Vec::as_slice).collect();
+        let filled = self.fill(submenu, &groups);
         let appended = filled.and_then(|_| self.insert(menu, Item::opening(label, submenu), opener));
 
         appended.inspect_err(|_| {
@@ -704,7 +904,7 @@ impl Menu {
 
     fn info(&self, item: &Item, piece: Box<dyn Piece>) -> MENUITEMINFOW {
         let staying = item.stays.then_some(Choice { owner: self.owner, command: item.id });
-        let row = Row::new(item.name, &self.style, piece, staying);
+        let row = Row::new(&item.name, &self.style, piece, staying);
         let data = ptr::from_ref::<Row>(&row) as usize;
         self.rows.borrow_mut().push(row);
 
@@ -728,23 +928,40 @@ impl Drop for Menu {
     }
 }
 
-fn choices(labels: &[String], chosen: usize) -> Vec<Entry> {
-    let choice = |(index, label): (usize, &String)| Entry::Command {
+fn titled_choices(title: &str, labels: &[String], chosen: usize) -> Vec<Entry> {
+    let choice = |(index, label): (usize, &String)| Entry::Choice {
         id: command_at(index),
         label: label.clone(),
-        icon: (index == chosen).then_some(icons::CHECK),
+        is_chosen: index == chosen,
     };
 
-    labels.iter().enumerate().map(choice).collect()
+    iter::once(Entry::Caption { label: title.into(), place: CaptionPlace::OverTheLabels })
+        .chain(labels.iter().enumerate().map(choice))
+        .collect()
 }
 
-fn made_of(entry: &Entry, left: i32) -> (Item<'_>, Box<dyn Piece>) {
+fn made_of(entry: &Entry, left: i32) -> (Item, Box<dyn Piece>) {
     match entry {
         Entry::Command { id, label, icon } => (Item::enabled(label, *id), Box::new(Command::new(label, *icon, left))),
         Entry::Staying { id, label, icon } => {
             (Item::staying(label, *id), Box::new(Command::new(label, Some(*icon), left)))
         }
         Entry::Note { id, label, icon } => (Item::disabled(label, *id), Box::new(Command::new(label, *icon, left))),
+        Entry::Choice { id, label, is_chosen } => {
+            (Item::enabled(label, *id), Box::new(ListedChoice::new(label, *is_chosen, left)))
+        }
+        Entry::Caption { label, place } => {
+            (Item::disabled(label, NO_COMMAND), Box::new(Caption { text: label.clone(), place: *place, left }))
+        }
+        Entry::Picture { id, title, detail, picture } => {
+            let row = PictureRow {
+                title: title.clone(),
+                detail: detail.clone(),
+                picture: picture.clone(),
+            };
+
+            (Item::enabled(&format!("{title}, {detail}"), *id), Box::new(row))
+        }
         Entry::Steps { ids, label } => {
             let stepper = Stepper { label: label.clone(), commands: ids.map(|id| id as u32) };
 
@@ -783,6 +1000,7 @@ unsafe extern "system" fn keep_open(code: i32, wparam: WPARAM, lparam: LPARAM) -
 struct StepsUnder {
     window: HWND,
     area: Rect,
+    scale: Scale,
     owner: HWND,
     commands: [u32; STEPS],
 }
@@ -806,7 +1024,7 @@ impl StepsUnder {
     }
 
     fn press(&self, x: i32) -> LRESULT {
-        let command = self.commands[step_at(self.area, x)];
+        let command = self.commands[step_at(self.area, x, self.scale)];
         unsafe { SendMessageW(self.owner, WM_COMMAND, Some(WPARAM(command as usize)), None) };
 
         TAKEN_FROM_THE_MENU
@@ -824,7 +1042,13 @@ fn steps_at(window: HWND, menu: HMENU, point: POINT) -> Option<StepsUnder> {
     let mut area = RECT::default();
     unsafe { GetMenuItemRect(Some(window), menu, place, &mut area) }.ok()?;
 
-    Some(StepsUnder { window, area: from_win_rect(area), owner, commands })
+    Some(StepsUnder {
+        window,
+        area: from_win_rect(area),
+        scale: row.style.scale,
+        owner,
+        commands,
+    })
 }
 
 fn is_choice(message: &MSG) -> bool {
@@ -851,7 +1075,7 @@ fn items_of(menu: HMENU) -> Vec<MENUITEMINFOW> {
 fn item_at(menu: HMENU, place: u32) -> Result<MENUITEMINFOW> {
     let mut info = MENUITEMINFOW {
         cbSize: size_of::<MENUITEMINFOW>() as u32,
-        fMask: MIIM_FTYPE | MIIM_ID | MIIM_STATE | MIIM_DATA,
+        fMask: MIIM_FTYPE | MIIM_ID | MIIM_STATE | MIIM_DATA | MIIM_SUBMENU,
         ..Default::default()
     };
 
@@ -1037,28 +1261,40 @@ mod tests {
     }
 
     #[test]
-    fn a_row_of_steps_lights_only_the_third_under_the_pointer_and_the_middle_one_from_the_keyboard() {
-        let stepper = Stepper { label: "Ajustar".into(), commands: [1, 2, 3] };
-        let row = Row::new("Ajustar", &style(96), Box::new(stepper), None);
-        let on_the_right = row.painted(ROW, ODS_SELECTED, Some(Point { x: ROW.width - 20, y: 16 })).unwrap();
-        let from_the_keyboard = row.painted(ROW, ODS_SELECTED, None).unwrap();
-        let [left, middle, right] = [10, ROW.width / 2, ROW.width - 10];
-        let [idle, lit] = [pixel(DARK.background), pixel(DARK.hover)];
-        let thirds = Rect::sized(Point::default(), Size { width: 300, height: 32 });
+    fn the_chosen_row_of_a_list_stays_lit_without_the_pointer() {
+        let fill = |is_chosen: bool| {
+            let choice = ListedChoice::new("Normal", is_chosen, ICONED_LABEL_LEFT);
+            let row = Row::new("Normal", &style(96), Box::new(choice), None);
 
-        assert_eq!([left, middle, right].map(|x| at(&on_the_right, x, 6)), [idle, idle, lit]);
-        assert_eq!([left, middle, right].map(|x| at(&from_the_keyboard, x, 6)), [idle, lit, idle]);
-        assert_eq!([0, 150, 299].map(|x| step_at(thirds, x)), [0, 1, 2]);
+            at(&row.painted(ROW, ODS_FLAGS(0), None).unwrap(), ROW.width - 10, 16)
+        };
+
+        assert_eq!([true, false].map(fill), [pixel(DARK.hover), pixel(DARK.background)]);
     }
 
     #[test]
-    fn a_disabled_row_never_lights_and_writes_in_the_muted_color() {
+    fn a_row_of_steps_keeps_the_middle_one_lit_and_lights_the_one_under_the_pointer() {
+        let stepper = Stepper { label: "67%".into(), commands: [1, 2, 3] };
+        let row = Row::new("67%", &style(96), Box::new(stepper), None);
+        let on_the_right = row.painted(ROW, ODS_SELECTED, Some(Point { x: ROW.width - 20, y: 16 })).unwrap();
+        let left_alone = row.painted(ROW, ODS_FLAGS(0), None).unwrap();
+        let [left, middle, right] = [20, ROW.width / 2, ROW.width - 20];
+        let [idle, lit] = [pixel(DARK.background), pixel(DARK.hover)];
+        let row_of_steps = Rect::sized(Point::default(), Size { width: 300, height: 32 });
+
+        assert_eq!([left, middle, right].map(|x| at(&on_the_right, x, 6)), [idle, lit, lit]);
+        assert_eq!([left, middle, right].map(|x| at(&left_alone, x, 6)), [idle, lit, idle]);
+        assert_eq!([0, 150, 299].map(|x| step_at(row_of_steps, x, Scale::from_dpi(96))), [0, 1, 2]);
+    }
+
+    #[test]
+    fn a_disabled_row_never_lights_and_writes_in_the_dimmed_color() {
         let row = Row::new("Versão", &style(96), Box::new(Command::new("Versão", None, PLAIN_LABEL_LEFT)), None);
         let note = row.painted(ROW, ODS_FLAGS(ODS_SELECTED.0 | ODS_DISABLED.0), None).unwrap();
         let brightest = note.pixels().iter().map(|pixel| pixel & BLUE).max().unwrap();
 
         assert_eq!(at(&note, 10, 16), pixel(DARK.background));
-        assert!(brightest <= DARK.muted.blue as u32);
+        assert!(brightest <= DARK.dimmed.blue as u32);
     }
 
     #[test]
@@ -1106,7 +1342,7 @@ mod tests {
         let menu = Menu::new(HWND::default(), dark(96)).unwrap();
         let first = [Entry::command(1, "Capturar tela\tPrtSc", icons::VIEWFINDER), note("Versão 0.8.0")];
         let second = [Entry::command(2, "Sair", icons::POWER)];
-        menu.fill(&[&first, &[], &second]).unwrap();
+        menu.fill(menu.handle, &[&first, &[], &second]).unwrap();
 
         let kinds: Vec<MENU_ITEM_TYPE> = items_of(menu.handle).iter().map(|item| item.fType).collect();
 
@@ -1128,7 +1364,7 @@ mod tests {
             label: "Procurando…".into(),
             icon: Some(icons::REFRESH),
         };
-        menu.fill(&[&[note("Versão 0.8.0"), asking]]).unwrap();
+        menu.fill(menu.handle, &[&[note("Versão 0.8.0"), asking]]).unwrap();
         let before = items_of(menu.handle);
         let lit = MENUITEMINFOW { fMask: MIIM_STATE, fState: MFS_HILITE, ..before[1] };
         unsafe { SetMenuItemInfoW(menu.handle, 1, true, &lit).unwrap() };
@@ -1142,5 +1378,40 @@ mod tests {
         assert_eq!(after[1].fState, MENU_ITEM_STATE(MFS_DISABLED.0 | MFS_HILITE.0));
         assert_eq!([&before[1], &after[1]].map(staying), [true, false]);
         assert!(!menu.change(&Entry::command(ASKED + 1, "Sair", icons::POWER)));
+    }
+
+    #[test]
+    fn a_picture_that_arrives_fills_its_row_inside_the_submenu() {
+        const RECENT: i32 = 40;
+        let menu = Menu::new(HWND::default(), dark(96)).unwrap();
+        let recent = |picture: Option<Rc<Image>>| Entry::Picture {
+            id: RECENT,
+            title: "Hoje, 23:47".into(),
+            detail: "1180 × 740, salva".into(),
+            picture,
+        };
+        let submenu = Entry::Submenu {
+            label: "Capturas recentes".into(),
+            icon: icons::RECENT,
+            groups: vec![vec![recent(None)]],
+        };
+        let Size { width, height } = thumbnail_size(Scale::from_dpi(96));
+        let blue = Image {
+            width,
+            height,
+            bgra_pixels: vec![OPAQUE | BLUE; (width * height) as usize],
+        };
+        menu.fill(menu.handle, &[&[submenu]]).unwrap();
+
+        assert!(menu.change(&recent(Some(Rc::new(blue)))));
+
+        let opened = items_of(menu.submenus().next().unwrap());
+        let row = row_of(ODT_MENU, opened[0].dwItemData).unwrap();
+        let size = row.size();
+        let frame = row.painted(size, ODS_FLAGS(0), None).unwrap();
+        let blues = frame.pixels().iter().filter(|pixel| **pixel == OPAQUE | BLUE).count() as i32;
+
+        assert_eq!((opened.len(), size.height), (1, 52));
+        assert!(blues > width * height * 9 / 10 && blues <= width * height);
     }
 }

@@ -1,7 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use windows::{
@@ -36,10 +36,10 @@ use crate::{
         ports::{AreaCamera, DeliveryFailure, Destination, Receipt, SettingsStore, Wheel, WheelHold},
         press::Press,
         scroll_panel::{
-            PanelControl, PanelLayout, Pointing, PreviewLook, PreviewPace, ScrollLook, ScrollPanel, panel_place,
+            PanelControl, PanelLayout, Pointing, PreviewLook, PreviewPace, ScrollLook, ScrollPanel, ScrollWay,
             picture_spot, preview_place, preview_room, result_place, ring_width,
         },
-        scrolling::{Direction, Mode, Phase, ScrollingCapture, Tick},
+        scrolling::{Phase, ScrollingCapture, Tick},
     },
     domain::{
         geometry::{Point, Rect, Scale, Size},
@@ -61,6 +61,8 @@ const TIP_TIMER: usize = 2;
 const TIP_DELAY_MS: u32 = 500;
 const ESCAPE_HOTKEY: i32 = 1;
 const HANDLED: Option<LRESULT> = Some(LRESULT(0));
+const DISCARD_QUESTION: Duration = Duration::from_secs(5);
+const DOUBLE_PRESS: Duration = Duration::from_millis(500);
 
 pub struct ScrollKit {
     pub app_window: HWND,
@@ -108,7 +110,8 @@ struct LiveScroll {
     ring: HWND,
     tip: HWND,
     preview: HWND,
-    direction: Cell<Direction>,
+    way: Cell<ScrollWay>,
+    discard_asked_at: Cell<Option<Instant>>,
     hovered: Cell<Option<PanelControl>>,
     pressed: Cell<Option<PanelControl>>,
     pace: RefCell<PreviewPace>,
@@ -153,7 +156,8 @@ fn live_scroll(kit: Rc<ScrollKit>, area: Rect, scale: Scale, [ring, tip, preview
         ring,
         tip,
         preview,
-        direction: Cell::new(Direction::default()),
+        way: Cell::new(ScrollWay::default()),
+        discard_asked_at: Cell::new(None),
         hovered: Cell::new(None),
         pressed: Cell::new(None),
         pace: RefCell::new(PreviewPace::default()),
@@ -239,8 +243,9 @@ impl LiveScroll {
         ScrollLook {
             phase: capture.phase(),
             captured: capture.captured(),
-            direction: self.direction.get(),
+            way: self.way.get(),
             is_lost: capture.is_lost(),
+            asks_to_discard: self.discard_asked_at.get().is_some(),
             pointing: Pointing { hovered: self.hovered.get(), pressed: self.pressed.get() },
         }
     }
@@ -264,21 +269,20 @@ impl LiveScroll {
         };
 
         match control {
-            PanelControl::Start => self.start(window, Mode::Automatic),
-            PanelControl::Manual => self.start(window, Mode::Manual),
-            PanelControl::Down => self.turn_to(window, Direction::Down),
-            PanelControl::Up => self.turn_to(window, Direction::Up),
+            PanelControl::Start => self.start(window),
+            PanelControl::Way(way) => self.go(window, way),
             PanelControl::Stop => self.finish(window),
-            PanelControl::Cancel => close(window),
-            PanelControl::Keep
-            | PanelControl::Delete
-            | PanelControl::Lock
+            PanelControl::Cancel => self.cancel(window),
+            PanelControl::Keep => self.take_the_question_back(window),
+            PanelControl::Delete => self.delete(window),
+            PanelControl::Lock
             | PanelControl::Hide
             | PanelControl::Pause
             | PanelControl::Resume
             | PanelControl::Sound(_)
             | PanelControl::Select(_)
-            | PanelControl::Clicks => HANDLED,
+            | PanelControl::Clicks
+            | PanelControl::Signs => HANDLED,
         }
     }
 
@@ -293,7 +297,7 @@ impl LiveScroll {
         self.hovered.set(control);
         self.hide_tip(window);
 
-        if control.is_some_and(|control| self.layout.scroll_tip_text(control).is_some()) {
+        if control.is_some_and(|control| self.layout.scroll_tip_text(control, self.look()).is_some()) {
             unsafe { SetTimer(Some(window), TIP_TIMER, TIP_DELAY_MS, None) };
         }
 
@@ -316,8 +320,8 @@ impl LiveScroll {
         let _ = unsafe { KillTimer(Some(window), TIP_TIMER) };
         let control = self.hovered.get()?;
         let panel = self.panel();
-        let (button, text) = (panel.area_of(control)?, self.layout.scroll_tip_text(control)?);
-        let shown = self.panel_area(&panel);
+        let (button, text) = (panel.area_of(control)?, self.layout.scroll_tip_text(control, self.look())?);
+        let shown = self.panel_area();
         let label = self.layout.tip(text, button.translated(shown.origin()), self.screen);
 
         let surface = Surface {
@@ -340,18 +344,19 @@ impl LiveScroll {
         let _ = unsafe { ShowWindow(self.tip, SW_HIDE) };
     }
 
-    fn turn_to(&self, window: HWND, direction: Direction) -> Option<LRESULT> {
-        self.direction.set(direction);
+    fn go(&self, window: HWND, way: ScrollWay) -> Option<LRESULT> {
+        self.way.set(way);
         self.refresh(window);
 
         HANDLED
     }
 
-    fn start(&self, window: HWND, mode: Mode) -> Option<LRESULT> {
+    fn start(&self, window: HWND) -> Option<LRESULT> {
         self.hovered.set(None);
         self.hide_tip(window);
+        let way = self.way.get();
 
-        if !self.capture.borrow_mut().start(self.direction.get(), mode) {
+        if !self.capture.borrow_mut().start(way.direction(), way.mode()) {
             return self.fail(window);
         }
 
@@ -363,6 +368,10 @@ impl LiveScroll {
 
     fn tick(&self, window: HWND) -> Option<LRESULT> {
         let before = self.look();
+
+        if self.discard_asked_at.get().is_some_and(|asked_at| asked_at.elapsed() >= DISCARD_QUESTION) {
+            self.discard_asked_at.set(None);
+        }
 
         if self.capture.borrow_mut().tick() == Tick::Finish {
             return self.finish(window);
@@ -378,11 +387,39 @@ impl LiveScroll {
     }
 
     fn escape(&self, window: HWND) -> Option<LRESULT> {
-        if self.capture.borrow().phase() == Phase::Ready {
+        if self.discard_asked_at.get().is_some() {
+            return self.take_the_question_back(window);
+        }
+
+        self.cancel(window)
+    }
+
+    fn cancel(&self, window: HWND) -> Option<LRESULT> {
+        if !self.capture.borrow().has_more_than_the_area() {
             return close(window);
         }
 
-        self.finish(window)
+        self.discard_asked_at.set(Some(Instant::now()));
+        self.hide_tip(window);
+        self.refresh(window);
+
+        HANDLED
+    }
+
+    fn take_the_question_back(&self, window: HWND) -> Option<LRESULT> {
+        self.discard_asked_at.set(None);
+        self.refresh(window);
+
+        HANDLED
+    }
+
+    fn delete(&self, window: HWND) -> Option<LRESULT> {
+        if self.discard_asked_at.get().is_none_or(|asked_at| asked_at.elapsed() < DOUBLE_PRESS) {
+            self.refresh(window);
+            return HANDLED;
+        }
+
+        close(window)
     }
 
     fn finish(&self, window: HWND) -> Option<LRESULT> {
@@ -419,15 +456,15 @@ impl LiveScroll {
         at.translated(shadow_room(self.layout.scale).opposite())
     }
 
-    fn panel_area(&self, panel: &ScrollPanel) -> Rect {
-        panel_place(panel.size, self.capture.borrow().area(), self.screen, self.layout.scale)
+    fn panel_area(&self) -> Rect {
+        self.layout.scroll_place(self.look(), self.capture.borrow().area(), self.screen)
     }
 
     fn refresh(&self, window: HWND) {
         let panel = self.panel();
 
         let surface = Surface {
-            area: self.panel_area(&panel),
+            area: self.panel_area(),
             radius: CIRCLE,
             shadow: self.painter.floating_shadow(),
             scale: self.layout.scale,

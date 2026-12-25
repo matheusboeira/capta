@@ -340,7 +340,7 @@ mod tests {
         });
 
         bench.change(|session| assert_eq!(session.release(), Reaction::Continue));
-        let reset = bench.overlay.session.borrow().join_chrome().unwrap().reset.area.center();
+        let reset = bench.overlay.session.borrow().join_chrome().unwrap().reset.unwrap().word.area.center();
 
         bench.repaints_all_that_changes("the reset", |session| {
             assert_eq!(session.press(reset, NO_MODIFIERS), Reaction::Continue);

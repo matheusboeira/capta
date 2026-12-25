@@ -204,7 +204,7 @@ impl Fonts {
         }
     }
 
-    fn ascent(&self, height: i32) -> i32 {
+    pub fn ascent(&self, height: i32) -> i32 {
         let mut metrics = TEXTMETRICW::default();
 
         with_selected(self.measure_dc, self.font(height).into(), || {

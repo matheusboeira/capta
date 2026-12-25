@@ -350,6 +350,10 @@ impl Scale {
         logical * self.dpi as f32 / BASE_DPI as f32
     }
 
+    pub fn nearest_px(self, logical: f32) -> i32 {
+        self.exact_px(logical).round() as i32
+    }
+
     pub fn is_zoomed(self) -> bool {
         self.dpi > BASE_DPI
     }

@@ -48,6 +48,7 @@ pub mod update;
 pub mod video_card;
 pub mod video_editor;
 pub mod video_layout;
+pub mod video_notice;
 pub mod video_transport;
 pub mod viewport;
 pub mod welcome_page;

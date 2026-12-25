@@ -9,6 +9,8 @@ use super::{
 pub const DEFAULT_FILE_NAME: &str = "Captura {date} {time}";
 pub const TOKENS: [Token; 2] = [Token::Date, Token::Time];
 pub const PRINT_SCREEN: u16 = 0x2C;
+pub const DELETE: u16 = 0x2E;
+pub const NO_HOTKEY: Hotkey = Hotkey { key: 0, is_control: false, is_alt: false, is_shift: false };
 pub const IMAGE_FORMATS: [ImageFormat; 2] = [ImageFormat::Png, ImageFormat::Jpeg];
 pub const JPEG_QUALITIES: RangeInclusive<u8> = 10..=100;
 pub const DEFAULT_JPEG_QUALITY: u8 = 90;
@@ -25,7 +27,7 @@ const FORBIDDEN_IN_FILE_NAMES: &[char] = &['\\', '/', ':', '*', '?', '"', '<', '
 const REPLACEMENT: char = '-';
 const DATE_TOKEN: &str = "{date}";
 const TIME_TOKEN: &str = "{time}";
-const PORTUGUESE_TOKENS: [(&str, &str); 2] = [("{data}", DATE_TOKEN), ("{hora}", TIME_TOKEN)];
+const TOKEN_NAMES: [[&str; 2]; 2] = [["{data}", "{hora}"], [DATE_TOKEN, TIME_TOKEN]];
 const FUNCTION_KEYS: RangeInclusive<u16> = 0x70..=0x87;
 const KEY_SEPARATOR: &str = " + ";
 const COMPACT_KEY_SEPARATOR: &str = "+";
@@ -47,6 +49,8 @@ const HUNDRED: u64 = 100;
 const SLIDER_STEP: i32 = 5;
 const LOWEST_SMALLER_BITRATE: u64 = 32_000;
 const BITS_PER_BYTE: u64 = 8;
+const BYTES_PER_MEGABYTE: u64 = 1_000_000;
+const SECONDS_PER_MINUTE: u64 = 60;
 const MILLISECONDS_PER_SECOND: u64 = 1_000;
 
 pub type Hotkeys = [Hotkey; 4];
@@ -87,8 +91,8 @@ pub enum Token {
 }
 
 impl Token {
-    pub fn text(self) -> &'static str {
-        [DATE_TOKEN, TIME_TOKEN][self as usize]
+    pub fn text(self, language: Language) -> &'static str {
+        TOKEN_NAMES[language as usize][self as usize]
     }
 }
 
@@ -101,6 +105,10 @@ pub struct Hotkey {
 }
 
 impl Hotkey {
+    pub fn is_held_with_nothing(self) -> bool {
+        !(self.is_control || self.is_alt || self.is_shift)
+    }
+
     pub fn is_usable(self) -> bool {
         self.is_control || self.is_alt || self.key == PRINT_SCREEN || FUNCTION_KEYS.contains(&self.key)
     }
@@ -114,6 +122,10 @@ impl Hotkey {
     }
 
     pub fn keycaps(self, key_name: &str) -> Vec<String> {
+        if self == NO_HOTKEY {
+            return Vec::new();
+        }
+
         let held = [(self.is_control, "Ctrl"), (self.is_alt, "Alt"), (self.is_shift, "Shift")];
         let modifiers = held.into_iter().filter(|(is_held, _)| *is_held).map(|(_, name)| name);
 
@@ -294,6 +306,14 @@ impl Default for Settings {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Startup {
+    #[default]
+    Off,
+    On,
+    TurnedOffByWindows,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Switch {
     ShowsCopy,
@@ -315,8 +335,6 @@ pub enum Switch {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
-    Language,
-    Switch(Switch),
     Folder,
     FileName,
     Format,
@@ -369,12 +387,10 @@ impl Settings {
     }
 
     pub fn with_default(&self, field: Field) -> Settings {
-        let mut default = Settings::default();
+        let default = Settings::default();
         let mut reset = self.clone();
 
         match field {
-            Field::Language => reset.language = default.language,
-            Field::Switch(switch) => *reset.switched(switch) = *default.switched(switch),
             Field::Folder => reset.folder = default.folder,
             Field::FileName => reset.file_name = default.file_name,
             Field::Format => reset.format = default.format,
@@ -407,6 +423,12 @@ impl Settings {
             marks_clicks: self.marks_clicks,
             sounds: self.sounds(),
         }
+    }
+
+    pub fn megabytes_a_minute(&self, area: Size) -> u64 {
+        let bits_per_second = u64::from(self.recording_plan(area).bitrate + self.sound_bitrate());
+
+        bits_per_second * SECONDS_PER_MINUTE / BITS_PER_BYTE / BYTES_PER_MEGABYTE
     }
 
     pub fn recording_plan(&self, area: Size) -> VideoPlan {
@@ -549,7 +571,7 @@ fn days_in(year: u16, month: u16) -> u16 {
 pub fn file_name(pattern: &str, at: Moment) -> String {
     let date = format!("{:04}-{:02}-{:02}", at.year, at.month, at.day);
     let time = format!("{:02}-{:02}-{:02}", at.hour, at.minute, at.second);
-    let timed = with_english_tokens(pattern).replace(DATE_TOKEN, &date).replace(TIME_TOKEN, &time);
+    let timed = with_tokens_of(Language::English, pattern).replace(DATE_TOKEN, &date).replace(TIME_TOKEN, &time);
     let safe: String = timed.chars().map(|unit| if is_forbidden(unit) { REPLACEMENT } else { unit }).collect();
     let trimmed = safe.trim().trim_end_matches('.');
 
@@ -559,8 +581,14 @@ pub fn file_name(pattern: &str, at: Moment) -> String {
     }
 }
 
-fn with_english_tokens(pattern: &str) -> String {
-    PORTUGUESE_TOKENS.iter().fold(pattern.to_owned(), |name, (portuguese, english)| name.replace(portuguese, english))
+pub fn with_tokens_of(language: Language, pattern: &str) -> String {
+    let named = |name: String, token: Token| {
+        let every_name = TOKEN_NAMES.iter().map(|names| names[token as usize]);
+
+        every_name.fold(name, |name, other| name.replace(other, token.text(language)))
+    };
+
+    TOKENS.into_iter().fold(pattern.to_owned(), named)
 }
 
 fn is_forbidden(unit: char) -> bool {
@@ -603,9 +631,9 @@ mod tests {
     fn a_field_away_from_its_default_is_told_apart_from_one_at_it() {
         let settings = changed();
 
-        assert!(!settings.is_default(Field::Language) && !settings.is_default(Field::Folder));
+        assert!(!settings.is_default(Field::Folder));
         assert!(!settings.is_default(Field::FileName) && !settings.is_default(Field::Hotkey(1)));
-        assert!(settings.is_default(Field::Switch(Switch::ShowsLoupe)) && settings.is_default(Field::Hotkey(2)));
+        assert!(settings.is_default(Field::Hotkey(2)));
         assert!(Settings::default().is_default(Field::Hotkey(0)));
     }
 
@@ -641,6 +669,21 @@ mod tests {
     #[test]
     fn names_with_the_old_portuguese_tokens_still_get_the_date_and_time() {
         assert_eq!(file_name("Captura {data} {hora} {date}", MOMENT), "Captura 2026-12-09 14-32-05 2026-12-09");
+    }
+
+    #[test]
+    fn a_name_is_shown_with_the_tokens_of_the_language_whichever_it_was_written_with() {
+        let mixed = "Captura {data} {time}";
+
+        assert_eq!(with_tokens_of(Language::Portuguese, mixed), "Captura {data} {hora}");
+        assert_eq!(with_tokens_of(Language::English, mixed), DEFAULT_FILE_NAME);
+        assert_eq!(Token::Time.text(Language::Portuguese), "{hora}");
+    }
+
+    #[test]
+    fn a_row_with_no_hotkey_reads_as_nothing() {
+        assert!(NO_HOTKEY.keycaps("#0").is_empty() && NO_HOTKEY.compact_label("#0").is_empty());
+        assert!(!NO_HOTKEY.is_usable());
     }
 
     #[test]
@@ -711,6 +754,21 @@ mod tests {
         assert_eq!(plans.map(|plan| plan.frames_per_second), [15, 30, 30]);
         assert_eq!(plans.map(megabytes_a_minute), [11, 32, 69]);
         assert!(plans.iter().all(|plan| !plan.is_doubled && plan.size == FULL_HD));
+    }
+
+    #[test]
+    fn a_minute_weighs_by_the_area_the_quality_the_rate_and_the_sound() {
+        const AREA: Size = Size { width: 1280, height: 720 };
+        let with = |video_quality, video_rate| Settings { video_quality, video_rate, ..Settings::default() };
+        let by_quality = VIDEO_QUALITIES.map(|quality| with(quality, FrameRate::Thirty).megabytes_a_minute(AREA));
+        let by_rate = FRAME_RATES.map(|rate| with(VideoQuality::Normal, rate).megabytes_a_minute(AREA));
+        let silent = Settings {
+            hears_computer: false,
+            ..with(VideoQuality::Normal, FrameRate::Thirty)
+        };
+
+        assert_eq!((by_quality, by_rate), ([11, 15, 34], [8, 15, 29]));
+        assert_eq!(silent.megabytes_a_minute(AREA), 14);
     }
 
     #[test]
