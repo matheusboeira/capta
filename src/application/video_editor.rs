@@ -806,6 +806,7 @@ impl VideoEditor {
     }
 
     pub fn press(&mut self, at: Point, modifiers: Modifiers) -> Reaction {
+        self.release();
         let control = self.control_at(at);
         self.is_tip_shown = false;
         self.held_end = None;
@@ -1937,6 +1938,19 @@ pub mod tests {
             drag(&mut editor, MIDDLE, MIDDLE.translated(Point { x: 12, y: 12 }));
             assert_eq!(editor.montage().clips.len(), 1, "{stroke:?}");
         }
+    }
+
+    #[test]
+    fn a_second_press_in_the_middle_of_a_drag_lets_go_of_the_drawing_first() {
+        let (mut editor, _) = editor();
+        editor.key(Key::R, NONE);
+        drag(&mut editor, MIDDLE, MIDDLE.translated(Point { x: 90, y: 60 }));
+        let (bar, undo) = (center(&editor, Control::Bar(0)), center(&editor, Control::Undo));
+        editor.press(bar, NONE);
+        editor.press(undo, NONE);
+        editor.move_to(MIDDLE, NONE);
+
+        assert!(editor.montage().clips.is_empty());
     }
 
     #[test]

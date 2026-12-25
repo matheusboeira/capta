@@ -48,6 +48,7 @@ impl CaptureSession {
         self.shown_assembly = self.layers.assembly().clone();
         self.bounds = Rect::sized(Point::default(), self.shown_assembly.size());
         self.viewport = self.viewport.holding(self.bounds.size());
+        self.drag = None;
         self.selection = self.layers.area();
         self.privacy = PrivateSpots::default();
         self.cutting.forget_the_page();
@@ -303,6 +304,23 @@ mod tests {
         drag(&mut session, chip, chip);
 
         assert_eq!((without, heights(&session)), ((300, 1), (400, 0)));
+    }
+
+    #[test]
+    fn an_edge_held_while_the_page_gets_shorter_is_let_go_and_the_area_stays_on_the_page() {
+        let mut session = cutting();
+        mark(&mut session, 100, 160);
+        session.key(Key::Enter, NO_MODIFIERS);
+        session.key(Key::Z, CONTROL);
+        session.key(Key::K, NO_MODIFIERS);
+        let (top_edge, end) = (shown(&session, 300, 0), shown(&session, 300, 400));
+        session.press(top_edge, NO_MODIFIERS);
+        session.key(Key::Y, CONTROL);
+        session.move_to(end, NO_MODIFIERS);
+        session.release();
+        session.key(Key::Down, Modifiers { is_shift: true, ..NO_MODIFIERS });
+
+        assert_eq!((heights(&session), session.selection()), ((340, 1), Some(session.bounds)));
     }
 
     fn marked(session: &CaptureSession) -> Option<(i32, i32)> {
