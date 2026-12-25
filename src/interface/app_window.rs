@@ -299,7 +299,15 @@ pub fn read_text(window: HWND, picture: Result<Picture>) {
         return;
     };
 
-    app.reading.replace(Some(app.kit.text.start_reading(image)));
+    copy_when_read(window, app.kit.text.start_reading(image));
+}
+
+pub fn copy_when_read(window: HWND, reading: ReadingText) {
+    let Some(app) = window_state::state_of::<App>(window) else {
+        return;
+    };
+
+    app.reading.replace(Some(reading));
     unsafe { SetTimer(Some(window), READING_TIMER, READING_STEP_MS, None) };
 }
 

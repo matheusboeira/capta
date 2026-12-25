@@ -98,6 +98,10 @@ pub fn point_from(lparam: LPARAM) -> Point {
     }
 }
 
+pub fn packed(at: Point) -> LPARAM {
+    LPARAM(((at.y as u16 as usize) << HIGH_WORD_SHIFT | at.x as u16 as usize) as isize)
+}
+
 pub fn is_theme_change(lparam: LPARAM) -> bool {
     let area = PCWSTR(lparam.0 as *const u16);
 

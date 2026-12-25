@@ -12,7 +12,8 @@ use windows::{
         UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
         UI::WindowsAndMessaging::{
             EnumThreadWindows, EnumWindows, GWL_EXSTYLE, GetClassNameW, GetCursorPos, GetForegroundWindow,
-            GetWindowLongPtrW, IsIconic, IsWindowVisible, WINDOW_EX_STYLE, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+            GetWindowDisplayAffinity, GetWindowLongPtrW, IsIconic, IsWindowVisible, WDA_EXCLUDEFROMCAPTURE,
+            WINDOW_EX_STYLE, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
         },
     },
     core::BOOL,
@@ -141,7 +142,8 @@ fn scale_of(monitor: HMONITOR) -> Scale {
 }
 
 fn pickable_area(window: HWND) -> Option<Rect> {
-    let is_pickable = is_shown(window) && !is_cloaked(window) && !ignores_pointer(window) && !is_desktop(window);
+    let is_in_the_picture = is_shown(window) && !is_cloaked(window) && !is_left_out_of_captures(window);
+    let is_pickable = is_in_the_picture && !ignores_pointer(window) && !is_desktop(window);
 
     is_pickable.then(|| frame_of(window)).flatten().filter(|area| !area.is_empty())
 }
@@ -156,6 +158,13 @@ fn is_cloaked(window: HWND) -> bool {
     let read = unsafe { DwmGetWindowAttribute(window, DWMWA_CLOAKED, target, size_of::<u32>() as u32) };
 
     read.is_ok() && cloaked != 0
+}
+
+fn is_left_out_of_captures(window: HWND) -> bool {
+    let mut affinity = 0u32;
+    let read = unsafe { GetWindowDisplayAffinity(window, &mut affinity) };
+
+    read.is_ok() && affinity == WDA_EXCLUDEFROMCAPTURE.0
 }
 
 fn ignores_pointer(window: HWND) -> bool {

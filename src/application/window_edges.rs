@@ -5,10 +5,12 @@ use crate::domain::{
 
 const EDGE_REACH: i32 = 5;
 const CORNER_REACH: i32 = 14;
+const EDGE_SHARE: i32 = 4;
 
 pub fn edge_at(window: Size, at: Point, scale: Scale) -> Option<Handle> {
+    let reach = scale.px(EDGE_REACH).min(window.width.min(window.height) / EDGE_SHARE);
     let window = Rect::sized(Point::default(), window);
-    let edge = handle_at(window, at, scale.px(EDGE_REACH)).filter(|handle| *handle != Handle::BODY)?;
+    let edge = handle_at(window, at, reach).filter(|handle| *handle != Handle::BODY)?;
     let corner = handle_at(window, at, scale.px(CORNER_REACH)).filter(|handle| handle.is_corner());
 
     Some(corner.unwrap_or(edge))
@@ -31,6 +33,14 @@ mod tests {
         assert_eq!(edge(400, 3), Some((None, Some(Side::Start))));
         assert_eq!(edge(400, 200), None);
         assert_eq!(edge(790, 200), None);
+    }
+
+    #[test]
+    fn a_window_as_short_as_a_line_still_has_an_inside_to_drag_it_by() {
+        let line = |y: i32| edge_at(Size { width: 200, height: 9 }, Point { x: 100, y }, Scale::from_dpi(96));
+
+        assert!(line(1).is_some() && line(8).is_some());
+        assert_eq!((line(3), line(6)), (None, None));
     }
 
     #[test]

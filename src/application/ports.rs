@@ -56,6 +56,12 @@ impl Receipt {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReadText {
+    pub text: String,
+    pub is_code: bool,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum DeliveryFailure {
     ClipboardBusy,

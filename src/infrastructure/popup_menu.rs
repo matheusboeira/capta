@@ -22,10 +22,10 @@ use windows::{
                 MENUITEMINFOW, MFS_DISABLED, MFS_ENABLED, MFS_HILITE, MFT_OWNERDRAW, MFT_SEPARATOR, MIIM_DATA,
                 MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_SUBMENU, MIM_BACKGROUND, MN_GETHMENU, MSG, MSGF_MENU,
                 MenuItemFromPoint, PostMessageW, SW_HIDE, SendMessageW, SetForegroundWindow, SetMenuInfo,
-                SetMenuItemInfoW, SetWindowsHookExW, ShowWindow, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTALIGN,
-                TPM_RIGHTBUTTON, TPM_VERTICAL, TPMPARAMS, TRACK_POPUP_MENU_FLAGS, TrackPopupMenu, TrackPopupMenuEx,
-                UnhookWindowsHookEx, WH_MSGFILTER, WM_COMMAND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-                WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_RBUTTONDOWN, WM_RBUTTONUP,
+                SetMenuItemInfoW, SetWindowsHookExW, ShowWindow, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+                TPM_VERTICAL, TPMPARAMS, TrackPopupMenu, TrackPopupMenuEx, UnhookWindowsHookEx, WH_MSGFILTER,
+                WM_COMMAND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL,
+                WM_RBUTTONDOWN, WM_RBUTTONUP,
             },
         },
     },
@@ -602,11 +602,7 @@ impl Menu {
     }
 
     pub fn pick_under(&self, button: Rect) -> i32 {
-        self.pick_with(|window, menu| track_beside(window, menu, button, (TPM_RIGHTALIGN, button.right)))
-    }
-
-    pub fn pick_from_select(&self, select: Rect) -> i32 {
-        self.pick_with(|window, menu| track_beside(window, menu, select, (TPM_LEFTALIGN, select.left)))
+        self.pick_with(|window, menu| track_under(window, menu, button))
     }
 
     fn pick_with(&self, tracking: impl FnOnce(HWND, HMENU) -> i32) -> i32 {
@@ -900,8 +896,8 @@ fn track(window: HWND, menu: HMENU) -> i32 {
     }
 }
 
-fn track_beside(window: HWND, menu: HMENU, button: Rect, (side, x): (TRACK_POPUP_MENU_FLAGS, i32)) -> i32 {
-    let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_VERTICAL | side;
+fn track_under(window: HWND, menu: HMENU, button: Rect) -> i32 {
+    let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_VERTICAL | TPM_LEFTALIGN;
     let kept_clear = TPMPARAMS {
         cbSize: size_of::<TPMPARAMS>() as u32,
         rcExclude: win_rect(button),
@@ -909,7 +905,7 @@ fn track_beside(window: HWND, menu: HMENU, button: Rect, (side, x): (TRACK_POPUP
 
     unsafe {
         let _ = SetForegroundWindow(window);
-        let picked = TrackPopupMenuEx(menu, flags.0, x, button.bottom, window, Some(&raw const kept_clear));
+        let picked = TrackPopupMenuEx(menu, flags.0, button.left, button.bottom, window, Some(&raw const kept_clear));
         let _ = PostMessageW(Some(window), WM_NULL, WPARAM(0), LPARAM(0));
 
         picked.0

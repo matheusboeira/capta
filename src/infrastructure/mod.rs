@@ -53,6 +53,7 @@ pub mod screen_words;
 pub mod screenshots;
 pub mod settings_store;
 pub mod signature;
+pub mod soft_shadow;
 pub mod sound_capture;
 pub mod speaker;
 pub mod startup;

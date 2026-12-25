@@ -39,6 +39,7 @@ pub mod sound;
 pub mod spine;
 pub mod stitching;
 pub mod styles;
+pub mod surroundings;
 pub mod texts;
 pub mod toolbar;
 pub mod writing;

@@ -59,7 +59,13 @@ pub const HEADING_FACE: Typeface = Typeface {
     colors_emoji: false,
 };
 
-#[cfg(test)]
+pub const BUTTON_FACE: Typeface = Typeface {
+    name: w!("Segoe UI Semibold"),
+    weight: FW_SEMIBOLD.0 as i32,
+    quality: CLEARTYPE_QUALITY,
+    colors_emoji: false,
+};
+
 pub const CODE_FACE: Typeface = Typeface {
     name: w!("Consolas"),
     weight: FW_NORMAL.0 as i32,
@@ -273,6 +279,14 @@ mod tests {
         assert!(small.width > 0 && large.width > small.width);
         assert_eq!(two_lines.width, small.width);
         assert!(two_lines.height > small.height);
+    }
+
+    #[test]
+    fn a_word_on_a_button_is_as_wide_as_its_font_was_designed() {
+        let fonts = Fonts::new(BUTTON_FACE).unwrap();
+        let width = |height: i32| fonts.measure("Enter", height).width;
+
+        assert!((width(17) * 10 - width(170)).abs() <= 10, "{} {}", width(17), width(170));
     }
 
     #[test]

@@ -215,7 +215,7 @@ fn size_text(picture: Size, digit_group: char) -> String {
     format!("{} × {} px", grouped(picture.width, digit_group), grouped(picture.height, digit_group))
 }
 
-fn grouped(number: i32, separator: char) -> String {
+pub(super) fn grouped(number: i32, separator: char) -> String {
     let digits = number.to_string();
     let first = digits.len() % DIGIT_GROUP;
     let first = [first, DIGIT_GROUP][usize::from(first == 0)];

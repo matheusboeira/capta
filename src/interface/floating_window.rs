@@ -5,7 +5,7 @@ use windows::{
         UI::WindowsAndMessaging::{
             CreateWindowExW, IDC_ARROW, LoadCursorW, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE,
             WNDCLASS_STYLES, WNDCLASSEXW, WNDPROC, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-            WS_POPUP,
+            WS_EX_TRANSPARENT, WS_POPUP,
         },
     },
     core::{PCWSTR, Result, w},
@@ -26,6 +26,7 @@ use crate::{
 
 const FLOATING: WINDOW_EX_STYLE = WINDOW_EX_STYLE(WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0);
 const LAYERED: WINDOW_EX_STYLE = WINDOW_EX_STYLE(FLOATING.0 | WS_EX_LAYERED.0);
+const UNREACHABLE: WINDOW_EX_STYLE = WINDOW_EX_STYLE(LAYERED.0 | WS_EX_TRANSPARENT.0);
 const SHADOW_ROOM: i32 = 12;
 const SHADOW_DROP: i32 = 3;
 const SHAPE: Tint = Tint::opaque(Color { red: 0xFF, green: 0xFF, blue: 0xFF });
@@ -53,6 +54,14 @@ pub fn create_window(class: PCWSTR, area: Rect, owner: Option<HWND>) -> Result<H
 
 pub fn create_layered_window(class: PCWSTR, area: Rect) -> Result<HWND> {
     create_styled(LAYERED, class, area, None)
+}
+
+pub fn create_layered_window_of(owner: HWND, class: PCWSTR) -> Result<HWND> {
+    create_styled(LAYERED, class, Rect::default(), Some(owner))
+}
+
+pub fn create_unreachable_window_of(owner: HWND, class: PCWSTR) -> Result<HWND> {
+    create_styled(UNREACHABLE, class, Rect::default(), Some(owner))
 }
 
 pub fn shadow_room(scale: Scale) -> Point {

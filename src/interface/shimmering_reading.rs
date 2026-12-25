@@ -7,7 +7,7 @@ use windows::Win32::{
 
 use crate::{
     application::{
-        ports::{DeliveryFailure, Receipt},
+        ports::{DeliveryFailure, ReadText, Receipt},
         reading_shimmer::{Beat, ReadingShimmer},
         viewport::Viewport,
     },
@@ -36,7 +36,7 @@ struct Reading {
     text: ReadingText,
     started: Instant,
     shimmer: ReadingShimmer,
-    read: Option<Result<String, DeliveryFailure>>,
+    read: Option<Result<ReadText, DeliveryFailure>>,
     moves: bool,
 }
 

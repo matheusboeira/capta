@@ -1,4 +1,5 @@
 pub mod app_window;
+mod area_text;
 pub mod captures_window;
 mod chrome_painter;
 mod composition;
@@ -13,6 +14,7 @@ mod messages;
 pub mod overlay;
 pub mod page_editor;
 mod picture_scene;
+pub mod pin_pill;
 pub mod pin_window;
 pub mod record_window;
 pub mod scroll_window;
@@ -35,6 +37,7 @@ use std::{
 
 use windows::core::Result;
 
+pub use self::chrome_painter::CardFonts;
 use self::video_editor_window::VideoKit;
 use crate::{
     application::{
@@ -83,6 +86,7 @@ pub struct CaptureKit {
     pub file_drag: Rc<dyn Destination>,
     pub text_fonts: Rc<Fonts>,
     pub chrome_fonts: Rc<Fonts>,
+    pub card_fonts: CardFonts,
 }
 
 impl CaptureKit {

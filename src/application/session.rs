@@ -1,5 +1,6 @@
 mod cuts;
 mod joins;
+mod reading;
 
 use std::rc::Rc;
 
@@ -26,7 +27,9 @@ use super::{
     private_spots::{HIDING, PrivateSpots, spot_clicked},
     recent_areas::{Recalled, RecentAreas, on_screen},
     size_form::{BadgeButton, FormLook, SizeBadge, SizeForm},
+    text_card::TextCard,
     text_editing::{TextEditing, TextPart},
+    text_preview::TextPreview,
     tips::{blocked_tip, tip_text, with_shift_hint},
     toolbar_view::ToolbarView,
     viewport::Viewport,
@@ -188,6 +191,8 @@ pub struct CaptureSession {
     shown_privacy: ShownPrivacy,
     codes: CodeSpots,
     shown_codes: ShownCodes,
+    text: TextPreview,
+    shown_text: Option<TextCard>,
     is_measuring: bool,
     measures: Option<Measures>,
     is_veiled: bool,
@@ -254,6 +259,8 @@ impl CaptureSession {
             shown_privacy: ShownPrivacy::default(),
             codes: CodeSpots::default(),
             shown_codes: ShownCodes::default(),
+            text: TextPreview::default(),
+            shown_text: None,
             is_measuring: false,
             measures: None,
             is_veiled: false,
@@ -533,6 +540,10 @@ impl CaptureSession {
             return Reaction::Finish(action.ending());
         }
 
+        if let Some(reaction) = self.press_on_the_text(at) {
+            return reaction;
+        }
+
         if let Some(part) = self.typing_part_at(at) {
             let pixel = self.on_picture(at);
             self.show_notice(None);
@@ -586,7 +597,7 @@ impl CaptureSession {
     }
 
     pub fn double_press(&mut self, at: Point, modifiers: Modifiers) -> Reaction {
-        if self.measures.is_some() {
+        if self.measures.is_some() || self.is_reading() && !self.is_on_the_text(at) {
             return Reaction::Continue;
         }
 
@@ -758,6 +769,10 @@ impl CaptureSession {
             self.show_notice(None);
         }
 
+        if let Some(reaction) = self.key_while_reading(key, modifiers) {
+            return reaction;
+        }
+
         if let Some(reaction) = self.key_while_editing(key, modifiers) {
             return reaction;
         }
@@ -833,6 +848,7 @@ impl CaptureSession {
         }
 
         self.show_notice(None);
+        self.text.stop();
         self.select(None);
         self.keep_area();
 
@@ -998,7 +1014,7 @@ impl CaptureSession {
             return;
         }
 
-        if self.wheel_on_the_gap(steps) {
+        if self.wheel_on_the_gap(steps) || self.wheel_on_the_text(steps) {
             return;
         }
 
@@ -1039,6 +1055,7 @@ impl CaptureSession {
     pub fn take_dirty(&mut self) -> Vec<Rect> {
         self.refresh_privacy();
         self.refresh_codes();
+        self.refresh_text();
         self.refresh_measures();
         self.refresh_loupe();
         self.refresh_veil();
@@ -1100,7 +1117,7 @@ impl CaptureSession {
 
         let is_on_the_form = self.form_panel().is_some_and(|panel| panel.contains(at));
 
-        if self.button_at(at).is_some() || is_on_the_form || self.is_on_the_chip(at) {
+        if self.button_at(at).is_some() || is_on_the_form || self.is_on_the_chip(at) || self.is_on_the_text(at) {
             return Cursor::Arrow;
         }
 
@@ -1175,7 +1192,7 @@ impl CaptureSession {
             label: self.labeled(area).map(|area| self.area_label(area)),
             size_badge: self.labeled(area).and_then(|area| self.size_badge(area)),
             size_form: self.form_panel().map(|panel| self.form_look().chrome(panel, &self.size_form)),
-            toolbar: Some(self.toolbar().chrome(&self.place_of(area))),
+            toolbar: (!self.is_reading()).then(|| self.toolbar().chrome(&self.place_of(area))),
             color_panel: self.color_chrome(),
             tip: self.tip(area).or_else(|| self.pull_hint()),
             picked_outline: self.picked_frame().map(|frame| self.shown(frame)),
@@ -1241,7 +1258,9 @@ impl CaptureSession {
     }
 
     fn labeled(&self, area: Rect) -> Option<Rect> {
-        self.selecting.handles(area).filter(|area| !self.is_whole_size_told || *area != self.bounds)
+        let is_told_elsewhere = self.is_whole_size_told && area == self.bounds;
+
+        self.selecting.handles(area).filter(|area| !is_told_elsewhere && !self.covers_the_label_of(*area))
     }
 
     fn window_chrome(&self, window: Rect) -> Chrome {
@@ -1658,7 +1677,7 @@ impl CaptureSession {
     }
 
     fn shape_at(&self, at: Point, modifiers: Modifiers) -> Option<Layer> {
-        self.layer_at(at).filter(|_| modifiers.reaches_shapes() && !self.is_rearranging())
+        self.layer_at(at).filter(|_| modifiers.reaches_shapes() && !self.is_rearranging() && !self.is_reading())
     }
 
     fn grab_at(&self, at: Point, modifiers: Modifiers) -> Option<Grab> {
@@ -1974,7 +1993,7 @@ impl CaptureSession {
             Button::Undo => self.undo(),
             Button::Redo => self.redo(),
             Button::Copy => self.finish(Ending::Copy),
-            Button::CopyText => self.finish(Ending::CopyText),
+            Button::CopyText => self.read_or_copy_text(),
             Button::Save => self.finish(Ending::Save),
             Button::Pin => self.finish(Ending::Pin),
             Button::Scroll => self.finish(Ending::Scroll),
@@ -2296,7 +2315,7 @@ impl CaptureSession {
     fn is_for_a_panel(&self, at: Point) -> bool {
         let panels = [self.color_area(), self.side_area()];
 
-        panels.into_iter().flatten().any(|area| area.contains(at)) || self.is_picking_at(at)
+        panels.into_iter().flatten().any(|area| area.contains(at)) || self.is_picking_at(at) || self.is_on_the_text(at)
     }
 
     fn mix_with(&mut self, change: impl FnOnce(&mut ColorPanel) -> Option<Color>) {
@@ -2764,6 +2783,7 @@ impl CaptureSession {
         self.extend_outlines(changed);
         self.hover_window(at, modifiers);
         self.hover_code(at);
+        self.hover_text(at);
         self.hover_cuts(at);
 
         if hovered == self.bar_hover.hovered() {
@@ -2826,11 +2846,12 @@ impl CaptureSession {
     }
 
     fn notice_anchor(&self) -> Rect {
-        let toolbar = self.chosen_area().map(|area| self.toolbar_layout(area).panel);
+        let toolbar = self.chosen_area().and_then(|area| self.shown_toolbar(area)).map(|toolbar| toolbar.panel);
+        let card = self.text_card().map(|card| card.panel);
         let loupe = self.loupe().map(|loupe| loupe.panel);
         let pointer = self.pointer.unwrap_or_default();
 
-        toolbar.or(loupe).unwrap_or(Rect::spanning(pointer, pointer))
+        toolbar.or(card).or(loupe).unwrap_or(Rect::spanning(pointer, pointer))
     }
 
     fn hide_tip(&mut self) {
@@ -2923,7 +2944,8 @@ impl CaptureSession {
         };
 
         let pixel = self.on_picture(at);
-        let is_on_a_control = self.is_on_toolbar(at) || self.button_at(at).is_some() || self.size_form.is_open();
+        let is_on_a_panel = self.is_on_toolbar(at) || self.is_on_the_text(at) || self.size_form.is_open();
+        let is_on_a_control = is_on_a_panel || self.button_at(at).is_some();
         let is_outside = self.handle_under(area, pixel).is_none() && !is_on_a_control;
 
         self.tool.is_none() && is_outside && self.shape_at(pixel, modifiers).is_none()
@@ -2934,7 +2956,9 @@ impl CaptureSession {
     }
 
     fn is_on_toolbar(&self, at: Point) -> bool {
-        self.chosen_area().is_some_and(|area| self.toolbar_layout(area).panel.contains(at))
+        let toolbar = self.chosen_area().and_then(|area| self.shown_toolbar(area));
+
+        toolbar.is_some_and(|toolbar| toolbar.panel.contains(at))
     }
 
     fn show_window(&mut self, window: Option<Rect>) {
@@ -2987,8 +3011,9 @@ impl CaptureSession {
 
     fn coded_area(&self) -> Option<Rect> {
         let is_drawing = self.tool.is_some() || self.typing.is_typing() || !self.layers.shapes().is_empty();
+        let is_busy = is_drawing || self.is_reading() || self.size_form.is_open();
 
-        self.chosen_area().filter(|_| self.drag.is_none() && !is_drawing && !self.size_form.is_open())
+        self.chosen_area().filter(|_| self.drag.is_none() && !is_busy)
     }
 
     fn told_code(&self) -> Option<&FoundCode> {
@@ -3069,7 +3094,7 @@ impl CaptureSession {
     }
 
     fn refresh_measures(&mut self) {
-        let measures = self.is_measuring.then(|| self.measured()).flatten();
+        let measures = (self.is_measuring && !self.is_reading()).then(|| self.measured()).flatten();
 
         if measures == self.measures {
             return;
@@ -3220,7 +3245,7 @@ impl CaptureSession {
             .map(|badge| [(Button::AreaLock(self.is_area_locked), badge.lock), (Button::ExactSize, badge.chevron)]);
         let on_badge = buttons.into_iter().flatten().find(|(_, button)| button.contains(at));
 
-        on_badge.or_else(|| self.toolbar_layout(area).control_at(at))
+        on_badge.or_else(|| self.shown_toolbar(area)?.control_at(at))
     }
 
     fn toolbar(&self) -> ToolbarView<'_> {
@@ -3244,6 +3269,10 @@ impl CaptureSession {
 
     fn toolbar_layout(&self, area: Rect) -> Layout {
         self.toolbar().layout(&self.place_of(area))
+    }
+
+    fn shown_toolbar(&self, area: Rect) -> Option<Layout> {
+        (!self.is_reading()).then(|| self.toolbar_layout(area))
     }
 
     fn place_of(&self, area: Rect) -> Place {
@@ -3496,16 +3525,16 @@ mod tests {
     };
 
     const SCREEN: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
-    const AREA: Rect = Rect { left: 400, top: 100, right: 1000, bottom: 500 };
+    pub(super) const AREA: Rect = Rect { left: 400, top: 100, right: 1000, bottom: 500 };
     const PEN: Button = Button::Tool(Tool::Stroke(Stroke::Pen));
     const TEXT: Button = Button::Tool(Tool::Text);
     const LINE: Button = Button::Tool(Tool::Stroke(Stroke::Line));
     pub(super) const NO_MODIFIERS: Modifiers = Modifiers { is_control: false, is_shift: false };
     pub(super) const CONTROL: Modifiers = Modifiers { is_control: true, is_shift: false };
     const SHIFT: Modifiers = Modifiers { is_control: false, is_shift: true };
-    const CONTROL_SHIFT: Modifiers = Modifiers { is_control: true, is_shift: true };
+    pub(super) const CONTROL_SHIFT: Modifiers = Modifiers { is_control: true, is_shift: true };
 
-    struct HalfHeightPerCharacter;
+    pub(super) struct HalfHeightPerCharacter;
 
     impl TextMeasure for HalfHeightPerCharacter {
         fn measure(&self, text: &str, height: i32) -> Size {
@@ -3551,7 +3580,7 @@ mod tests {
         CaptureSession::new(bounds, Scale::from_dpi(96), measure.clone(), ChromeText { measure, texts: &PORTUGUESE })
     }
 
-    fn selected() -> CaptureSession {
+    pub(super) fn selected() -> CaptureSession {
         let mut session = fresh();
         drag(&mut session, AREA.origin(), point(AREA.right, AREA.bottom));
 
@@ -3602,7 +3631,7 @@ mod tests {
         click(session, Button::Variant(tool))
     }
 
-    fn center_of(session: &CaptureSession, button: Button) -> Point {
+    pub(super) fn center_of(session: &CaptureSession, button: Button) -> Point {
         let area = area_of(session, button);
 
         point((area.left + area.right) / 2, (area.top + area.bottom) / 2)

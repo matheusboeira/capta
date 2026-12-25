@@ -1,6 +1,9 @@
 mod backdrops;
 mod cuts;
 mod joins;
+mod text_card;
+
+pub use text_card::CardFonts;
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -16,6 +19,7 @@ use windows::{
     core::Result,
 };
 
+use super::floating_window::Surface;
 use crate::{
     application::{
         caption::{CaptionAction, CaptionButton, TitleBar, ZOOM},
@@ -23,8 +27,8 @@ use crate::{
         code_chip::{ChipKind, CodeChip},
         color_panel::{ColorChrome, PickButton, Shades},
         copied_card::{CARD_ACTIONS, CardAction, CopiedCard},
-        corner_bar::CornerButtons,
         notice::report_parts,
+        pill::PillButtons,
         ports::TextMeasure,
         recording::RecordPhase,
         scroll_panel::{PanelIcon, PanelLook, PanelPiece, PieceState, ScrollPanel},
@@ -45,6 +49,7 @@ use crate::{
         frame::Frame,
         gdi::{colorref, draw_text, from_win_rect, win_rect, with_selected},
         icons::{self, Icon},
+        soft_shadow::SoftShadow,
         theme::Theme,
     },
 };
@@ -63,6 +68,8 @@ const LABEL_RADIUS: f32 = 6.0;
 const SHADOW_STEPS: i32 = 6;
 const SHADOW_STEP: Tint = Tint { color: BLACK, opacity: 0x0A };
 const SHADOW_DROP: i32 = 2;
+const NO_SHADOW: Tint = Tint { color: BLACK, opacity: 0 };
+const PANEL_SHADOW: SoftShadow = SoftShadow { drop: 6, blur: 18, opacity: 0.2 };
 const REPORT_MARK: Color = Color { red: 0x22, green: 0xA5, blue: 0x59 };
 const HAIRLINE: f32 = 1.0;
 const TRACE_WIDTH: i32 = 10;
@@ -77,10 +84,16 @@ const PULL_HANDLE_RING: f32 = 2.5;
 const GRIP_DOT: i32 = 8;
 const GRIP_PILL_LENGTH: i32 = 16;
 const GRIP_PILL_THICKNESS: i32 = 6;
-const GRIP_EDGE: i32 = 1;
-const GRIP_SHADOW: Tint = Tint { color: BLACK, opacity: 0x66 };
+const GRIP_RING: i32 = 1;
+const GRIP_CORNERS: usize = 4;
+const GRIP_RINGS: [(f32, Tint); 4] = [
+    (2.5, Tint { color: BLACK, opacity: 0x1E }),
+    (1.75, Tint { color: BLACK, opacity: 0x22 }),
+    (1.0, Tint::opaque(WHITE)),
+    (0.0, Tint::opaque(ACCENT)),
+];
 const SELECTION_SHADOW: Tint = Tint { color: BLACK, opacity: 0x99 };
-const SELECTION_LINE_PIXELS: i32 = 1;
+const SELECTION_LINE: i32 = 1;
 const SELECTION_SHADOW_PIXELS: i32 = 1;
 const DETECTED_DASH: f32 = 2.0;
 const DETECTED_LINE: i32 = 2;
@@ -166,6 +179,16 @@ struct TitleColors {
     button: Color,
 }
 
+struct FloatingPalette {
+    edge: Color,
+    divider: Color,
+    hover: Color,
+    icon: Color,
+    fills: [Tint; 2],
+    more: Color,
+    shadow: SoftShadow,
+}
+
 struct WindowPalette {
     bar: Color,
     edge: Tint,
@@ -186,6 +209,7 @@ struct WindowPalette {
     raised: Color,
     dial: Color,
     desk: u32,
+    floating: FloatingPalette,
     column: ToolbarPalette,
 }
 
@@ -217,6 +241,15 @@ const DARK_WINDOW: WindowPalette = WindowPalette {
     raised: Color { red: 0x3F, green: 0x43, blue: 0x49 },
     dial: gray(0x4A),
     desk: 0xFF2B_2D31,
+    floating: FloatingPalette {
+        edge: gray(0x3A),
+        divider: gray(0x45),
+        hover: gray(0x3F),
+        icon: WHITE,
+        fills: CHIP_QUIET_FILLS,
+        more: PALE_SKY,
+        shadow: SoftShadow { opacity: 0.45, ..PANEL_SHADOW },
+    },
     column: ToolbarPalette {
         panel: gray(0x20),
         edge: gray(0x20),
@@ -269,6 +302,15 @@ const LIGHT_WINDOW: WindowPalette = WindowPalette {
     raised: WHITE,
     dial: gray(0xC6),
     desk: 0xFFE3_E5E9,
+    floating: FloatingPalette {
+        edge: gray(0xDD),
+        divider: gray(0xDD),
+        hover: gray(0xE4),
+        icon: gray(0x49),
+        fills: [Tint { color: BLACK, opacity: 0x0F }, Tint { color: BLACK, opacity: 0x1C }],
+        more: Color { red: 0x24, green: 0x59, blue: 0xD6 },
+        shadow: PANEL_SHADOW,
+    },
     column: ToolbarPalette {
         panel: gray(0xF3),
         edge: gray(0xF3),
@@ -313,11 +355,6 @@ const NEWEST_FRAME_LINE: f32 = 1.5;
 const SCROLL_BAR: Tint = Tint { color: PANEL, opacity: 0xB0 };
 const LIGHT_EDGE: Tint = Tint { color: WHITE, opacity: 0x80 };
 const LIGHT_EDGE_WIDTH: i32 = 1;
-const CORNER_PANEL: Tint = Tint { color: PANEL, opacity: 0xD9 };
-const CORNER_EDGE: Tint = Tint { color: WHITE, opacity: 0x14 };
-const CORNER_DIVIDER: Tint = Tint { color: WHITE, opacity: 0x24 };
-const CORNER_HOVER: Tint = Tint { color: WHITE, opacity: 0x1A };
-const CORNER_ICON: Tint = Tint { color: WHITE, opacity: 0xB8 };
 const MAP_FRAME_FILL: u8 = 0x1A;
 const MAP_FRAME_WIDTH: f32 = 1.5;
 const MAP_FRAME_RADIUS: f32 = 6.0;
@@ -600,33 +637,49 @@ impl ChromePainter {
         }
     }
 
-    pub fn paint_corner_bar(&self, scene: &mut Frame, origin: Point, corner: &CornerButtons) {
-        let dc = scene.dc();
-        let mut canvas = ChromeCanvas::new(scene, origin);
-        let (edge, panel) = (corner.panel.inflated(LIGHT_EDGE_WIDTH), corner.panel);
-        canvas.fill_rounded(edge, pill_radius(edge), CORNER_EDGE);
-        canvas.fill_rounded(panel, pill_radius(panel), CORNER_PANEL);
-        canvas.fill_rounded(corner.divider, 0.0, CORNER_DIVIDER);
+    pub fn paint_pill(&self, scene: &mut Frame, pill: &PillButtons) {
+        let mut canvas = ChromeCanvas::new(scene, pill.panel.origin());
+        let colors = &self.window.floating;
+        canvas.fill_rounded(pill.panel, CIRCLE, Tint::opaque(self.window.surface));
+        canvas.outline_rounded(pill.panel, CIRCLE, Tint::opaque(colors.edge), self.scale.exact_px(HAIRLINE));
+        canvas.fill_rounded(pill.divider, 0.0, Tint::opaque(colors.divider));
+        pill.buttons.iter().for_each(|button| self.paint_pill_button(&mut canvas, button));
+    }
 
-        for button in &corner.buttons {
-            self.paint_corner_button(&mut canvas, button);
-        }
-
-        if let Some(tip) = &corner.tip {
-            with_viewport(dc, origin, || self.paint_label(dc, &mut canvas, tip));
+    pub fn pill_surface(&self, pill: Rect) -> Surface {
+        Surface {
+            area: pill,
+            radius: pill.height() as f32 / 2.0,
+            shadow: NO_SHADOW,
+            scale: self.scale,
         }
     }
 
-    fn paint_corner_button(&self, canvas: &mut ChromeCanvas, button: &CaptionButton) {
-        let (background, icon_tint) = match (button.action, button.is_hovered) {
-            (CaptionAction::Close, true) => (Some(Tint::opaque(CLOSE_HOVER)), Tint::opaque(WHITE)),
-            (_, true) => (Some(CORNER_HOVER), Tint::opaque(WHITE)),
-            (_, false) => (None, CORNER_ICON),
+    pub fn tip_surface(&self, tip: Rect) -> Surface {
+        Surface { radius: self.tip_radius(), ..self.pill_surface(tip) }
+    }
+
+    pub fn shade_of(&self, panel: Rect, radius: f32) -> Result<(Frame, Point)> {
+        let shadow = self.window.floating.shadow.scaled(self.scale);
+        let around = panel.inflated(shadow.room());
+        let mut shade = Frame::blank(around.size())?;
+        shadow.lay_on_blank(&mut shade, panel.translated(around.origin().opposite()), radius);
+
+        Ok((shade, around.origin()))
+    }
+
+    fn paint_pill_button(&self, canvas: &mut ChromeCanvas, button: &CaptionButton) {
+        let colors = &self.window.floating;
+
+        let (background, icon_color) = match (button.action, button.is_hovered) {
+            (CaptionAction::Close, true) => (Some(CLOSE_HOVER), WHITE),
+            (_, true) => (Some(colors.hover), colors.icon),
+            (_, false) => (None, colors.icon),
         };
 
-        background.iter().for_each(|tint| canvas.fill_rounded(button.area, pill_radius(button.area), *tint));
+        background.iter().for_each(|color| canvas.fill_rounded(button.area, CIRCLE, Tint::opaque(*color)));
 
-        if let Some((icon, tint)) = shown_icon(button, icon_tint) {
+        if let Some((icon, tint)) = shown_icon(button, Tint::opaque(icon_color)) {
             let area = centered_square(button.area, self.scale.px(CAPTION_ICON_SIZE));
             canvas.icon_lined(icon, area, tint, self.scale.exact_px(CAPTION_LINE));
         }
@@ -1225,8 +1278,8 @@ impl ChromePainter {
     }
 
     fn paint_selection_line(&self, canvas: &mut ChromeCanvas, area: Rect) {
-        let (line, shadow) = (SELECTION_LINE_PIXELS, SELECTION_SHADOW_PIXELS);
-        canvas.outline_rounded(area.inflated(line + shadow), 0.0, SELECTION_SHADOW, (line + 2 * shadow) as f32);
+        let (line, shadow) = (self.scale.px(SELECTION_LINE), SELECTION_SHADOW_PIXELS);
+        canvas.outline_rounded(area.inflated(line + shadow), 0.0, SELECTION_SHADOW, (line + shadow) as f32);
         canvas.outline_rounded(area.inflated(line), 0.0, Tint::opaque(ACCENT), line as f32);
     }
 
@@ -1243,15 +1296,23 @@ impl ChromePainter {
     }
 
     fn paint_grips(&self, canvas: &mut ChromeCanvas, selection: Rect) {
-        let line_parity = |size: i32| size + (size - SELECTION_LINE_PIXELS).rem_euclid(2);
+        let line = self.scale.px(SELECTION_LINE);
+        let line_parity = |size: i32| size + (size - line).rem_euclid(2);
         let [dot, length, thickness] =
             [GRIP_DOT, GRIP_PILL_LENGTH, GRIP_PILL_THICKNESS].map(|size| self.scale.px(size));
-        let pieces = grip_pieces(selection, SELECTION_LINE_PIXELS, [line_parity(dot), length, line_parity(thickness)]);
-        let edge = self.scale.px(GRIP_EDGE);
-        let ring = self.scale.exact_px(HANDLE_EDGE).round() as i32;
-        pieces.iter().for_each(|piece| canvas.fill_rounded(piece.inflated(edge), CIRCLE, GRIP_SHADOW));
-        pieces.iter().for_each(|piece| canvas.fill_rounded(*piece, CIRCLE, Tint::opaque(ACCENT)));
-        pieces.iter().for_each(|piece| canvas.fill_rounded(piece.inflated(-ring), CIRCLE, Tint::opaque(WHITE)));
+        let pieces = grip_pieces(selection, line, [line_parity(dot), length, line_parity(thickness)]);
+        let (dots, pills) = pieces.split_at(GRIP_CORNERS);
+        let ring = self.scale.px(GRIP_RING);
+
+        for pill in pills {
+            canvas.fill_rounded(pill.inflated(ring), CIRCLE, Tint::opaque(ACCENT));
+            canvas.fill_rounded(*pill, CIRCLE, Tint::opaque(WHITE));
+        }
+
+        for (around, tint) in GRIP_RINGS {
+            let diameter = self.scale.exact_px(GRIP_DOT as f32 + 2.0 * around);
+            dots.iter().for_each(|dot| canvas.fill_circle(*dot, diameter, tint));
+        }
     }
 
     fn paint_handle(&self, canvas: &mut ChromeCanvas, handle: Rect) {
@@ -1781,10 +1842,6 @@ fn fill_with_light_edge(canvas: &mut ChromeCanvas, area: Rect, radius: f32, tint
     let edge = LIGHT_EDGE_WIDTH as f32;
     canvas.fill_rounded(area.inflated(LIGHT_EDGE_WIDTH), radius + edge, LIGHT_EDGE);
     canvas.fill_rounded(area, radius, tint);
-}
-
-fn pill_radius(area: Rect) -> f32 {
-    area.height() as f32 / 2.0
 }
 
 struct RowPlacement {

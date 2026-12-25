@@ -2,11 +2,11 @@ use std::rc::Rc;
 
 use super::{
     caption::{CaptionAction, TitleBar, WindowState},
-    chrome::{LABEL_TEXT_HEIGHT, Label, TIP_GAP, label_size},
-    corner_bar::{CornerBar, CornerButtons},
+    chrome::{LABEL_TEXT_HEIGHT, Label, label_size},
     notice::discard_notice,
     page_window::Room,
     picture_map::{PictureMap, rail_beside, rail_width},
+    pill::{Pill, PillButtons},
     ports::TextMeasure,
     scroll_bars::{BOTH_AXES, ScrollBars},
     viewport::{ACTUAL_SIZE, PIN_ZOOMS, SCROLL_AXES, Viewport, room_around_a_framed_picture, share},
@@ -21,7 +21,6 @@ use crate::domain::{
     texts::Texts,
 };
 
-const NARROWEST_WINDOW: i32 = 240;
 const SHORTEST_VIEW: i32 = 48;
 const SMALLEST_SIDE: i32 = 1;
 const SMALLEST_WHOLE_PREVIEW: i32 = 50;
@@ -100,8 +99,8 @@ struct PullStart {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Header {
     Hidden,
-    Above,
-    InTheCorner,
+    TitleBar,
+    Pill,
 }
 
 #[derive(Clone, Copy)]
@@ -164,7 +163,7 @@ pub struct Pin {
     mooring: Mooring,
     bar: WindowBar,
     is_pointed_at: bool,
-    corner: CornerBar,
+    pill: Pill,
     scroll_bars: ScrollBars,
     notice: Option<Label>,
     scale: Scale,
@@ -183,7 +182,7 @@ impl Pin {
             mooring: Mooring::at(Point::default(), Rect::default()),
             bar: WindowBar::of_a_pin(picture, look, scale, Rc::clone(&measure)),
             is_pointed_at: false,
-            corner: CornerBar::new(scale),
+            pill: Pill::new(scale),
             scroll_bars: ScrollBars::new(BOTH_AXES, scale),
             notice: None,
             scale,
@@ -385,21 +384,28 @@ impl Pin {
         self.look_through(self.viewport.at_actual_size());
     }
 
-    pub fn reveal(&mut self) -> bool {
-        !std::mem::replace(&mut self.is_pointed_at, true)
+    pub fn reveal(&mut self, standing: Standing) {
+        self.is_pointed_at = self.state == WindowState::Restored;
+        self.settle_the_pill(standing);
     }
 
-    pub fn tuck_away(&mut self) -> bool {
-        self.corner.hover(self.viewport.stage(), None);
+    pub fn tuck_away(&mut self) {
+        self.is_pointed_at = false;
+        self.pill.hover(None);
+    }
 
-        std::mem::replace(&mut self.is_pointed_at, false)
+    pub fn is_near(&self, at: Point) -> bool {
+        self.viewport.stage().contains(at) || (self.has_the_pill() && self.pill.is_near(at))
     }
 
     pub fn hover(&mut self, pointer: Option<Point>) -> bool {
         let has_changed = self.scroll_bars.hover(self.viewport, pointer);
-        let in_the_corner = self.corner.hover(self.viewport.stage(), pointer.filter(|_| self.is_in_the_corner()));
 
-        self.bar.hover(pointer.filter(|_| self.header() == Header::Above)) || in_the_corner || has_changed
+        self.bar.hover(pointer.filter(|_| self.header() == Header::TitleBar)) || has_changed
+    }
+
+    pub fn hover_the_pill(&mut self, pointer: Option<Point>) -> bool {
+        self.pill.hover(pointer.filter(|_| self.has_the_pill()))
     }
 
     pub fn light(&mut self, is_active: bool) {
@@ -408,19 +414,19 @@ impl Pin {
 
     pub fn confirm(&mut self, done: Option<CaptionAction>) {
         self.bar.confirm(done);
-        self.corner.confirm(done);
+        self.pill.confirm(done);
     }
 
     pub fn action_at(&self, at: Point) -> Option<CaptionAction> {
         match self.header() {
             Header::Hidden => None,
-            Header::Above => self.bar.action_at(at),
-            Header::InTheCorner => self.corner.action_at(self.viewport.stage(), at),
+            Header::TitleBar => self.bar.action_at(at),
+            Header::Pill => self.pill.action_at(at),
         }
     }
 
     pub fn moves_natively_at(&self, at: Point) -> bool {
-        self.header() == Header::Above && self.bar.is_bare_at(at)
+        self.header() == Header::TitleBar && self.bar.is_bare_at(at)
     }
 
     pub fn is_held_by_the_picture_at(&self, at: Point) -> bool {
@@ -455,7 +461,7 @@ impl Pin {
         [Cursor::Arrow, Cursor::Move][usize::from(is_body)]
     }
 
-    pub fn warn_of(&mut self, drawings: &Drawings) -> bool {
+    pub fn warn_of(&mut self, drawings: &Drawings, standing: Standing) -> bool {
         if self.notice.is_some() {
             return false;
         }
@@ -464,15 +470,9 @@ impl Pin {
         let of_the_picture = [self.look.words.strip.discards[1], backdrop][usize::from(drawings.backdrop.is_some())];
         let words = [of_the_picture, one, many];
         let notice = discard_notice(drawings.shapes.len(), words, self.measure.as_ref(), self.scale);
-        let size = notice.area.size();
-        let stage = self.viewport.stage();
-
-        let origin = Point {
-            x: stage.left + (stage.width() - size.width) / 2,
-            y: (stage.bottom - self.scale.px(NOTICE_GAP) - size.height).max(0),
-        };
-
-        self.notice = Some(Label { area: Rect::sized(origin, size), ..notice });
+        self.settle_the_pill(standing);
+        let area = self.place_of_a_notice(notice.area.size());
+        self.notice = Some(Label { area, ..notice });
 
         true
     }
@@ -485,28 +485,49 @@ impl Pin {
         self.notice.as_ref()
     }
 
+    pub fn notice_inside(&self) -> Option<&Label> {
+        self.notice().filter(|notice| self.viewport.stage().union(notice.area) == self.viewport.stage())
+    }
+
     pub fn title_bar(&self) -> Option<TitleBar> {
-        (self.header() == Header::Above).then(|| self.bar.title_bar())
+        (self.header() == Header::TitleBar).then(|| self.bar.title_bar())
     }
 
-    pub fn corner_buttons(&self) -> Option<CornerButtons> {
-        if !self.is_in_the_corner() {
-            return None;
-        }
-
-        let corner = self.corner.buttons(self.viewport.stage());
-
-        Some(CornerButtons { tip: self.corner_tip(&corner), ..corner })
+    pub fn has_the_pill(&self) -> bool {
+        self.header() == Header::Pill
     }
 
-    pub fn corner_button(&self, action: CaptionAction) -> Option<Rect> {
-        let corner = self.corner_buttons()?;
+    pub fn may_have_the_pill(&self) -> bool {
+        self.header() == Header::Hidden
+    }
 
-        corner.buttons.into_iter().find(|button| button.action == action).map(|button| button.area)
+    pub fn pill(&self) -> Option<PillButtons> {
+        self.has_the_pill().then(|| self.pill.buttons())
+    }
+
+    pub fn menu_anchor(&self) -> Option<Rect> {
+        self.pill.menu_anchor().filter(|_| self.has_the_pill())
     }
 
     pub fn show_tip(&mut self) -> bool {
-        self.is_in_the_corner() && self.corner.show_tip()
+        self.has_the_pill() && self.pill.show_tip()
+    }
+
+    pub fn hide_tip(&mut self) {
+        self.pill.hide_tip();
+    }
+
+    pub fn tip(&self) -> Option<Label> {
+        let action = self.pill.tip_on()?;
+        let text = tip_text(action, self.look.words)?;
+        let middle = self.pill.place_of(action)?.center().x;
+        let size = label_size(text, self.measure.as_ref(), self.scale);
+
+        Some(Label {
+            text: text.into(),
+            area: self.pill.place_beyond(size, middle),
+            text_height: self.scale.px(LABEL_TEXT_HEIGHT),
+        })
     }
 
     pub fn summary(&self) -> String {
@@ -517,41 +538,35 @@ impl Pin {
         self.scroll_bars.thumbs(self.viewport)
     }
 
-    fn corner_tip(&self, corner: &CornerButtons) -> Option<Label> {
-        let action = self.corner.tip_on()?;
-        let text = corner_tip_text(action, self.look.words)?;
-        let button = corner.buttons.iter().find(|button| button.action == action)?.area;
-        let size = label_size(text, self.measure.as_ref(), self.scale);
-        let gap = self.scale.px(TIP_GAP);
-        let room = Rect::sized(Point::default(), self.window().size());
-
-        let below = Point {
-            x: (button.center().x - size.width / 2).min(room.right - gap - size.width).max(gap),
-            y: button.bottom + gap,
-        };
-        let beside = Point {
-            x: corner.panel.left - gap - size.width,
-            y: button.center().y - size.height / 2,
-        };
-        let fits_below = below.y + size.height <= room.bottom;
-
-        Some(Label {
-            text: text.into(),
-            area: Rect::sized([beside, below][usize::from(fits_below)], size),
-            text_height: self.scale.px(LABEL_TEXT_HEIGHT),
-        })
+    fn settle_the_pill(&mut self, Standing { window, work }: Standing) {
+        let pin = Rect::sized(Point::default(), window.size());
+        self.pill.settle(pin, work.translated(window.origin().opposite()));
     }
 
-    fn is_in_the_corner(&self) -> bool {
-        self.header() == Header::InTheCorner
+    fn place_of_a_notice(&self, size: Size) -> Rect {
+        let stage = self.viewport.stage();
+        let gap = self.scale.px(NOTICE_GAP);
+
+        let origin = Point {
+            x: stage.left + (stage.width() - size.width) / 2,
+            y: stage.bottom - gap - size.height,
+        };
+
+        let inside = Rect::sized(origin, size);
+
+        if stage.union(inside) == stage {
+            return inside;
+        }
+
+        self.pill.place_across_the_pin(size)
     }
 
     fn header(&self) -> Header {
         if self.state == WindowState::Maximized {
-            return Header::Above;
+            return Header::TitleBar;
         }
 
-        [Header::Hidden, Header::InTheCorner][usize::from(self.is_pointed_at)]
+        [Header::Hidden, Header::Pill][usize::from(self.is_pointed_at)]
     }
 
     fn is_bare_picture_at(&self, at: Point) -> bool {
@@ -682,8 +697,8 @@ impl Pin {
     fn while_viewing(&self) -> Fittings {
         Fittings {
             title: 0,
-            narrowest: self.scale.px(NARROWEST_WINDOW).max(self.corner.least_room().width),
-            shortest: self.corner.least_room().height,
+            narrowest: SMALLEST_SIDE,
+            shortest: SMALLEST_SIDE,
             column: Size::default(),
             shortest_column: 0,
             around: Size::default(),
@@ -759,7 +774,7 @@ impl Pin {
     }
 
     fn header_height(&self) -> i32 {
-        [0, self.bar_height()][usize::from(self.header() == Header::Above)]
+        [0, self.bar_height()][usize::from(self.header() == Header::TitleBar)]
     }
 
     fn follow(&mut self, scrolled: Option<Viewport>) -> bool {
@@ -784,12 +799,12 @@ fn centered(spare: i32, view: i32, shown: i32) -> i32 {
     [spare / 2, 0][usize::from(shown > view)]
 }
 
-fn corner_tip_text(action: CaptionAction, words: &'static Texts) -> Option<&'static str> {
+fn tip_text(action: CaptionAction, words: &'static Texts) -> Option<&'static str> {
     match action {
-        CaptionAction::Draw => Some(words.pin_corner[0]),
+        CaptionAction::Draw => Some(words.pin_tips[0]),
         CaptionAction::Copy => Some(words.copy),
-        CaptionAction::More => Some(words.pin_corner[1]),
-        CaptionAction::Minimize => Some(words.pin_corner[2]),
+        CaptionAction::More => Some(words.pin_tips[1]),
+        CaptionAction::Minimize => Some(words.pin_tips[2]),
         CaptionAction::Close => Some(words.close),
         CaptionAction::ZoomOut
         | CaptionAction::ActualSize
@@ -821,6 +836,7 @@ mod tests {
 
     const WORK: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1032 };
     const PLACE: Rect = Rect { left: 500, top: 300, right: 1300, bottom: 700 };
+    const STANDING: Standing = Standing { window: PLACE, work: WORK };
     const PAGE: Size = Size { width: 800, height: 5000 };
     const PAGE_PLACE: Rect = Rect { left: 500, top: 100, right: 1300, bottom: 616 };
     const PLAIN: Modifiers = Modifiers { is_shift: false, is_control: false };
@@ -863,7 +879,7 @@ mod tests {
     }
 
     fn revealed(mut pin: Pin) -> Pin {
-        pin.reveal();
+        pin.reveal(standing(&pin));
 
         pin
     }
@@ -875,90 +891,94 @@ mod tests {
     }
 
     #[test]
-    fn at_rest_the_window_is_the_picture_and_the_pointer_brings_the_buttons_in_its_corner() {
+    fn at_rest_the_window_is_the_picture_and_the_pointer_brings_the_buttons_out_above_it() {
         let pin = pin_over(PLACE);
         let mut hovered = revealed(pin_over(PLACE));
-        let draw = hovered.corner_buttons().unwrap().buttons[0].area;
+        let pill = hovered.pill().unwrap();
+        let draw = pill.buttons[0].area;
 
-        assert_eq!((pin.window(), pin.title_bar().is_none(), pin.corner_buttons().is_none()), (PLACE, true, true));
+        assert_eq!((pin.window(), pin.title_bar().is_none(), pin.pill().is_none()), (PLACE, true, true));
         assert_eq!(corner_on_screen(pin.window(), pin.viewport()), PLACE.origin());
         assert_eq!(pin.viewport().percent(), 100);
         assert_eq!((hovered.window(), hovered.title_bar().is_none()), (PLACE, true));
+        assert_eq!((pill.panel.right, pill.panel.bottom), (PLACE.width(), -10));
         assert_eq!(hovered.action_at(draw.center()), Some(CaptionAction::Draw));
         assert_eq!(pin.action_at(draw.center()), None);
         assert!(!hovered.maximizes_on_double_click(draw.center()) && !hovered.moves_natively_at(draw.center()));
-        assert!(hovered.tuck_away() && !hovered.tuck_away());
-        assert!(hovered.corner_buttons().is_none() && hovered.action_at(draw.center()).is_none());
+
+        hovered.tuck_away();
+
+        assert!(hovered.pill().is_none() && hovered.action_at(draw.center()).is_none());
     }
 
     #[test]
-    fn a_corner_button_held_under_the_pointer_shows_its_name_and_key_below_it() {
+    fn the_buttons_follow_the_pin_to_the_side_that_has_room() {
+        let mut pin = pin_over(PLACE);
+        let mut pill_at = |top: i32| {
+            let window = PLACE.translated(point(0, top - PLACE.top));
+            pin.reveal(Standing { window, work: WORK });
+
+            pin.pill().unwrap().panel.top
+        };
+
+        assert_eq!([pill_at(300), pill_at(20), pill_at(632)], [-42, 410, -42]);
+    }
+
+    #[test]
+    fn a_button_held_under_the_pointer_shows_its_name_and_key_beyond_the_buttons() {
         let mut pin = revealed(pin_over(PLACE));
-        let copy = pin.corner_buttons().unwrap().buttons[1].area;
-        pin.hover(Some(copy.center()));
-        let before = pin.corner_buttons().unwrap().tip;
+        let pill = pin.pill().unwrap();
+        pin.hover_the_pill(Some(pill.buttons[1].area.center()));
+        let before = pin.tip();
         let has_shown = pin.show_tip();
-        let tip = pin.corner_buttons().unwrap().tip.unwrap();
-        pin.hover(Some(point(10, 300)));
+        let tip = pin.tip().unwrap();
+        pin.hover_the_pill(Some(point(10, 300)));
 
         assert_eq!((before, has_shown), (None, true));
-        assert_eq!(tip.text, "Copiar (Ctrl+C)");
-        assert!(tip.area.top > copy.bottom && tip.area.right <= pin.window().width());
-        assert_eq!(pin.corner_buttons().unwrap().tip, None);
+        assert_eq!((tip.text.as_str(), tip.area.bottom), ("Copiar (Ctrl+C)", pill.panel.top - 6));
+        assert_eq!(pin.tip(), None);
     }
 
     #[test]
-    fn on_a_pin_too_short_for_it_below_the_tip_sits_beside_the_corner() {
-        let mut pin = revealed(pin_over(Rect { bottom: 330, ..PLACE }));
-        let corner = pin.corner_buttons().unwrap();
-        let close = corner.buttons[4].area;
-        pin.hover(Some(close.center()));
-        pin.show_tip();
-        let tip = pin.corner_buttons().unwrap().tip.unwrap();
+    fn a_small_picture_has_a_window_of_its_own_size_and_the_buttons_beside_it() {
+        let small = Rect { right: 600, bottom: 320, ..PLACE };
+        let pin = revealed(pin_over(small));
+        let panel = pin.pill().unwrap().panel;
 
-        assert_eq!(tip.text, "Fechar (Esc)");
-        assert!(tip.area.right < corner.panel.left && tip.area.bottom <= pin.window().height());
+        assert_eq!((pin.window(), pin.viewport().stage().size()), (small, small.size()));
+        assert_eq!((panel.right, panel.bottom), (small.width(), -10));
     }
 
     #[test]
-    fn a_narrow_picture_sits_in_the_middle_of_a_window_that_still_fits_its_corner() {
-        let pin = revealed(pin_over(Rect { right: 600, bottom: 360, ..PLACE }));
-        let corner = pin.corner_buttons().unwrap().panel;
+    fn the_menu_opens_clear_of_the_buttons_and_only_while_they_show() {
+        let pin = revealed(pin_over(PLACE));
+        let (pill, anchor) = (pin.pill().unwrap(), pin.menu_anchor().unwrap());
+        let more = pill.buttons[2].area;
 
-        assert_eq!(pin.window(), Rect { left: 430, top: 300, right: 670, bottom: 360 });
-        assert_eq!(corner_on_screen(pin.window(), pin.viewport()), PLACE.origin());
-        assert!(corner.left >= 0 && corner.right <= pin.window().width());
+        assert_eq!((anchor.left, anchor.right), (more.left, more.right));
+        assert_eq!((anchor.top, anchor.bottom), (pill.panel.top - 6, pill.panel.bottom + 6));
+        assert_eq!(pin_over(PLACE).menu_anchor(), None);
     }
 
     #[test]
-    fn a_picture_of_one_line_sits_in_the_middle_of_a_window_as_tall_as_its_corner() {
-        let line = Rect { bottom: 320, ..PLACE };
-        let pin = revealed(pin_over(line));
-        let corner = pin.corner_buttons().unwrap().panel;
+    fn the_buttons_and_the_strip_before_them_count_as_near_the_pin_only_while_they_show() {
+        let (at_rest, pin) = (pin_over(PLACE), revealed(pin_over(PLACE)));
+        let between = point(PLACE.width() - 20, -5);
 
-        assert_eq!(pin.window(), Rect { top: 300 - 13, bottom: 320 + 13, ..line });
-        assert_eq!(corner_on_screen(pin.window(), pin.viewport()), line.origin());
-        assert!(corner.top >= 0 && corner.bottom <= pin.window().height());
+        assert!(at_rest.is_near(point(10, 10)) && !at_rest.is_near(between));
+        assert!(pin.is_near(between) && !pin.is_near(point(10, -5)));
     }
 
     #[test]
-    fn the_more_button_is_found_in_the_corner_only_while_the_corner_shows() {
-        let more = revealed(pin_over(PLACE)).corner_buttons().unwrap().buttons[2].area;
-
-        assert_eq!(revealed(pin_over(PLACE)).corner_button(CaptionAction::More), Some(more));
-        assert_eq!(pin_over(PLACE).corner_button(CaptionAction::More), None);
-    }
-
-    #[test]
-    fn a_maximized_pin_shows_its_title_bar_and_is_restored_with_its_corner() {
+    fn a_maximized_pin_shows_its_title_bar_and_has_no_buttons_outside() {
         let mut pin = revealed(pin_over(PLACE));
         pin.settle(WORK.size(), WindowState::Maximized);
 
-        assert!(pin.title_bar().is_some() && pin.corner_buttons().is_none());
+        assert!(pin.title_bar().is_some() && pin.pill().is_none() && !pin.may_have_the_pill());
 
         pin.settle(PLACE.size(), WindowState::Restored);
 
-        assert!(pin.title_bar().is_none() && pin.corner_buttons().is_some());
+        assert!(pin.title_bar().is_none() && pin.pill().is_some());
         assert_eq!(corner_on_screen(PLACE, pin.viewport()), PLACE.origin());
         assert_eq!(pin.viewport().percent(), 100);
     }
@@ -1152,14 +1172,12 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_narrower_than_the_window_grows_by_as_much_as_its_edge_is_pulled() {
+    fn a_small_picture_follows_its_edge_too_and_its_window_can_be_as_small() {
         let small = Rect { left: 500, top: 300, right: 600, bottom: 330 };
-        let start = pin_over(small).window();
-        let (pin, window) = pulled(pin_over(small), RIGHT, Rect { right: start.right + 40, ..start });
+        let (pin, window) = pulled(pin_over(small), RIGHT, Rect { right: 640, ..small });
 
-        assert_eq!((pin.viewport().percent(), pin.viewport().shown()), (140, Size { width: 140, height: 42 }));
-        assert_eq!(window, start);
-        assert_eq!(pin.smallest_window(), Size { width: 240, height: 46 });
+        assert_eq!((pin.viewport().percent(), window), (140, Rect { right: 640, bottom: 342, ..small }));
+        assert_eq!(pin_over(small).smallest_window(), Size { width: 1, height: 30 });
     }
 
     #[test]
@@ -1267,11 +1285,10 @@ mod tests {
     #[test]
     fn the_cursor_shows_what_a_drag_would_do() {
         let pin = revealed(pin_over(PLACE));
-        let close = pin.corner_buttons().unwrap().buttons[4].area;
+        let close = pin.pill().unwrap().buttons[4].area;
 
         assert_eq!(pin.cursor_at(point(400, 200)), Cursor::Move);
         assert_eq!(pin.cursor_at(close.center()), Cursor::Arrow);
-        assert_eq!(pin_over(PLACE).cursor_at(close.center()), Cursor::Move);
         assert_eq!(page_pin().cursor_at(point(795, 300)), Cursor::Arrow);
     }
 
@@ -1279,19 +1296,19 @@ mod tests {
     fn closing_asks_once_when_there_are_drawings() {
         let mut pin = pin_over(PLACE);
 
-        assert!(pin.warn_of(&drawings(2)));
+        assert!(pin.warn_of(&drawings(2), STANDING));
         assert_eq!(pin.notice().map(|notice| notice.text.as_str()), Some("Fechar de novo descarta 2 desenhos"));
-        assert!(!pin.warn_of(&drawings(2)));
-        assert!(pin.withdraw_the_warning() && pin.warn_of(&drawings(1)));
+        assert!(!pin.warn_of(&drawings(2), STANDING));
+        assert!(pin.withdraw_the_warning() && pin.warn_of(&drawings(1), STANDING));
     }
 
     #[test]
     fn closing_after_only_a_cut_does_not_speak_of_a_background() {
         let mut pin = pin_over(PLACE);
-        pin.warn_of(&drawings(0));
+        pin.warn_of(&drawings(0), STANDING);
         let of_a_cut = pin.notice().map(|notice| notice.text.clone());
         pin.withdraw_the_warning();
-        pin.warn_of(&Drawings { backdrop: Some(Backdrop::default()), ..drawings(0) });
+        pin.warn_of(&Drawings { backdrop: Some(Backdrop::default()), ..drawings(0) }, STANDING);
 
         assert_eq!(of_a_cut.as_deref(), Some("Fechar de novo descarta o que mudou"));
         assert_eq!(pin.notice().map(|notice| notice.text.as_str()), Some("Fechar de novo descarta o fundo"));
@@ -1307,12 +1324,14 @@ mod tests {
     }
 
     #[test]
-    fn a_warning_in_the_shortest_pin_stays_inside_its_window() {
-        let mut pin = pin_over(Rect { right: 600, bottom: 310, ..PLACE });
-        pin.warn_of(&drawings(1));
-        let notice = pin.notice().unwrap().area;
+    fn a_warning_shows_in_the_pin_or_below_one_too_small_for_it() {
+        let small = Rect { right: 600, bottom: 310, ..PLACE };
+        let (mut large, mut pin) = (pin_over(PLACE), pin_over(small));
+        large.warn_of(&drawings(1), STANDING);
+        pin.warn_of(&drawings(1), Standing { window: small, work: WORK });
 
-        assert!(notice.top >= 0 && notice.height() < pin.window().height(), "{notice:?}");
+        assert_eq!(large.notice_inside(), large.notice());
+        assert_eq!((pin.notice_inside(), pin.notice().map(|notice| notice.area.top)), (None, Some(20)));
     }
 
     #[test]

@@ -966,7 +966,7 @@ fn forget_the_press_that_closed_it(panel: HWND) {
 
 fn pick_keeping_the_front_window(panel: HWND, menu: &Menu, select: Rect) -> Option<usize> {
     let front = unsafe { GetForegroundWindow() };
-    let picked = popup_menu::index_of(menu.pick_from_select(select));
+    let picked = popup_menu::index_of(menu.pick_under(select));
 
     if unsafe { GetForegroundWindow() } == panel {
         let _ = unsafe { SetForegroundWindow(front) };

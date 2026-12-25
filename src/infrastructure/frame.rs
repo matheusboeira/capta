@@ -240,6 +240,14 @@ impl Frame {
         }
     }
 
+    pub fn fade(&mut self, opacity: u8) {
+        let faded = |shift: &u32, pixel: u32| (((pixel >> shift) & CHANNEL) * u32::from(opacity) / CHANNEL) << shift;
+
+        for pixel in self.pixels_mut() {
+            *pixel = CHANNEL_SHIFTS.iter().map(|shift| faded(shift, *pixel)).sum();
+        }
+    }
+
     pub fn make_opaque(&mut self, area: Rect) {
         let Some(area) = area.intersection(self.bounds()) else {
             return;

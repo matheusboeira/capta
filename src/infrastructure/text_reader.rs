@@ -20,7 +20,7 @@ use super::{
     clipboard::copy_text, enlarging::twice_as_large, process::release_free_heap_memory, reader_process::ReaderProcess,
 };
 use crate::{
-    application::ports::{DeliveryFailure, Destination, Receipt, SettingsStore},
+    application::ports::{DeliveryFailure, Destination, ReadText, Receipt, SettingsStore},
     domain::{
         geometry::{Point, Rect, Size},
         image::Image,
@@ -52,15 +52,22 @@ struct Line {
 }
 
 enum Reading {
-    Settled(Result<String>),
-    Fallback(String),
+    Settled(Result<ReadText>),
+    Fallback(ReadText),
     NotRebuilt,
 }
 
-pub struct ReadingText(Receiver<std::result::Result<String, DeliveryFailure>>);
+pub struct ReadingText(Receiver<std::result::Result<ReadText, DeliveryFailure>>);
 
 impl ReadingText {
-    pub fn read(&self) -> Option<std::result::Result<String, DeliveryFailure>> {
+    pub fn already(read: ReadText) -> ReadingText {
+        let (told, reading) = mpsc::channel();
+        let _ = told.send(Ok(read));
+
+        ReadingText(reading)
+    }
+
+    pub fn read(&self) -> Option<std::result::Result<ReadText, DeliveryFailure>> {
         match self.0.try_recv() {
             Ok(read) => Some(read),
             Err(TryRecvError::Empty) => None,
@@ -94,9 +101,9 @@ impl TextCopy {
 
     pub fn copy(
         &self,
-        read: std::result::Result<String, DeliveryFailure>,
+        read: std::result::Result<ReadText, DeliveryFailure>,
     ) -> std::result::Result<Receipt, DeliveryFailure> {
-        let text = read?;
+        let ReadText { text, .. } = read?;
 
         copy_text(self.owner, &text).map(|_| Receipt::Copied).map_err(|_| DeliveryFailure::ClipboardBusy)
     }
@@ -108,7 +115,7 @@ impl Destination for TextCopy {
     }
 }
 
-fn readable_text(image: &Image, language: Language) -> std::result::Result<String, DeliveryFailure> {
+fn readable_text(image: &Image, language: Language) -> std::result::Result<ReadText, DeliveryFailure> {
     let largest = largest_side().map_err(|_| DeliveryFailure::NotRead)?;
 
     if image.width > largest {
@@ -116,30 +123,26 @@ fn readable_text(image: &Image, language: Language) -> std::result::Result<Strin
     }
 
     let read = read_as_on_screen(image, language);
-    let may_be_only_a_code = read.as_ref().map_or(true, |text| text.chars().count() <= MOST_STRAY_LETTERS);
+    let may_be_only_a_code = read.as_ref().map_or(true, |read| read.text.chars().count() <= MOST_STRAY_LETTERS);
 
     if let Some(told) = may_be_only_a_code.then(|| told_by_codes(image, language)).flatten() {
         return Ok(told);
     }
 
-    let text = read.map_err(|_| DeliveryFailure::NotRead)?;
+    let read = read.map_err(|_| DeliveryFailure::NotRead)?;
 
-    if text.is_empty() {
+    if read.text.is_empty() {
         return Err(DeliveryFailure::NoText);
     }
 
-    Ok(text)
+    Ok(read)
 }
 
-fn told_by_codes(image: &Image, language: Language) -> Option<String> {
+fn told_by_codes(image: &Image, language: Language) -> Option<ReadText> {
     let codes = Some(read_codes(image)).filter(|codes| !codes.is_empty())?;
-    let beside = read_as_on_screen(&without(image, &codes), language).unwrap_or_default();
+    let beside = read_as_on_screen(&without(image, &codes), language).ok().filter(|beside| !beside.text.is_empty());
 
-    if !beside.is_empty() {
-        return Some(beside);
-    }
-
-    Some(codes.iter().map(|code| code.text.as_str()).collect::<Vec<_>>().join(LINE_BREAK))
+    Some(beside.unwrap_or_else(|| in_words(codes.iter().map(|code| code.text.as_str()))))
 }
 
 fn without(image: &Image, codes: &[QrCode]) -> Image {
@@ -158,7 +161,18 @@ fn without(image: &Image, codes: &[QrCode]) -> Image {
     left
 }
 
-fn read_as_on_screen(image: &Image, language: Language) -> Result<String> {
+fn in_words<'a>(lines: impl Iterator<Item = &'a str>) -> ReadText {
+    ReadText {
+        text: lines.collect::<Vec<_>>().join(LINE_BREAK),
+        is_code: false,
+    }
+}
+
+fn as_code(text: ScreenText) -> ReadText {
+    ReadText { text: text.finished(), is_code: true }
+}
+
+fn read_as_on_screen(image: &Image, language: Language) -> Result<ReadText> {
     let reader = ReaderProcess::installed();
 
     match reader.and_then(|mut reader| read_by(&mut reader, image)) {
@@ -167,21 +181,23 @@ fn read_as_on_screen(image: &Image, language: Language) -> Result<String> {
     }
 }
 
-fn read_by(reader: &mut ReaderProcess, image: &Image) -> Option<String> {
+fn read_by(reader: &mut ReaderProcess, image: &Image) -> Option<ReadText> {
     let rows = rows_read_by(reader, image)?;
     let words = rows.concat();
     let as_on_screen = has_one_letter_width(&words).then(|| ScreenText::new(image, words)).flatten();
     release_free_heap_memory();
 
     let Some(mut text) = as_on_screen else {
-        return Some(rows.iter().map(|row| in_one_line(row)).collect::<Vec<_>>().join(LINE_BREAK));
+        let lines: Vec<String> = rows.iter().map(|row| in_one_line(row)).collect();
+
+        return Some(in_words(lines.iter().map(String::as_str)));
     };
 
     if let Some(sheet) = text.sheet(image) {
         text.fill_from_sheet(&sheet, &rows_read_by(reader, &sheet.image)?.concat());
     }
 
-    Some(text.finished())
+    Some(as_code(text))
 }
 
 fn rows_read_by(reader: &mut ReaderProcess, image: &Image) -> Option<Vec<Vec<PlacedText>>> {
@@ -201,7 +217,7 @@ fn in_one_line(row: &[PlacedText]) -> String {
     row.iter().map(|word| word.text.as_str()).collect::<Vec<_>>().join(BETWEEN_WORDS)
 }
 
-fn read_by_windows(image: &Image, language: Language) -> Result<String> {
+fn read_by_windows(image: &Image, language: Language) -> Result<ReadText> {
     let (read, readings) = mpsc::channel();
     let picture = Arc::new(rows_of(image, 0, image.height));
 
@@ -219,8 +235,8 @@ fn read_apart(picture: Arc<Image>, read: Sender<Reading>, reading: impl FnOnce(&
     });
 }
 
-fn first_settled(readings: Receiver<Reading>) -> Result<String> {
-    let mut fallback = String::new();
+fn first_settled(readings: Receiver<Reading>) -> Result<ReadText> {
+    let mut fallback = ReadText::default();
 
     for reading in readings {
         match reading {
@@ -238,7 +254,7 @@ fn read_plain(image: &Image, language: Language) -> Reading {
         Ok(lines) => lines,
         Err(error) => return Reading::Settled(Err(error)),
     };
-    let text = text_of(&lines);
+    let text = in_words(lines.iter().map(|line| line.text.as_str()));
 
     if has_one_letter_width(&placed(lines, 1.0)) { Reading::Fallback(text) } else { Reading::Settled(Ok(text)) }
 }
@@ -247,7 +263,7 @@ fn read_rebuilt(image: &Image) -> Reading {
     rebuilt(image).ok().flatten().map_or(Reading::NotRebuilt, |text| Reading::Settled(Ok(text)))
 }
 
-fn rebuilt(image: &Image) -> Result<Option<String>> {
+fn rebuilt(image: &Image) -> Result<Option<ReadText>> {
     let words = read_enlarged(image)?;
 
     if !has_one_letter_width(&words) {
@@ -262,7 +278,7 @@ fn rebuilt(image: &Image) -> Result<Option<String>> {
         text.fill_from_sheet(&sheet, &read_enlarged(&sheet.image)?);
     }
 
-    Ok(Some(text.finished()))
+    Ok(Some(as_code(text)))
 }
 
 fn read_enlarged(image: &Image) -> Result<Vec<PlacedText>> {
@@ -306,15 +322,13 @@ fn placed(lines: Vec<Line>, zoom: f32) -> Vec<PlacedText> {
 }
 
 pub fn read(image: &Image, language: Language) -> Result<String> {
-    Ok(text_of(&read_lines(image, language)?))
+    let lines = read_lines(image, language)?;
+
+    Ok(in_words(lines.iter().map(|line| line.text.as_str())).text)
 }
 
 pub fn read_words(image: &Image, language: Language) -> Result<Vec<Vec<Word>>> {
     Ok(read_lines(image, language)?.into_iter().map(|line| line.words).collect())
-}
-
-fn text_of(lines: &[Line]) -> String {
-    lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>().join(LINE_BREAK)
 }
 
 fn read_lines(image: &Image, language: Language) -> Result<Vec<Line>> {
@@ -503,8 +517,8 @@ pub mod tests {
         labeled.paste(Rect::sized(Point::default(), size_of(&line)), Point::default(), &line.bgra_pixels);
         labeled.paste(Rect::sized(below, size_of(&alone)), Point::default(), &alone.bgra_pixels);
 
-        assert_eq!(readable_text(&alone, Language::Portuguese), Ok("https://exemplo.com".into()));
-        assert_eq!(readable_text(&labeled.image(), Language::Portuguese), Ok("Mesa 12".into()));
+        assert_eq!(readable_text(&alone, Language::Portuguese), Ok(in_words(["https://exemplo.com"].into_iter())));
+        assert_eq!(readable_text(&labeled.image(), Language::Portuguese), Ok(in_words(["Mesa 12"].into_iter())));
     }
 
     fn cut_close(line: &str, height: i32) -> Image {
@@ -614,14 +628,14 @@ pub mod tests {
 
             first_settled(coming)
         };
-        let plain = || Reading::Fallback("plain".to_owned());
-        let rebuilt = || Reading::Settled(Ok("rebuilt".to_owned()));
+        let plain = || Reading::Fallback(in_words(["plain"].into_iter()));
+        let rebuilt = || Reading::Settled(Ok(in_words(["rebuilt"].into_iter())));
         let failed = || Reading::Settled(Err(windows::Win32::Foundation::E_FAIL.into()));
 
-        assert_eq!(settled(vec![plain(), rebuilt()]).unwrap(), "rebuilt");
-        assert_eq!(settled(vec![rebuilt(), plain()]).unwrap(), "rebuilt");
-        assert_eq!(settled(vec![plain(), Reading::NotRebuilt]).unwrap(), "plain");
-        assert_eq!(settled(vec![Reading::NotRebuilt, plain()]).unwrap(), "plain");
+        assert_eq!(settled(vec![plain(), rebuilt()]).unwrap().text, "rebuilt");
+        assert_eq!(settled(vec![rebuilt(), plain()]).unwrap().text, "rebuilt");
+        assert_eq!(settled(vec![plain(), Reading::NotRebuilt]).unwrap().text, "plain");
+        assert_eq!(settled(vec![Reading::NotRebuilt, plain()]).unwrap().text, "plain");
         assert!(settled(vec![Reading::NotRebuilt, failed()]).is_err());
     }
 
@@ -662,7 +676,7 @@ pub mod tests {
 
         assert_eq!(
             read_as_on_screen(&written_in(CODE_FACE, &code, 18), Language::Portuguese).unwrap(),
-            copied.join(LINE_BREAK)
+            ReadText { text: copied.join(LINE_BREAK), is_code: true }
         );
     }
 
@@ -677,7 +691,7 @@ pub mod tests {
         let image = written_in(TEXT_FACE, &lines, 18);
 
         assert_eq!(
-            read_as_on_screen(&image, Language::Portuguese).unwrap(),
+            read_as_on_screen(&image, Language::Portuguese).unwrap().text,
             read(&image, Language::Portuguese).unwrap()
         );
     }

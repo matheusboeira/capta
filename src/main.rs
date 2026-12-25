@@ -22,7 +22,7 @@ use infrastructure::{
     executable_swap::{self, RunningExecutable},
     explorer::Browser,
     file_drag::{self, FileDrag},
-    fonts::{CHROME_FACE, Fonts, HEADING_FACE, TEXT_FACE},
+    fonts::{BUTTON_FACE, CHROME_FACE, CODE_FACE, Fonts, HEADING_FACE, TEXT_FACE},
     framing::Framed,
     installed_app,
     kept_copies::{KeepingCopy, KeptCopies},
@@ -48,10 +48,11 @@ use infrastructure::{
     wheel::{HookedWheel, PostedWheel},
 };
 use interface::{
-    CaptureKit,
+    CaptureKit, CardFonts,
     app_window::{self, MakingWay},
     captures_window, copied_card, editor_window, overlay,
     page_editor::PageEditor,
+    pin_pill,
     pin_window::{PinKit, ScreenPins},
     record_window::{self, RecordKit},
     scroll_window::{self, ScrollKit, ScrollingCaptures},
@@ -106,6 +107,7 @@ fn run() -> Result<()> {
     editor_window::register_class()?;
     scroll_window::register_classes()?;
     copied_card::register_class()?;
+    pin_pill::register_class()?;
     settings_window::register_class()?;
     welcome_window::register_class()?;
     captures_window::register_class()?;
@@ -277,5 +279,9 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
         file_drag,
         text_fonts,
         chrome_fonts,
+        card_fonts: CardFonts {
+            code: Rc::new(Fonts::new(CODE_FACE)?),
+            strong: Rc::new(Fonts::new(BUTTON_FACE)?),
+        },
     })
 }

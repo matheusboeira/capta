@@ -13,7 +13,7 @@ mod rectangle;
 mod span;
 mod spotlight;
 mod text;
-mod wrapping;
+pub mod wrapping;
 
 pub use badge::Badge;
 pub use extras::{EXTRAS, Extra, Extras};

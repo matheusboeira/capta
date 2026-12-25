@@ -66,6 +66,17 @@ pub struct ReaderTexts {
     pub not_removed: &'static str,
 }
 
+pub struct ReadTexts {
+    pub reading: &'static str,
+    pub copy_when_read: &'static str,
+    pub other_area: &'static str,
+    pub copy: &'static str,
+    pub key: &'static str,
+    pub lines: [&'static str; 2],
+    pub letters: [&'static str; 2],
+    pub more_lines: &'static str,
+}
+
 pub struct StripTexts {
     pub tool: &'static str,
     pub take: &'static str,
@@ -151,7 +162,7 @@ pub struct Texts {
     pub pin_discards: [&'static str; 3],
     pub unsaved_drawings: &'static str,
     pub pin_more: [&'static str; 2],
-    pub pin_corner: [&'static str; 3],
+    pub pin_tips: [&'static str; 3],
     pub scroll: &'static str,
     pub scroll_page: &'static str,
     pub scroll_blocked: &'static str,
@@ -267,6 +278,7 @@ pub struct Texts {
     pub read_failed: &'static str,
     pub needs_text_language: &'static str,
     pub no_text: &'static str,
+    pub read: ReadTexts,
     pub codes: CodeTexts,
     pub select_text: &'static str,
     pub narrower_area: &'static str,
@@ -552,7 +564,7 @@ pub const PORTUGUESE: Texts = Texts {
     ],
     unsaved_drawings: "Há desenhos não salvos",
     pin_more: ["Ajustar", "Maximizar"],
-    pin_corner: ["Desenhar", "Mais opções", "Minimizar"],
+    pin_tips: ["Desenhar", "Mais opções", "Minimizar"],
     scroll: "Captura com rolagem",
     scroll_page: "Rolar a página",
     scroll_blocked: "Rolar a página (só antes de desenhar)",
@@ -674,6 +686,16 @@ pub const PORTUGUESE: Texts = Texts {
     read_failed: "Não foi possível ler o texto",
     needs_text_language: "Adicione nas configurações do Windows um idioma com reconhecimento de texto.",
     no_text: "Nenhum texto encontrado",
+    read: ReadTexts {
+        reading: "Lendo…",
+        copy_when_read: "Copiar sem esperar",
+        other_area: "Outra área",
+        copy: "Copiar",
+        key: "Enter",
+        lines: ["{} linha", "{} linhas"],
+        letters: ["{} letra", "{} letras"],
+        more_lines: "mais {} linhas",
+    },
     codes: CodeTexts {
         open: "Abrir",
         open_anyway: "Abrir mesmo assim",
@@ -978,7 +1000,7 @@ pub const ENGLISH: Texts = Texts {
     ],
     unsaved_drawings: "There are unsaved drawings",
     pin_more: ["Actual size", "Maximize"],
-    pin_corner: ["Draw", "More options", "Minimize"],
+    pin_tips: ["Draw", "More options", "Minimize"],
     scroll: "Scrolling capture",
     scroll_page: "Scroll the page",
     scroll_blocked: "Scroll the page (only before drawing)",
@@ -1097,6 +1119,16 @@ pub const ENGLISH: Texts = Texts {
     read_failed: "Could not read the text",
     needs_text_language: "Add a language with text recognition in the Windows settings.",
     no_text: "No text found",
+    read: ReadTexts {
+        reading: "Reading…",
+        copy_when_read: "Copy when ready",
+        other_area: "Another area",
+        copy: "Copy",
+        key: "Enter",
+        lines: ["{} line", "{} lines"],
+        letters: ["{} letter", "{} letters"],
+        more_lines: "{} more lines",
+    },
     codes: CodeTexts {
         open: "Open",
         open_anyway: "Open anyway",

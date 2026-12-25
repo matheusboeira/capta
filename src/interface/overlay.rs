@@ -1,4 +1,5 @@
 mod joins;
+mod reading;
 
 use std::{
     cell::{Cell, RefCell},
@@ -34,6 +35,7 @@ use joins::{ShownPanel, ShownPieces};
 
 use super::{
     CaptureKit, app_window,
+    area_text::{AreaText, TEXT_TIMER},
     chrome_painter::{ChromePainter, desk},
     composition::Composition,
     copied_card, editor_window,
@@ -62,6 +64,8 @@ use crate::{
         ports::{CodeOutlet, DeliveryFailure, Destination, Lines, Receipt},
         scroll_bars::{BOTH_AXES, ONLY_ACROSS, ScrollBars},
         session::{CaptureSession, Ending, Reaction},
+        text_card::{Presence, TextCard},
+        text_preview::TextFaces,
         viewport::{SCROLL_AXES, Viewport},
         window_bar::WindowBar,
     },
@@ -281,6 +285,7 @@ struct Overlay {
     composition: RefCell<Composition>,
     painter: RefCell<ChromePainter>,
     reading: ShimmeringReading,
+    text: AreaText,
     session: RefCell<CaptureSession>,
     viewport: Cell<Viewport>,
     started_as: WindowState,
@@ -325,6 +330,7 @@ struct Shown<'a> {
     backdrops: Option<(BackdropChrome, Option<Rc<Image>>)>,
     join_panel: Option<ShownPanel>,
     pieces: Option<ShownPieces>,
+    text: Option<(TextCard, Presence)>,
 }
 
 struct FontsInUse(Rc<Fonts>);
@@ -424,6 +430,12 @@ fn end_capture(window: HWND, ending: Ending) {
     if let Some(handover) = overlay.and_then(|overlay| overlay.hand_over_code(window, ending)) {
         close(window);
         handover.deliver();
+        return;
+    }
+
+    if let Some((app_window, reading)) = overlay.and_then(|overlay| overlay.hand_over_the_text(window, ending)) {
+        close(window);
+        app_window::copy_when_read(app_window, reading);
         return;
     }
 
@@ -680,6 +692,7 @@ impl Overlay {
             composition: RefCell::new(Composition::of(screen, stage.paper_color, scale)),
             painter: RefCell::new(painter),
             reading: ShimmeringReading::default(),
+            text: AreaText::default(),
             session: RefCell::new(session),
             viewport: Cell::new(stage.viewport),
             started_as: stage.started_as,
@@ -719,6 +732,7 @@ impl Overlay {
             WM_TIMER if wparam.0 == REPORT_TIMER => self.end_report(window),
             WM_TIMER if wparam.0 == CONFIRM_TIMER => self.end_confirmation(window),
             WM_TIMER if wparam.0 == SHIMMER_TIMER => self.take_reading_step(window),
+            WM_TIMER if wparam.0 == TEXT_TIMER => self.follow_the_text(window),
             WM_TIMER if wparam.0 == CARET_TIMER => self.change(window, CaptureSession::blink_caret),
             WM_TIMER => self.show_tip(window),
             WM_LBUTTONUP => self.release(window),
@@ -726,6 +740,7 @@ impl Overlay {
             WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP if is_alt_key(wparam) => self.follow_alt(window),
             WM_KEYDOWN | WM_KEYUP if is_modifier_key(wparam) => self.follow_modifiers(window),
             WM_KEYDOWN if self.is_warning() && is_held_down(lparam) => Outcome::Handled,
+            WM_KEYDOWN if is_held_down(lparam) && matches!(key_from(wparam), Key::C | Key::Escape) => Outcome::Handled,
             WM_KEYDOWN if self.pastes(wparam) => self.paste(window),
             WM_KEYDOWN if self.pastes_a_capture(wparam) => self.change(window, CaptureSession::paste_a_capture),
             WM_KEYDOWN if self.copies_words(wparam) => self.copy_words(window, key_from(wparam)),
@@ -1090,6 +1105,7 @@ impl Overlay {
         }
 
         self.look_for_codes(window);
+        self.look_for_text(window);
         self.make_room_for_the_side_panel(window);
 
         if is_rearranged {
@@ -1358,6 +1374,7 @@ impl Overlay {
             }),
             join_panel: self.shown_panel(session),
             pieces: self.shown_pieces(session, composition),
+            text: self.shown_text(session),
         }
     }
 
@@ -1372,6 +1389,7 @@ impl Overlay {
 
         let mut scene = under.compose(dirty, |area| self.picture_part(area, shown))?;
         self.reading.paint(&mut scene, dirty.origin(), self.viewport.get());
+        self.paint_the_shimmer(&mut scene, dirty.origin());
         self.paint_scroll_bars(&mut scene, dirty);
 
         if let Some(pieces) = &shown.pieces {
@@ -1389,6 +1407,8 @@ impl Overlay {
         if let Some(chrome) = &shown.chrome {
             self.painter.borrow().paint(&mut scene, dirty.origin(), chrome);
         }
+
+        self.paint_the_text(&mut scene, dirty, shown.text.as_ref());
 
         let loupe = shown.loupe.as_ref().filter(|loupe| loupe.panel.intersection(dirty).is_some());
 
@@ -1451,6 +1471,10 @@ impl Overlay {
         session.keep_recent_areas(recent_areas.collect());
         session.keep_choices(self.kit.last_choices.recall_choices());
         session.show_codes_with(self.kit.video.strong.clone());
+        session.show_text_with(TextFaces {
+            strong: self.kit.card_fonts.strong.clone(),
+            code: self.kit.card_fonts.code.clone(),
+        });
         let settings = self.kit.settings.load();
 
         if settings.detects_elements {
@@ -1754,6 +1778,8 @@ fn show_as(window: HWND, state: SHOW_WINDOW_CMD) -> Outcome {
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_C, VK_ESCAPE};
+
     use super::*;
     use crate::{
         application::{
@@ -1814,6 +1840,19 @@ mod tests {
         overlay.start_on_picture(Drawings { shapes, ..Drawings::default() }, CaptureSession::draw_on_a_pin);
 
         overlay
+    }
+
+    #[test]
+    fn a_key_kept_down_copies_the_text_or_closes_only_once() {
+        const FIRST: LPARAM = LPARAM(0x0001_0001);
+        const REPEATED: LPARAM = LPARAM(0x4001_0001);
+        let overlay = drawn_on(Frame::blank(Size { width: 400, height: 300 }).unwrap(), [Point::default(); 2]);
+        let press = |key: VIRTUAL_KEY, lparam| {
+            matches!(overlay.handle(HWND::default(), WM_KEYDOWN, WPARAM(key.0.into()), lparam), Outcome::Handled)
+        };
+
+        assert_eq!([VK_C, VK_ESCAPE].map(|key| press(key, REPEATED)), [true; 2]);
+        assert!(!press(VK_ESCAPE, FIRST) || overlay.is_warning());
     }
 
     #[test]

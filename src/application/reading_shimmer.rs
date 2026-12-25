@@ -5,6 +5,9 @@ use crate::domain::geometry::{Point, Rect};
 const SHOWN_AFTER: Duration = Duration::from_millis(100);
 const SHOWN_AT_LEAST: Duration = Duration::from_millis(250);
 const SWEEP: Duration = Duration::from_millis(1100);
+const QUICK_SWEEP: Duration = Duration::from_millis(650);
+const VEIL_COMES_IN: Duration = Duration::from_millis(90);
+const VEIL_GOES_IN: Duration = Duration::from_millis(140);
 const VEIL: f32 = -0.14;
 const SHEEN: f32 = 0.16;
 const BAND_SHARE: f32 = 0.3;
@@ -49,23 +52,59 @@ impl ReadingShimmer {
     pub fn tone(&self, elapsed: Duration, picture: Rect, moves: bool) -> impl Fn(Point) -> f32 + use<> {
         let swept = elapsed.saturating_sub(self.shown_since.unwrap_or(elapsed));
         let phase = (swept.as_secs_f32() / SWEEP.as_secs_f32()).fract();
-        let half = (picture.width() as f32 * BAND_SHARE).max(1.0);
-        let travel = picture.width() as f32 + picture.height() as f32 * SLANT + 2.0 * half;
-        let center = phase * travel - half;
-        let lift = f32::from(u8::from(moves));
-        let corner = picture.origin();
 
-        move |at: Point| {
-            let along = (at.x - corner.x) as f32 + (at.y - corner.y) as f32 * SLANT;
-            let near = (1.0 - (along - center).abs() / half).max(0.0);
-            let shine = lift * near * near * (3.0 - 2.0 * near);
-
-            VEIL * (1.0 - shine) + SHEEN * shine
-        }
+        toned(picture, phase, [1.0, f32::from(u8::from(moves))])
     }
 
     fn may_end(&self, elapsed: Duration) -> bool {
         self.shown_since.is_none_or(|since| elapsed >= since + SHOWN_AT_LEAST)
+    }
+}
+
+pub struct QuickShimmer {
+    pub read_after: Option<Duration>,
+    pub moves: bool,
+}
+
+impl QuickShimmer {
+    pub fn is_over(&self, elapsed: Duration) -> bool {
+        self.read_after.is_some_and(|read| !self.moves || elapsed >= sweep_holding(read))
+    }
+
+    pub fn tone(&self, elapsed: Duration, area: Rect) -> impl Fn(Point) -> f32 + use<> {
+        let phase = (elapsed.as_secs_f32() / QUICK_SWEEP.as_secs_f32()).fract();
+        let coming = share_of(elapsed, VEIL_COMES_IN);
+        let going = self.read_after.map_or(0.0, |read| share_of(elapsed.saturating_sub(read), VEIL_GOES_IN));
+
+        match self.moves {
+            true => toned(area, phase, [coming * (1.0 - going), 1.0]),
+            false => toned(area, 0.0, [1.0, 0.0]),
+        }
+    }
+}
+
+fn sweep_holding(read: Duration) -> Duration {
+    let sweeps = read.as_nanos().div_ceil(QUICK_SWEEP.as_nanos());
+
+    QUICK_SWEEP * sweeps as u32
+}
+
+fn share_of(passed: Duration, whole: Duration) -> f32 {
+    (passed.as_secs_f32() / whole.as_secs_f32()).min(1.0)
+}
+
+fn toned(picture: Rect, phase: f32, [veil, sheen]: [f32; 2]) -> impl Fn(Point) -> f32 + use<> {
+    let half = (picture.width() as f32 * BAND_SHARE).max(1.0);
+    let travel = picture.width() as f32 + picture.height() as f32 * SLANT + 2.0 * half;
+    let center = phase * travel - half;
+    let corner = picture.origin();
+
+    move |at: Point| {
+        let along = (at.x - corner.x) as f32 + (at.y - corner.y) as f32 * SLANT;
+        let near = (1.0 - (along - center).abs() / half).max(0.0);
+        let shine = sheen * near * near * (3.0 - 2.0 * near);
+
+        veil * VEIL * (1.0 - shine) + SHEEN * shine
     }
 }
 
@@ -129,5 +168,27 @@ mod tests {
         assert_eq!(halfway(Point { x: 225, y: 0 }), SHEEN);
         assert_eq!(halfway(Point { x: 175, y: 100 }), SHEEN);
         assert_eq!(halfway(Point { x: 0, y: 0 }), VEIL);
+    }
+
+    #[test]
+    fn the_quick_band_ends_its_sweep_after_the_text_is_read_while_the_veil_goes_away() {
+        let read = QuickShimmer { read_after: Some(ms(200)), moves: MOVES };
+        let slow = QuickShimmer { read_after: Some(ms(700)), moves: MOVES };
+        let far = Point { x: 399, y: 100 };
+
+        assert_eq!([ms(200), ms(649), ms(650)].map(|at| read.is_over(at)), [false, false, true]);
+        assert_eq!([ms(1299), ms(1300)].map(|at| slow.is_over(at)), [false, true]);
+        assert_eq!([ms(0), ms(45), ms(90)].map(|at| read.tone(at, PICTURE)(far)), [0.0, VEIL / 2.0, VEIL]);
+        assert_eq!(read.tone(ms(340), PICTURE)(far), 0.0);
+        assert_eq!(read.tone(ms(325), PICTURE)(Point { x: 225, y: 0 }), SHEEN);
+    }
+
+    #[test]
+    fn without_animations_the_quick_veil_leaves_as_soon_as_the_text_is_read() {
+        let reading = QuickShimmer { read_after: None, moves: STILL };
+        let read = QuickShimmer { read_after: Some(ms(200)), moves: STILL };
+
+        assert_eq!(reading.tone(ms(10), PICTURE)(Point { x: 225, y: 0 }), VEIL);
+        assert!(!reading.is_over(ms(5000)) && read.is_over(ms(200)));
     }
 }

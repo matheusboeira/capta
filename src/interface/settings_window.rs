@@ -628,12 +628,12 @@ pub mod tests {
             toolbar::LastChoices,
         },
         infrastructure::{
-            fonts::{CHROME_FACE, Fonts},
+            fonts::{BUTTON_FACE, CHROME_FACE, CODE_FACE, Fonts},
             kept_copies::KeptCopies,
             kept_drawings::KeptDrawings,
             text_reader::TextCopy,
         },
-        interface::{video_editor_window::tests::kit_keeping_edits_in, window_state::Procedure},
+        interface::{CardFonts, video_editor_window::tests::kit_keeping_edits_in, window_state::Procedure},
     };
 
     const MESSAGE_LIMIT: usize = 1000;
@@ -775,6 +775,10 @@ pub mod tests {
             file_drag: Rc::new(Nowhere),
             text_fonts: Rc::clone(&fonts),
             chrome_fonts: fonts,
+            card_fonts: CardFonts {
+                code: Rc::new(Fonts::new(CODE_FACE).unwrap()),
+                strong: Rc::new(Fonts::new(BUTTON_FACE).unwrap()),
+            },
         }
     }
 

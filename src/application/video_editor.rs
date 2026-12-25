@@ -711,7 +711,7 @@ impl VideoEditor {
         let (texts, words) = (self.texts, &self.texts.video_editor);
 
         match self.hovered? {
-            Control::Minimize => Some(texts.pin_corner[2]),
+            Control::Minimize => Some(texts.pin_tips[2]),
             Control::Maximize => Some(texts.pin_more[1]),
             Control::Close => Some(texts.close),
             Control::Tool(index) => Some(self.tool_words(index)),

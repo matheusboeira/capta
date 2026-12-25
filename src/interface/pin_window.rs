@@ -35,12 +35,14 @@ use super::{
     },
     overlay::{self, Editing},
     picture_scene::{PictureScene, part_of, show},
+    pin_pill::{AWAY_TIMER, FADE_TIMER, PILL_HOVERED, PinPill, REVEAL_TIMER},
     shimmering_reading::{SHIMMER_TIMER, ShimmeringReading, Step},
     window_state::{self, Message},
 };
 use crate::{
     application::{
         caption::CaptionAction,
+        chrome::Label,
         pin::{PIN_MENU, Pin, PinAction, PinKind, PinLook},
         ports::{DeliveryFailure, Destination, Receipt, SettingsStore},
         session::CaptureSession,
@@ -83,6 +85,8 @@ const ZOOM_STEPS: [usize; 3] = [0, 1, 2];
 const MORE_COMMANDS: [usize; 4] = [3, 4, 5, 6];
 const MORE_ICONS: [Icon; 4] = [icons::COPY, icons::SAVE, icons::COPY_TEXT, icons::MAXIMIZE];
 const SUMMARY: usize = MORE_ACTIONS.len();
+const DONE_SHOWN_MS: u32 = 1500;
+const DRAG_REACH: i32 = 4;
 
 #[derive(Clone, Copy)]
 enum MoreAction {
@@ -276,6 +280,7 @@ pub fn show_in(window: HWND, kit: Rc<PinKit>, mut pin: Pin, picture: PinnedPictu
 
     let pinned = PinnedCapture {
         painter: ChromePainter::new(Rc::clone(&kit.fonts), pin.scale(), system_theme()),
+        pill: PinPill::of(window),
         kit,
         picture,
         pin: RefCell::new(pin),
@@ -291,12 +296,19 @@ pub fn show_in(window: HWND, kit: Rc<PinKit>, mut pin: Pin, picture: PinnedPictu
     editor_window::show_at(window, area);
 }
 
+#[derive(Clone, Copy)]
+struct Grab {
+    at: Point,
+    is_moving: bool,
+}
+
 struct PinnedCapture {
     kit: Rc<PinKit>,
     picture: PinnedPicture,
     painter: ChromePainter,
     pin: RefCell<Pin>,
-    grab: Cell<Option<Point>>,
+    pill: PinPill,
+    grab: Cell<Option<Grab>>,
     wheel_rest: Cell<i32>,
     open_menu: RefCell<Weak<Menu>>,
     reading: ShimmeringReading,
@@ -343,6 +355,7 @@ fn start_drawing(window: HWND) {
     };
 
     let mut pin = pin.into_inner();
+    pin.confirm(None);
     pin.window_for_drawing(editor_window::standing_of(window));
     let editing = Editing {
         is_saved: picture.is_saved.get(),
@@ -398,8 +411,9 @@ impl PinnedCapture {
             WM_LBUTTONDBLCLK if self.is_warning() => self.press(window, point_from(lparam)),
             WM_LBUTTONDBLCLK => self.double_click(window, point_from(lparam)),
             WM_MOUSEMOVE => self.move_pointer(window, point_from(lparam)),
-            WM_LBUTTONUP => self.release(),
-            WM_CAPTURECHANGED => self.let_go(),
+            WM_LBUTTONUP => self.release(window),
+            WM_CAPTURECHANGED => self.let_go(window),
+            PILL_HOVERED => self.hover_the_pill(window, point_from(lparam)),
             WM_NCMOUSEMOVE => self.hover_the_frame(window),
             WM_MOUSELEAVE | WM_NCMOUSELEAVE => self.leave(window),
             WM_MOUSEWHEEL => self.turn_wheel(window, wheel_delta(wparam)),
@@ -420,7 +434,7 @@ impl PinnedCapture {
             WM_SIZING => {
                 editor_window::follow_the_pull(wparam, lparam, |edge, proposed| self.pull(window, edge, proposed))
             }
-            WM_EXITSIZEMOVE => self.let_go_of_the_edge(),
+            WM_EXITSIZEMOVE => self.let_go_of_the_edge(window),
             WM_CLOSE => self.warn_before_closing(window),
             editor_window::WARN_BEFORE_QUITTING => self.warn_before_quitting(window),
             WM_QUERYENDSESSION => self.hold_ending(window),
@@ -428,6 +442,9 @@ impl PinnedCapture {
             WM_TIMER if wparam.0 == overlay::REPORT_TIMER => self.end_confirmation(window),
             WM_TIMER if wparam.0 == SHIMMER_TIMER => self.take_reading_step(window),
             WM_TIMER if wparam.0 == overlay::TIP_TIMER => self.show_tip(window),
+            WM_TIMER if wparam.0 == REVEAL_TIMER => self.follow_the_pointer(window),
+            WM_TIMER if wparam.0 == AWAY_TIMER => self.leave_when_away(window),
+            WM_TIMER if wparam.0 == FADE_TIMER => self.fade_the_pill(),
             _ => None,
         }
     }
@@ -441,11 +458,14 @@ impl PinnedCapture {
     }
 
     fn warn_before_closing(&self, window: HWND) -> Option<LRESULT> {
-        if !self.has_unsaved_drawings() || !self.pin.borrow_mut().warn_of(&self.picture.drawings) {
+        if !self.has_unsaved_drawings() || self.is_warning() {
             return None;
         }
 
         editor_window::bring_forward(window);
+        let standing = editor_window::standing_of(window);
+        self.pin.borrow_mut().warn_of(&self.picture.drawings, standing);
+        self.show_the_words();
 
         repaint(window)
     }
@@ -469,6 +489,7 @@ impl PinnedCapture {
 
     fn withdraw_the_warning(&self, window: HWND) {
         if self.pin.borrow_mut().withdraw_the_warning() {
+            self.show_the_words();
             repaint(window);
         }
     }
@@ -482,7 +503,7 @@ impl PinnedCapture {
 
     fn resize(&self, window: HWND, wparam: WPARAM) -> Option<LRESULT> {
         if wparam.0 as u32 == SIZE_MINIMIZED {
-            self.pin.borrow_mut().tuck_away();
+            self.hide_the_pill();
             return self.hover(window, None);
         }
 
@@ -494,17 +515,26 @@ impl PinnedCapture {
 
         self.pin.borrow_mut().settle(editor_window::size_of_client(window), state);
 
+        let has_the_pill = self.pin.borrow().has_the_pill();
+
+        match has_the_pill {
+            true => self.reveal_the_pill(window),
+            false => self.hide_the_pill(),
+        }
+
         repaint(window)
     }
 
     fn pull(&self, window: HWND, edge: Handle, proposed: Rect) -> Rect {
         let work = editor_window::standing_of(window).work;
+        self.hide_the_pill();
 
         self.pin.borrow_mut().pull(edge, proposed, work)
     }
 
-    fn let_go_of_the_edge(&self) -> Option<LRESULT> {
+    fn let_go_of_the_edge(&self, window: HWND) -> Option<LRESULT> {
         self.pin.borrow_mut().let_go_of_the_edge();
+        self.follow_the_pointer(window);
 
         None
     }
@@ -524,6 +554,7 @@ impl PinnedCapture {
 
     fn press(&self, window: HWND, at: Point) -> Option<LRESULT> {
         self.last_press.note();
+        self.hide_tip(window);
         let action = self.pin.borrow().action_at(at);
 
         if action != Some(CaptionAction::Close) {
@@ -537,7 +568,7 @@ impl PinnedCapture {
         unsafe { SetCapture(window) };
         let is_on_a_bar = self.pin.borrow_mut().press_scroll_bar(at);
         let is_held = !is_on_a_bar && self.pin.borrow().is_held_by_the_picture_at(at);
-        self.grab.set(is_held.then_some(at));
+        self.grab.set(is_held.then_some(Grab { at, is_moving: false }));
 
         repaint(window)
     }
@@ -553,7 +584,10 @@ impl PinnedCapture {
             CaptionAction::Save => self.act(window, PinAction::Save),
             CaptionAction::Copy => self.act(window, PinAction::Copy),
             CaptionAction::More => self.show_more(window),
-            CaptionAction::Minimize => show_as(window, SW_MINIMIZE),
+            CaptionAction::Minimize => {
+                self.hide_the_pill();
+                show_as(window, SW_MINIMIZE)
+            }
             CaptionAction::Maximize => show_as(window, SW_MAXIMIZE),
             CaptionAction::Restore => show_as(window, SW_RESTORE),
             CaptionAction::Close => close(window),
@@ -573,18 +607,40 @@ impl PinnedCapture {
             return repaint(window);
         }
 
-        self.grab.get().map_or_else(|| self.hover(window, Some(at)), |grab| drag(window, at, grab))
+        self.grab.get().map_or_else(|| self.hover(window, Some(at)), |grab| self.drag(window, at, grab))
     }
 
-    fn release(&self) -> Option<LRESULT> {
+    fn drag(&self, window: HWND, at: Point, grab: Grab) -> Option<LRESULT> {
+        let moved = at.translated(grab.at.opposite());
+        let reach = self.pin.borrow().scale().px(DRAG_REACH);
+
+        if !grab.is_moving && moved.x.abs().max(moved.y.abs()) < reach {
+            return HANDLED;
+        }
+
+        if !grab.is_moving {
+            self.grab.set(Some(Grab { is_moving: true, ..grab }));
+            self.hide_the_pill();
+        }
+
+        editor_window::place(window, editor_window::area_of(window).translated(moved));
+
+        HANDLED
+    }
+
+    fn release(&self, window: HWND) -> Option<LRESULT> {
         let _ = unsafe { ReleaseCapture() };
 
-        self.let_go()
+        self.let_go(window)
     }
 
-    fn let_go(&self) -> Option<LRESULT> {
-        self.grab.set(None);
+    fn let_go(&self, window: HWND) -> Option<LRESULT> {
+        let has_moved = self.grab.take().is_some_and(|grab| grab.is_moving);
         self.pin.borrow_mut().let_go_of_the_scroll_bar();
+
+        if has_moved {
+            self.follow_the_pointer(window);
+        }
 
         HANDLED
     }
@@ -592,47 +648,135 @@ impl PinnedCapture {
     fn hover(&self, window: HWND, pointer: Option<Point>) -> Option<LRESULT> {
         if pointer.is_some() {
             let _ = ask_for_leave_notice(window);
+            self.come_near();
         }
 
-        let has_appeared = pointer.is_some() && self.pin.borrow_mut().reveal();
-        let has_changed = self.pin.borrow_mut().hover(pointer);
+        self.point_at_a_button(window, pointer);
 
-        if has_changed {
-            unsafe { SetTimer(Some(window), overlay::TIP_TIMER, overlay::TIP_DELAY_MS, None) };
-        }
+        self.hover_the_picture(window, pointer)
+    }
 
-        if has_appeared || has_changed {
+    fn hover_the_picture(&self, window: HWND, pointer: Option<Point>) -> Option<LRESULT> {
+        if self.pin.borrow_mut().hover(pointer) {
             repaint(window);
         }
 
         HANDLED
+    }
+
+    fn hover_the_pill(&self, window: HWND, at: Point) -> Option<LRESULT> {
+        self.pill.stay();
+
+        if !self.pin.borrow().has_the_pill() {
+            self.reveal_the_pill(window);
+        }
+
+        self.point_at_a_button(window, Some(at));
+
+        HANDLED
+    }
+
+    fn point_at_a_button(&self, window: HWND, at: Option<Point>) {
+        if self.pin.borrow_mut().hover_the_pill(at) {
+            unsafe { SetTimer(Some(window), overlay::TIP_TIMER, overlay::TIP_DELAY_MS, None) };
+            self.show_the_pill();
+        }
     }
 
     fn show_tip(&self, window: HWND) -> Option<LRESULT> {
         let _ = unsafe { KillTimer(Some(window), overlay::TIP_TIMER) };
 
         if self.pin.borrow_mut().show_tip() {
-            return repaint(window);
+            self.show_the_words();
         }
 
         HANDLED
     }
 
+    fn hide_tip(&self, window: HWND) {
+        let _ = unsafe { KillTimer(Some(window), overlay::TIP_TIMER) };
+        self.pin.borrow_mut().hide_tip();
+        self.show_the_words();
+    }
+
     fn hover_the_frame(&self, window: HWND) -> Option<LRESULT> {
         let _ = ask_for_leave_notice_from_the_frame(window);
+        self.come_near();
         self.hover(window, None);
 
         None
     }
 
-    fn leave(&self, window: HWND) -> Option<LRESULT> {
-        let is_away = self.open_menu.borrow().strong_count() == 0 && !is_under_the_pointer(window);
+    fn come_near(&self) {
+        self.pill.stay();
 
-        if is_away && self.pin.borrow_mut().tuck_away() {
-            repaint(window);
+        if self.pin.borrow().may_have_the_pill() {
+            self.pill.come_soon();
+        }
+    }
+
+    fn leave(&self, window: HWND) -> Option<LRESULT> {
+        self.pill.leave_soon();
+        self.point_at_a_button(window, Some(cursor_position(window)));
+
+        self.hover_the_picture(window, None)
+    }
+
+    fn leave_when_away(&self, window: HWND) -> Option<LRESULT> {
+        let has_a_menu = self.open_menu.borrow().strong_count() > 0;
+
+        if has_a_menu || self.pin.borrow().is_near(cursor_position(window)) {
+            return HANDLED;
         }
 
-        self.hover(window, None)
+        self.pin.borrow_mut().tuck_away();
+        self.pill.leave();
+        self.show_the_words();
+
+        HANDLED
+    }
+
+    fn reveal_the_pill(&self, window: HWND) {
+        self.pin.borrow_mut().reveal(editor_window::standing_of(window));
+        self.show_the_pill();
+    }
+
+    fn hide_the_pill(&self) {
+        self.pin.borrow_mut().tuck_away();
+        self.pill.vanish();
+        self.show_the_words();
+    }
+
+    fn fade_the_pill(&self) -> Option<LRESULT> {
+        self.pill.fade(&self.painter);
+
+        HANDLED
+    }
+
+    fn show_the_pill(&self) {
+        let look = self.pin.borrow().pill();
+        look.into_iter().for_each(|look| self.pill.show(look, &self.painter));
+        self.show_the_words();
+    }
+
+    fn show_the_words(&self) {
+        let (notice, tip) = {
+            let pin = self.pin.borrow();
+            let is_outside = pin.notice_inside().is_none();
+
+            (pin.notice().filter(|_| is_outside).cloned(), pin.tip())
+        };
+
+        match (notice, tip) {
+            (Some(notice), _) => self.pill.say(self.painter.pill_surface(notice.area), |scene| {
+                self.painter.paint_notice(scene, notice.area.origin(), &notice);
+            }),
+            (None, Some(tip)) => self.pill.say(self.painter.tip_surface(tip.area), |scene| {
+                let alone = Rect::sized(Point::default(), tip.area.size());
+                self.painter.paint_tip(scene, &Label { area: alone, ..tip });
+            }),
+            (None, None) => self.pill.hush(),
+        }
     }
 
     fn pick_from(&self, window: HWND, groups: &[&[Entry]], under: Option<Rect>) -> Option<usize> {
@@ -645,13 +789,15 @@ impl PinnedCapture {
         picked
     }
 
-    fn follow_the_pointer(&self, window: HWND) {
-        if is_under_the_pointer(window) {
-            let _ = ask_for_leave_notice(window);
-            return;
+    fn follow_the_pointer(&self, window: HWND) -> Option<LRESULT> {
+        if !is_under_the_pointer(window) {
+            return self.leave(window);
         }
 
-        self.leave(window);
+        let _ = ask_for_leave_notice(window);
+        self.reveal_the_pill(window);
+
+        HANDLED
     }
 
     fn turn_wheel(&self, window: HWND, delta: i32) -> Option<LRESULT> {
@@ -719,9 +865,10 @@ impl PinnedCapture {
         let labels = [words.pin_menu[1], words.pin_menu[3], words.pin_menu[2], words.pin_more[1]];
         let [copy_framed, save, copy_text, maximize] = more_commands(labels);
         let groups: [&[Entry]; 4] = [&[self.summary()], &[steps], &[copy_framed, save, copy_text], &[maximize]];
-        let under =
-            self.pin.borrow().corner_button(CaptionAction::More).map(|area| area.translated(client_origin(window)));
-        let picked = self.pick_from(window, &groups, under);
+        let button = self.pin.borrow().menu_anchor();
+        let picked = self.pick_from(window, &groups, button.map(|area| area.translated(client_origin(window))));
+        let button_now = self.pin.borrow().menu_anchor();
+        button_now.into_iter().for_each(|button| self.pill.forget_a_press_on(button));
         let action = picked.and_then(|index| MORE_ACTIONS.get(index).copied());
 
         action.and_then(|action| self.do_more(window, action)).or(HANDLED)
@@ -798,7 +945,8 @@ impl PinnedCapture {
         }
 
         self.pin.borrow_mut().confirm(Some(action));
-        unsafe { SetTimer(Some(window), overlay::REPORT_TIMER, overlay::REPORT_SHOWN_MS, None) };
+        unsafe { SetTimer(Some(window), overlay::REPORT_TIMER, DONE_SHOWN_MS, None) };
+        self.show_the_pill();
 
         repaint(window)
     }
@@ -806,6 +954,7 @@ impl PinnedCapture {
     fn end_confirmation(&self, window: HWND) -> Option<LRESULT> {
         let _ = unsafe { KillTimer(Some(window), overlay::REPORT_TIMER) };
         self.pin.borrow_mut().confirm(None);
+        self.show_the_pill();
 
         repaint(window)
     }
@@ -841,11 +990,7 @@ impl PinnedCapture {
             self.painter.paint_window_bar(&mut scene, dirty.origin(), &bar);
         }
 
-        if let Some(corner) = pin.corner_buttons() {
-            self.painter.paint_corner_bar(&mut scene, dirty.origin(), &corner);
-        }
-
-        if let Some(notice) = pin.notice() {
+        if let Some(notice) = pin.notice_inside() {
             self.painter.paint_notice(&mut scene, dirty.origin(), notice);
         }
 
@@ -884,13 +1029,6 @@ fn show_as(window: HWND, state: SHOW_WINDOW_CMD) -> Option<LRESULT> {
     HANDLED
 }
 
-fn drag(window: HWND, at: Point, grab: Point) -> Option<LRESULT> {
-    let moved = at.translated(grab.opposite());
-    editor_window::place(window, editor_window::area_of(window).translated(moved));
-
-    HANDLED
-}
-
 fn repaint(window: HWND) -> Option<LRESULT> {
     let _ = unsafe { InvalidateRect(Some(window), None, false) };
 
@@ -905,7 +1043,16 @@ fn close(window: HWND) -> Option<LRESULT> {
 
 #[cfg(test)]
 mod tests {
-    use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, IsWindow, MSG, SendMessageW};
+    use windows::{
+        Win32::UI::{
+            Input::KeyboardAndMouse::EnableWindow,
+            WindowsAndMessaging::{
+                DispatchMessageW, FindWindowExW, GW_OWNER, GWL_EXSTYLE, GetMessageW, GetWindow, GetWindowLongPtrW,
+                IsWindow, IsWindowVisible, MSG, SendMessageW, WS_EX_TRANSPARENT,
+            },
+        },
+        core::{PCWSTR, w},
+    };
 
     use super::*;
     use crate::{
@@ -922,7 +1069,7 @@ mod tests {
             fonts::{CHROME_FACE, TEXT_FACE},
             frame::tests::frame_of,
         },
-        interface::settings_window,
+        interface::{floating_window::shadow_room, messages::packed, pin_pill, settings_window},
     };
 
     const SCREEN: Size = Size { width: 640, height: 420 };
@@ -1088,10 +1235,8 @@ mod tests {
         assert!(PinnedPicture::without_drawings(screen).picture().editable.is_none());
     }
 
-    #[test]
-    #[ignore]
-    fn a_pin_told_to_close_while_its_menu_is_open_closes_the_menu_first() {
-        let _ = editor_window::register_class();
+    fn pin_on_the_screen(picture: PinnedPicture) -> HWND {
+        let _ = (editor_window::register_class(), pin_pill::register_class());
         let kit = settings_window::tests::kit();
         let settings = kit.settings;
         let nowhere = kit.clipboard_as_is;
@@ -1110,20 +1255,128 @@ mod tests {
         });
         let window = editor_window::create(AREA, "pin").unwrap();
         let look = kit.look_of(PinKind::Capture);
-        let pin = Pin::new(SCREEN, look, editor_window::scale_of(window), kit.fonts.clone());
-        show_in(window, kit, pin, PinnedPicture::without_drawings(screen()));
-        let is_open = || unsafe { IsWindow(Some(window)) }.as_bool();
+        let pin = Pin::new(picture.original.size(), look, editor_window::scale_of(window), kit.fonts.clone());
+        show_in(window, kit, pin, picture);
+
+        window
+    }
+
+    fn is_open(window: HWND) -> bool {
+        unsafe { IsWindow(Some(window)) }.as_bool()
+    }
+
+    fn buttons_of(pin: HWND) -> [HWND; 3] {
+        let mut found = Vec::new();
+        let mut after = None;
+
+        while let Ok(window) = unsafe { FindWindowExW(None, after, w!("capta.pin.buttons"), PCWSTR::null()) } {
+            after = Some(window);
+            found.extend(unsafe { GetWindow(window, GW_OWNER) }.ok().filter(|owner| *owner == pin).map(|_| window));
+        }
+
+        found.try_into().unwrap()
+    }
+
+    fn visible_of(windows: &[HWND]) -> Vec<HWND> {
+        windows.iter().copied().filter(|window| unsafe { IsWindowVisible(*window) }.as_bool()).collect()
+    }
+
+    fn press_the_button(pin: HWND, windows: &[HWND], action: CaptionAction) {
+        let (center, at_the_pin) = {
+            let pinned = window_state::state_of::<PinnedCapture>(pin).unwrap();
+            let buttons = pinned.pin.borrow().pill().unwrap().buttons;
+            let button = buttons.into_iter().find(|button| button.action == action).unwrap();
+
+            (button.area.center(), client_origin(pin))
+        };
+        let on_the_screen = center.translated(at_the_pin);
+        let is_hit = |window: &&HWND| editor_window::area_of(**window).contains(on_the_screen);
+        let is_reachable = |window: &&HWND| {
+            let style = unsafe { GetWindowLongPtrW(**window, GWL_EXSTYLE) };
+
+            style as u32 & WS_EX_TRANSPARENT.0 == 0
+        };
+        let button = *windows.iter().filter(is_hit).find(is_reachable).unwrap();
+        let at = packed(on_the_screen.translated(client_origin(button).opposite()));
+        unsafe { SendMessageW(button, WM_LBUTTONDOWN, None, Some(at)) };
+    }
+
+    #[test]
+    #[ignore]
+    fn the_buttons_stand_outside_the_pin_and_go_with_it() {
+        let pin = pin_on_the_screen(PinnedPicture::without_drawings(screen()));
+        let windows = buttons_of(pin);
+        let place = |area: Rect| editor_window::place(pin, area);
+        let point_at_the_buttons = || unsafe { SendMessageW(pin, PILL_HOVERED, None, Some(packed(Point::default()))) };
+        let gap_above = || {
+            let pinned = window_state::state_of::<PinnedCapture>(pin).unwrap();
+            let panel = pinned.pin.borrow().pill().unwrap().panel;
+
+            -panel.bottom
+        };
+
+        assert!(visible_of(&windows).is_empty());
+
+        place(AREA.translated(Point { x: 0, y: 200 }));
+        point_at_the_buttons();
+        assert_eq!(visible_of(&windows).len(), 2);
+        assert!(gap_above() > 0);
+
+        place(AREA.translated(Point { x: 20, y: 0 }));
+        place(Rect { right: 500, bottom: 340, ..AREA });
+        point_at_the_buttons();
+        press_the_button(pin, &windows, CaptionAction::Copy);
+        let _ = unsafe { EnableWindow(pin, false) };
+        press_the_button(pin, &windows, CaptionAction::Minimize);
+        assert_eq!(visible_of(&windows).len(), 2);
+
+        let _ = unsafe { EnableWindow(pin, true) };
+        press_the_button(pin, &windows, CaptionAction::Minimize);
+        assert!(visible_of(&windows).is_empty());
+
+        show_as(pin, SW_RESTORE);
+        point_at_the_buttons();
+        press_the_button(pin, &windows, CaptionAction::Close);
+        dispatch_until(|| !is_open(pin));
+        assert!(windows.into_iter().all(|window| !is_open(window)));
+    }
+
+    #[test]
+    #[ignore]
+    fn a_minimized_tiny_pin_comes_back_with_its_warning_in_sight() {
+        let pin = pin_on_the_screen(PinnedPicture {
+            is_rearranged: true,
+            ..PinnedPicture::without_drawings(Frame::blank(Size { width: 80, height: 30 }).unwrap())
+        });
+
+        let windows = buttons_of(pin);
+        show_as(pin, SW_MINIMIZE);
+        unsafe { SendMessageW(pin, WM_CLOSE, None, None) };
+        let work = editor_window::standing_of(pin).work;
+        let [words] = visible_of(&windows).try_into().unwrap();
+        let told = editor_window::area_of(words).deflated(shadow_room(editor_window::scale_of(pin)).x);
+
+        assert!(is_open(pin));
+        assert_eq!(told.intersection(work), Some(told));
+    }
+
+    fn dispatch_until(is_done: impl Fn() -> bool) {
+        let mut message = MSG::default();
+
+        while !is_done() && unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
+            unsafe { DispatchMessageW(&message) };
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn a_pin_told_to_close_while_its_menu_is_open_closes_the_menu_first() {
+        let window = pin_on_the_screen(PinnedPicture::without_drawings(screen()));
         close(window);
         unsafe { SendMessageW(window, WM_RBUTTONUP, None, None) };
 
-        assert!(is_open());
+        assert!(is_open(window));
 
-        let mut message = MSG::default();
-
-        while is_open() && unsafe { GetMessageW(&mut message, Some(window), 0, 0) }.0 > 0 {
-            unsafe { DispatchMessageW(&message) };
-        }
-
-        assert!(!is_open());
+        dispatch_until(|| !is_open(window));
     }
 }
