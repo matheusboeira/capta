@@ -670,6 +670,7 @@ mod tests {
                 scale: Scale::from_dpi(96),
                 measure: &FixedWidth,
                 texts: &PORTUGUESE,
+                picking: [""; 2],
             },
             card: CARD,
         }

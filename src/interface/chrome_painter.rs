@@ -682,6 +682,11 @@ impl ChromePainter {
         });
     }
 
+    pub fn paint_colors(&self, scene: &mut Frame, origin: Point, colors: &ColorChrome) {
+        let dc = scene.dc();
+        with_viewport(dc, origin, || self.paint_color_panel(dc, &mut ChromeCanvas::new(scene, origin), colors));
+    }
+
     pub fn desk(&self) -> u32 {
         self.window.desk
     }
@@ -2164,14 +2169,18 @@ mod tests {
             .flat_map(|dpi| [Language::Portuguese, Language::English].map(|one| (dpi, one)))
         {
             let texts = texts(language);
-            let look = ColorLook { scale: Scale::from_dpi(dpi), measure: &fonts, texts };
+            let picking = [texts.color_picking, texts.color_picked];
+            let look = ColorLook { scale: Scale::from_dpi(dpi), measure: &fonts, texts, picking };
             let mut colors = ColorPanel::default();
             colors.open(WHITE);
             let chrome = look.chrome(Rect::sized(Point::default(), look.size()), &colors, (BarLook::Floating, true));
             let width_of = |text: &str, height: i32| fonts.measure(text, height).width;
-            let hints = [texts.color_repaints, texts.color_for_the_next, texts.color_picking, texts.color_picked];
-            let widest =
-                hints.iter().flat_map(|hint| hint.lines()).map(|line| width_of(line, chrome.hint[0].text_height));
+            let hints = [[texts.color_repaints, texts.color_for_the_next], picking, texts.video_editor.color_picking];
+            let widest = hints
+                .iter()
+                .flatten()
+                .flat_map(|hint| hint.lines())
+                .map(|line| width_of(line, chrome.hint[0].text_height));
             let code = width_of("#DDDDDD", chrome.code.text.text_height);
 
             assert!(widest.max().unwrap() <= chrome.hint[0].area.width(), "{dpi} {language:?}");
@@ -2189,7 +2198,12 @@ mod tests {
             .flat_map(|dpi| [Language::Portuguese, Language::English].map(|one| (dpi, one)))
         {
             let texts = texts(language);
-            let colors = ColorLook { scale: Scale::from_dpi(dpi), measure: &fonts, texts };
+            let colors = ColorLook {
+                scale: Scale::from_dpi(dpi),
+                measure: &fonts,
+                texts,
+                picking: [""; 2],
+            };
             let look = BackdropLook { colors, card: Size { width: 3840, height: 2160 } };
             let panel = Rect::sized(Point::default(), look.size());
             let chrome = look.chrome(panel, &BackdropPanel::default(), Some(widest.with_swatch(OWN)));
@@ -2239,6 +2253,7 @@ mod tests {
                 scale: Scale::from_dpi(dpi),
                 measure: &fonts,
                 texts: texts(language),
+                picking: [""; 2],
             };
             let look = JoinLook { colors };
             let panel = Rect::sized(Point::default(), look.size());

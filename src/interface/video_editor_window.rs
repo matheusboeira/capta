@@ -13,8 +13,8 @@ use windows::{
             Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus},
             WindowsAndMessaging::{
                 HTCAPTION, KillTimer, MSG, PostMessageW, SHOW_WINDOW_CMD, SIZE_MINIMIZED, SW_MAXIMIZE, SW_MINIMIZE,
-                SW_RESTORE, SetTimer, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CLOSE,
-                WM_COMMAND, WM_CTLCOLOREDIT, WM_ENDSESSION, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDBLCLK,
+                SW_RESTORE, SetTimer, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR,
+                WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_ENDSESSION, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDBLCLK,
                 WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT,
                 WM_QUERYENDSESSION, WM_SETCURSOR, WM_SIZE, WM_SYSKEYDOWN, WM_TIMER,
             },
@@ -24,6 +24,7 @@ use windows::{
 };
 
 use super::{
+    chrome_painter::ChromePainter,
     editor_window,
     messages::{
         WM_MOUSELEAVE, ask_for_leave_notice, client_origin, cursor_position, held_modifiers, is_held_down,
@@ -39,7 +40,7 @@ use super::{
 use crate::{
     application::{
         caption::WindowState,
-        ports::{EditMemory, FilmFacts, FilmNews, Recollection, SettingsStore, VideoStudio},
+        ports::{ChoiceMemory, EditMemory, FilmFacts, FilmNews, Recollection, SettingsStore, VideoStudio},
         video_editor::{EditorFonts, Footage, Outcome, Purpose, Reaction, VideoEditor},
         video_layout::{first_window, smallest_window},
         video_transport::inside_the_field,
@@ -47,6 +48,8 @@ use crate::{
     domain::{
         geometry::{Point, Rect},
         image::Image,
+        input::Key,
+        shapes::Color,
         texts::texts,
     },
     infrastructure::{
@@ -76,6 +79,7 @@ pub struct VideoKit {
     pub settings: Rc<dyn SettingsStore>,
     pub studio: Rc<dyn VideoStudio>,
     pub edits: Rc<dyn EditMemory>,
+    pub choices: Rc<dyn ChoiceMemory>,
     pub plain: Rc<Fonts>,
     pub strong: Rc<Fonts>,
     pub drawn: Rc<Fonts>,
@@ -88,6 +92,7 @@ struct EditingWindow {
     field: TextField,
     preview: RefCell<Option<VideoPreview>>,
     outline: Cell<Option<Rect>>,
+    own_color: Cell<Color>,
     pictures: RefCell<Vec<Option<Image>>>,
     strip: RefCell<Image>,
     loudness: RefCell<Vec<f32>>,
@@ -137,13 +142,17 @@ fn create(kit: &Rc<VideoKit>, footage: Footage, recollection: Recollection, work
         strong: kit.strong.clone(),
         drawn: kit.drawn.clone(),
     };
+    let own_color = kit.choices.recall_choices().own_color();
     let editor = VideoEditor::new(Rc::clone(&kit.studio), film, footage, (area.size(), scale), (fonts, texts))
+        .with_own_color(own_color)
         .recalling(recollection);
+    let theme = system_theme();
     let painter = VideoPainter {
         plain: kit.plain.clone(),
         strong: kit.strong.clone(),
         scale,
-        colors: colors_for(system_theme()),
+        colors: colors_for(theme),
+        chrome: ChromePainter::new(kit.plain.clone(), scale, theme),
     };
 
     let state = EditingWindow {
@@ -153,6 +162,7 @@ fn create(kit: &Rc<VideoKit>, footage: Footage, recollection: Recollection, work
         field: TextField::create(window, LONGEST_TEXT)?,
         preview: RefCell::default(),
         outline: Cell::default(),
+        own_color: Cell::new(own_color),
         pictures: RefCell::default(),
         strip: RefCell::new(Image { width: 0, height: 0, bgra_pixels: Vec::new() }),
         loudness: RefCell::default(),
@@ -213,7 +223,9 @@ impl EditingWindow {
             WM_SETCURSOR => self.set_cursor(window),
             WM_KEYDOWN if is_modifier_key(wparam) => None,
             WM_KEYDOWN | WM_SYSKEYDOWN if self.is_a_key_held_over_the_warning(lparam) => HANDLED,
+            WM_KEYDOWN if self.pastes_a_color(wparam) => self.paste_a_color(window),
             WM_KEYDOWN => self.key(window, wparam),
+            WM_CHAR => self.type_a_color(window, wparam.0 as u16),
             WM_COMMAND => self.hear_the_field(window, wparam.0 >> 16),
             WM_CTLCOLOREDIT => Some(self.color_the_field(wparam)),
             WM_ACTIVATE => self.light(window, low_word(wparam.0) != WA_INACTIVE),
@@ -316,6 +328,7 @@ impl EditingWindow {
         let on_the_panel = match (editor.is_dragging_on_the_picture(), editor.is_dragging_the_playhead()) {
             (true, _) => Vec::new(),
             (_, true) => playhead.to_vec(),
+            _ if editor.is_pulling_a_color() => editor.areas_of_the_color(),
             _ => vec![editor.layout().panel()],
         };
 
@@ -359,9 +372,42 @@ impl EditingWindow {
         self.draw_on_the_picture();
         self.follow_the_field();
         self.head.set(self.head_area());
+        self.remember_the_color();
         repaint(window);
 
         HANDLED
+    }
+
+    fn remember_the_color(&self) {
+        let color = self.editor.borrow().own_color();
+
+        if self.own_color.replace(color) != color {
+            self.kit.choices.remember_choices(self.kit.choices.recall_choices().with_own_color(color));
+        }
+    }
+
+    fn take_a_color(&self, window: HWND, at: Point) -> Option<LRESULT> {
+        let color = self.preview.borrow().as_ref().and_then(|preview| preview.color_at(at));
+        color.into_iter().for_each(|color| self.editor.borrow_mut().take_color(color));
+
+        self.refresh(window)
+    }
+
+    fn type_a_color(&self, window: HWND, unit: u16) -> Option<LRESULT> {
+        let is_typed = self.editor.borrow_mut().type_unit(unit);
+
+        if is_typed { self.refresh(window) } else { None }
+    }
+
+    fn pastes_a_color(&self, key: WPARAM) -> bool {
+        key_from(key) == Key::V && held_modifiers().is_control && self.editor.borrow().is_writing_a_color()
+    }
+
+    fn paste_a_color(&self, window: HWND) -> Option<LRESULT> {
+        let text = clipboard::pasted_text(window).unwrap_or_default();
+        self.editor.borrow_mut().paste(&text);
+
+        self.refresh(window)
     }
 
     fn follow_the_field(&self) {
@@ -443,6 +489,7 @@ impl EditingWindow {
                 let _ = self.editor.borrow().told_file().map(explorer::select_in_folder);
                 HANDLED
             }
+            Reaction::TakeColor(at) => self.take_a_color(window, at),
             Reaction::Write => {
                 self.refresh(window);
                 self.field.take_focus();
@@ -740,6 +787,7 @@ pub mod tests {
             input::Modifiers,
             settings::Settings,
             shapes::{Stroke, Tool},
+            toolbar::LastChoices,
         },
         infrastructure::{
             fonts::{CHROME_FACE, TEXT_FACE},
@@ -767,6 +815,19 @@ pub mod tests {
         }
     }
 
+    #[derive(Default)]
+    struct LastColor(Cell<LastChoices>);
+
+    impl ChoiceMemory for LastColor {
+        fn recall_choices(&self) -> LastChoices {
+            self.0.get()
+        }
+
+        fn remember_choices(&self, choices: LastChoices) {
+            self.0.set(choices);
+        }
+    }
+
     pub fn kit_keeping_edits_in(folder: PathBuf) -> Rc<VideoKit> {
         let fonts = Rc::new(Fonts::new(CHROME_FACE).unwrap());
 
@@ -774,6 +835,7 @@ pub mod tests {
             settings: Rc::new(Defaults),
             studio: Rc::new(VideoFiles::new(Rc::new(Defaults))),
             edits: Rc::new(KeptEdits::in_folder(folder, Rc::new(Defaults))),
+            choices: Rc::new(LastColor::default()),
             plain: fonts.clone(),
             strong: fonts,
             drawn: Rc::new(Fonts::new(TEXT_FACE).unwrap()),
@@ -974,6 +1036,42 @@ pub mod tests {
         one.pixels().iter().zip(other.pixels()).map(distance).max().unwrap()
     }
 
+    #[test]
+    #[ignore]
+    fn a_color_is_typed_and_taken_from_the_picture_and_the_last_one_is_remembered() {
+        let video = std::env::temp_dir().join("capta-colored.mp4");
+        assert!(with_media_foundation(|_| record_a_white_screen_with_a_tone_after_the_cue(&video)));
+        let window = opened_on(&video);
+        let editing = window_state::state_of::<EditingWindow>(window).unwrap();
+        let remembered = || editing.kit.choices.recall_choices().own_color();
+        let arrow = TOOLS.iter().position(|tool| *tool == Some(Tool::Stroke(Stroke::Arrow))).unwrap();
+        click(window, place_of(editing, Control::Tool(arrow)));
+        click(window, place_of(editing, Control::AnyColor));
+        let colors = editing.editor.borrow().color_chrome().unwrap();
+        click(window, colors.code.area.center());
+
+        for unit in "1a73e8".encode_utf16() {
+            unsafe { SendMessageW(window, WM_CHAR, Some(WPARAM(unit.into())), Some(LPARAM(0))) };
+        }
+
+        assert_eq!(remembered(), Color::from_bgra(0x1A_73E8));
+
+        let layout = *editing.editor.borrow().layout();
+        let near_the_end = Point { x: layout.x_of(2_500), y: layout.ruler().center().y };
+        let is_white = |color: Color| [color.red, color.green, color.blue].iter().all(|channel| *channel > 0xF0);
+        let shown = || editing.preview.borrow().as_ref().and_then(|preview| preview.color_at(Point { x: 160, y: 120 }));
+        click(window, near_the_end);
+        pump_until(|| shown().is_some_and(is_white));
+        click(window, place_of(editing, Control::AnyColor));
+        click(window, colors.pick.area.center());
+        click(window, layout.picture().center());
+        assert!(is_white(remembered()));
+        assert!(editing.editor.borrow().color_chrome().is_some() && editing.editor.borrow().bars().is_empty());
+
+        unsafe { DestroyWindow(window) }.unwrap();
+        std::fs::remove_file(&video).unwrap();
+    }
+
     fn assert_a_drag_repaints_enough(editing: &EditingWindow, window: HWND, from: Point, by: Point) {
         let whole = Rect::sized(Point::default(), editing.editor.borrow().layout().window);
         let mut kept = Frame::blank(whole.size()).unwrap();
@@ -1021,6 +1119,11 @@ pub mod tests {
         assert_a_drag_repaints_enough(editing, window, end, aslant);
         assert_a_drag_repaints_enough(editing, window, place_of(editing, Control::BarEnd(0)), along);
         assert_a_drag_repaints_enough(editing, window, layout.ruler().center(), along);
+        editing.editor.borrow_mut().key(Key::V, Modifiers::default());
+        click(window, drawn);
+        click(window, place_of(editing, Control::AnyColor));
+        let square = editing.editor.borrow().color_chrome().unwrap().shades.square.center();
+        assert_a_drag_repaints_enough(editing, window, square, aslant);
 
         unsafe { DestroyWindow(window) }.unwrap();
         std::fs::remove_file(&video).unwrap();

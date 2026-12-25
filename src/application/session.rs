@@ -2505,6 +2505,7 @@ impl CaptureSession {
             scale: self.scale,
             measure: self.chrome_measure.as_ref(),
             texts: self.texts,
+            picking: [self.texts.color_picking, self.texts.color_picked],
         }
     }
 

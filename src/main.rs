@@ -164,6 +164,7 @@ fn video_kit(settings: Rc<RegistrySettings>, fonts: Rc<Fonts>) -> Result<VideoKi
     Ok(VideoKit {
         settings: settings.clone(),
         studio: Rc::new(VideoFiles::new(settings.clone())),
+        choices: settings.clone(),
         edits: Rc::new(KeptEdits::new(settings)),
         plain: fonts,
         strong: Rc::new(Fonts::new(HEADING_FACE)?),

@@ -103,6 +103,7 @@ pub struct ColorLook<'a> {
     pub scale: Scale,
     pub measure: &'a dyn TextMeasure,
     pub texts: &'static Texts,
+    pub picking: [&'static str; 2],
 }
 
 struct Parts {
@@ -243,17 +244,19 @@ impl ColorLook<'_> {
         Size { width: self.scale.px(WIDTH), height: self.scale.px(HEIGHT) }
     }
 
-    pub fn part_at(&self, panel: Rect, at: Point) -> Option<ColorPart> {
+    pub fn places(&self, panel: Rect) -> [(ColorPart, Rect); 4] {
         let parts = self.parts(panel);
 
-        let places = [
+        [
             (ColorPart::Square, parts.square),
             (ColorPart::Hue, parts.hue_row),
             (ColorPart::Code, parts.code),
             (ColorPart::Pick, parts.pick),
-        ];
+        ]
+    }
 
-        places.into_iter().find(|(_, area)| area.contains(at)).map(|(part, _)| part)
+    pub fn part_at(&self, panel: Rect, at: Point) -> Option<ColorPart> {
+        self.places(panel).into_iter().find(|(_, area)| area.contains(at)).map(|(part, _)| part)
     }
 
     pub fn pick_area(&self, panel: Rect) -> Rect {
@@ -309,8 +312,8 @@ impl ColorLook<'_> {
 
     fn words(&self, picking: Picking, repaints: bool) -> &'static str {
         match (picking, repaints) {
-            (Picking::On, _) => self.texts.color_picking,
-            (Picking::Done, _) => self.texts.color_picked,
+            (Picking::On, _) => self.picking[0],
+            (Picking::Done, _) => self.picking[1],
             (Picking::Off, true) => self.texts.color_repaints,
             (Picking::Off, false) => self.texts.color_for_the_next,
         }
@@ -449,6 +452,7 @@ mod tests {
             scale: Scale::from_dpi(96),
             measure: &FixedWidth,
             texts: &PORTUGUESE,
+            picking: [PORTUGUESE.color_picking, PORTUGUESE.color_picked],
         }
     }
 

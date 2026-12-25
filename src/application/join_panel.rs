@@ -477,6 +477,7 @@ mod tests {
                 scale: Scale::from_dpi(dpi),
                 measure: &SixWide,
                 texts: texts(Language::Portuguese),
+                picking: [""; 2],
             },
         }
     }

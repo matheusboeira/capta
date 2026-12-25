@@ -5,6 +5,7 @@ use crate::{
         geometry::{Point, Rect, Size},
         image::Image,
         montage::{Clip, Drawing, INK_REACH},
+        shapes::Color,
     },
     infrastructure::{
         fonts::Fonts,
@@ -48,6 +49,13 @@ impl VideoPreview {
 
     pub fn picture(&self) -> &Frame {
         &self.picture
+    }
+
+    pub fn color_at(&self, at: Point) -> Option<Color> {
+        let Size { width, height } = self.clean.size();
+        let inside = Point { x: at.x.min(width - 1), y: at.y.min(height - 1) };
+
+        self.clean.pixel(inside).map(Color::from_bgra)
     }
 
     pub fn draw<'a>(&mut self, clips: impl Iterator<Item = &'a Clip>, fonts: &Fonts) -> Option<Rect> {
@@ -168,6 +176,18 @@ mod tests {
             size: 1,
             stay: Stay { from: 0, to: 1 },
         }
+    }
+
+    #[test]
+    fn a_color_comes_from_the_video_without_its_drawings_and_the_far_edge_is_the_last_pixel() {
+        let (video, fonts) = (noise(), Fonts::new(TEXT_FACE).unwrap());
+        let mut preview = VideoPreview::of(&video, Size { width: 283, height: 160 }).unwrap();
+        let covering = drawn(Stroke::Rectangle, Point { x: 40, y: 20 }, Point { x: 400, y: 200 });
+        preview.draw([covering].iter(), &fonts);
+        let pixel = |x: i32, y: i32| Some(Color::from_bgra(video.bgra_pixels[(y * VIDEO.width + x) as usize]));
+
+        assert_eq!(preview.color_at(Point { x: 40, y: 90 }), pixel(40, 90));
+        assert_eq!(preview.color_at(Point { x: VIDEO.width, y: VIDEO.height }), pixel(639, 361));
     }
 
     #[test]

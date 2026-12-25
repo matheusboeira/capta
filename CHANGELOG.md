@@ -19,6 +19,7 @@
 - **The recording panel shows about how many MB a minute each choice takes** and whether the microphone is on. The card shown at the end stays for 15 seconds.
 - **The long capture begins with a Start button**, going down, up or by hand, and says when the page stops.
 - **Copy, GIF and Save in the video editor show their progress on the button you clicked**, where a click cancels. At the end capta says the name of the file and opens its folder.
+- **The video editor has any color too.** The eighth circle opens the same panel as in a capture: mix the color, type its code or take it from the picture. The last one is shared with the captures.
 - **The settings say what each choice does.** Turning off the kept copies or drawings asks first, and says how many copies go to the Recycle Bin.
 - **A hotkey that cannot be used says why**: another program, another capta hotkey or the Snipping Tool, with a button to the Windows setting. Delete leaves an action with no hotkey.
 - **An update says it is downloading, and why it failed**, in the About tab.

@@ -1,3 +1,5 @@
+mod colors;
+
 use std::{
     mem,
     path::{Path, PathBuf},
@@ -5,7 +7,9 @@ use std::{
     sync::Arc,
 };
 
+use self::colors::{cursor_over_the_colors, part_of};
 use super::{
+    color_panel::{ColorPanel, ColorPart},
     picking::Grab,
     ports::{EditOrder, Film, FilmFacts, FilmNews, Recollection, ShrinkJob, Shrinking, TextMeasure, VideoStudio},
     tips::{name_and_key, tool_tip},
@@ -22,7 +26,7 @@ use crate::domain::{
     montage::{Clip, Drawing, Millis, Montage, SHORTEST_CUT, SHORTEST_STAY, Stay, clock_of, fine_clock_of, lanes},
     selection::{self, handle_at, handle_points, square_around},
     shapes::{Backing, Badge, Color, Extra, Extras, PALETTE, Stroke, Text, Tool},
-    styles::{Style, StyleChange, ToolStyles},
+    styles::{FIRST_OWN_COLOR, Style, StyleChange, ToolStyles},
     texts::Texts,
 };
 
@@ -64,6 +68,8 @@ pub enum Control {
     Close,
     Tool(usize),
     Color(usize),
+    AnyColor,
+    Colors(Option<ColorPart>),
     Size(usize),
     Delete,
     Undo,
@@ -95,6 +101,7 @@ pub enum Reaction {
     Close,
     Write,
     ShowInFolder,
+    TakeColor(Point),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,6 +136,7 @@ enum Drag {
     Grip { index: usize, grab: Grab, from: Point, start: Drawing },
     Stroke { stroke: Stroke, points: Vec<Point>, stay: Stay },
     Scroll { grab: i32, start: i32 },
+    Color,
 }
 
 struct Rendered {
@@ -174,6 +182,8 @@ pub struct VideoEditor {
     is_active: bool,
     tool: Option<Tool>,
     styles: ToolStyles,
+    colors: ColorPanel,
+    own_color: Color,
     picked: Option<usize>,
     is_retyping: bool,
     drag: Option<Drag>,
@@ -223,6 +233,8 @@ impl VideoEditor {
             is_active: true,
             tool: None,
             styles: ToolStyles::default(),
+            colors: ColorPanel::default(),
+            own_color: FIRST_OWN_COLOR,
             picked: None,
             is_retyping: false,
             drag: None,
@@ -518,8 +530,9 @@ impl VideoEditor {
         let layout = &self.layout;
         let tools = (0..TOOLS.len()).map(|index| (Control::Tool(index), layout.tool(index)));
         let colors = (0..PALETTE.len()).map(|index| (Control::Color(index), layout.color(TOOLS.len(), index)));
+        let any_color = (Control::AnyColor, layout.color(TOOLS.len(), PALETTE.len()));
         let sizes = (0..SIZES).map(|index| (Control::Size(index), layout.size_cell(TOOLS.len(), PALETTE.len(), index)));
-        let styles = colors.chain(sizes).filter(|_| self.has_styles());
+        let styles = colors.chain([any_color]).chain(sizes).filter(|_| self.has_styles());
         let delete = self.picked.map(|_| (Control::Delete, layout.foot(2)));
 
         tools
@@ -658,7 +671,14 @@ impl VideoEditor {
 
         let notice = self.notice_look().and_then(|look| look.button).map(|button| (button.form.control, button.area));
 
-        notice.into_iter().chain(self.window_buttons()).chain(self.column()).chain(whole).chain(row).collect()
+        self.color_places()
+            .into_iter()
+            .chain(notice)
+            .chain(self.window_buttons())
+            .chain(self.column())
+            .chain(whole)
+            .chain(row)
+            .collect()
     }
 
     fn zones(&self) -> Vec<(Control, Rect)> {
@@ -698,6 +718,10 @@ impl VideoEditor {
     pub fn cursor_at(&self, at: Point) -> Cursor {
         let control = self.control_at(at);
 
+        if self.takes_a_color_from(control) {
+            return Cursor::Crosshair;
+        }
+
         if let Some(grab) = self.grip_under(control, at) {
             return grab.cursor();
         }
@@ -709,6 +733,7 @@ impl VideoEditor {
             Some(Control::CutStart | Control::CutEnd | Control::BarStart(_) | Control::BarEnd(_)) => {
                 Cursor::ResizeHorizontal
             }
+            Some(Control::Colors(part)) => cursor_over_the_colors(part),
             Some(_) => Cursor::Hand,
         }
     }
@@ -721,6 +746,7 @@ impl VideoEditor {
         let hovered = at.and_then(|at| self.control_at(at));
         let has_changed = hovered != self.hovered;
         self.hovered = hovered;
+        self.colors.hover(part_of(hovered));
         self.is_tip_shown &= !has_changed;
 
         has_changed
@@ -749,6 +775,8 @@ impl VideoEditor {
             Control::Close => Some(texts.close),
             Control::Tool(index) => Some(self.tool_words(index)),
             Control::Color(index) => Some(texts.colors[index]),
+            Control::AnyColor => (!self.colors.is_open()).then_some(texts.any_color),
+            Control::Colors(Some(ColorPart::Pick)) => Some(words.color_from_video),
             Control::Size(index) => Some(texts.sizes[index]),
             Control::Delete => Some(words.delete),
             Control::Undo => Some(texts.undo),
@@ -784,6 +812,14 @@ impl VideoEditor {
             self.withdraw_the_warning();
         }
 
+        if self.takes_a_color_from(control) {
+            return Reaction::TakeColor(self.layout.on_the_video(at));
+        }
+
+        if !matches!(control, Some(Control::AnyColor | Control::Colors(_))) {
+            self.colors.close();
+        }
+
         if let Some((grab, index)) = self.grip_under(control, at).zip(self.picked) {
             self.hold_a_grip(index, grab, at);
             return Reaction::Repaint;
@@ -799,6 +835,8 @@ impl VideoEditor {
             Control::Close => return Reaction::Close,
             Control::Tool(index) => self.take_tool(TOOLS[index]),
             Control::Color(index) => self.choose_color(index),
+            Control::AnyColor => self.toggle_colors(),
+            Control::Colors(part) => self.press_colors(part, at),
             Control::Size(index) => self.choose_size(index),
             Control::Delete => self.delete(),
             Control::Undo => self.travel(History::undo),
@@ -865,11 +903,7 @@ impl VideoEditor {
 
     fn choose_color(&mut self, color: usize) {
         self.restyle(StyleChange { color: Some(PALETTE[color]), ..StyleChange::default() });
-
-        self.change_picked(|clip| Clip {
-            shape: Arc::from(clip.shape.recolored(PALETTE[color])),
-            ..clip.clone()
-        });
+        self.change_picked(|clip| recolored(clip, PALETTE[color]));
     }
 
     fn choose_size(&mut self, size: usize) {
@@ -1120,6 +1154,7 @@ impl VideoEditor {
                 self.drag = Some(Drag::Stroke { stroke: *stroke, points, stay: *stay });
             }
             Drag::Scroll { grab, start } => self.scroll_lanes_by(at.y - grab, *start),
+            Drag::Color => self.pull_color(at),
         }
     }
 
@@ -1257,6 +1292,7 @@ impl VideoEditor {
             return false;
         }
 
+        self.colors.let_go();
         self.bubble = None;
         self.pressed_at = None;
 
@@ -1298,6 +1334,7 @@ impl VideoEditor {
         };
 
         let next = self.montage().changing(index, |clip| Clip { shape, ..clip.clone() });
+        self.colors.close();
 
         match self.is_retyping {
             true => self.history.amend(next),
@@ -1312,6 +1349,10 @@ impl VideoEditor {
     pub fn key(&mut self, key: Key, modifiers: Modifiers) -> Reaction {
         if self.drag.is_some() {
             return Reaction::Nothing;
+        }
+
+        if self.key_on_colors(key) {
+            return Reaction::Repaint;
         }
 
         if key == Key::Escape {
@@ -1541,6 +1582,13 @@ impl ShrinkJob for Ready {
     }
 }
 
+fn recolored(clip: &Clip, color: Color) -> Clip {
+    Clip {
+        shape: Arc::from(clip.shape.recolored(color)),
+        ..clip.clone()
+    }
+}
+
 fn number_in(words: &str) -> Option<usize> {
     let digits: String = words.chars().filter(char::is_ascii_digit).take(LONGEST_NUMBER).collect();
 
@@ -1575,9 +1623,9 @@ pub mod tests {
     };
 
     const LENGTH: Millis = 24_000;
-    const NONE: Modifiers = Modifiers { is_control: false, is_shift: false };
-    const CONTROL: Modifiers = Modifiers { is_control: true, is_shift: false };
-    const MIDDLE: Point = Point { x: 640, y: 360 };
+    pub const NONE: Modifiers = Modifiers { is_control: false, is_shift: false };
+    pub const CONTROL: Modifiers = Modifiers { is_control: true, is_shift: false };
+    pub const MIDDLE: Point = Point { x: 640, y: 360 };
 
     struct HalfHeight;
 
@@ -1589,7 +1637,7 @@ pub mod tests {
 
     #[derive(Default)]
     pub struct Projector {
-        asked: RefCell<Vec<String>>,
+        pub asked: RefCell<Vec<String>>,
         orders: RefCell<Vec<EditOrder>>,
     }
 
@@ -1671,19 +1719,19 @@ pub mod tests {
         (VideoEditor::new(studio, film, footage, window, (fonts, texts(Language::Portuguese))), projector)
     }
 
-    fn drag(editor: &mut VideoEditor, from: Point, to: Point) {
+    pub fn drag(editor: &mut VideoEditor, from: Point, to: Point) {
         editor.press(from, NONE);
         editor.move_to(to, NONE);
         editor.release();
     }
 
-    fn center(editor: &VideoEditor, control: Control) -> Point {
+    pub fn center(editor: &VideoEditor, control: Control) -> Point {
         let mut places = editor.buttons().into_iter().chain(editor.zones());
 
         places.find(|(place, _)| *place == control).unwrap().1.center()
     }
 
-    fn press(editor: &mut VideoEditor, control: Control) {
+    pub fn press(editor: &mut VideoEditor, control: Control) {
         let at = center(editor, control);
         editor.press(at, NONE);
         editor.release();
@@ -1693,11 +1741,11 @@ pub mod tests {
         Point { x: at.x + (milliseconds * 48 / 1_000) as i32, y: at.y }
     }
 
-    fn with_an_arrow() -> VideoEditor {
+    pub fn with_an_arrow() -> VideoEditor {
         with_an_arrow_and_its_projector().0
     }
 
-    fn with_an_arrow_and_its_projector() -> (VideoEditor, Rc<Projector>) {
+    pub fn with_an_arrow_and_its_projector() -> (VideoEditor, Rc<Projector>) {
         let (mut editor, projector) = editor();
         editor.seek(4_000);
         editor.key(Key::A, NONE);

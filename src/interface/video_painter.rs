@@ -6,7 +6,7 @@ use windows::Win32::{
 };
 
 use super::{
-    chrome_painter::{rgb, with_viewport, write_centered, write_left},
+    chrome_painter::{ChromePainter, rgb, with_viewport, write_centered, write_left},
     picture_scene::{Shadow, cast_shadow},
 };
 use crate::{
@@ -69,6 +69,9 @@ const CELL_RADIUS: f32 = 8.0;
 const TRACE: Size = Size { width: 10, height: 2 };
 const TRACE_GAP: i32 = 3;
 const SWATCH_DOT: i32 = 14;
+const RAINBOW: f32 = 15.5;
+const RAINBOW_GAP: f32 = 1.25;
+const OWN_DOT: f32 = 8.5;
 const RING_GAP: i32 = 2;
 const RING_REACH: i32 = 4;
 const SIZE_DOTS: [f32; 3] = [4.0, 7.0, 11.0];
@@ -231,6 +234,7 @@ pub struct VideoPainter {
     pub strong: Rc<Fonts>,
     pub scale: Scale,
     pub colors: &'static Colors,
+    pub chrome: ChromePainter,
 }
 
 struct Brush<'a> {
@@ -398,6 +402,7 @@ impl VideoPainter {
         }
 
         self.paint_notice(&mut brush, editor);
+        editor.color_chrome().iter().for_each(|colors| self.chrome.paint_colors(brush.scene, origin, colors));
         self.paint_bubble(&mut brush, editor);
         self.paint_tip(&mut brush, editor);
     }
@@ -483,6 +488,7 @@ impl VideoPainter {
             match control {
                 Control::Tool(index) => self.paint_tool(brush, editor, index, area),
                 Control::Color(index) => self.paint_swatch(brush, editor, index, area),
+                Control::AnyColor => self.paint_rainbow(brush, editor, area),
                 Control::Size(index) => self.paint_size(brush, editor, index, area),
                 _ => self.paint_foot(brush, editor, control, area),
             }
@@ -519,14 +525,28 @@ impl VideoPainter {
     fn paint_swatch(&self, brush: &mut Brush, editor: &VideoEditor, index: usize, area: Rect) {
         let dot = centered_square(area, self.px(SWATCH_DOT));
 
-        if editor.chosen_color() == Some(PALETTE[index]) {
-            brush.fill(dot.inflated(self.px(RING_REACH)), CIRCLE, Tint::opaque(self.colors.chosen_icon));
-            brush.fill(dot.inflated(self.px(RING_GAP)), CIRCLE, Tint::opaque(self.colors.bar));
-        } else {
-            brush.fill(dot.inflated(self.px(1)), CIRCLE, SWATCH_EDGE);
+        match editor.chosen_color() == Some(PALETTE[index]) {
+            true => self.paint_ring(brush, dot),
+            false => brush.fill(dot.inflated(self.px(1)), CIRCLE, SWATCH_EDGE),
         }
 
         brush.fill(dot, CIRCLE, Tint::opaque(PALETTE[index]));
+    }
+
+    fn paint_ring(&self, brush: &mut Brush, dot: Rect) {
+        brush.fill(dot.inflated(self.px(RING_REACH)), CIRCLE, Tint::opaque(self.colors.chosen_icon));
+        brush.fill(dot.inflated(self.px(RING_GAP)), CIRCLE, Tint::opaque(self.colors.bar));
+    }
+
+    fn paint_rainbow(&self, brush: &mut Brush, editor: &VideoEditor, area: Rect) {
+        if editor.has_a_color_of_its_own() {
+            self.paint_ring(brush, centered_square(area, self.px(SWATCH_DOT)));
+        }
+
+        let mut canvas = brush.canvas();
+        canvas.fill_rainbow(area, self.exact(RAINBOW));
+        canvas.fill_circle(area, self.exact(OWN_DOT + 2.0 * RAINBOW_GAP), Tint::opaque(self.colors.bar));
+        canvas.fill_circle(area, self.exact(OWN_DOT), Tint::opaque(editor.shown_own_color()));
     }
 
     fn paint_size(&self, brush: &mut Brush, editor: &VideoEditor, index: usize, area: Rect) {
@@ -955,6 +975,7 @@ mod tests {
 
         let painter = VideoPainter {
             plain: fonts.clone(),
+            chrome: ChromePainter::new(fonts.clone(), Scale::from_dpi(96), Theme::Dark),
             strong: fonts,
             scale: Scale::from_dpi(96),
             colors: colors_for(Theme::Dark),

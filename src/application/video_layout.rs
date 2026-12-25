@@ -18,6 +18,7 @@ const DIVIDER: Size = Size { width: 26, height: 1 };
 const DIVIDER_MARGIN: i32 = 6;
 const SWATCH: i32 = 24;
 const SWATCHES_IN_A_ROW: usize = 2;
+const PANEL_GAP: i32 = 10;
 const SIZE_CELL: Size = Size { width: 26, height: 24 };
 const FOOT_CELL: i32 = 34;
 const PANEL_HEIGHT: i32 = 256;
@@ -188,6 +189,16 @@ impl EditorLayout {
         let left = (self.px(COLUMN) - SWATCHES_IN_A_ROW as i32 * side) / 2;
 
         Rect::sized(Point { x: left + column * side, y: top + row * side }, Size { width: side, height: side })
+    }
+
+    pub fn beside_the_column(&self, button: Rect, size: Size) -> Rect {
+        let gap = self.px(PANEL_GAP);
+        let corner = Point {
+            x: self.column().right + gap,
+            y: button.center().y - size.height / 2,
+        };
+
+        Rect::sized(corner, size).moved_inside(self.desk().deflated(gap))
     }
 
     pub fn size_cell(&self, tools: usize, colors: usize, index: usize) -> Rect {
