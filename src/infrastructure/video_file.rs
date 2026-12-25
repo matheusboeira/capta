@@ -1,6 +1,7 @@
 use std::{
     ffi::c_void,
     fs::DirEntry,
+    mem,
     path::{Path, PathBuf},
     ptr,
     rc::Rc,
@@ -62,6 +63,7 @@ const GIF_EXTENSION: &str = "gif";
 const QUEUED_FRAMES: usize = 8;
 const SPARE_FRAMES: usize = 1;
 const INTERRUPTED_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
+const RENAME_WAITS_MS: [u64; 5] = [0, 100, 200, 300, 400];
 const BYTES_PER_PIXEL: usize = 4;
 const HUNDRED_NANOSECONDS_PER_SECOND: i64 = 10_000_000;
 const NANOSECONDS_PER_UNIT: u128 = 100;
@@ -164,6 +166,27 @@ fn path_beside(video: &Path, suffix: &str, extension: &str) -> PathBuf {
     let stem = video.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
 
     screenshots::free_path_ending_in(folder, &format!("{stem}{suffix}"), extension, |_| false)
+}
+
+fn put_in_place(unfinished: &Path, path: &Path) -> Option<PathBuf> {
+    let is_renamed = RENAME_WAITS_MS.into_iter().any(|wait| {
+        thread::sleep(Duration::from_millis(wait));
+
+        std::fs::rename(unfinished, path).is_ok()
+    });
+
+    if is_renamed { Some(path.to_path_buf()) } else { copied_beside(unfinished, path) }
+}
+
+fn copied_beside(unfinished: &Path, path: &Path) -> Option<PathBuf> {
+    let copy = path_beside(path, "", &path.extension()?.to_string_lossy());
+    let copied = std::fs::copy(unfinished, &copy);
+
+    if copied.is_err() {
+        let _ = std::fs::remove_file(&copy);
+    }
+
+    copied.is_ok().then_some(copy)
 }
 
 fn recordings_folder(chosen: Option<PathBuf>) -> Result<PathBuf> {
@@ -316,10 +339,11 @@ impl VideoTake for Mp4Take {
     }
 
     fn finish(mut self: Box<Self>) -> Option<PathBuf> {
-        let written = self.end();
-        let moved = written && std::fs::rename(&self.unfinished, &self.path).is_ok();
+        if !self.end() {
+            return None;
+        }
 
-        moved.then(|| self.path.clone())
+        put_in_place(&self.unfinished, &self.path).or_else(|| Some(mem::take(&mut self.unfinished)))
     }
 
     fn discard(self: Box<Self>) {}
@@ -400,11 +424,8 @@ impl ShrinkJob for RenderJob {
             return Shrinking::Working(self.done.load(Ordering::Relaxed) as f32 / PROGRESS_STEPS as f32);
         }
 
-        let written = self.end();
-        let outcome = match written && std::fs::rename(&self.unfinished, &self.path).is_ok() {
-            true => Shrinking::Done(self.path.clone()),
-            false => Shrinking::Failed,
-        };
+        let file = self.end().then(|| put_in_place(&self.unfinished, &self.path)).flatten();
+        let outcome = file.map_or(Shrinking::Failed, Shrinking::Done);
 
         self.outcome = Some(outcome.clone());
 
@@ -553,20 +574,23 @@ impl MediaFoundation {
         let duration = frame_duration(plan.frames_per_second);
         let mut end = 0;
 
-        let written = reel.arriving.iter().all(|shot| {
+        for shot in reel.arriving.iter() {
             let at = in_hundred_nanoseconds(shot.at);
             let heard = reel.soundtrack.as_mut().map(|soundtrack| soundtrack.follow(at));
             end = at + duration;
 
-            let is_written = self.write_shot(&tape, plan, &shot).and_then(|_| self.write_sound(&tape, heard)).is_ok();
-            let _ = reel.encoded.try_send(shot.pixels);
+            if self.write_shot(&tape, plan, &shot).and_then(|_| self.write_sound(&tape, heard)).is_err() {
+                break;
+            }
 
-            is_written
-        });
+            let _ = reel.encoded.try_send(shot.pixels);
+        }
 
         let rest = reel.soundtrack.as_mut().map(|soundtrack| soundtrack.end(end));
 
-        written && self.write_sound(&tape, rest).is_ok() && unsafe { tape.writer.Finalize() }.is_ok()
+        let _ = self.write_sound(&tape, rest);
+
+        unsafe { tape.writer.Finalize() }.is_ok()
     }
 
     fn shrink(&self, order: &ShrinkOrder, target: &Path, progress: &Progress) -> bool {
@@ -1048,6 +1072,8 @@ pub fn in_hundred_nanoseconds(at: Duration) -> i64 {
 
 #[cfg(test)]
 pub mod tests {
+    use std::os::windows::fs::OpenOptionsExt;
+
     use super::*;
 
     use crate::domain::{
@@ -1140,6 +1166,142 @@ pub mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
 
         assert_eq!(left, [false, true, true, true]);
+    }
+
+    const VIDEO: &[u8] = b"a whole video";
+    const SHARES_READING: u32 = 1;
+    const SHARES_NOTHING: u32 = 0;
+
+    fn folder_of(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("capta-take-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+
+        folder
+    }
+
+    fn written_take(folder: &Path) -> Box<Mp4Take> {
+        let path = folder.join("video.mp4");
+        let unfinished = screenshots::unfinished_copy_of(&path);
+        std::fs::write(&unfinished, VIDEO).unwrap();
+
+        Box::new(Mp4Take {
+            sound: None,
+            size: SMALL,
+            frames_per_second: 30,
+            opened: mpsc::channel().1,
+            is_open: true,
+            frames: None,
+            spare: mpsc::channel().1,
+            writer: Some(thread::spawn(|| true)),
+            unfinished,
+            path,
+        })
+    }
+
+    fn held(file: &Path, share: u32) -> std::fs::File {
+        std::fs::OpenOptions::new().read(true).share_mode(share).open(file).unwrap()
+    }
+
+    #[test]
+    fn a_finished_recording_takes_its_name_and_a_discarded_one_is_deleted() {
+        let folder = folder_of("named");
+        let video = written_take(&folder).finish().unwrap();
+        let written = std::fs::read(&video).unwrap();
+        std::fs::remove_file(&video).unwrap();
+        written_take(&folder).discard();
+        let left = std::fs::read_dir(&folder).unwrap().count();
+        std::fs::remove_dir_all(&folder).unwrap();
+
+        assert_eq!((video, written.as_slice()), (folder.join("video.mp4"), VIDEO));
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn a_recording_another_program_holds_for_a_moment_still_takes_its_name() {
+        let folder = folder_of("held");
+        let take = written_take(&folder);
+        let holder = held(&take.unfinished, SHARES_READING);
+
+        let letting_go = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            drop(holder);
+        });
+
+        let video = take.finish();
+        letting_go.join().unwrap();
+        let left = std::fs::read_dir(&folder).unwrap().count();
+        std::fs::remove_dir_all(&folder).unwrap();
+
+        assert_eq!((video, left), (Some(folder.join("video.mp4")), 1));
+    }
+
+    #[test]
+    fn a_recording_refused_its_name_is_copied_beside_it() {
+        let folder = folder_of("refused");
+        std::fs::create_dir(folder.join("video.mp4")).unwrap();
+        let video = written_take(&folder).finish();
+        let written = video.as_ref().and_then(|video| std::fs::read(video).ok());
+        let left = std::fs::read_dir(&folder).unwrap().count();
+        std::fs::remove_dir_all(&folder).unwrap();
+
+        assert_eq!((video, written.as_deref()), (Some(folder.join("video (2).mp4")), Some(VIDEO)));
+        assert_eq!(left, 2);
+    }
+
+    #[test]
+    fn a_recording_that_can_be_neither_renamed_nor_copied_stays_where_it_is() {
+        let folder = folder_of("locked");
+        let take = written_take(&folder);
+        let unfinished = take.unfinished.clone();
+        let holder = held(&unfinished, SHARES_NOTHING);
+        let video = take.finish();
+        drop(holder);
+        let written = std::fs::read(&unfinished).ok();
+        let left = std::fs::read_dir(&folder).unwrap().count();
+        std::fs::remove_dir_all(&folder).unwrap();
+
+        assert_eq!((video, written.as_deref(), left), (Some(unfinished), Some(VIDEO), 1));
+    }
+
+    #[test]
+    #[ignore]
+    fn what_was_recorded_before_a_failed_write_can_still_be_played() {
+        const FAILED: u64 = 45;
+
+        let folder = folder_of("broken");
+        let video = folder.join("video.mp4");
+        let (frames, arriving) = mpsc::sync_channel(QUEUED_FRAMES);
+        let reel = Reel {
+            arriving,
+            encoded: mpsc::sync_channel(SPARE_FRAMES).0,
+            is_ready: mpsc::channel().0,
+            soundtrack: None,
+        };
+        let (plan, target) = (Settings::default().recording_plan(SMALL), video.clone());
+        let writer = thread::spawn(move || write_video(plan, &target, reel));
+
+        for frame in 0..=FAILED {
+            let pixels = [(SMALL.width * SMALL.height) as usize, 0][usize::from(frame == FAILED)];
+            let shot = Shot {
+                pixels: vec![0xFF80_8080; pixels],
+                at: Duration::from_millis(frame * 1_000 / 30),
+            };
+            frames.send(shot).unwrap();
+        }
+
+        drop(frames);
+        let is_written = writer.join().unwrap();
+
+        let shown = with_media_foundation(|foundation| {
+            let (reader, _) = foundation.open_reader(&video).unwrap();
+
+            std::iter::from_fn(|| foundation.read_frame(&reader, SMALL).unwrap()).count()
+        });
+
+        std::fs::remove_dir_all(&folder).unwrap();
+
+        assert_eq!((is_written, shown as u64), (true, FAILED));
     }
 
     fn tone_after_the_cue(at: u64) -> Heard {
