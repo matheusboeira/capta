@@ -12,6 +12,7 @@ import {
   remember,
   removePicked,
   restyle,
+  searchDetails,
   session,
   startOver,
   stepBack,
@@ -28,6 +29,7 @@ const CONFIRMATION_TIME = 1100;
 const SMALLEST_SIDE = 12;
 const PIXEL = 1 / PICTURE_SCALE;
 const LONG_STEP = 10;
+const FOUND_NOTICES = ["foundNone", "foundOne"];
 
 let copied = null;
 let confirmationEnd;
@@ -152,6 +154,14 @@ export function chooseStyle(property, value) {
   restyle(property, value);
   placeTyping();
   refreshTools();
+}
+
+export function findDetails() {
+  searchDetails();
+  refreshTools();
+
+  const { length } = visibleDetails();
+  showNotice(FOUND_NOTICES[length] ?? "found", length);
 }
 
 export function hideAllDetails() {

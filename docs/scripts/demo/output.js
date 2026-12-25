@@ -35,9 +35,9 @@ export async function copyWords(words) {
   await tryToCopy(() => navigator.clipboard.writeText(words));
 }
 
-export function showNotice(name) {
+export function showNotice(name, count) {
   const isGood = name === "saved" || name === "textCopied";
-  toast.innerHTML = `${isGood ? icon("check") : ""}<span>${translate(NOTICES[name])}</span>`;
+  toast.innerHTML = `${isGood ? icon("check") : ""}<span>${translate(NOTICES[name]).replace("{}", count)}</span>`;
   toast.classList.add("show");
   clearTimeout(noticeEnd);
   noticeEnd = setTimeout(() => toast.classList.remove("show"), NOTICE_TIME);

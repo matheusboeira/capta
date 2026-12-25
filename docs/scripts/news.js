@@ -11,6 +11,82 @@ const CATEGORIES = {
 
 const RELEASES = [
   {
+    version: "0.16.0",
+    date: { pt: "25 de dezembro de 2026", en: "December 25, 2026" },
+    changes: [
+      {
+        category: "keep",
+        text: {
+          pt: "<b>Copiar o texto erra muito menos</b>: o capta baixa um leitor próprio (9 MB) e lê com ele no seu computador. Chinês, japonês, coreano, russo, grego, tailandês e árabe são extras, na aba Texto.",
+          en: "<b>Copy the text makes far fewer mistakes</b>: capta downloads a reader of its own (9 MB) and reads with it on your computer. Chinese, Japanese, Korean, Russian, Greek, Thai and Arabic are extras, in the Text tab.",
+        },
+      },
+      {
+        category: "keep",
+        text: {
+          pt: "<b>Ver o texto antes de copiar</b>: a captura fica aberta, e um cartão ao lado da área mostra o que foi lido.",
+          en: "<b>See the text before copying it</b>: the capture stays open, and a card beside the area shows what was read.",
+        },
+      },
+      {
+        category: "draw",
+        text: {
+          pt: "<b>Procurar dados só quando você pede</b>: no Pixelar, um botão procura CPF, telefone, cartão e e-mail e diz quantos achou. Confira sempre antes de enviar.",
+          en: "<b>Personal data is searched for only when you ask</b>: in Pixelate, a button looks for CPF numbers, phones, cards and e-mails and says how many it found. Always check before you send.",
+        },
+      },
+      {
+        category: "draw",
+        text: {
+          pt: "<b>Clicar fora de um texto só termina o texto</b>, sem criar outro. Ctrl+clique já cria o próximo.",
+          en: "<b>A click away from a text only ends it</b>, with no new one there. Ctrl+click places the next at once.",
+        },
+      },
+      {
+        category: "app",
+        text: {
+          pt: '<b>Janelas redesenhadas</b>, nos mesmos tons da barra da captura, com "Salvar e fechar" quando algo não foi salvo.',
+          en: '<b>Redesigned windows</b>, in the same grays as the bar of a capture, with "Save and close" when something is unsaved.',
+        },
+      },
+      {
+        category: "capture",
+        text: {
+          pt: "<b>Lupa nova sob o ponteiro</b>: com mira, a cor ao lado do código e a posição embaixo.",
+          en: "<b>A new magnifier under the pointer</b>: with a crosshair, the color beside its code and the position below.",
+        },
+      },
+      {
+        category: "keep",
+        text: {
+          pt: "<b>Pin com os botões do lado de fora</b>, para não cobrir a imagem.",
+          en: "<b>The buttons of a pin stand outside it</b>, so they no longer cover the picture.",
+        },
+      },
+      {
+        category: "keep",
+        text: {
+          pt: "<b>Desfazer ao apagar uma captura</b>, por 6 segundos, na janela Capturas.",
+          en: "<b>Undo after deleting a capture</b>, for 6 seconds, in the Captures window.",
+        },
+      },
+      {
+        category: "record",
+        text: {
+          pt: "<b>Qualquer cor no editor de vídeo</b>: misture, digite o código ou pegue da imagem.",
+          en: "<b>Any color in the video editor</b>: mix it, type its code or take it from the picture.",
+        },
+      },
+      {
+        category: "record",
+        text: {
+          pt: "<b>Clique no ícone vermelho da bandeja</b> para parar a gravação e salvar.",
+          en: "<b>Click the red tray icon</b> to stop the recording and save it.",
+        },
+      },
+    ],
+  },
+  {
     version: "0.15.2",
     date: { pt: "24 de dezembro de 2026", en: "December 24, 2026" },
     changes: [
@@ -102,54 +178,6 @@ const RELEASES = [
         text: {
           pt: "<b>A barra mostra a espessura</b> do desenho escolhido, e não a última usada.",
           en: "<b>The bar shows the thickness</b> of the drawing you pick, not the one used last.",
-        },
-      },
-    ],
-  },
-  {
-    version: "0.15.0",
-    date: { pt: "23 de dezembro de 2026", en: "December 23, 2026" },
-    changes: [
-      {
-        category: "app",
-        text: {
-          pt: "<b>As atualizações se instalam sozinhas</b> quando nenhuma janela do capta está aberta. A opção liga também para quem a tinha desligada, e pode ser desligada na aba Sobre.",
-          en: "<b>Updates install by themselves</b> while no capta window is open. This turns on also where it was off, and can be turned off in the About tab.",
-        },
-      },
-      {
-        category: "record",
-        text: {
-          pt: "<b>GIF da gravação</b> de até 1 minuto, no cartão da gravação e no editor, com o corte e os desenhos. Vai sem som.",
-          en: "<b>GIF of a recording</b> up to 1 minute long, from its card and from the editor, with the cut and the drawings. It has no sound.",
-        },
-      },
-      {
-        category: "capture",
-        text: {
-          pt: "<b>QR code na área</b>: o capta mostra para onde vai o link, ou quem recebe o Pix e o valor, antes de você abrir ou copiar.",
-          en: "<b>QR code in the area</b>: capta shows where the link goes, or the payee and value of a Pix, before you open or copy it.",
-        },
-      },
-      {
-        category: "draw",
-        text: {
-          pt: "<b>Fundo da captura</b> com D, num pin ou numa captura com rolagem: cor ou degradê, margem, cantos, sombra e formato.",
-          en: "<b>Capture background</b> with D, on a pin or a scrolling capture: a color or a gradient, margin, corners, shadow and format.",
-        },
-      },
-      {
-        category: "draw",
-        text: {
-          pt: "<b>Qualquer cor nos desenhos</b>: misture, digite o código ou pegue da captura com o conta-gotas.",
-          en: "<b>Draw in any color</b>: mix it, type its code or take it from the capture with the eyedropper.",
-        },
-      },
-      {
-        category: "capture",
-        text: {
-          pt: "<b>Telas com HDR</b> saem com as cores certas na captura e na gravação.",
-          en: "<b>HDR screens</b> come out in the right colors, captured or recorded.",
         },
       },
     ],

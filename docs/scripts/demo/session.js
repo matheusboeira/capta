@@ -1,5 +1,5 @@
 import { flatColorOf, movedDrawing, restyledDrawing } from "./drawings.js";
-import { SCREEN } from "./geometry.js";
+import { SCREEN, encloses } from "./geometry.js";
 import { privateDetailsIn } from "./reading.js";
 import { TOOLS } from "./texts.js";
 
@@ -46,6 +46,7 @@ export function startOver() {
     tool: null,
     isLocked: false,
     ratio: null,
+    searched: null,
   });
 }
 
@@ -119,7 +120,15 @@ export function restyle(property, value) {
   changePicked((drawing) => restyledDrawing(drawing, property, value));
 }
 
+export function searchDetails() {
+  session.searched = session.area;
+}
+
 export function visibleDetails() {
+  if (!session.searched || !encloses(session.searched, session.area)) {
+    return [];
+  }
+
   const names = session.drawings.map((drawing) => drawing.name);
 
   return privateDetailsIn(session.area).filter((detail) => !names.includes(detail.name));

@@ -41,6 +41,7 @@ export const ACTIONS = {
   close: named("Fechar", "Close", "Esc"),
   background: named("Fundo no texto", "Text background"),
   delete: named("Apagar", "Delete", "Del"),
+  findDetails: named("Procurar dados", "Find details"),
   hideDetails: named("Esconder os dados", "Hide the details"),
   lock: named("Travar a área (não move nem redimensiona)", "Lock the area (no moving or resizing)"),
   unlock: named("Destravar a área", "Unlock the area"),
@@ -71,6 +72,18 @@ export const HINTS = {
 export const NOTICES = {
   copied: named("Copiada", "Copied"),
   textCopied: named("Texto copiado", "Text copied"),
+  foundNone: named(
+    "Nenhum dado sensível encontrado. Confira antes de enviar.",
+    "No sensitive details found. Check before you send.",
+  ),
+  foundOne: named(
+    "1 dado sensível encontrado. Confira se falta algum.",
+    "1 sensitive detail found. Check if any is missing.",
+  ),
+  found: named(
+    "{} dados sensíveis encontrados. Confira se falta algum.",
+    "{} sensitive details found. Check if any is missing.",
+  ),
   noText: named("Nenhum texto nesta área", "No text in this area"),
   saved: named(
     "PNG baixado · no app vai para Imagens\\Capturas de tela",

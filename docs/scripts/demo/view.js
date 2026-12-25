@@ -32,7 +32,24 @@ const GRIPS = [
   { across: 0.5, down: 1, cursor: "ns" },
   { across: 1, down: 1, cursor: "nwse" },
 ];
-const GRIP_SIZES = { ns: [12, 6], ew: [6, 12], nwse: [8, 8], nesw: [8, 8] };
+const GRIP_DOT = [
+  [13, 13, "rgba(0,0,0,.12)"],
+  [11.5, 11.5, "rgba(0,0,0,.13)"],
+  [10, 10, "#fff"],
+  [8, 8, BLUE],
+];
+const GRIP_LAYERS = {
+  ns: [
+    [18, 8, BLUE],
+    [16, 6, "#fff"],
+  ],
+  ew: [
+    [8, 18, BLUE],
+    [6, 16, "#fff"],
+  ],
+  nwse: GRIP_DOT,
+  nesw: GRIP_DOT,
+};
 
 const context = screen.getContext("2d");
 const hint = document.querySelector("#hint");
@@ -275,10 +292,10 @@ function paintBox({ x, y, width, height }) {
 }
 
 function paintGrip({ x, y, cursor }) {
-  const [width, height] = GRIP_SIZES[cursor].map((side) => side / scale);
-  const handle = { x: x - width / 2, y: y - height / 2, width, height };
-  fillRounded(context, handle, 4 / scale, "#fff");
-  strokeRounded(context, handle, 4 / scale, BLUE, 1.5 / scale);
+  GRIP_LAYERS[cursor].forEach(([across, down, color]) => {
+    const [width, height] = [across / scale, down / scale];
+    fillRounded(context, { x: x - width / 2, y: y - height / 2, width, height }, Math.min(width, height) / 2, color);
+  });
 }
 
 function placeChrome() {

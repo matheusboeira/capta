@@ -69,7 +69,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings. For the sin
 **Keep**
 
 - Copy it, or save a PNG or JPEG to `Pictures\Screenshots`
-- Copy the text in the area, read by capta's own reader, which makes far fewer mistakes than Windows, mostly in code. capta downloads it by itself (9 MB) the first time it opens, and Windows reads until it is there. Chinese, Japanese, Korean, Russian, Greek, Thai and Arabic are extra downloads in the settings. Nothing you capture leaves the computer
+- Copy the text in the area, after seeing what was read beside it. capta's own reader makes far fewer mistakes than Windows, mostly in code. capta downloads it by itself (9 MB) the first time it opens, and Windows reads until it is there. Chinese, Japanese, Korean, Russian, Greek, Thai and Arabic are extra downloads in the settings. Nothing you capture leaves the computer
 - Pin it on top of every window, then zoom up to 400% or draw on it there
 - Pin an image from the clipboard or from a file
 - Drag the thumbnail that stays in the corner for 5 seconds into a chat or a folder
@@ -78,7 +78,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings. For the sin
 
 **The app**
 
-- One `capta.exe` of about 3 MB, using about 2 MB of memory while it waits
+- One `capta.exe` of about 3.5 MB, using about 2 MB of memory while it waits
 - Light and dark, in English and Brazilian Portuguese
 - Updates itself while no window of it is open, and checks each download's signature first. You can turn it off in the settings
 

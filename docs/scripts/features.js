@@ -30,16 +30,16 @@ const FEATURES = [
     illustration: "hide",
     title: { pt: "Esconda dados antes de enviar", en: "Hide data before you send" },
     about: {
-      pt: "Com o Pixelar, e-mail, telefone, cartão e CPF ganham contorno. Um clique esconde cada um, ou todos de uma vez. Confira antes de enviar.",
-      en: "With Pixelate, e-mails, phones, cards and CPF numbers get an outline. One click hides each, or all at once. Check before you send.",
+      pt: 'No Pixelar, "Procurar dados" contorna e-mail, telefone, cartão e CPF. Um clique esconde cada um, ou todos de uma vez. Pode faltar algum: confira antes de enviar.',
+      en: 'In Pixelate, "Find details" outlines e-mails, phones, cards and CPF numbers. One click hides each, or all at once. It can miss some: check before you send.',
     },
   },
   {
     illustration: "pin",
     title: { pt: "Fixe na tela e copie o texto", en: "Pin it and copy its text" },
     about: {
-      pt: "F deixa a captura por cima das janelas, com zoom até 400%. Ctrl+Shift+C copia o texto da área. O histórico guarda as últimas 50.",
-      en: "F keeps the capture above every window, with zoom up to 400%. Ctrl+Shift+C copies the text in the area. The history keeps the last 50.",
+      pt: "F deixa a captura por cima das janelas, com zoom até 400%. Ctrl+Shift+C lê o texto da área e mostra antes de copiar. O histórico guarda as últimas 50.",
+      en: "F keeps the capture above every window, with zoom up to 400%. Ctrl+Shift+C reads the text in the area and shows it before copying. The history keeps the last 50.",
     },
   },
   {

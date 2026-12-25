@@ -2,7 +2,7 @@ import { icon } from "../icons.js";
 import { translate } from "../language.js";
 import { COLORS } from "./drawings.js";
 import { PICTURE_SCALE } from "./desktop.js";
-import { FAMILIES, currentStyle, familyOf, isEffect, isPickedInHand, session } from "./session.js";
+import { FAMILIES, currentStyle, familyOf, isEffect, isPickedInHand, session, visibleDetails } from "./session.js";
 import { ACTIONS, COLOR_NAMES, NOTICES, SIZE_NAMES, SIZE_PANEL, TOOLS } from "./texts.js";
 
 export const RATIOS = [null, [1, 1], [4, 3], [16, 9], [21, 9]];
@@ -181,9 +181,10 @@ function optionsEnd() {
   const { name, key } = { name: translate(TOOLS[session.tool]), key: TOOLS[session.tool].key };
 
   if (session.tool === "pixelate") {
-    const text = `<span class="word">${translate(ACTIONS.hideDetails)}</span>`;
+    const action = visibleDetails().length > 0 ? "hideDetails" : "findDetails";
+    const text = `<span class="word">${translate(ACTIONS[action])}</span>`;
 
-    return button("hideDetails", text, ACTIONS.hideDetails, "hide-all");
+    return button(action, text, ACTIONS[action], "hide-all");
   }
 
   return `<span class="title">${name}${isPickedInHand() ? "" : `<kbd>${key}</kbd>`}</span>`;
