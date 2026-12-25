@@ -46,14 +46,15 @@ pub fn blurred(source: Source<'_>, blurring: Blurring, wanted: Rect) -> Vec<u32>
     }
 
     let window = shown.inflated(PASSES * radius).intersection(area).unwrap_or(shown);
-    let mut plane = Plane { pixels: cut(source, window), width: window.width() as usize };
+    let mut plane = Plane {
+        pixels: source.blurred_across(window, radius),
+        width: window.width() as usize,
+    };
     let mut spare = vec![0; plane.pixels.len()];
 
-    for blur in [Plane::across, Plane::down] {
-        for _ in 0..PASSES {
-            blur(&plane, radius, &mut spare);
-            std::mem::swap(&mut plane.pixels, &mut spare);
-        }
+    for _ in 0..PASSES {
+        plane.down(radius, &mut spare);
+        std::mem::swap(&mut plane.pixels, &mut spare);
     }
 
     if shown == window {
@@ -65,20 +66,31 @@ pub fn blurred(source: Source<'_>, blurring: Blurring, wanted: Rect) -> Vec<u32>
     cut(source, shown.translated(window.origin().opposite()))
 }
 
+impl Source<'_> {
+    fn blurred_across(self, window: Rect, radius: i32) -> Vec<u32> {
+        let width = window.width() as usize;
+        let mut pixels = vec![0; window.pixel_count() as usize];
+
+        each_band(&mut pixels, width, PASSES as usize * window.pixel_count() as usize, |first, band| {
+            let mut lanes = Vec::with_capacity(width + 2 * radius as usize);
+
+            for (row, blurred) in (window.top + first..).zip(band.chunks_exact_mut(width)) {
+                let start = (row * self.width + window.left) as usize;
+                blurred.copy_from_slice(&self.pixels[start..start + width]);
+                (0..PASSES).for_each(|_| blur_line(blurred, &mut lanes, radius));
+            }
+        });
+
+        pixels
+    }
+}
+
 impl Plane {
     fn row(&self, index: i32) -> &[u32] {
         let last = (self.pixels.len() / self.width) as i32 - 1;
         let start = index.clamp(0, last) as usize * self.width;
 
         &self.pixels[start..start + self.width]
-    }
-
-    fn across(&self, radius: i32, blurred: &mut [u32]) {
-        each_band(blurred, self.width, self.pixels.len(), |first, band| {
-            for (row, blurred) in (first..).zip(band.chunks_exact_mut(self.width)) {
-                blur_line(self.row(row), blurred, radius);
-            }
-        });
     }
 
     fn down(&self, radius: i32, blurred: &mut [u32]) {
@@ -129,15 +141,17 @@ impl Averaging {
     }
 }
 
-fn blur_line(line: &[u32], blurred: &mut [u32], radius: i32) {
+fn blur_line(line: &mut [u32], lanes: &mut Vec<u64>, radius: i32) {
     let (averaging, span) = (Averaging::over(radius), 2 * radius as usize + 1);
     let beyond = |edge: Option<&u32>| iter::repeat_n(spread(edge.copied().unwrap_or(OPAQUE)), radius as usize);
-    let inside = line.iter().map(|pixel| spread(*pixel));
-    let lanes: Vec<u64> = beyond(line.first()).chain(inside).chain(beyond(line.last())).collect();
-    let moves = lanes[span..].iter().zip(&lanes).map(|(entering, leaving)| (*entering, *leaving));
+    lanes.clear();
+    lanes.extend(beyond(line.first()));
+    lanes.extend(line.iter().map(|pixel| spread(*pixel)));
+    lanes.extend(beyond(line.last()));
+    let moves = lanes[span..].iter().zip(&*lanes).map(|(entering, leaving)| (*entering, *leaving));
     let mut sum: u64 = lanes[..span].iter().sum();
 
-    for (pixel, (entering, leaving)) in blurred.iter_mut().zip(moves.chain(iter::once((0, 0)))) {
+    for (pixel, (entering, leaving)) in line.iter_mut().zip(moves.chain(iter::once((0, 0)))) {
         *pixel = averaging.of(sum);
         sum = sum + entering - leaving;
     }

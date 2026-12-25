@@ -1057,15 +1057,23 @@ impl Overlay {
     }
 
     fn scroll_to(&self, window: HWND, viewport: Viewport) -> Outcome {
-        if self.viewport.replace(viewport) == viewport {
+        if !self.look_through(window, viewport) {
             return Outcome::Handled;
+        }
+
+        self.follow_modifiers(window)
+    }
+
+    fn look_through(&self, window: HWND, viewport: Viewport) -> bool {
+        if self.viewport.replace(viewport) == viewport {
+            return false;
         }
 
         self.session.borrow_mut().look_through(viewport);
         self.header.show_zoom(viewport.percent());
         let _ = unsafe { InvalidateRect(Some(window), None, false) };
 
-        self.follow_modifiers(window)
+        true
     }
 
     fn change(&self, window: HWND, change: impl FnOnce(&mut CaptureSession)) -> Outcome {
@@ -1360,7 +1368,11 @@ impl Overlay {
     }
 
     fn compose(&self, dirty: Rect, shown: &Shown) -> Result<Frame> {
-        let under = PictureScene { viewport: self.viewport.get(), desk: self.desk };
+        let under = PictureScene {
+            viewport: self.viewport.get(),
+            desk: self.desk,
+            scenery: shown.sheet.plain_scenery(&shown.drawings),
+        };
 
         let mut scene = under.compose(dirty, |area| self.picture_part(area, shown))?;
         self.reading.paint(&mut scene, dirty.origin(), self.viewport.get());
@@ -1401,8 +1413,8 @@ impl Overlay {
         let nothing = Rect::sized(origin, Size::default());
         let hole = session.lit_area().and_then(|lit| lit.intersection(area)).unwrap_or(nothing);
 
-        if sheet.scenery.is_some() {
-            part.fill(area, origin, self.desk);
+        for band in sheet.scenery.iter().flat_map(|scenery| area.without(&[scenery.canvas()])) {
+            part.fill(band, origin, self.desk);
         }
 
         sheet.lay(&mut part, origin, hole, std::convert::identity);

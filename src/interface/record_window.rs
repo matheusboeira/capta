@@ -8,10 +8,6 @@ use std::{
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
-        Graphics::Gdi::{
-            BeginPaint, DC_BRUSH, EndPaint, FillRect, GetStockObject, HBRUSH, InvalidateRect, PAINTSTRUCT,
-            SetDCBrushColor, UpdateWindow,
-        },
         UI::{
             HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::{
@@ -22,7 +18,7 @@ use windows::{
                 PM_REMOVE, PeekMessageW, PostMessageW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE,
                 SWP_NOZORDER, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, WM_APP, WM_CAPTURECHANGED,
                 WM_DESTROY, WM_DRAWITEM, WM_ENDSESSION, WM_ENTERIDLE, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP,
-                WM_MEASUREITEM, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_TIMER, WNDCLASS_STYLES,
+                WM_MEASUREITEM, WM_MOUSEMOVE, WM_SETCURSOR, WM_TIMER, WNDCLASS_STYLES,
             },
         },
     },
@@ -32,9 +28,10 @@ use windows::{
 use super::{
     RECORD_HOTKEY,
     chrome_painter::{ChromePainter, record_ring},
-    floating_window::{Surface, create_layered_window, create_window, present, present_faded, register, shadow_room},
+    floating_window::{
+        Surface, create_layered_window, create_layered_window_of, present, present_faded, register, shadow_room,
+    },
     messages::{WM_MOUSELEAVE, ask_for_leave_notice, point_from, show_cursor},
-    scroll_window::keep_only_the_edge,
     video_card::{self, Recorded},
     video_editor_window::VideoKit,
     window_state::{self, Message},
@@ -49,7 +46,7 @@ use crate::{
         scrolling::Tick,
     },
     domain::{
-        geometry::{Point, Rect, Scale, Size},
+        geometry::{Point, Rect, Scale},
         input::Cursor,
         selection::{Drag, handle_at},
         settings::{RecordingOptions, Settings, Switch},
@@ -60,19 +57,21 @@ use crate::{
         chrome_canvas::CIRCLE,
         clipboard,
         fonts::Fonts,
+        frame::Frame,
         frame_clock::FrameClock,
         keys,
         popup_menu::{self, Menu},
         recorder::{self, MICROPHONE_MISSING, RECORDING_ENDED, RECORDING_FAILED, RECORDING_STARTED},
         screen_areas,
         theme::system_theme,
-        window_frame::wait_for_the_next_frame,
+        window_frame::{show_layered, wait_for_the_next_frame},
     },
 };
 
 pub const PANEL_CLASS: PCWSTR = w!("capta.record");
 
 const RING_CLASS: PCWSTR = w!("capta.record.ring");
+const RING_SIDES: usize = 4;
 const TIP_CLASS: PCWSTR = w!("capta.record.tip");
 const NO_CLASS_STYLE: WNDCLASS_STYLES = WNDCLASS_STYLES(0);
 const TICK_TIMER: usize = 1;
@@ -145,7 +144,7 @@ struct LiveRecording {
     painter: ChromePainter,
     screen: Cell<Rect>,
     bounds: Rect,
-    ring: HWND,
+    ring: [RingSide; RING_SIDES],
     tip: HWND,
     asked_at: Cell<Option<Instant>>,
     discard_asked_at: Cell<Option<Instant>>,
@@ -159,7 +158,6 @@ struct LiveRecording {
     pressed: Cell<Option<PanelControl>>,
     has_panel_moved: Cell<bool>,
     drawn: Cell<Option<(RecordingLook, u8)>>,
-    ring_shape: Cell<Option<(Size, i32)>>,
     dragging: Cell<Option<Drag>>,
     panel_grab: Cell<Option<Point>>,
     panel_spot: Cell<Option<Point>>,
@@ -169,39 +167,70 @@ struct LiveRecording {
     last_near: Cell<Instant>,
 }
 
+struct RingSide {
+    window: HWND,
+    shown: Cell<(Rect, u32)>,
+}
+
+impl RingSide {
+    fn new(window: HWND) -> RingSide {
+        RingSide { window, shown: Cell::default() }
+    }
+
+    fn show(&self, area: Rect, color: u32) {
+        let (before, old_color) = self.shown.replace((area, color));
+
+        if (before, old_color) == (area, color) {
+            return;
+        }
+
+        if (before.size(), old_color) == (area.size(), color) {
+            return move_window(self.window, area.origin());
+        }
+
+        if let Ok(mut scene) = Frame::blank(area.size()) {
+            scene.fill(scene.bounds(), Point::default(), color);
+            let _ = show_layered(self.window, &scene, area.origin());
+        }
+    }
+}
+
 pub fn open(kit: Rc<RecordKit>, place: Rect) -> Result<()> {
     let recording = ScreenRecording::new(place, Rc::clone(&kit.camera), Rc::clone(&kit.recorder));
     let area = recording.area();
     let panel = create_layered_window(PANEL_CLASS, area)?;
     let scale = Scale::from_dpi(unsafe { GetDpiForWindow(panel) } as i32);
 
-    let ring = create_window(RING_CLASS, area, Some(panel)).inspect_err(|_| {
+    let (ring, tip) = windows_beside(panel, area).inspect_err(|_| {
         let _ = unsafe { DestroyWindow(panel) };
     })?;
 
-    let tip = create_layered_window(TIP_CLASS, area).inspect_err(|_| {
-        let _ = unsafe { DestroyWindow(panel) };
-    })?;
-
-    let live = live_recording(kit, recording, scale, [ring, tip]);
+    let live = live_recording(kit, recording, scale, (ring, tip));
     live.place_ring();
     live.refresh(panel);
     window_state::attach(panel, live);
 
     unsafe {
         let _ = RegisterHotKey(Some(panel), ESCAPE_HOTKEY, MOD_NOREPEAT, VK_ESCAPE.0.into());
-        let _ = ShowWindow(ring, SW_SHOWNOACTIVATE);
+        let _ = ring.map(|side| ShowWindow(side, SW_SHOWNOACTIVATE));
         let _ = ShowWindow(panel, SW_SHOWNOACTIVATE);
     }
 
     Ok(())
 }
 
+fn windows_beside(panel: HWND, area: Rect) -> Result<([HWND; RING_SIDES], HWND)> {
+    let side = || create_layered_window_of(panel, RING_CLASS);
+    let ring = [side()?, side()?, side()?, side()?];
+
+    Ok((ring, create_layered_window(TIP_CLASS, area)?))
+}
+
 fn live_recording(
     kit: Rc<RecordKit>,
     recording: ScreenRecording,
     scale: Scale,
-    [ring, tip]: [HWND; 2],
+    (ring, tip): ([HWND; RING_SIDES], HWND),
 ) -> LiveRecording {
     let settings = kit.settings.load();
     let texts = texts(settings.language);
@@ -215,7 +244,7 @@ fn live_recording(
         painter: ChromePainter::new(Rc::clone(&kit.fonts), scale, system_theme()),
         screen: Cell::new(screen_areas::work_area_around(area).unwrap_or(area)),
         bounds: screen_areas::monitors().into_iter().map(|monitor| monitor.area).reduce(Rect::union).unwrap_or(area),
-        ring,
+        ring: ring.map(RingSide::new),
         tip,
         asked_at: Cell::new(None),
         discard_asked_at: Cell::new(None),
@@ -229,7 +258,6 @@ fn live_recording(
         pressed: Cell::new(None),
         has_panel_moved: Cell::new(false),
         drawn: Cell::new(None),
-        ring_shape: Cell::new(None),
         dragging: Cell::new(None),
         panel_grab: Cell::new(None),
         panel_spot: Cell::new(None),
@@ -250,11 +278,6 @@ unsafe extern "system" fn panel_proc(window: HWND, id: u32, wparam: WPARAM, lpar
 unsafe extern "system" fn ring_proc(window: HWND, id: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let message = Message { window, id, wparam, lparam };
 
-    if id == WM_PAINT {
-        paint_ring(window);
-        return LRESULT(0);
-    }
-
     let owner = unsafe { GetWindow(window, GW_OWNER) }.unwrap_or_default();
     let handled = window_state::state_of::<LiveRecording>(owner).and_then(|live| live.handle_ring(message, owner));
 
@@ -263,20 +286,6 @@ unsafe extern "system" fn ring_proc(window: HWND, id: u32, wparam: WPARAM, lpara
 
 unsafe extern "system" fn tip_proc(window: HWND, id: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     window_state::default_handling(Message { window, id, wparam, lparam })
-}
-
-fn paint_ring(ring: HWND) {
-    let owner = unsafe { GetWindow(ring, GW_OWNER) }.unwrap_or_default();
-    let phase = window_state::state_of::<LiveRecording>(owner)
-        .map_or(RecordPhase::Ready, |live| live.recording.borrow().phase());
-    let mut paint = PAINTSTRUCT::default();
-
-    unsafe {
-        let dc = BeginPaint(ring, &mut paint);
-        SetDCBrushColor(dc, record_ring(phase));
-        FillRect(dc, &paint.rcPaint, HBRUSH(GetStockObject(DC_BRUSH).0));
-        let _ = EndPaint(ring, &paint);
-    }
 }
 
 impl LiveRecording {
@@ -602,25 +611,16 @@ impl LiveRecording {
     }
 
     fn place_ring(&self) {
-        let width = self.edge_width();
-        let edge = self.recording.borrow().area().inflated(width);
+        let (area, phase) = {
+            let recording = self.recording.borrow();
 
-        if self.ring_shape.replace(Some((edge.size(), width))) == Some((edge.size(), width)) {
-            move_window(self.ring, edge.origin());
-            return;
-        }
+            (recording.area(), recording.phase())
+        };
 
-        let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+        let sides = area.inflated(self.edge_width()).around_hole(area);
 
-        unsafe {
-            let _ = SetWindowPos(self.ring, None, edge.left, edge.top, edge.width(), edge.height(), flags);
-        }
-
-        keep_only_the_edge(self.ring, edge.size(), width);
-
-        unsafe {
-            let _ = InvalidateRect(Some(self.ring), None, false);
-            let _ = UpdateWindow(self.ring);
+        for (side, place) in self.ring.iter().zip(sides) {
+            side.show(place, record_ring(phase));
         }
     }
 
@@ -972,7 +972,7 @@ impl LiveRecording {
         };
 
         let _ = present_faded(window, surface, opacity, |scene| self.painter.paint_scroll_panel(scene, &panel));
-        let _ = unsafe { InvalidateRect(Some(self.ring), None, false) };
+        self.place_ring();
     }
 }
 
@@ -1026,7 +1026,10 @@ fn close(window: HWND) -> Option<LRESULT> {
 
 #[cfg(test)]
 mod tests {
-    use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, SendMessageW};
+    use windows::Win32::{
+        Foundation::RECT,
+        UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, GetWindowRect, SendMessageW},
+    };
 
     use super::*;
     use crate::{
@@ -1118,7 +1121,7 @@ mod tests {
 
         let recording = ScreenRecording::new(area, Rc::clone(&kit.camera), Rc::clone(&kit.recorder));
         let panel = create_layered_window(PANEL_CLASS, area).unwrap();
-        window_state::attach(panel, live_recording(kit, recording, Scale::from_dpi(96), [HWND::default(); 2]));
+        window_state::attach(panel, live_recording(kit, recording, Scale::from_dpi(96), Default::default()));
         let live = window_state::state_of::<LiveRecording>(panel).unwrap();
         live.start(panel);
 
@@ -1160,6 +1163,18 @@ mod tests {
     }
 
     fn end_of(is_rolling: bool, end: impl Fn(HWND)) -> Vec<&'static str> {
+        let start = |recording: &mut ScreenRecording| {
+            recording.start([false; 2]);
+
+            if is_rolling {
+                recording.settle();
+            }
+        };
+
+        in_a_hidden_panel(start, end)
+    }
+
+    fn in_a_hidden_panel(prepare: impl Fn(&mut ScreenRecording), act: impl Fn(HWND)) -> Vec<&'static str> {
         let _ = register_classes();
         let reel = Rc::new(Reel::default());
 
@@ -1173,19 +1188,50 @@ mod tests {
         });
 
         let mut recording = ScreenRecording::new(AREA, Rc::clone(&kit.camera), Rc::clone(&kit.recorder));
-        recording.start([false; 2]);
-
-        if is_rolling {
-            recording.settle();
-        }
+        prepare(&mut recording);
 
         let panel = create_layered_window(PANEL_CLASS, AREA).unwrap();
-        window_state::attach(panel, live_recording(kit, recording, Scale::from_dpi(96), [HWND::default(); 2]));
-        end(panel);
+        let beside = windows_beside(panel, AREA).unwrap();
+        window_state::attach(panel, live_recording(kit, recording, Scale::from_dpi(96), beside));
+        act(panel);
         let ended = reel.ended.borrow().clone();
         unsafe { DestroyWindow(panel) }.unwrap();
 
         ended
+    }
+
+    #[test]
+    fn the_ring_stays_around_the_area_while_a_corner_is_pulled() {
+        let ready = |_: &mut ScreenRecording| {};
+
+        in_a_hidden_panel(ready, |panel| {
+            let live = window_state::state_of::<LiveRecording>(panel).unwrap();
+            let corner = Point { x: AREA.right, y: AREA.bottom };
+            let drag = live.recording.borrow().grab(corner, live.edge_width()).unwrap();
+
+            for pull in [0, 40, -30] {
+                let to = Point { x: corner.x + pull, y: corner.y + pull };
+                live.recording.borrow_mut().drag(drag, to, AREA.inflated(100), Duration::ZERO);
+                live.place_ring();
+                let area = live.recording.borrow().area();
+                let sides: Vec<Rect> = live.ring.iter().map(|side| place_on_screen(side.window)).collect();
+
+                assert_eq!(area.right, corner.x + pull);
+                assert_eq!(sides, area.inflated(live.edge_width()).around_hole(area));
+            }
+        });
+    }
+
+    fn place_on_screen(window: HWND) -> Rect {
+        let mut place = RECT::default();
+        unsafe { GetWindowRect(window, &mut place) }.unwrap();
+
+        Rect {
+            left: place.left,
+            top: place.top,
+            right: place.right,
+            bottom: place.bottom,
+        }
     }
 
     #[test]
@@ -1248,11 +1294,12 @@ mod tests {
         };
 
         let trash_then_delete = |panel: HWND| {
+            let live = window_state::state_of::<LiveRecording>(panel).unwrap();
             click_the_trash(panel);
+            live.discard_asked_at.set(Some(Instant::now() + DISCARD_QUESTION));
             click(panel, place_of(panel, PanelControl::Delete));
             assert!(is_asking(panel));
 
-            let live = window_state::state_of::<LiveRecording>(panel).unwrap();
             live.discard_asked_at.set(Instant::now().checked_sub(DOUBLE_PRESS));
             click(panel, place_of(panel, PanelControl::Delete));
         };

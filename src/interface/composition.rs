@@ -138,7 +138,11 @@ impl Composition {
     fn join(&self, joint: &Joint) -> Result<Frame> {
         let laid = joint.laid();
         let mut joined = Frame::blank(laid.size)?;
-        joined.fill(joined.bounds(), Point::default(), self.paper_color);
+        let spots: Vec<Rect> = laid.spots.iter().map(|(_, spot)| *spot).collect();
+
+        for band in joined.bounds().without(&spots) {
+            joined.fill(band, Point::default(), self.paper_color);
+        }
 
         for (piece, spot) in laid.spots {
             let source = self.source(piece.source);

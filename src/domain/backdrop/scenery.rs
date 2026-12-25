@@ -38,13 +38,21 @@ impl Scenery {
         let pixel = self.wash.pixel(at);
         let light: f32 = self.shades.iter().map(|shade| shade.light_left(at)).product();
 
-        by_channel(|shift| channel(pixel, shift) * light)
+        dimmed(pixel, light)
     }
 
     pub fn laid_over(&self, at: Point, behind: u32, picture: u32) -> u32 {
         let covered = self.cards.iter().map(|card| card.coverage(at)).fold(0.0, f32::max);
 
         by_channel(|shift| channel(picture, shift) * covered + channel(behind, shift) * (1.0 - covered))
+    }
+
+    pub fn around_the_cards(&self) -> Rect {
+        self.cards.iter().map(|card| card.area()).reduce(Rect::union).unwrap_or(self.canvas)
+    }
+
+    pub fn on_the_cards(&self, area: Rect) -> Vec<Rect> {
+        self.cards.iter().filter_map(|card| card.area().intersection(area)).collect()
     }
 
     pub fn beside_the_cards(&self, area: Rect) -> Vec<Rect> {
@@ -64,6 +72,12 @@ fn corners_of(card: Card) -> [Rect; 4] {
     let corners = [(left, top), (right - side, top), (left, bottom - side), (right - side, bottom - side)];
 
     corners.map(|(x, y)| Rect::sized(Point { x, y }, Size { width: side, height: side }))
+}
+
+fn dimmed(pixel: u32, light: f32) -> u32 {
+    let channels = pixel.to_le_bytes().map(|level| (f32::from(level) * light + HALF_A_SHADE) as u8);
+
+    u32::from_le_bytes(channels) | OPAQUE
 }
 
 fn channel(pixel: u32, shift: u32) -> f32 {

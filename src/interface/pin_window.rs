@@ -1120,7 +1120,11 @@ impl PinnedCapture {
         let (pin, picture) = (self.pin.borrow(), self.picture.shown());
         let from_the_corner = self.picture.paper().origin().opposite();
 
-        let under = PictureScene { viewport: pin.viewport(), desk: self.painter.desk() };
+        let under = PictureScene {
+            viewport: pin.viewport(),
+            desk: self.painter.desk(),
+            scenery: None,
+        };
 
         let mut scene = under.compose(dirty, |area| part_of(picture, area.translated(from_the_corner)))?;
         self.reading.paint(&mut scene, dirty.origin(), pin.viewport());

@@ -268,14 +268,11 @@ impl Canvas for FrameCanvas<'_> {
             return;
         };
 
-        for tile in area.blocks(block, visible) {
-            let color = self.screen.average(tile);
-            let Some(shown) = tile.intersection(visible) else {
-                continue;
-            };
+        let tiles = area.blocks(block, visible);
+        let colored = tiles.iter().zip(self.screen.averages(&tiles));
+        let shown = colored.filter_map(|(tile, color)| Some((tile.intersection(visible)?, color)));
 
-            self.frame.fill(shown, self.origin, color);
-        }
+        self.frame.tile(&shown.collect::<Vec<_>>(), self.origin);
     }
 
     fn blur(&mut self, area: Rect, radius: i32) {

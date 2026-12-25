@@ -1,13 +1,13 @@
+use std::ops::Range;
+
 use super::frame::Frame;
 use crate::domain::geometry::{Point, Rect};
 
 const WHOLE: i32 = 1000;
 const ALL_SHARES: u32 = (WHOLE * WHOLE) as u32;
 const OPAQUE: u32 = 0xFF00_0000;
-const CHANNEL_SHIFTS: [u32; 3] = [16, 8, 0];
-const CHANNEL: u32 = 0xFF;
-const LANE_SHIFTS: [u32; 3] = [42, 21, 0];
-const LANE: u64 = 0x1F_FFFF;
+
+type Light = [u32; 4];
 
 #[derive(Clone, Copy)]
 pub struct Zooming {
@@ -18,10 +18,11 @@ pub struct Zooming {
     pub origin: Point,
 }
 
-struct Share {
-    target: usize,
-    source: usize,
-    weight: u32,
+struct Blend {
+    first: usize,
+    last: usize,
+    edges: [u32; 2],
+    zoom: u32,
 }
 
 pub fn resample(scene: &mut Frame, part: &Frame, zooming: Zooming) {
@@ -31,77 +32,70 @@ pub fn resample(scene: &mut Frame, part: &Frame, zooming: Zooming) {
         return;
     }
 
-    let size = part.size();
-    let columns = shares((to.left - corner.x)..(to.right - corner.x), zoom, from.x, size.width);
-    let source = Source { pixels: part.pixels(), width: size.width as usize, columns };
+    let (size, scene_width) = (part.size(), scene.size().width as usize);
+    let columns = (to.left - corner.x)..(to.right - corner.x);
+    let columns: Vec<Blend> = columns.map(|column| Blend::of(column, zoom, from.x..from.x + size.width)).collect();
     let across = (to.left - origin.x) as usize..(to.right - origin.x) as usize;
-    let to_picture = origin.y - corner.y;
     let read_or_written = to.pixel_count().max(part.bounds().pixel_count()) as usize;
+    let source = part.pixels();
 
-    scene.each_row(to.top - origin.y..to.bottom - origin.y, read_or_written, |row, pixels| {
-        let target = to_picture + row;
-        let sources = shares(target..target + 1, zoom, from.y, size.height);
-        source.blend_row(&sources, &mut pixels[across.clone()]);
+    scene.each_piece(to.top - origin.y..to.bottom - origin.y, read_or_written, |top, piece| {
+        let mut line = vec![Light::default(); size.width as usize];
+
+        for (row, pixels) in (origin.y - corner.y + top..).zip(piece.chunks_mut(scene_width)) {
+            Blend::of(row, zoom, from.y..from.y + size.height).gather(source, &mut line);
+
+            for (pixel, column) in pixels[across.clone()].iter_mut().zip(&columns) {
+                *pixel = column.average(&line);
+            }
+        }
     });
 }
 
-struct Source<'a> {
-    pixels: &'a [u32],
-    width: usize,
-    columns: Vec<Share>,
-}
-
-impl Source<'_> {
-    fn blend_row(&self, rows: &[Share], blended: &mut [u32]) {
-        let mut sums = vec![0_u64; self.width];
-        let mut totals = vec![[0_u32; 3]; blended.len()];
-
-        for row in rows {
-            let start = row.source * self.width;
-            add_row(&mut sums, &self.pixels[start..start + self.width], row.weight);
-        }
-
-        for Share { target, source, weight } in &self.columns {
-            let (total, sum) = (&mut totals[*target], sums[*source]);
-            *total = std::array::from_fn(|lane| total[lane] + (sum >> LANE_SHIFTS[lane] & LANE) as u32 * weight);
-        }
-
-        blended.iter_mut().zip(&totals).for_each(|(pixel, total)| *pixel = averaged(*total));
-    }
-}
-
-fn add_row(sums: &mut [u64], pixels: &[u32], weight: u32) {
-    for (sum, pixel) in sums.iter_mut().zip(pixels) {
-        *sum += in_lanes(*pixel) * u64::from(weight);
-    }
-}
-
-fn in_lanes(pixel: u32) -> u64 {
-    let channel = |lane: usize| u64::from(pixel >> CHANNEL_SHIFTS[lane] & CHANNEL) << LANE_SHIFTS[lane];
-
-    channel(0) | channel(1) | channel(2)
-}
-
-fn averaged(total: [u32; 3]) -> u32 {
-    let channels = total.into_iter().zip(CHANNEL_SHIFTS);
-
-    channels.fold(OPAQUE, |pixel, (sum, shift)| pixel | ((sum + ALL_SHARES / 2) / ALL_SHARES) << shift)
-}
-
-fn shares(targets: std::ops::Range<i32>, zoom: i32, first: i32, count: i32) -> Vec<Share> {
-    let start_of_all = targets.start;
-
-    let shares_of = |target: i32| {
+impl Blend {
+    fn of(target: i32, zoom: i32, sources: Range<i32>) -> Blend {
         let (start, end) = (target * WHOLE, (target + 1) * WHOLE);
+        let [first, last] = [start, end - 1].map(|at| at.div_euclid(zoom).clamp(sources.start, sources.end - 1));
+        let edges = [[(first + 1) * zoom - start, end - last * zoom], [WHOLE, 0]][usize::from(first == last)];
 
-        (start.div_euclid(zoom)..=(end - 1).div_euclid(zoom)).map(move |source| Share {
-            target: (target - start_of_all) as usize,
-            source: (source - first).clamp(0, count - 1) as usize,
-            weight: (end.min((source + 1) * zoom) - start.max(source * zoom)) as u32,
-        })
-    };
+        Blend {
+            first: (first - sources.start) as usize,
+            last: (last - sources.start) as usize,
+            edges: edges.map(|share| share as u32),
+            zoom: zoom as u32,
+        }
+    }
 
-    targets.flat_map(shares_of).collect()
+    fn gather(&self, pixels: &[u32], line: &mut [Light]) {
+        let width = line.len();
+        let row = |index: usize| &pixels[index * width..][..width];
+        let [near, far] = self.edges;
+
+        for ((light, first), last) in line.iter_mut().zip(row(self.first)).zip(row(self.last)) {
+            *light = more(more(Light::default(), levels(*first), near), levels(*last), far);
+        }
+
+        for index in self.first + 1..self.last {
+            line.iter_mut().zip(row(index)).for_each(|(light, pixel)| *light = more(*light, levels(*pixel), self.zoom));
+        }
+    }
+
+    fn average(&self, line: &[Light]) -> u32 {
+        let [near, far] = self.edges;
+        let edges = more(more([ALL_SHARES / 2; 4], line[self.first], near), line[self.last], far);
+        let inside = line.get(self.first + 1..self.last).unwrap_or_default();
+        let total = inside.iter().fold(edges, |total, light| more(total, *light, self.zoom));
+
+        u32::from_le_bytes(total.map(|sum| (sum / ALL_SHARES) as u8)) | OPAQUE
+    }
+}
+
+fn levels(pixel: u32) -> Light {
+    pixel.to_le_bytes().map(u32::from)
+}
+
+fn more(total: Light, light: Light, share: u32) -> Light {
+    std::array::from_fn(|channel| total[channel] + light[channel] * share)
 }
 
 #[cfg(test)]
@@ -110,6 +104,8 @@ mod tests {
     use crate::{domain::geometry::Size, infrastructure::frame::tests::frame_of};
 
     const SIDE: i32 = 60;
+    const CHANNEL: u32 = 0xFF;
+    const CHANNEL_SHIFTS: [u32; 3] = [16, 8, 0];
 
     fn noise() -> Frame {
         let pixels: Vec<u32> =

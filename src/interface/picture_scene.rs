@@ -5,7 +5,10 @@ use windows::{
 
 use crate::{
     application::viewport::{ACTUAL_SIZE, Viewport},
-    domain::geometry::{Point, Rect, Scale, Size},
+    domain::{
+        backdrop::Scenery,
+        geometry::{Point, Rect, Scale, Size},
+    },
     infrastructure::{
         frame::Frame,
         resampling::{Zooming, resample},
@@ -14,6 +17,7 @@ use crate::{
 
 const SHORTEST_BAND: i32 = 64;
 const BAND_PIXELS: i32 = 500_000;
+const BLENDED_EDGE: i32 = 1;
 const PICTURE_SHADOW: Shadow = Shadow { drop: 14, blur: 34, lip: 2, opacity: 0.34 };
 const BLUR_TO_SPREAD: f32 = 0.5;
 const PIXEL_MIDDLE: f32 = 0.5;
@@ -21,12 +25,13 @@ const HALF: f32 = 0.5;
 const ERF_STEP: f32 = 0.327_591_1;
 const ERF_TERMS: [f32; 5] = [0.254_829_6, -0.284_496_7, 1.421_413_7, -1.453_152, 1.061_405_4];
 
-pub struct PictureScene {
+pub struct PictureScene<'a> {
     pub viewport: Viewport,
     pub desk: u32,
+    pub scenery: Option<&'a Scenery>,
 }
 
-impl PictureScene {
+impl PictureScene<'_> {
     pub fn compose(&self, dirty: Rect, part: impl Fn(Rect) -> Result<Frame>) -> Result<Frame> {
         let mut scene = self.picture_under(dirty, part)?;
         self.frame_the_picture(&mut scene, dirty);
@@ -40,13 +45,32 @@ impl PictureScene {
         }
 
         let mut scene = Frame::blank(dirty.size())?;
-        let shown = self.viewport.area_on_window(self.viewport.paper()).intersection(dirty);
 
-        for band in shown.into_iter().flat_map(|shown| bands_of(shown, self.viewport.area_on_picture(shown))) {
+        let Some(shown) = self.viewport.area_on_window(self.viewport.paper()).intersection(dirty) else {
+            return Ok(scene);
+        };
+
+        let blended = self.blended_part(shown);
+
+        for band in blended.into_iter().flat_map(|area| bands_of(area, self.viewport.area_on_picture(area))) {
             self.zoom_band(&mut scene, band, dirty.origin(), &part)?;
         }
 
+        if let Some(scenery) = self.scenery {
+            for band in shown.without(blended.as_slice()) {
+                scene.repaint(band, dirty.origin(), |at, _| scenery.pixel(place_on_paper(self.viewport, at)));
+            }
+        }
+
         Ok(scene)
+    }
+
+    fn blended_part(&self, shown: Rect) -> Option<Rect> {
+        let Some(scenery) = self.scenery.filter(|scenery| scenery.canvas() == self.viewport.paper()) else {
+            return Some(shown);
+        };
+
+        self.viewport.area_on_window(scenery.around_the_cards()).inflated(BLENDED_EDGE).intersection(shown)
     }
 
     fn zoom_band(
@@ -145,6 +169,13 @@ pub fn show(dc: HDC, scene: &Frame, area: Rect) {
     let _ = unsafe { BitBlt(dc, area.left, area.top, area.width(), area.height(), Some(scene.dc()), 0, 0, SRCCOPY) };
 }
 
+fn place_on_paper(viewport: Viewport, on_window: Point) -> Point {
+    let pixel = Rect::sized(on_window, Size { width: 1, height: 1 });
+    let paper = viewport.paper();
+
+    viewport.area_on_picture(pixel).intersection(paper).map_or(paper.origin(), Rect::center)
+}
+
 fn bands_of(area: Rect, on_picture: Rect) -> impl Iterator<Item = Rect> {
     let rows_on_picture = BAND_PIXELS / on_picture.width().max(1);
     let height = (rows_on_picture * area.height() / on_picture.height().max(1)).max(SHORTEST_BAND);
@@ -159,7 +190,7 @@ fn bands_of(area: Rect, on_picture: Rect) -> impl Iterator<Item = Rect> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::geometry::Scale;
+    use crate::domain::{backdrop::Backdrop, geometry::Scale};
 
     const PICTURE: Size = Size { width: 400, height: 200 };
     const WHITE: u32 = 0xFFFF_FFFF;
@@ -181,10 +212,54 @@ mod tests {
     }
 
     #[test]
+    fn what_goes_around_a_capture_shown_small_is_painted_at_the_size_it_is_shown() {
+        let stage = Rect { left: 0, top: 0, right: 160, bottom: 120 };
+        let capture = Rect::sized(Point::default(), PICTURE);
+        let scenery = Scenery::new(Backdrop::default(), capture, &[capture]);
+        let viewport = Viewport::of_a_page(PICTURE, stage, Scale::from_dpi(96)).around(scenery.canvas()).fitted();
+        let scene = PictureScene { viewport, desk: DESK, scenery: Some(&scenery) };
+        let on_window = viewport.area_on_window(capture);
+
+        let composed = scene.compose(stage, |area| {
+            assert!(viewport.area_on_window(area).without(&[on_window.inflated(2 * BLENDED_EDGE)]).is_empty());
+            let mut part = Frame::blank(area.size())?;
+            part.fill(area, area.origin(), WHITE);
+
+            Ok(part)
+        });
+
+        let frame = composed.unwrap();
+        let beside = Point { x: on_window.left - 4, y: on_window.center().y };
+
+        assert!(viewport.zoom() < ACTUAL_SIZE);
+        assert_eq!(frame.pixel(on_window.center()), Some(WHITE));
+        assert_eq!(frame.pixel(beside), Some(scenery.pixel(place_on_paper(viewport, beside))));
+    }
+
+    #[test]
+    fn a_background_around_a_part_of_the_picture_stays_inside_its_own_canvas() {
+        let stage = Rect { left: 0, top: 0, right: 160, bottom: 120 };
+        let chosen = Rect::sized(Point { x: 180, y: 80 }, Size { width: 40, height: 40 });
+        let scenery = Scenery::new(Backdrop::default(), chosen, &[chosen]);
+        let viewport = Viewport::of_a_page(PICTURE, stage, Scale::from_dpi(96)).fitted();
+        let scene = PictureScene { viewport, desk: DESK, scenery: Some(&scenery) };
+        let corner = viewport.area_on_window(viewport.paper()).origin().translated(Point { x: 1, y: 1 });
+
+        let composed = scene.compose(stage, |area| {
+            let mut part = Frame::blank(area.size())?;
+            part.fill(area, area.origin(), DESK);
+
+            Ok(part)
+        });
+
+        assert_eq!(composed.unwrap().pixel(corner), Some(DESK));
+    }
+
+    #[test]
     fn the_picture_casts_a_shadow_below_it_on_the_desk_and_nowhere_else() {
         let stage = Rect { left: 0, top: 0, right: 600, bottom: 400 };
         let viewport = Viewport::of_a_pin(PICTURE, stage, Scale::from_dpi(96)).framed_on(stage);
-        let scene = PictureScene { viewport, desk: DESK };
+        let scene = PictureScene { viewport, desk: DESK, scenery: None };
 
         let composed = scene.compose(stage, |area| {
             let mut part = Frame::blank(area.size())?;

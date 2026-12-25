@@ -1,4 +1,4 @@
-use std::{array, ffi::c_void, iter, ops::Range, ptr, slice, thread};
+use std::{array, ffi::c_void, iter, ops::Range, ptr, slice, sync::Mutex, thread};
 
 use tiny_skia::PixmapMut;
 use windows::{
@@ -15,6 +15,7 @@ use windows::{
     core::{Error, Result},
 };
 
+use super::workers;
 use crate::domain::{
     geometry::{Point, Rect, Size},
     image::Image,
@@ -30,7 +31,10 @@ const COLOR_SHIFTS: [u32; 3] = [0, 8, 16];
 const WHOLE_SHARE: u32 = 1 << 16;
 const BITS_PER_PIXEL: u16 = 32;
 const MOST_THREADS: usize = 8;
-const PIXELS_PER_THREAD: usize = 50_000;
+const PIXELS_PER_THREAD: usize = 10_000;
+const COPIES_PER_SHADE: usize = 4;
+const ROWS_SUMMED: usize = 64;
+const AREAS_AVERAGED: usize = 64;
 const SCREEN_COPY_WITH_LAYERED_WINDOWS: ROP_CODE = ROP_CODE(SRCCOPY.0 | CAPTUREBLT.0);
 
 pub fn dim(pixel: u32) -> u32 {
@@ -141,25 +145,31 @@ impl Frame {
         Rect::sized(Point::default(), self.size)
     }
 
-    pub fn copy_area(&mut self, source: &Frame, area: Rect, origin: Point, pixel: impl Fn(u32) -> u32) {
+    pub fn copy_area(&mut self, source: &Frame, area: Rect, origin: Point, pixel: impl Fn(u32) -> u32 + Sync) {
+        let (from, width) = (source.pixels(), source.size.width);
+
+        self.rewrite(area, origin, |row, targets| {
+            let read = (row * width + area.left) as usize;
+            let values = &from[read..read + targets.len()];
+
+            for (target, value) in targets.iter_mut().zip(values) {
+                *target = pixel(*value);
+            }
+        });
+    }
+
+    fn rewrite(&mut self, area: Rect, origin: Point, write: impl Fn(i32, &mut [u32]) + Sync) {
         if area.is_empty() {
             return;
         }
 
-        let width = area.width() as usize;
-        let target_width = self.size.width;
-        let from = source.pixels();
-        let to = self.pixels_mut();
+        let local = area.translated(origin.opposite());
+        let columns = local.left as usize..local.right as usize;
+        let effort = area.pixel_count() as usize / COPIES_PER_SHADE;
 
-        for row in area.top..area.bottom {
-            let read = (row * source.size.width + area.left) as usize;
-            let write = ((row - origin.y) * target_width + area.left - origin.x) as usize;
-            let targets = to[write..write + width].iter_mut();
-
-            for (target, value) in targets.zip(&from[read..read + width]) {
-                *target = pixel(*value);
-            }
-        }
+        self.each_row(local.top..local.bottom, effort, |row, pixels| {
+            write(origin.y + row, &mut pixels[columns.clone()]);
+        });
     }
 
     pub fn blend(&mut self, layer: &Frame, at: Point, origin: Point) {
@@ -208,13 +218,19 @@ impl Frame {
     }
 
     pub fn each_strip(&mut self, rows: Range<i32>, pixel_count: usize, paint: impl Fn(i32, &mut PixmapMut<'_>) + Sync) {
-        let (width, start) = (self.size.width as usize, rows.start);
+        let width = self.size.width as usize;
 
-        each_band(self.rows_mut(rows), width, pixel_count, |first, band| {
-            if let Some(mut pixmap) = pixmap_over(band, width) {
-                paint(start + first, &mut pixmap);
+        self.each_piece(rows, pixel_count, |top, piece| {
+            if let Some(mut pixmap) = pixmap_over(piece, width) {
+                paint(top, &mut pixmap);
             }
         });
+    }
+
+    pub fn each_piece(&mut self, rows: Range<i32>, pixel_count: usize, paint: impl Fn(i32, &mut [u32]) + Sync) {
+        let (width, start) = (self.size.width as usize, rows.start);
+
+        each_band(self.rows_mut(rows), width, pixel_count, |first, band| paint(start + first, band));
     }
 
     fn rows_mut(&mut self, rows: Range<i32>) -> &mut [u32] {
@@ -224,10 +240,10 @@ impl Frame {
     }
 
     pub fn each_row(&mut self, rows: Range<i32>, pixel_count: usize, paint: impl Fn(i32, &mut [u32]) + Sync) {
-        let (width, start) = (self.size.width as usize, rows.start);
+        let width = self.size.width as usize;
 
-        each_band(self.rows_mut(rows), width, pixel_count, |first, band| {
-            for (row, pixels) in (start + first..).zip(band.chunks_mut(width)) {
+        self.each_piece(rows, pixel_count, |top, piece| {
+            for (row, pixels) in (top..).zip(piece.chunks_mut(width)) {
                 paint(row, pixels);
             }
         });
@@ -320,40 +336,45 @@ impl Frame {
     }
 
     pub fn average(&self, area: Rect) -> u32 {
-        let Some(inside) = area.intersection(self.bounds()) else {
-            return OPAQUE;
-        };
+        average_of(self.pixels(), self.size, area)
+    }
 
-        let width = self.size.width;
-        let pixels = self.pixels();
-        let rows = (inside.top..inside.bottom).map(|row| (row * width + inside.left) as usize);
-        let lines = rows.map(|start| &pixels[start..start + inside.width() as usize]);
-        let sums = lines.fold([0u64; 3], |sums, line| added(sums, sum_of(line)));
-        let count = inside.pixel_count() as u64;
+    pub fn averages(&self, areas: &[Rect]) -> Vec<u32> {
+        let (pixels, size) = (self.pixels(), self.size);
+        let count: i64 = areas.iter().map(|area| area.pixel_count()).sum();
+        let mut averages = vec![OPAQUE; areas.len()];
+        let pieces = averages.chunks_mut(AREAS_AVERAGED).zip(areas.chunks(AREAS_AVERAGED));
 
-        OPAQUE | sums.iter().zip(COLOR_SHIFTS).map(|(sum, shift)| ((sum / count) as u32) << shift).sum::<u32>()
+        workers::share(pieces, threads_for(count as usize / COPIES_PER_SHADE), |(averages, areas)| {
+            for (average, area) in averages.iter_mut().zip(areas) {
+                *average = average_of(pixels, size, *area);
+            }
+        });
+
+        averages
+    }
+
+    pub fn tile(&mut self, tiles: &[(Rect, u32)], origin: Point) {
+        let target_width = self.size.width;
+        let to = self.pixels_mut();
+
+        for (tile, pixel) in tiles {
+            for row in tile.top..tile.bottom {
+                let write = ((row - origin.y) * target_width + tile.left - origin.x) as usize;
+                to[write..write + tile.width() as usize].fill(*pixel);
+            }
+        }
     }
 
     pub fn fill(&mut self, area: Rect, origin: Point, pixel: u32) {
-        let width = area.width() as usize;
-        let target_width = self.size.width;
-        let to = self.pixels_mut();
-
-        for row in area.top..area.bottom {
-            let write = ((row - origin.y) * target_width + area.left - origin.x) as usize;
-            to[write..write + width].fill(pixel);
-        }
+        self.rewrite(area, origin, |_, targets| targets.fill(pixel));
     }
 
     pub fn paste(&mut self, area: Rect, origin: Point, pixels: &[u32]) {
-        let width = area.width() as usize;
-        let target_width = self.size.width;
-        let to = self.pixels_mut();
-
-        for (row, values) in (area.top..area.bottom).zip(pixels.chunks_exact(width.max(1))) {
-            let write = ((row - origin.y) * target_width + area.left - origin.x) as usize;
-            to[write..write + width].copy_from_slice(values);
-        }
+        self.rewrite(area, origin, |row, targets| {
+            let read = (row - area.top) as usize * targets.len();
+            targets.copy_from_slice(&pixels[read..read + targets.len()]);
+        });
     }
 
     pub fn region(&self, area: Rect) -> Result<Frame> {
@@ -410,19 +431,11 @@ pub fn each_band(pixels: &mut [u32], width: usize, pixel_count: usize, paint: im
         return;
     }
 
-    let share = (pixels.len() / width).div_ceil(threads_for(pixel_count));
+    let threads = threads_for(pixel_count);
+    let share = (pixels.len() / width).div_ceil(threads);
+    let bands = (0..).step_by(share).zip(pixels.chunks_mut(share * width));
 
-    thread::scope(|scope| {
-        let mut bands = (0..).step_by(share).zip(pixels.chunks_mut(share * width));
-        let own = bands.next();
-
-        for (first, band) in bands {
-            let paint = &paint;
-            scope.spawn(move || paint(first, band));
-        }
-
-        own.into_iter().for_each(|(first, band)| paint(first, band));
-    });
+    workers::share(bands, threads, |(first, band): (i32, &mut [u32])| paint(first, band));
 }
 
 fn pixmap_over(pixels: &mut [u32], width: usize) -> Option<PixmapMut<'_>> {
@@ -430,6 +443,30 @@ fn pixmap_over(pixels: &mut [u32], width: usize) -> Option<PixmapMut<'_>> {
     let bytes = unsafe { slice::from_raw_parts_mut(pixels.as_mut_ptr().cast::<u8>(), size_of_val(pixels)) };
 
     PixmapMut::from_bytes(bytes, width as u32, height as u32)
+}
+
+fn average_of(pixels: &[u32], size: Size, area: Rect) -> u32 {
+    let Some(inside) = area.intersection(Rect::sized(Point::default(), size)) else {
+        return OPAQUE;
+    };
+
+    let count = inside.pixel_count() as usize;
+    let total = Mutex::new([0u64; 3]);
+    let tops = (inside.top..inside.bottom).step_by(ROWS_SUMMED);
+
+    workers::share(tops, threads_for(count / COPIES_PER_SHADE), |top| {
+        let rows = (top..inside.bottom).take(ROWS_SUMMED).map(|row| (row * size.width + inside.left) as usize);
+        let lines = rows.map(|start| &pixels[start..start + inside.width() as usize]);
+        let sums = lines.fold([0; 3], |sums, line| added(sums, sum_of(line)));
+
+        if let Ok(mut total) = total.lock() {
+            *total = array::from_fn(|channel| total[channel] + sums[channel]);
+        }
+    });
+
+    let sums = total.into_inner().unwrap_or_default().into_iter();
+
+    OPAQUE | sums.zip(COLOR_SHIFTS).map(|(sum, shift)| ((sum / count as u64) as u32) << shift).sum::<u32>()
 }
 
 fn threads_for(pixel_count: usize) -> usize {
@@ -446,9 +483,10 @@ fn over(top: u32, bottom: u32) -> u32 {
 }
 
 fn shaded(pixel: u32, kept: f32) -> u32 {
-    let channel = |shift: &u32| ((((pixel >> shift) & CHANNEL) as f32 * kept) as u32) << shift;
+    let [blue, green, red, alpha] = pixel.to_le_bytes();
+    let [blue, green, red] = [blue, green, red].map(|level| (f32::from(level) * kept) as u8);
 
-    (pixel & OPAQUE) | COLOR_SHIFTS.iter().map(channel).sum::<u32>()
+    u32::from_le_bytes([blue, green, red, alpha])
 }
 
 fn toned(pixel: u32, tone: f32) -> u32 {

@@ -2,7 +2,8 @@ use super::{Paint, oklab::Oklab};
 use crate::domain::geometry::{Point, Rect, Size};
 
 const OPAQUE: u32 = 0xFF00_0000;
-const STEPS: usize = 1024;
+const MOST_STEPS: usize = 1024;
+const STEPS_IN_A_PIXEL: f32 = 4.0;
 const EIGHTH_OF_A_TURN: f32 = 45.0;
 const HALF_A_PIXEL: f32 = 0.5;
 const HALF_A_STEP: f32 = 0.5;
@@ -21,16 +22,17 @@ impl Wash {
         };
 
         let (from, to) = (Oklab::of(ends[0]), Oklab::of(ends[1]));
-        let share = |step: usize| step as f32 / (STEPS - 1) as f32;
         let Size { width, height } = canvas.size();
         let (sine, cosine) = (turn as f32 * EIGHTH_OF_A_TURN).to_radians().sin_cos();
         let length = (width as f32 * sine).abs() + (height as f32 * cosine).abs();
+        let steps = ((length * STEPS_IN_A_PIXEL) as usize).clamp(2, MOST_STEPS);
+        let share = |step: usize| step as f32 / (steps - 1) as f32;
         let (across, down) = (sine / length, -cosine / length);
         let middle_x = canvas.left as f32 + width as f32 / 2.0 - HALF_A_PIXEL;
         let middle_y = canvas.top as f32 + height as f32 / 2.0 - HALF_A_PIXEL;
 
         Wash {
-            pixels: (0..STEPS).map(|step| OPAQUE | from.mixed(to, share(step)).color().number()).collect(),
+            pixels: (0..steps).map(|step| OPAQUE | from.mixed(to, share(step)).color().number()).collect(),
             start: 0.5 - middle_x * across - middle_y * down,
             across,
             down,

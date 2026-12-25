@@ -1,4 +1,7 @@
-use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
+use std::{
+    f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2},
+    ops::Range,
+};
 
 use tiny_skia::{FillRule, GradientStop, LinearGradient, Paint, Path, SpreadMode, Transform};
 
@@ -13,11 +16,8 @@ use crate::domain::{
 };
 
 const OPAQUE: u32 = 0xFF00_0000;
-const OPAQUE_WHITE: u32 = 0xFFFF_FFFF;
 const BLACK: Light = [0.0, 0.0, 0.0, 255.0];
 const WHITE: Light = [255.0; 4];
-const CHANNEL: u32 = 0xFF;
-const CHANNEL_SHIFTS: [u32; 4] = [0, 8, 16, 24];
 const HALF_A_PIXEL: f32 = 0.5;
 const HALF_A_SHADE: f32 = 0.5;
 const RIM: f32 = 3.0;
@@ -43,7 +43,7 @@ const STEPS_ON_A_CORNER: usize = 12;
 const TAPS: usize = 4;
 const COST_OF_A_SHADE: usize = 8;
 
-type Light = [f32; CHANNEL_SHIFTS.len()];
+type Light = [f32; 4];
 
 struct Cast {
     fall: f32,
@@ -59,6 +59,25 @@ struct Beam {
 struct Stretch {
     to: (i32, i32),
     from: (i32, i32),
+}
+
+struct Surroundings {
+    card: Card,
+    reach: i32,
+    untouched: Rect,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Shading {
+    black: f32,
+    white: f32,
+}
+
+struct Lines<'a> {
+    colors: &'a [u32],
+    columns: &'a [Blend],
+    held: [Option<usize>; TAPS],
+    lines: [Vec<Light>; TAPS],
 }
 
 struct Blend {
@@ -139,37 +158,35 @@ impl Magnifying<'_> {
         let Lens { detail, scale, .. } = *self.lens;
         let width = scale.exact_px(OUTLINE);
         let (fall, spread) = (scale.exact_px(OUTLINE_SHADOW.fall), scale.exact_px(OUTLINE_SHADOW.spread));
-        let around = detail.area().inflated(scale.px(OUTLINE_REACH));
         let untouched = middle_of(detail, width + fall + FARTHEST_SPREADS * spread);
 
-        repaint(frame, origin, (around, untouched), |at, pixel| {
+        shade(frame, origin, Surroundings { card: detail, reach: scale.px(OUTLINE_REACH), untouched }, |at| {
             let (edge, fallen) = (detail.distance(at, 0.0), detail.distance(at, fall));
             let shadow = softened(fallen - width, spread) - softened(fallen, spread);
-            let shaded = mixed(pixel, BLACK, shadow * OUTLINE_SHADOW.strength);
 
-            mixed(shaded, WHITE, covered(edge - width) - covered(edge))
+            Shading {
+                black: shadow * OUTLINE_SHADOW.strength,
+                white: covered(edge - width) - covered(edge),
+            }
         });
     }
 
     fn paint_glass(&self, frame: &mut Frame, origin: Point) {
         let Lens { glass, scale, .. } = *self.lens;
         let (rim, hairline) = (scale.exact_px(RIM), scale.exact_px(HAIRLINE));
-        let around = glass.area().inflated(scale.px(GLASS_REACH));
+        let untouched = middle_of(glass, rim);
 
-        repaint(frame, origin, (around, middle_of(glass, rim)), |at, pixel| {
+        shade(frame, origin, Surroundings { card: glass, reach: scale.px(GLASS_REACH), untouched }, |at| {
             let edge = glass.distance(at, 0.0);
-
-            if covered(edge + rim) == 1.0 {
-                return OPAQUE_WHITE;
-            }
-
             let shadows = GLASS_SHADOWS.iter().map(|cast| {
                 1.0 - cast.strength * glass.shadow(at, scale.exact_px(cast.fall), scale.exact_px(cast.spread))
             });
             let lined = 1.0 - HAIRLINE_STRENGTH * (covered(edge - hairline) - covered(edge));
-            let behind = mixed(pixel, BLACK, 1.0 - shadows.product::<f32>() * lined);
 
-            mixed(behind, WHITE, covered(edge))
+            Shading {
+                black: 1.0 - shadows.product::<f32>() * lined,
+                white: covered(edge),
+            }
         });
     }
 
@@ -181,7 +198,7 @@ impl Magnifying<'_> {
             return;
         };
 
-        let (size, colors) = (source.size(), source.pixels());
+        let (size, colors, width) = (source.size(), source.pixels(), frame.size().width as usize);
         let across = Stretch {
             to: (area.left, area.width()),
             from: (detail.left - from.x, detail.width()),
@@ -194,19 +211,64 @@ impl Magnifying<'_> {
         let left = (shown.left - origin.x) as usize;
         let solid = middle_of(glass, rim);
 
-        frame.each_row(shown.top - origin.y..shown.bottom - origin.y, shown.pixel_count() as usize, |row, pixels| {
-            let y = origin.y + row;
-            let line = down.blend(y, size.height).line_of(colors, size.width as usize);
+        frame.each_piece(shown.top - origin.y..shown.bottom - origin.y, shown.pixel_count() as usize, |top, piece| {
+            let mut lines = Lines::new(colors, &columns);
 
-            for ((x, blend), pixel) in (shown.left..).zip(&columns).zip(&mut pixels[left..]) {
-                let (at, light) = (Point { x, y }, blend.of(|tap| line[tap]));
+            for (y, pixels) in (origin.y + top..).zip(piece.chunks_mut(width)) {
+                let blend = down.blend(y, size.height);
+                let lights = lines.blended(&blend, size.width as usize);
 
-                *pixel = match solid.contains(at) {
-                    true => pixel_of(light),
-                    false => mixed(*pixel, light, covered(glass.distance(at, 0.0) + rim)),
-                };
+                for ((x, light), pixel) in (shown.left..).zip(lights).zip(&mut pixels[left..]) {
+                    let at = Point { x, y };
+
+                    *pixel = match solid.contains(at) {
+                        true => pixel_of(light),
+                        false => mixed(*pixel, light, covered(glass.distance(at, 0.0) + rim)),
+                    };
+                }
             }
         });
+    }
+}
+
+impl<'a> Lines<'a> {
+    fn new(colors: &'a [u32], columns: &'a [Blend]) -> Lines<'a> {
+        Lines {
+            colors,
+            columns,
+            held: [None; TAPS],
+            lines: Default::default(),
+        }
+    }
+
+    fn blended(&mut self, down: &Blend, width: usize) -> impl Iterator<Item = Light> {
+        down.sources.iter().for_each(|row| self.read(*row, width));
+
+        let [first, second, third, fourth] = down.sources.map(|row| &self.lines[row % TAPS]);
+        let taps = first.iter().zip(second).zip(third).zip(fourth);
+
+        taps.map(|(((first, second), third), fourth)| down.sum_of([*first, *second, *third, *fourth]))
+    }
+
+    fn read(&mut self, row: usize, width: usize) {
+        if self.held[row % TAPS].replace(row) == Some(row) {
+            return;
+        }
+
+        let colors = &self.colors[row * width..][..width];
+        let line = &mut self.lines[row % TAPS];
+        line.clear();
+        line.extend(self.columns.iter().map(|blend| blend.of(|tap| light_of(colors[tap]))));
+    }
+}
+
+impl Surroundings {
+    fn area(&self) -> Rect {
+        self.card.area().inflated(self.reach)
+    }
+
+    fn alike(&self) -> Rect {
+        self.card.area().deflated(self.card.radius() + self.reach)
     }
 }
 
@@ -234,35 +296,26 @@ impl Blend {
         }
     }
 
-    fn line_of(&self, colors: &[u32], width: usize) -> Vec<Light> {
-        let [first, second, third, fourth] = self.sources.map(|row| &colors[row * width..][..width]);
-        let taps = first.iter().zip(second).zip(third).zip(fourth);
-
-        taps.map(|(((first, second), third), fourth)| {
-            self.sum_of([first, second, third, fourth].map(|pixel| light_of(*pixel)))
-        })
-        .collect()
-    }
-
     fn of(&self, light: impl Fn(usize) -> Light) -> Light {
         self.sum_of(self.sources.map(light))
     }
 
     fn sum_of(&self, taps: [Light; TAPS]) -> Light {
-        std::array::from_fn(|channel| (0..TAPS).map(|tap| taps[tap][channel] * self.shares[tap]).sum())
+        let [first, second, third, fourth] = taps;
+        let [one, two, three, four] = self.shares;
+
+        std::array::from_fn(|channel| {
+            first[channel] * one + second[channel] * two + third[channel] * three + fourth[channel] * four
+        })
     }
 }
 
 fn light_of(pixel: u32) -> Light {
-    CHANNEL_SHIFTS.map(|shift| (pixel >> shift & CHANNEL) as f32)
+    pixel.to_le_bytes().map(f32::from)
 }
 
 fn pixel_of(light: Light) -> u32 {
-    let channels = light.into_iter().zip(CHANNEL_SHIFTS);
-
-    channels.fold(OPAQUE, |pixel, (level, shift)| {
-        pixel | ((level.clamp(0.0, CHANNEL as f32) + HALF_A_SHADE) as u32) << shift
-    })
+    u32::from_le_bytes(light.map(|level| (level + HALF_A_SHADE) as u8)) | OPAQUE
 }
 
 fn mixed(from: u32, to: Light, share: f32) -> u32 {
@@ -275,22 +328,38 @@ fn covered(distance: f32) -> f32 {
     (HALF_A_PIXEL - distance).clamp(0.0, 1.0)
 }
 
-fn repaint(
-    frame: &mut Frame,
-    origin: Point,
-    (area, untouched): (Rect, Rect),
-    repainted: impl Fn(Point, u32) -> u32 + Sync,
-) {
-    let whole = Rect::sized(origin, frame.size());
+fn shade(frame: &mut Frame, origin: Point, around: Surroundings, shading: impl Fn(Point) -> Shading + Sync) {
+    let (whole, alike) = (Rect::sized(origin, frame.size()), around.alike());
+    let (width, bands) = (frame.size().width as usize, around.area().without(&[around.untouched]));
 
-    for band in area.without(&[untouched]).into_iter().filter_map(|band| band.intersection(whole)) {
+    for band in bands.into_iter().filter_map(|band| band.intersection(whole)) {
         let (left, rows) = ((band.left - origin.x) as usize, band.top - origin.y..band.bottom - origin.y);
 
-        frame.each_row(rows, COST_OF_A_SHADE * band.pixel_count() as usize, |row, pixels| {
-            for (x, pixel) in (band.left..band.right).zip(&mut pixels[left..]) {
-                *pixel = repainted(Point { x, y: origin.y + row }, *pixel);
+        frame.each_piece(rows, COST_OF_A_SHADE * band.pixel_count() as usize, |top, piece| {
+            let mut shades = vec![Shading::default(); band.width() as usize];
+
+            for (y, pixels) in (origin.y + top..).zip(piece.chunks_mut(width)) {
+                if y == origin.y + top || y <= alike.top || y >= alike.bottom {
+                    shade_row(&mut shades, Point { x: band.left, y }, alike.left..alike.right, &shading);
+                }
+
+                for (pixel, shade) in pixels[left..].iter_mut().zip(&shades) {
+                    *pixel = mixed(mixed(*pixel, BLACK, shade.black), WHITE, shade.white);
+                }
             }
         });
+    }
+}
+
+fn shade_row(shades: &mut [Shading], from: Point, alike: Range<i32>, shading: impl Fn(Point) -> Shading) {
+    let mut last = Shading::default();
+
+    for (x, shade) in (from.x..).zip(shades) {
+        if x == from.x || x <= alike.start || x >= alike.end {
+            last = shading(Point { x, y: from.y });
+        }
+
+        *shade = last;
     }
 }
 

@@ -2005,8 +2005,8 @@ pub fn scroll_ring(phase: Phase) -> COLORREF {
     colorref(SCROLL_RINGS[phase as usize])
 }
 
-pub fn record_ring(phase: RecordPhase) -> COLORREF {
-    colorref(RECORD_RINGS[phase as usize])
+pub fn record_ring(phase: RecordPhase) -> u32 {
+    RECORD_RINGS[phase as usize].opaque()
 }
 
 pub fn window_edge(theme: Theme) -> COLORREF {
@@ -2130,7 +2130,7 @@ fn write_line(dc: HDC, text: &str, area: Rect, (font, color, side): (HFONT, COLO
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::{
         path::PathBuf,
         time::{Duration, Instant},
@@ -2201,7 +2201,7 @@ mod tests {
 
         let rings = [RecordPhase::Ready, RecordPhase::Starting, RecordPhase::Recording].map(record_ring);
 
-        assert_eq!(rings, [colorref(ACCENT), colorref(STARTING), colorref(ROLLING)]);
+        assert_eq!(rings, [ACCENT, STARTING, ROLLING].map(Color::opaque));
     }
 
     #[test]
@@ -3013,7 +3013,7 @@ mod tests {
     const ROUNDS: usize = 10;
     const MOVES: u32 = 100;
 
-    fn update_region(areas: &[Rect]) -> Vec<Rect> {
+    pub fn update_region(areas: &[Rect]) -> Vec<Rect> {
         let region = unsafe { CreateRectRgn(0, 0, 0, 0) };
 
         for area in areas {

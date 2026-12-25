@@ -22,11 +22,11 @@ pub struct Sheet<'a> {
 }
 
 impl Sheet<'_> {
-    pub fn lay(&self, frame: &mut Frame, origin: Point, area: Rect, shade: impl Fn(u32) -> u32) {
+    pub fn lay(&self, frame: &mut Frame, origin: Point, area: Rect, shade: impl Fn(u32) -> u32 + Sync) {
         let nothing = Rect::sized(area.origin(), Size::default());
         let picture = area.intersection(self.picture.bounds()).unwrap_or(nothing);
 
-        for band in area.around_hole(picture) {
+        for band in area.around_hole(picture).into_iter().flat_map(|band| self.paper_in(band)) {
             frame.fill(band, origin, shade(self.paper_color));
         }
 
@@ -63,6 +63,18 @@ impl Sheet<'_> {
         Ok(whole)
     }
 
+    fn paper_in(&self, area: Rect) -> Vec<Rect> {
+        self.scenery.as_ref().map_or_else(|| vec![area], |scenery| scenery.on_the_cards(area))
+    }
+
+    pub fn plain_scenery(&self, shapes: &[Drawn<'_>]) -> Option<&Scenery> {
+        let scenery = self.scenery.as_ref()?;
+        let cards = [scenery.around_the_cards()];
+        let mut colored = shapes.iter().filter(|shape| shape.color().is_some());
+
+        colored.all(|shape| shape.bounds().without(&cards).is_empty()).then_some(scenery)
+    }
+
     pub fn dress(
         &self,
         (frame, origin): (&mut Frame, Point),
@@ -75,6 +87,11 @@ impl Sheet<'_> {
         };
 
         for band in scenery.beside_the_cards(area) {
+            if !shapes.iter().any(|shape| shape.color().is_some() && shape.bounds().intersection(band).is_some()) {
+                frame.repaint(band, origin, |at, _| scenery.pixel(at));
+                continue;
+            }
+
             let behind = self.behind_the_cards(scenery, band, shapes, fonts)?;
             frame.paste(band, origin, behind.pixels());
         }

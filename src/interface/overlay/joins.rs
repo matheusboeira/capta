@@ -128,18 +128,14 @@ impl Overlay {
     }
 
     pub fn show_what_was_joined(&self, window: HWND) {
-        let is_free = {
-            let session = self.session.borrow();
-
-            session.is_joining() && !session.is_pulling_the_gap()
-        };
-
-        if is_free {
-            self.side_panel.show_the_paper(window, self.viewport.get());
-            self.settle(window);
+        if self.session.borrow().is_pulling_the_gap() {
+            self.look_through(window, self.viewport.get().showing_the_paper());
+            return;
         }
 
         if self.session.borrow().is_joining() {
+            self.side_panel.show_the_paper(window, self.viewport.get());
+            self.settle(window);
             self.scroll_to(window, self.viewport.get().showing_the_paper());
         }
     }
@@ -176,7 +172,7 @@ impl Overlay {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use windows::Win32::{
         System::Com::{COINIT_MULTITHREADED, CoInitializeEx},
@@ -191,21 +187,26 @@ mod tests {
         application::{
             join_panel::JoinPart,
             page_window::PageWindow,
+            panel_parts::DialChrome,
             pin::{PinKind, PinLook},
             ports::CaptureMemory,
         },
-        domain::{joint::Arrangement, texts::PORTUGUESE},
+        domain::{joint::Arrangement, joint::GAPS, texts::PORTUGUESE},
         infrastructure::{
             fonts::CHROME_FACE,
             frame::tests::frame_of,
             screenshots::{SCREENSHOT, tests::write_png},
         },
-        interface::settings_window::tests::kit,
+        interface::{chrome_painter::tests::update_region, settings_window::tests::kit},
     };
 
     const NO_MODIFIERS: Modifiers = Modifiers { is_control: false, is_shift: false };
     const PAPER: u32 = 0xFFFF_FFFF;
     const STAGE: Rect = Rect { left: 267, top: 0, right: 1167, bottom: 700 };
+    const FULL_HD: Size = Size { width: 1920, height: 1080 };
+    const FOUR_K: Size = Size { width: 3840, height: 2160 };
+    const LARGE_WINDOW: Rect = Rect { left: 0, top: 0, right: 1800, bottom: 1000 };
+    const PULLS: i32 = 40;
 
     struct Bench {
         overlay: Overlay,
@@ -374,8 +375,11 @@ mod tests {
 
     impl HiddenEditor {
         fn new(picture: Frame, files: Vec<PathBuf>) -> HiddenEditor {
+            HiddenEditor::in_a_window(Rect { left: 100, top: 40, right: 1300, bottom: 840 }, picture, files)
+        }
+
+        fn in_a_window(area: Rect, picture: Frame, files: Vec<PathBuf>) -> HiddenEditor {
             let _ = editor_window::register_class();
-            let area = Rect { left: 100, top: 40, right: 1300, bottom: 840 };
             let window = editor_window::create(area, "hidden").unwrap();
             let kit = CaptureKit { recent_captures: Rc::new(Files(files)), ..kit() };
             let stage = stage_of(window, &picture);
@@ -414,6 +418,28 @@ mod tests {
                     unsafe { DispatchMessageW(&message) };
                 }
             }
+        }
+
+        fn time_a_pull(&self, name: &str, track: Rect) {
+            let client = Rect::sized(Point::default(), editor_window::size_of_client(self.window));
+            let screen = Frame::blank(client.size()).unwrap();
+            self.point(WM_LBUTTONDOWN, track.center());
+
+            let mut times: Vec<[Duration; 2]> = (0..PULLS)
+                .map(|step| {
+                    let x = track.left + (track.width() - 1) * (step * 7 % PULLS) / PULLS;
+                    let started = Instant::now();
+                    self.point(WM_MOUSEMOVE, Point { x, ..track.center() });
+                    let moved = started.elapsed();
+                    self.overlay.paint_areas(screen.dc(), &[client]);
+
+                    [moved, started.elapsed() - moved]
+                })
+                .collect();
+
+            self.point(WM_LBUTTONUP, track.center());
+            times.sort_by_key(|[moved, painted]| *moved + *painted);
+            println!("{name}: moved and painted in {:?}, worst {:?}", times[times.len() / 2], times[times.len() - 1]);
         }
 
         fn sources(&self) -> Vec<usize> {
@@ -468,6 +494,90 @@ mod tests {
 
     #[test]
     #[ignore]
+    fn large_effects_keep_up_with_the_pointer() {
+        for (size, key) in
+            [FULL_HD, FOUR_K].into_iter().flat_map(|size| [Key::Z, Key::B, Key::X].map(|key| (size, key)))
+        {
+            let overlay = drawn_on(noise(size, 1), [Point::default(); 2]);
+            let window = Rect::sized(Point { x: STAGE.left, y: 0 }, size).inflated(100);
+            let bench = Bench { overlay, window };
+            bench.change(|session| session.look_through(session.viewport().framed_on(window)));
+            let on_window = |x: i32, y: i32| {
+                let at = Point { x: size.width * x / 100, y: size.height * y / 100 };
+
+                bench.overlay.session.borrow().viewport().point_on_window(at)
+            };
+            let (from, to) = (on_window(10, 10), on_window(65, 65));
+            bench.change(|session| assert_eq!(session.key(key, NO_MODIFIERS), Reaction::Continue));
+            bench.change(|session| assert_eq!(session.press(from, NO_MODIFIERS), Reaction::Continue));
+            bench.change(|session| session.move_to(to, NO_MODIFIERS));
+            bench.change(|session| assert_eq!(session.release(), Reaction::Continue));
+            let held = on_window(50, 50);
+            bench.change(|session| assert_eq!(session.press(held, NO_MODIFIERS), Reaction::Continue));
+            let screen = Frame::blank(Size { width: window.right, height: window.bottom }).unwrap();
+
+            let mut times: Vec<Duration> = (0..PULLS)
+                .map(|step| {
+                    let by = [step % 9, 9 - step % 9][(step / 9 % 2) as usize];
+                    let started = Instant::now();
+                    let to = Point { x: held.x + 7 * by, y: held.y + 5 * by };
+                    let dirty = bench.change(|session| session.move_to(to, NO_MODIFIERS));
+                    bench.overlay.paint_areas(screen.dc(), &Rect::joined_when_compact(&update_region(&dirty)));
+
+                    started.elapsed()
+                })
+                .collect();
+
+            times.sort();
+            println!("{key:?} on {}x{}: {:?}, worst {:?}", size.width, size.height, times[20], times[39]);
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn the_sliders_of_an_editor_keep_up_with_the_pointer() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let folder = std::env::temp_dir().join("capta-sliders-of-an-editor");
+        std::fs::create_dir_all(&folder).unwrap();
+
+        let files = [1, 2, 3, 4].map(|seed| {
+            let file = folder.join(format!("{seed}.png"));
+            write_png(&noise(FULL_HD, seed).image(), &file, SCREENSHOT).unwrap();
+
+            file
+        });
+
+        let editor = HiddenEditor::in_a_window(LARGE_WINDOW, noise(FULL_HD, 1), files.to_vec());
+        editor.press_key(b'J');
+        editor.wait_for_the_thumbnails();
+        let chrome = || editor.overlay.session.borrow().join_chrome().unwrap();
+
+        for tile in [1, 2, 3] {
+            let at = chrome().tiles[tile].area.center();
+            editor.drag(at, at);
+        }
+
+        assert_eq!(editor.sources().len(), 4);
+        editor.time_a_pull("the space of four captures", chrome().gap.track);
+        unsafe { DestroyWindow(editor.window) }.unwrap();
+
+        let editor = HiddenEditor::in_a_window(LARGE_WINDOW, noise(FULL_HD, 1), Vec::new());
+        editor.press_key(b'D');
+        let chrome = || editor.overlay.session.borrow().backdrop_chrome().unwrap();
+        let tile = chrome().tiles[1].area.center();
+        editor.drag(tile, tile);
+
+        for dial in 0..chrome().dials.len() {
+            let DialChrome { name, track, .. } = chrome().dials[dial].clone();
+            editor.time_a_pull(&name.text, track);
+        }
+
+        unsafe { DestroyWindow(editor.window) }.unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    #[ignore]
     fn captures_are_joined_moved_spaced_and_cut_in_a_hidden_window() {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let folder = std::env::temp_dir().join("capta-join-in-a-window");
@@ -499,7 +609,12 @@ mod tests {
 
         let track = chrome().gap.track;
         editor.point(WM_LBUTTONDOWN, track.center());
-        editor.point(WM_MOUSEMOVE, Point { x: track.right, ..track.center() });
+
+        for (x, gap) in [(track.left, *GAPS.start()), (track.right, *GAPS.end())] {
+            editor.point(WM_MOUSEMOVE, Point { x, ..track.center() });
+            assert_eq!(editor.overlay.session.borrow().assembly().joint().gap(), gap);
+        }
+
         assert!(!editor.shows_the_picture_on_the_map());
         editor.point(WM_LBUTTONUP, Point { x: track.right, ..track.center() });
         assert!(editor.shows_the_picture_on_the_map());

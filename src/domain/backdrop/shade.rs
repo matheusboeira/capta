@@ -28,6 +28,7 @@ pub struct Shade {
     origin: Point,
     columns: Vec<f32>,
     rows: Vec<f32>,
+    near: Rect,
 }
 
 impl Card {
@@ -86,6 +87,7 @@ impl Shade {
             card,
             force,
             origin: canvas.origin(),
+            near: card.area.inflated((TIGHT.fall + FARTHEST_SPREADS * TIGHT.spread) as i32 + 1),
             columns: (canvas.left..canvas.right).map(|x| lit(x, left, right, 0.0)).collect(),
             rows: (canvas.top..canvas.bottom).map(|y| lit(y, top, bottom, SOFT.fall)).collect(),
         }
@@ -94,6 +96,10 @@ impl Shade {
     pub fn light_left(&self, at: Point) -> f32 {
         let soft = self.columns[(at.x - self.origin.x) as usize] * self.rows[(at.y - self.origin.y) as usize];
         let kept = |cast: Cast, share: f32| 1.0 - cast.strength * self.force * share;
+
+        if !self.near.contains(at) {
+            return kept(SOFT, soft);
+        }
 
         kept(SOFT, soft) * kept(TIGHT, self.card.shadow(at, TIGHT.fall, TIGHT.spread))
     }

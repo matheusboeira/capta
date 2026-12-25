@@ -68,3 +68,4 @@ pub mod video_gif;
 pub mod video_reel;
 pub mod wheel;
 pub mod window_frame;
+mod workers;
