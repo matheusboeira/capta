@@ -1069,7 +1069,7 @@ impl CaptureSession {
         let at = self.pointer.filter(is_wanted)?;
         let pixel = Some(self.on_picture(at)).filter(|pixel| self.bounds.contains(*pixel))?;
 
-        Some(loupe_at(at, self.scale, self.stage(), self.chrome_measure.as_ref()).showing(pixel))
+        Some(loupe_at(at, self.scale, self.stage()).showing(pixel))
     }
 
     pub fn exported_area(&self, ending: Ending) -> Option<Rect> {

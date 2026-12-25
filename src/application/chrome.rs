@@ -80,9 +80,9 @@ pub struct Loupe {
     pub source: Rect,
     pub pixel: Point,
     pub picked_cell: Rect,
-    pub lines: [Rect; 2],
-    pub position: String,
-    pub text_height: i32,
+    pub code: Rect,
+    pub code_height: i32,
+    pub position: Label,
 }
 
 #[derive(Clone, Debug, PartialEq)]

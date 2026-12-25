@@ -1,34 +1,45 @@
-use super::{chrome::Loupe, ports::TextMeasure};
+use super::chrome::{Label, Loupe};
 use crate::domain::geometry::{Point, Rect, Scale, Size};
 
-const SPAN: i32 = 15;
+const CELLS: Size = Size { width: 17, height: 13 };
 const ZOOM: i32 = 8;
 const GAP: i32 = 20;
-const PADDING: i32 = 4;
-const TEXT_HEIGHT: i32 = 12;
-const LINES: i32 = 2;
+const FRAME: i32 = 2;
+const TEXT_MARGIN: i32 = 6;
+const LINE_HEIGHT: i32 = 16;
+const CODE_TEXT: i32 = 12;
+const POSITION_TEXT: i32 = 11;
 
-pub fn loupe_at(at: Point, scale: Scale, bounds: Rect, measure: &dyn TextMeasure) -> Loupe {
-    let position = position_of(at);
-    let text_height = scale.px(TEXT_HEIGHT);
-    let line_height = measure.measure(&position, text_height).height;
-    let (zoom, padding) = (scale.px(ZOOM), scale.px(PADDING));
-    let side = SPAN * zoom;
-    let height = side + 3 * padding + LINES * line_height;
-    let size = Size { width: side + 2 * padding, height };
+pub fn loupe_at(at: Point, scale: Scale, bounds: Rect) -> Loupe {
+    let (zoom, frame) = (scale.px(ZOOM), scale.px(FRAME));
+    let (margin, line) = (scale.px(TEXT_MARGIN), scale.px(LINE_HEIGHT));
+    let seen = Size { width: CELLS.width * zoom, height: CELLS.height * zoom };
+    let size = Size {
+        width: seen.width + 2 * frame,
+        height: seen.height + 2 * (frame + margin + line),
+    };
     let panel = Rect::sized(beside(at, size, scale.px(GAP), bounds), size);
-    let view = Rect::sized(panel.origin(), square(side)).translated(diagonal(padding));
-    let reach = SPAN / 2;
+    let view = Rect::sized(panel.origin().translated(Point { x: frame, y: frame }), seen);
+    let code = Rect {
+        top: view.bottom + margin,
+        bottom: view.bottom + margin + line,
+        ..view
+    };
+    let to_the_middle = Point { x: CELLS.width / 2 * zoom, y: CELLS.height / 2 * zoom };
 
     Loupe {
         panel,
         view,
         source: source_around(at),
         pixel: at,
-        picked_cell: Rect::sized(view.origin(), square(zoom)).translated(diagonal(reach * zoom)),
-        lines: lines_below(view, padding, line_height),
-        position,
-        text_height,
+        picked_cell: Rect::sized(view.origin().translated(to_the_middle), Size { width: zoom, height: zoom }),
+        code,
+        code_height: scale.px(CODE_TEXT),
+        position: Label {
+            text: position_of(at),
+            area: code.translated(Point { x: 0, y: line }),
+            text_height: scale.px(POSITION_TEXT),
+        },
     }
 }
 
@@ -37,7 +48,7 @@ impl Loupe {
         Loupe {
             source: source_around(pixel),
             pixel,
-            position: position_of(pixel),
+            position: Label { text: position_of(pixel), ..self.position },
             ..self
         }
     }
@@ -48,15 +59,7 @@ fn position_of(pixel: Point) -> String {
 }
 
 fn source_around(pixel: Point) -> Rect {
-    Rect::sized(pixel, square(SPAN)).translated(diagonal(-(SPAN / 2)))
-}
-
-fn square(side: i32) -> Size {
-    Size { width: side, height: side }
-}
-
-fn diagonal(distance: i32) -> Point {
-    Point { x: distance, y: distance }
+    Rect::sized(pixel, CELLS).translated(Point { x: -(CELLS.width / 2), y: -(CELLS.height / 2) })
 }
 
 fn beside(at: Point, size: Size, gap: i32, bounds: Rect) -> Point {
@@ -64,12 +67,6 @@ fn beside(at: Point, size: Size, gap: i32, bounds: Rect) -> Point {
         x: beside_on_axis(at.x, size.width, gap, (bounds.left, bounds.right)),
         y: beside_on_axis(at.y, size.height, gap, (bounds.top, bounds.bottom)),
     }
-}
-
-fn lines_below(view: Rect, padding: i32, height: i32) -> [Rect; LINES as usize] {
-    let first = Rect::sized(Point { x: view.left, y: view.bottom + padding }, Size { width: view.width(), height });
-
-    std::array::from_fn(|index| first.translated(Point { x: 0, y: index as i32 * height }))
 }
 
 fn beside_on_axis(at: i32, length: i32, gap: i32, (low, high): (i32, i32)) -> i32 {
@@ -87,18 +84,9 @@ mod tests {
     use super::*;
 
     const SCREEN: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
-    const LINE_HEIGHT: i32 = 14;
-
-    struct FixedHeight;
-
-    impl TextMeasure for FixedHeight {
-        fn measure(&self, _: &str, _: i32) -> Size {
-            Size { width: 0, height: LINE_HEIGHT }
-        }
-    }
 
     fn loupe_at_96_dpi(at: Point) -> Loupe {
-        loupe_at(at, Scale::from_dpi(96), SCREEN, &FixedHeight)
+        loupe_at(at, Scale::from_dpi(96), SCREEN)
     }
 
     #[test]
@@ -106,20 +94,13 @@ mod tests {
         let at = Point { x: 300, y: 200 };
         let loupe = loupe_at_96_dpi(at);
 
-        assert_eq!(
-            loupe.panel,
-            Rect {
-                left: 320,
-                top: 220,
-                right: 448,
-                bottom: 352 + 2 * LINE_HEIGHT
-            }
-        );
-        assert_eq!(loupe.view, Rect { left: 324, top: 224, right: 444, bottom: 344 });
-        assert_eq!(loupe.source, Rect { left: 293, top: 193, right: 308, bottom: 208 });
-        assert_eq!(loupe.picked_cell, Rect { left: 380, top: 280, right: 388, bottom: 288 });
-        assert_eq!(loupe.lines[1].top, loupe.lines[0].bottom);
-        assert_eq!(loupe.position, "300, 200");
+        assert_eq!(loupe.panel, Rect { left: 320, top: 220, right: 460, bottom: 372 });
+        assert_eq!(loupe.view, Rect { left: 322, top: 222, right: 458, bottom: 326 });
+        assert_eq!(loupe.source, Rect { left: 292, top: 194, right: 309, bottom: 207 });
+        assert_eq!(loupe.picked_cell, Rect { left: 386, top: 270, right: 394, bottom: 278 });
+        assert_eq!(loupe.picked_cell.center(), loupe.view.center());
+        assert_eq!((loupe.code.top, loupe.position.area.top), (332, loupe.code.bottom));
+        assert_eq!(loupe.position.text, "300, 200");
     }
 
     #[test]

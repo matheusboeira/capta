@@ -12,9 +12,9 @@ use windows::{
     Win32::{
         Foundation::{COLORREF, RECT},
         Graphics::Gdi::{
-            DC_BRUSH, DRAW_TEXT_FORMAT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER,
-            DrawFocusRect, FrameRect, GetClipBox, GetStockObject, HBRUSH, HDC, HFONT, RestoreDC, SaveDC, SetBkColor,
-            SetBkMode, SetDCBrushColor, SetTextColor, SetViewportOrgEx, TRANSPARENT,
+            DRAW_TEXT_FORMAT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER,
+            DrawFocusRect, GetClipBox, HDC, HFONT, RestoreDC, SaveDC, SetBkColor, SetBkMode, SetTextColor,
+            SetViewportOrgEx, TRANSPARENT,
         },
     },
     core::Result,
@@ -129,7 +129,13 @@ const COLOR_PANEL_RADIUS: f32 = 10.0;
 const COLOR_MARK_SIZE: f32 = 10.0;
 const MARK_LINE: f32 = 1.5;
 const THUMB_LINE: f32 = 2.0;
-const PICKED_CELL_RING: i32 = 1;
+const LOUPE_RADIUS: f32 = 8.0;
+const ONE_PIXEL: Size = Size { width: 1, height: 1 };
+const LOUPE_LINE: i32 = 1;
+const LOUPE_LINE_SHARE: u32 = 55;
+const LOUPE_SWATCH: i32 = 12;
+const LOUPE_SWATCH_RADIUS: f32 = 3.0;
+const LOUPE_SWATCH_GAP: i32 = 6;
 const CLOSE_HOVER: Color = Color { red: 0xC4, green: 0x2B, blue: 0x1C };
 const BADGE: Tint = Tint { color: BLACK, opacity: 0x99 };
 const BADGE_RADIUS: f32 = 6.0;
@@ -660,20 +666,86 @@ impl ChromePainter {
     }
 
     pub fn paint_loupe(&self, scene: &mut Frame, origin: Point, loupe: &Loupe, screen: &Frame) {
-        let radius = self.scale.exact_px(LABEL_RADIUS);
-        let mut canvas = ChromeCanvas::new(scene, origin);
-        canvas.fill_rounded(loupe.panel, radius, Tint::opaque(PANEL));
-        canvas.outline_rounded(loupe.panel, radius, EDGE, self.scale.exact_px(HAIRLINE));
+        let radius = self.scale.exact_px(LOUPE_RADIUS);
+        let frame = (loupe.view.left - loupe.panel.left) as f32;
+        let picked = screen.pixel(loupe.pixel).unwrap_or_default();
+        ChromeCanvas::new(scene, origin).fill_rounded(loupe.panel, radius, Tint::opaque(PANEL));
+        let corners = self.corners_of_the_frame(scene, origin, loupe.view);
         scene.magnify(screen, loupe.source, loupe.view, origin);
-        let color = screen.pixel(loupe.pixel).map(|pixel| self.color_format.write(Color::from_bgra(pixel)));
-        let font = self.fonts.font(loupe.text_height);
+
+        for (at, pixel) in corners {
+            repaint_visible(scene, origin, Rect::sized(at, ONE_PIXEL), |_| pixel);
+        }
+
+        self.mark_the_middle(scene, origin, loupe, picked);
+
+        let mut canvas = ChromeCanvas::new(scene, origin);
+        canvas.outline_rounded(loupe.panel, radius, Tint::opaque(dark_theme::EDGE), frame);
+        self.paint_picked_color(scene, origin, loupe, Color::from_bgra(picked));
+    }
+
+    fn corners_of_the_frame(&self, scene: &Frame, origin: Point, view: Rect) -> Vec<(Point, u32)> {
+        let side = self.scale.px(LOUPE_LINE);
+        let columns = (view.left..view.left + side).chain(view.right - side..view.right);
+        let points = columns.flat_map(|x| (view.top..view.top + side).map(move |y| Point { x, y }));
+        let to_scene = Point { x: -origin.x, y: -origin.y };
+
+        points.filter_map(|at| Some((at, scene.pixel(at.translated(to_scene))?))).collect()
+    }
+
+    fn code_fonts(&self) -> &Fonts {
+        [&self.name_fonts, &self.fonts][usize::from(self.color_format == ColorFormat::Hsl)]
+    }
+
+    fn mark_the_middle(&self, scene: &mut Frame, origin: Point, loupe: &Loupe, picked: u32) {
+        let (cell, line) = (loupe.picked_cell, self.scale.px(LOUPE_LINE));
+        let inset = (cell.width() - line) / 2;
+        let row = Rect {
+            top: cell.top + inset,
+            bottom: cell.top + inset + line,
+            ..loupe.view
+        };
+        let column = Rect {
+            left: cell.left + inset,
+            right: cell.left + inset + line,
+            ..loupe.view
+        };
+        let rings = [(cell.inflated(2 * line), PANEL.opaque()), (cell.inflated(line), WHITE.opaque()), (cell, picked)];
+
+        for area in [row, column] {
+            repaint_visible(scene, origin, area, crossed);
+        }
+
+        for (area, pixel) in rings {
+            repaint_visible(scene, origin, area, |_| pixel);
+        }
+    }
+
+    fn paint_picked_color(&self, scene: &mut Frame, origin: Point, loupe: &Loupe, picked: Color) {
+        let code = self.color_format.write(picked);
+        let (side, gap) = (self.scale.px(LOUPE_SWATCH), self.scale.px(LOUPE_SWATCH_GAP));
+        let fonts = self.code_fonts();
+        let width = side + gap + fonts.measure(&code, loupe.code_height).width;
+        let group = centered(loupe.code, Size { width, height: side });
+        let swatch = Rect { right: group.left + side, ..group };
+        let (radius, edge) = (self.scale.exact_px(LOUPE_SWATCH_RADIUS), self.scale.px(LOUPE_LINE));
+
+        let mut canvas = ChromeCanvas::new(scene, origin);
+        canvas.fill_rounded(swatch, radius, Tint::opaque(dark_theme::DISABLED));
+        canvas.fill_rounded(swatch.inflated(-edge), radius - edge as f32, Tint::opaque(picked));
+
         let dc = scene.dc();
+        let words = Rect { left: swatch.right + gap, ..loupe.code };
 
         with_viewport(dc, origin, || {
-            outline(dc, loupe.picked_cell.inflated(PICKED_CELL_RING), colorref(PANEL));
-            outline(dc, loupe.picked_cell, colorref(WHITE));
-            write_centered(dc, &loupe.position, loupe.lines[0], font, colorref(WHITE));
-            write_centered(dc, &color.unwrap_or_default(), loupe.lines[1], font, colorref(WHITE));
+            write_left(dc, &code, words, fonts.font(loupe.code_height), colorref(WHITE));
+            write_centered(
+                dc,
+                &loupe.position.text,
+                loupe.position.area,
+                self.font_of(&loupe.position),
+                colorref(dark_theme::MUTED),
+            );
         });
     }
 
@@ -1999,11 +2071,23 @@ fn grip_pieces(selection: Rect, line: i32, [dot, length, thickness]: [i32; 3]) -
     corners.chain(pills).map(|((left, right), (top, bottom))| Rect { left, top, right, bottom }).collect()
 }
 
-fn outline(dc: HDC, area: Rect, color: COLORREF) {
-    unsafe {
-        SetDCBrushColor(dc, color);
-        FrameRect(dc, &win_rect(area), HBRUSH(GetStockObject(DC_BRUSH).0));
+fn repaint_visible(scene: &mut Frame, origin: Point, area: Rect, repainted: impl Fn(u32) -> u32 + Sync) {
+    if let Some(visible) = area.intersection(scene.bounds().translated(origin)) {
+        scene.repaint(visible, origin, |_, pixel| repainted(pixel));
     }
+}
+
+fn crossed(pixel: u32) -> u32 {
+    let line = Color::from_bgra(pixel).contrasting().opaque().to_le_bytes();
+    let under = pixel.to_le_bytes();
+
+    let mixed = std::array::from_fn(|channel| {
+        let sum = u32::from(line[channel]) * LOUPE_LINE_SHARE + u32::from(under[channel]) * (100 - LOUPE_LINE_SHARE);
+
+        (sum / 100) as u8
+    });
+
+    u32::from_le_bytes(mixed)
 }
 
 pub fn write_centered(dc: HDC, text: &str, area: Rect, font: HFONT, color: COLORREF) {
@@ -2289,19 +2373,59 @@ mod tests {
     }
 
     #[test]
-    fn the_widest_colors_fit_on_the_loupe_line() {
-        let fonts = Fonts::new(CHROME_FACE).unwrap();
-        let screen = Rect::sized(Point::default(), Size { width: 1920, height: 1080 });
+    fn the_loupe_rings_the_pixel_shows_its_color_and_keeps_both_lines_of_words_in_the_middle() {
+        const SCENE: Rect = Rect { left: 0, top: 0, right: 420, bottom: 420 };
+        const PICKED: u32 = 0xFF3B82F6;
+        let at = Point { x: 40, y: 40 };
 
         for dpi in [96, 120, 144, 192] {
             let scale = Scale::from_dpi(dpi);
-            let loupe = loupe_at(Point { x: 500, y: 500 }, scale, screen, &fonts);
+            let mut screen = Frame::blank(SCENE.size()).unwrap();
+            screen.fill(SCENE, Point::default(), WHITE.opaque());
+            screen.fill(Rect::sized(at, Size { width: 1, height: 1 }), Point::default(), PICKED);
+            let mut scene = Frame::blank(SCENE.size()).unwrap();
+            let [plain, strong] = [CHROME_FACE, HEADING_FACE].map(|face| Rc::new(Fonts::new(face).unwrap()));
+            let loupe = loupe_at(at, scale, SCENE);
+            let painter = ChromePainter::new(plain, scale, Theme::Dark).writing_names_with(strong);
+            painter.paint_loupe(&mut scene, Point::default(), &loupe, &screen);
 
-            for color in ["rgb(255, 255, 255)", "hsl(300, 100%, 50%)", "hsl(280, 100%, 100%)"] {
-                let width = fonts.measure(color, loupe.text_height).width;
+            let (cell, line) = (loupe.picked_cell, scale.px(LOUPE_LINE));
+            let row = cell.top + (cell.height() - line) / 2;
+            let beside = |steps: i32| scene.pixel(Point { x: cell.left - steps, y: row }).unwrap();
+            assert_eq!([beside(-1), beside(line), beside(2 * line)], [PICKED, WHITE.opaque(), PANEL.opaque()], "{dpi}");
+            assert_eq!(beside(cell.width()), crossed(WHITE.opaque()), "{dpi}");
 
-                assert!(width <= loupe.lines[1].width(), "{dpi}: {color} is {width} wide");
+            for left in [loupe.view.left, loupe.view.right - 1] {
+                let corner = scene.pixel(Point { x: left, y: loupe.view.top }).unwrap();
+                assert!(corner & 0xFF <= dark_theme::EDGE.opaque() & 0xFF, "{dpi}: {corner:x} past the round corner");
             }
+
+            for row in [loupe.code, loupe.position.area] {
+                let inked = |at: &Point| scene.pixel(*at).unwrap() != PANEL.opaque();
+                let points = (row.top..row.bottom).flat_map(|y| (row.left..row.right).map(move |x| Point { x, y }));
+                let ink: Vec<Point> = points.filter(inked).collect();
+                let (left, right) = (ink.iter().map(|at| at.x).min(), ink.iter().map(|at| at.x + 1).max());
+                let lean = left.unwrap() - row.left - (row.right - right.unwrap());
+                assert!(lean.abs() <= 3, "{dpi}: {lean} px to a side");
+            }
+        }
+    }
+
+    #[test]
+    fn the_widest_color_of_each_format_fits_on_the_loupe_line() {
+        let [plain, strong] = [CHROME_FACE, HEADING_FACE].map(|face| Rc::new(Fonts::new(face).unwrap()));
+        let screen = Rect::sized(Point::default(), Size { width: 1920, height: 1080 });
+        let widest = [(ColorFormat::Rgb, "rgb(255, 255, 255)"), (ColorFormat::Hsl, "hsl(280, 100%, 100%)")];
+
+        for (dpi, (format, code)) in [96, 120, 144, 192].into_iter().flat_map(|dpi| widest.map(|code| (dpi, code))) {
+            let scale = Scale::from_dpi(dpi);
+            let loupe = loupe_at(Point { x: 500, y: 500 }, scale, screen);
+            let painter = ChromePainter::new(Rc::clone(&plain), scale, Theme::Dark).writing_names_with(strong.clone());
+            let room = loupe.code.width() - scale.px(LOUPE_SWATCH) - scale.px(LOUPE_SWATCH_GAP);
+            let width = painter.writing_colors_as(format).code_fonts().measure(code, loupe.code_height).width;
+
+            println!("{dpi}: {code} is {width} wide of {room}");
+            assert!(width <= room, "{dpi}: {code} is {width} wide of {room}");
         }
     }
 
