@@ -5,7 +5,7 @@ use windows::Win32::{
     Graphics::Gdi::{HDC, IntersectClipRect},
 };
 
-use super::{CHIP_FILLS, ChromePainter, HAIRLINE, WHITE, with_viewport, write_centered, write_left};
+use super::{ChromePainter, HAIRLINE, MAIN_FILLS, WHITE, with_viewport, write_centered, write_left};
 use crate::{
     application::{
         chrome::Label,
@@ -107,7 +107,7 @@ impl ChromePainter {
     ) {
         let state = usize::from(hovered == Some(button.action));
         let is_primary = button.action == TextAction::Copy;
-        let fill = [self.window.floating.fills[state], Tint::opaque(CHIP_FILLS[state])][usize::from(is_primary)];
+        let fill = [self.window.floating.fills[state], Tint::opaque(MAIN_FILLS[state])][usize::from(is_primary)];
         let ink = colorref([self.window.text, WHITE][usize::from(is_primary)]);
         let words = &button.words;
         canvas.fill_rounded(button.area, CIRCLE, fill);

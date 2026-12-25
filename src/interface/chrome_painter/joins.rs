@@ -19,6 +19,7 @@ use crate::{
     },
     infrastructure::{
         chrome_canvas::{CIRCLE, ChromeCanvas, Dashes, Tint},
+        dark_theme,
         frame::Frame,
         gdi::colorref,
         icons::{self, Icon},
@@ -38,19 +39,10 @@ const LEAVE_ICON: i32 = 10;
 const KNOB: i32 = 13;
 const KNOB_INSET: i32 = 2;
 const OUTLINE: f32 = 2.0;
-const REMOVE_FILLS: [Tint; 2] = [
-    Tint {
-        color: Color { red: 0x14, green: 0x16, blue: 0x1A },
-        opacity: 0xC8,
-    },
-    Tint::opaque(CLOSE_HOVER),
-];
+const REMOVE_FILLS: [Tint; 2] = [Tint { color: dark_theme::GROUND, opacity: 0xC8 }, Tint::opaque(CLOSE_HOVER)];
 const REMOVE_ICON: i32 = 14;
-const HOLE_FILL: Tint = Tint {
-    color: Color { red: 0x8B, green: 0x93, blue: 0xA3 },
-    opacity: 0x24,
-};
-const HOLE_LINE: Color = Color { red: 0x8B, green: 0x93, blue: 0xA3 };
+const HOLE_FILL: Tint = Tint { color: dark_theme::DIMMED, opacity: 0x24 };
+const HOLE_LINE: Color = dark_theme::DIMMED;
 const HOLE_DASH: Dashes = Dashes { width: 2.0, length: 6.0 };
 const LANDING_EDGE: i32 = 2;
 const CARRIED_RADIUS: f32 = 4.0;

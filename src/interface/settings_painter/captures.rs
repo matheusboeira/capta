@@ -12,9 +12,11 @@ use crate::{
     },
     infrastructure::{
         chrome_canvas::{CIRCLE, ChromeCanvas, Tint},
+        dark_theme,
         frame::Frame,
         gdi::colorref,
         icons::{self, Icon},
+        light_theme,
     },
 };
 
@@ -40,25 +42,25 @@ pub struct CapturesPalette {
 }
 
 pub const DARK_CAPTURES: CapturesPalette = CapturesPalette {
-    tile_edge: Color { red: 0x2B, green: 0x30, blue: 0x37 },
-    strip_edge: Color { red: 0x3A, green: 0x40, blue: 0x48 },
-    strip_hover: Color { red: 0x2B, green: 0x30, blue: 0x37 },
-    strip_divider: Color { red: 0x41, green: 0x47, blue: 0x50 },
-    trash: Color { red: 0xFF, green: 0xB4, blue: 0xB4 },
+    tile_edge: dark_theme::LINE,
+    strip_edge: dark_theme::EDGE,
+    strip_hover: dark_theme::HOVERED,
+    strip_divider: dark_theme::LIFTED,
+    trash: dark_theme::DELETING,
     done: Color { red: 0x86, green: 0xEF, blue: 0xAC },
     done_text: Color { red: 0xBB, green: 0xF7, blue: 0xD0 },
-    empty_icon: Color { red: 0x8A, green: 0x91, blue: 0x9C },
+    empty_icon: dark_theme::DIMMED,
 };
 
 pub const LIGHT_CAPTURES: CapturesPalette = CapturesPalette {
-    tile_edge: Color { red: 0xDD, green: 0xDD, blue: 0xDD },
-    strip_edge: Color { red: 0xD0, green: 0xD0, blue: 0xD0 },
-    strip_hover: Color { red: 0xE1, green: 0xE1, blue: 0xE1 },
-    strip_divider: Color { red: 0xCC, green: 0xCC, blue: 0xCC },
-    trash: Color { red: 0xC4, green: 0x2B, blue: 0x1C },
+    tile_edge: light_theme::LINE,
+    strip_edge: light_theme::EDGE,
+    strip_hover: light_theme::HOVERED,
+    strip_divider: light_theme::EDGE,
+    trash: light_theme::DELETING,
     done: Color { red: 0x15, green: 0x80, blue: 0x3D },
     done_text: Color { red: 0x16, green: 0x65, blue: 0x34 },
-    empty_icon: Color { red: 0x8A, green: 0x8A, blue: 0x8A },
+    empty_icon: light_theme::DIMMED,
 };
 
 impl SettingsPainter<'_> {

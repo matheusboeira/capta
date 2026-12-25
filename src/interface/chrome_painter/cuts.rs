@@ -1,7 +1,7 @@
 use windows::Win32::Graphics::Gdi::HDC;
 
 use super::{
-    ACCENT, BLACK, CAPTION_LINE, CHIP_EDGE, CHIP_FILLS, ChromePainter, HAIRLINE, PRIMARY, WHITE, centered_square,
+    ACCENT, BLACK, CAPTION_LINE, CHIP_EDGE, ChromePainter, HAIRLINE, MAIN_FILLS, PRIMARY, WHITE, centered_square,
     write_centered,
 };
 use crate::{
@@ -15,16 +15,14 @@ use crate::{
     },
     infrastructure::{
         chrome_canvas::{CIRCLE, ChromeCanvas, Dashes, Tint},
+        dark_theme,
         frame::Frame,
         gdi::colorref,
         icons,
     },
 };
 
-const SHADE: Tint = Tint {
-    color: Color { red: 0x14, green: 0x16, blue: 0x1A },
-    opacity: 0xA8,
-};
+const SHADE: Tint = Tint { color: dark_theme::GROUND, opacity: 0xA8 };
 const LIT_FILL: Tint = Tint { color: PRIMARY, opacity: 0x2E };
 const LIT_LINE: i32 = 2;
 const MAP_LINE: i32 = 1;
@@ -106,7 +104,7 @@ impl ChromePainter {
     }
 
     fn paint_take_button(&self, dc: HDC, canvas: &mut ChromeCanvas, take: &TakeButton, is_hovered: bool) {
-        canvas.fill_rounded(take.area, CIRCLE, Tint::opaque(CHIP_FILLS[usize::from(is_hovered)]));
+        canvas.fill_rounded(take.area, CIRCLE, Tint::opaque(MAIN_FILLS[usize::from(is_hovered)]));
         canvas.fill_rounded(take.key.area, CIRCLE, KEY_FILL);
         self.write_cut(dc, &take.words, WHITE);
         self.write_cut(dc, &take.key, WHITE);

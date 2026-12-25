@@ -49,6 +49,10 @@ impl Color {
         Color { red, green, blue }
     }
 
+    pub const fn opaque(self) -> u32 {
+        u32::from_be_bytes([0xFF, self.red, self.green, self.blue])
+    }
+
     pub fn number(self) -> u32 {
         u32::from_be_bytes([0, self.red, self.green, self.blue])
     }

@@ -1,0 +1,26 @@
+use crate::domain::shapes::Color;
+
+pub const WELL: Color = Color { red: 0xE5, green: 0xE5, blue: 0xE5 };
+pub const GROUND: Color = Color { red: 0xF3, green: 0xF3, blue: 0xF3 };
+pub const SIDE: Color = Color { red: 0xEB, green: 0xEB, blue: 0xEB };
+pub const SURFACE: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
+pub const FLOATING: Color = Color { red: 0xF9, green: 0xF9, blue: 0xF9 };
+pub const RAISED: Color = Color { red: 0xE8, green: 0xE8, blue: 0xE8 };
+pub const LINE: Color = Color { red: 0xDA, green: 0xDA, blue: 0xDA };
+pub const DESK: Color = Color { red: 0xE4, green: 0xE4, blue: 0xE4 };
+pub const HOVERED: Color = Color { red: 0xE6, green: 0xE6, blue: 0xE6 };
+pub const RAISED_HOVERED: Color = Color { red: 0xDF, green: 0xDF, blue: 0xDF };
+pub const EDGE: Color = Color { red: 0xD0, green: 0xD0, blue: 0xD0 };
+pub const KEY_EDGE: Color = Color { red: 0xCC, green: 0xCC, blue: 0xCC };
+pub const DISABLED: Color = Color { red: 0xA0, green: 0xA0, blue: 0xA0 };
+pub const DIMMED: Color = Color { red: 0x86, green: 0x86, blue: 0x86 };
+pub const QUIET: Color = Color { red: 0x6E, green: 0x6E, blue: 0x6E };
+pub const MUTED: Color = Color { red: 0x5D, green: 0x5D, blue: 0x5D };
+pub const LABEL: Color = Color { red: 0x44, green: 0x44, blue: 0x44 };
+pub const TEXT: Color = Color { red: 0x1A, green: 0x1A, blue: 0x1A };
+pub const CHOSEN: Color = Color { red: 0xD6, green: 0xE3, blue: 0xF9 };
+pub const CHOSEN_HOVERED: Color = Color { red: 0xC5, green: 0xD7, blue: 0xF8 };
+pub const CHOSEN_TEXT: Color = Color { red: 0x1D, green: 0x4E, blue: 0xD8 };
+pub const PROMPT: Color = Color { red: 0xEF, green: 0xF6, blue: 0xFF };
+pub const DELETING: Color = Color { red: 0xB3, green: 0x26, blue: 0x1E };
+pub const WARNING: Color = Color { red: 0x8A, green: 0x53, blue: 0x00 };

@@ -28,10 +28,12 @@ use crate::{
     },
     infrastructure::{
         chrome_canvas::{CIRCLE, ChromeCanvas, Dashes, Tint},
+        dark_theme,
         fonts::Fonts,
         frame::Frame,
         gdi::colorref,
         icons::{self, Icon},
+        light_theme,
         theme::Theme,
     },
 };
@@ -140,80 +142,60 @@ pub struct Colors {
     silent_wave: Color,
     bar_ground: Color,
     bar_opacity: u8,
-    floating: FloatingColors,
-}
-
-struct FloatingColors {
-    tip: [Color; 2],
-    notice: [Color; 2],
-    button: [Color; 2],
-    button_edge: Color,
 }
 
 const DARK: Colors = Colors {
-    text: rgb(0xF5F5F5),
-    well: rgb(0x0C0E10),
-    empty_strip: 0xFF2A_2F36,
-    bar: rgb(0x121417),
-    line: rgb(0x343A42),
-    desk: rgb(0x1E2227),
-    muted: rgb(0xA2A9B4),
-    hover: rgb(0x2B3037),
-    chosen: rgb(0x283548),
-    chosen_icon: rgb(0x93C5FD),
+    text: dark_theme::TEXT,
+    well: dark_theme::WELL,
+    empty_strip: dark_theme::RAISED.opaque(),
+    bar: dark_theme::GROUND,
+    line: dark_theme::LINE,
+    desk: dark_theme::DESK,
+    muted: dark_theme::MUTED,
+    hover: dark_theme::HOVERED,
+    chosen: dark_theme::CHOSEN,
+    chosen_icon: dark_theme::CHOSEN_TEXT,
     sky: rgb(0x60A5FA),
-    wave: rgb(0x7C8794),
-    veil: Tint { color: rgb(0x0F0F11), opacity: 184 },
+    wave: dark_theme::DIMMED,
+    veil: Tint { color: dark_theme::WELL, opacity: 184 },
     head: WHITE,
-    button: rgb(0x2A2F36),
-    button_hover: rgb(0x383E46),
-    button_edge: rgb(0x3A4048),
+    button: dark_theme::RAISED,
+    button_hover: dark_theme::RAISED_HOVERED,
+    button_edge: dark_theme::EDGE,
     kept: rgb(0xDCEBFF),
-    side_sign: rgb(0x7A818C),
-    tag: rgb(0x1C2025),
-    tag_ink: rgb(0xD4D4D4),
-    silent_wave: rgb(0x8A919C),
+    side_sign: dark_theme::DIMMED,
+    tag: dark_theme::SURFACE,
+    tag_ink: dark_theme::LABEL,
+    silent_wave: dark_theme::DIMMED,
     bar_ground: BLACK,
     bar_opacity: 0x82,
-    floating: FloatingColors {
-        tip: [rgb(0x0E1013), rgb(0x3A4048)],
-        notice: [rgb(0x1A1D21), rgb(0x343A42)],
-        button: [rgb(0x2A2F36), rgb(0x383E46)],
-        button_edge: rgb(0x3A4048),
-    },
 };
 
 const LIGHT: Colors = Colors {
-    text: rgb(0x1A1A1A),
-    well: WHITE,
-    empty_strip: 0xFFE2_E2E2,
-    bar: rgb(0xF3F3F3),
-    line: rgb(0xD6D6D6),
-    desk: rgb(0xE3E5E9),
-    muted: rgb(0x5D5D5D),
-    hover: rgb(0xE4E4E4),
-    chosen: rgb(0xDAE2F2),
-    chosen_icon: rgb(0x1D4ED8),
+    text: light_theme::TEXT,
+    well: light_theme::SURFACE,
+    empty_strip: light_theme::WELL.opaque(),
+    bar: light_theme::GROUND,
+    line: light_theme::LINE,
+    desk: light_theme::DESK,
+    muted: light_theme::MUTED,
+    hover: light_theme::HOVERED,
+    chosen: light_theme::CHOSEN,
+    chosen_icon: light_theme::CHOSEN_TEXT,
     sky: rgb(0x2563EB),
-    wave: rgb(0x7D8794),
-    veil: Tint { color: rgb(0xF3F3F3), opacity: 199 },
-    head: rgb(0x1A1A1A),
-    button: rgb(0xEBEBEB),
-    button_hover: rgb(0xDFDFDF),
-    button_edge: rgb(0xD0D0D0),
-    kept: rgb(0x1D4ED8),
-    side_sign: rgb(0x7C7C7C),
-    tag: WHITE,
-    tag_ink: rgb(0x494949),
-    silent_wave: rgb(0x8A8A8A),
+    wave: light_theme::DIMMED,
+    veil: Tint { color: light_theme::GROUND, opacity: 199 },
+    head: light_theme::TEXT,
+    button: light_theme::RAISED,
+    button_hover: light_theme::RAISED_HOVERED,
+    button_edge: light_theme::EDGE,
+    kept: light_theme::CHOSEN_TEXT,
+    side_sign: light_theme::DIMMED,
+    tag: light_theme::SURFACE,
+    tag_ink: light_theme::LABEL,
+    silent_wave: light_theme::DIMMED,
     bar_ground: WHITE,
     bar_opacity: 0x38,
-    floating: FloatingColors {
-        tip: [rgb(0x161616), rgb(0x454545)],
-        notice: [rgb(0x1F1F1F), rgb(0x3F3F3F)],
-        button: [rgb(0x373737), rgb(0x434343)],
-        button_edge: rgb(0x454545),
-    },
 };
 
 pub fn colors_for(theme: Theme) -> &'static Colors {
@@ -872,7 +854,7 @@ impl VideoPainter {
 
         let (words, place) = &notice.words;
         brush.cast(notice.area, notice.area.height() / 2, &NOTICE_SHADOW);
-        self.paint_button(brush, notice.area, self.colors.floating.notice);
+        self.paint_button(brush, notice.area, [dark_theme::SURFACE, dark_theme::LINE]);
         brush.left(self.plain(notice.text, NOTICE_INK), words, *place);
         notice.mark.iter().for_each(|mark| {
             let line = MARK_LINE * mark.width() as f32 / icons::GRID;
@@ -886,7 +868,7 @@ impl VideoPainter {
     fn paint_notice_button(&self, brush: &mut Brush, button: &NoticeButton, is_hovered: bool) {
         let (icon, fills, edge, ink) = match button.form.control {
             Control::SaveAndClose => (icons::SAVE, [SAVE_FILL, SAVE_HOVER], BLUE, WHITE),
-            _ => (icons::FOLDER, self.colors.floating.button, self.colors.floating.button_edge, NOTICE_INK),
+            _ => (icons::FOLDER, [dark_theme::RAISED, dark_theme::RAISED_HOVERED], dark_theme::EDGE, NOTICE_INK),
         };
         let line = ICON_LINE * button.icon.width() as f32 / icons::GRID;
         self.paint_button(brush, button.area, [fills[usize::from(is_hovered)], edge]);
@@ -907,8 +889,8 @@ impl VideoPainter {
     }
 
     fn paint_label(&self, brush: &mut Brush, words: &str, area: Rect) {
-        let (radius, edge) = (self.exact(CELL_RADIUS), Tint::opaque(self.colors.floating.tip[1]));
-        brush.fill(area, radius, Tint::opaque(self.colors.floating.tip[0]));
+        let (radius, edge) = (self.exact(CELL_RADIUS), Tint::opaque(dark_theme::EDGE));
+        brush.fill(area, radius, Tint::opaque(dark_theme::SURFACE));
         brush.canvas().outline_rounded(area, radius, edge, self.hairline());
         brush.middle(self.plain(TIP_TEXT, NOTICE_INK), words, area);
     }
@@ -965,9 +947,21 @@ fn loudest(loudness: &[f32], index: usize, bars: usize) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::infrastructure::fonts::CHROME_FACE;
+    use crate::{
+        infrastructure::fonts::CHROME_FACE,
+        interface::{chrome_painter, settings_painter::tests::contrast},
+    };
 
     const DESK: u32 = 0xFF2B_2D31;
+    const APART_FROM_BLACK: f32 = 1.5;
+
+    #[test]
+    fn a_black_picture_stands_out_from_the_desk_both_editors_share() {
+        for theme in [Theme::Dark, Theme::Light] {
+            assert_eq!(colors_for(theme).desk.opaque(), chrome_painter::desk(theme));
+            assert!(contrast(colors_for(theme).desk, BLACK) >= APART_FROM_BLACK);
+        }
+    }
 
     #[test]
     fn the_shadow_goes_on_behind_the_round_corners() {

@@ -34,10 +34,12 @@ use windows::{
 
 use super::{
     chrome_canvas::{ChromeCanvas, Tint},
+    dark_theme,
     fonts::{CHROME_FACE, Fonts},
     frame::Frame,
     gdi::{colorref, from_win_rect, win_rect},
     icons::{self, Icon},
+    light_theme,
     screen_areas::{class_of, thread_windows},
     theme::system_theme,
     window_frame::{color_border, round_corners},
@@ -102,28 +104,28 @@ struct MenuPalette {
 }
 
 const DARK: MenuPalette = MenuPalette {
-    background: Color { red: 0x1C, green: 0x20, blue: 0x25 },
-    text: Color { red: 0xFF, green: 0xFF, blue: 0xFF },
-    muted: Color { red: 0xA2, green: 0xA9, blue: 0xB4 },
-    dimmed: Color { red: 0x8A, green: 0x91, blue: 0x9C },
-    hover: Color { red: 0x2B, green: 0x30, blue: 0x37 },
-    divider: Tint::opaque(Color { red: 0x2B, green: 0x30, blue: 0x37 }),
-    edge: Color { red: 0x3A, green: 0x40, blue: 0x48 },
-    picture_edge: Color { red: 0x50, green: 0x57, blue: 0x60 },
+    background: dark_theme::SURFACE,
+    text: dark_theme::TEXT,
+    muted: dark_theme::MUTED,
+    dimmed: dark_theme::DIMMED,
+    hover: dark_theme::HOVERED,
+    divider: Tint::opaque(dark_theme::LINE),
+    edge: dark_theme::EDGE,
+    picture_edge: dark_theme::KEY_EDGE,
 };
 
 const LIGHT: MenuPalette = MenuPalette {
-    background: Color { red: 0xF9, green: 0xF9, blue: 0xF9 },
-    text: Color { red: 0x1A, green: 0x1A, blue: 0x1A },
-    muted: Color { red: 0x5D, green: 0x5D, blue: 0x5D },
-    dimmed: Color { red: 0x76, green: 0x76, blue: 0x76 },
-    hover: Color { red: 0xEA, green: 0xEA, blue: 0xEA },
+    background: light_theme::FLOATING,
+    text: light_theme::TEXT,
+    muted: light_theme::MUTED,
+    dimmed: light_theme::QUIET,
+    hover: light_theme::HOVERED,
     divider: Tint {
         color: Color { red: 0x00, green: 0x00, blue: 0x00 },
         opacity: 0x1A,
     },
-    edge: Color { red: 0xE3, green: 0xE3, blue: 0xE3 },
-    picture_edge: Color { red: 0xC8, green: 0xC8, blue: 0xC8 },
+    edge: light_theme::LINE,
+    picture_edge: light_theme::KEY_EDGE,
 };
 
 const PALETTES: [MenuPalette; 2] = [DARK, LIGHT];

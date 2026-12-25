@@ -48,10 +48,12 @@ use crate::{
     },
     infrastructure::{
         chrome_canvas::{CIRCLE, ChromeCanvas, Dashes, Tint},
+        dark_theme,
         fonts::Fonts,
         frame::Frame,
         gdi::{colorref, draw_text, from_win_rect, win_rect, with_selected},
         icons::{self, GRID, Icon, STROKE_WIDTH},
+        light_theme,
         soft_shadow::SoftShadow,
         theme::Theme,
     },
@@ -60,11 +62,10 @@ use crate::{
 const ACCENT: Color = Color { red: 0x3B, green: 0x82, blue: 0xF6 };
 const PICKING: Color = Color { red: 0xF9, green: 0x73, blue: 0x16 };
 const FAINT_PICKING: Tint = Tint { color: PICKING, opacity: 0x99 };
-const PANEL: Color = Color { red: 0x1F, green: 0x1F, blue: 0x1F };
+const PANEL: Color = dark_theme::SURFACE;
 const WHITE: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
 const BLACK: Color = Color { red: 0x00, green: 0x00, blue: 0x00 };
 const PRIMARY: Color = Color { red: 0x25, green: 0x63, blue: 0xEB };
-const COPY_FILLS: [Color; 2] = [ACCENT, Color { red: 0x5B, green: 0x95, blue: 0xF7 }];
 const EDGE: Tint = Tint { color: WHITE, opacity: 0x0A };
 const KEY_RADIUS: f32 = 4.0;
 const LABEL_RADIUS: f32 = 6.0;
@@ -134,13 +135,11 @@ const BADGE: Tint = Tint { color: BLACK, opacity: 0x99 };
 const BADGE_RADIUS: f32 = 6.0;
 const ROW_ICON: i32 = 15;
 const ROW_ICON_GAP: i32 = 7;
-const EDIT_FILLS: [Color; 2] = [PRIMARY, ACCENT];
+const MAIN_FILLS: [Color; 2] = [PRIMARY, ACCENT];
 const CANCEL_ICON: i32 = 10;
 const CHIP_RADIUS: f32 = 18.0;
-const CHIP_FILLS: [Color; 2] = [Color { red: 0x25, green: 0x63, blue: 0xEB }, ACCENT];
 const CHIP_QUIET_FILLS: [Tint; 2] = [Tint { color: WHITE, opacity: 0x1F }, Tint { color: WHITE, opacity: 0x33 }];
-const CHIP_REST: Color = Color { red: 0xA3, green: 0xA3, blue: 0xA3 };
-const CHIP_ICON: Color = Color { red: 0x93, green: 0xC5, blue: 0xFD };
+const CHIP_ICON: Color = PALE_SKY;
 const CHIP_EDGE: Tint = Tint { color: WHITE, opacity: 0x1F };
 const DOUBT: Color = Color { red: 0xFB, green: 0xBF, blue: 0x24 };
 const DOUBT_EDGE: Tint = Tint { color: DOUBT, opacity: 0x8C };
@@ -159,8 +158,8 @@ const ZOOM_PILL_INSET: i32 = 2;
 const ZOOM_GROUP_HEIGHT: i32 = 25;
 const TIP_RADIUS: f32 = 8.0;
 const SKY: Color = Color { red: 0x60, green: 0xA5, blue: 0xFA };
-const PALE_SKY: Color = Color { red: 0x93, green: 0xC5, blue: 0xFD };
-const DEEP_BLUE: Color = Color { red: 0x1D, green: 0x4E, blue: 0xD8 };
+const PALE_SKY: Color = dark_theme::CHOSEN_TEXT;
+const DEEP_BLUE: Color = light_theme::CHOSEN_TEXT;
 const FORM_RADIUS: f32 = 12.0;
 const BOX_RADIUS: f32 = 6.0;
 const TRACK_RADIUS: f32 = 7.0;
@@ -169,8 +168,8 @@ const CHEVRON_ICON: i32 = 12;
 const LOCK_ICON: i32 = 14;
 const PICK_ICON: i32 = 15;
 const CHEVRON_INSET: i32 = 2;
-const BADGE_ICON: Color = gray(0xC3);
-const BADGE_HOVER: Color = gray(0x39);
+const BADGE_ICON: Color = dark_theme::LABEL;
+const BADGE_HOVER: Color = dark_theme::HOVERED;
 const BADGE_DIVIDER: Tint = Tint { color: WHITE, opacity: 0x1A };
 const FIELD_FILL: Tint = Tint { color: WHITE, opacity: 0x0F };
 const TRACK_FILL: Tint = Tint { color: WHITE, opacity: 0x0D };
@@ -260,18 +259,18 @@ struct CardPalette {
 }
 
 const DARK_CARD: CardPalette = CardPalette {
-    edge: Tint::opaque(rgb(0x343A42)),
-    well: Tint::opaque(rgb(0x1B1F24)),
-    ring: rgb(0x343A42),
-    quiet: [Tint::opaque(rgb(0x2A2F36)), Tint::opaque(rgb(0x3A4048))],
-    quiet_edge: Tint::opaque(rgb(0x3A4048)),
+    edge: Tint::opaque(dark_theme::LINE),
+    well: Tint::opaque(dark_theme::SURFACE),
+    ring: dark_theme::LINE,
+    quiet: [Tint::opaque(dark_theme::RAISED), Tint::opaque(dark_theme::EDGE)],
+    quiet_edge: Tint::opaque(dark_theme::EDGE),
     done: rgb(0x86EFAC),
 };
 
 const LIGHT_CARD: CardPalette = CardPalette {
     edge: Tint { color: BLACK, opacity: 0x17 },
     well: Tint { color: BLACK, opacity: 0x0A },
-    ring: gray(0xDD),
+    ring: light_theme::LINE,
     quiet: [Tint { color: BLACK, opacity: 0x0F }, Tint { color: BLACK, opacity: 0x18 }],
     quiet_edge: Tint { color: BLACK, opacity: 0x17 },
     done: REPORT_MARK,
@@ -280,174 +279,174 @@ const LIGHT_CARD: CardPalette = CardPalette {
 const NOTE_SHADOW: SoftShadow = SoftShadow { drop: 8, blur: 26, opacity: 0.45 };
 
 const DARK_NOTE: NotePalette = NotePalette {
-    fill: rgb(0x1A1D21),
-    edge: rgb(0x343A42),
-    text: gray(0xF5),
+    fill: dark_theme::SURFACE,
+    edge: dark_theme::LINE,
+    text: dark_theme::TEXT,
     done: rgb(0x86EFAC),
     sign: PALE_SKY,
-    pill_edge: rgb(0x3A4048),
-    divider: rgb(0x3A4048),
-    tip: rgb(0x0E1013),
-    tip_edge: rgb(0x3A4048),
+    pill_edge: dark_theme::EDGE,
+    divider: dark_theme::EDGE,
+    tip: dark_theme::SURFACE,
+    tip_edge: dark_theme::EDGE,
     shadow: NOTE_SHADOW,
 };
 
 const LIGHT_NOTE: NotePalette = NotePalette {
-    fill: WHITE,
-    edge: gray(0xDD),
-    text: gray(0x1A),
+    fill: light_theme::SURFACE,
+    edge: light_theme::LINE,
+    text: light_theme::TEXT,
     done: REPORT_MARK,
     sign: PRIMARY,
-    pill_edge: gray(0xDD),
-    divider: gray(0xDD),
-    tip: gray(0x16),
-    tip_edge: gray(0x45),
+    pill_edge: light_theme::LINE,
+    divider: light_theme::LINE,
+    tip: dark_theme::SURFACE,
+    tip_edge: dark_theme::EDGE,
     shadow: SoftShadow { opacity: 0.2, ..NOTE_SHADOW },
 };
 
 const DARK_WINDOW: WindowPalette = WindowPalette {
-    bar: rgb(0x121417),
+    bar: dark_theme::GROUND,
     edge: Tint { color: WHITE, opacity: 0x14 },
-    border: rgb(0x2A2F36),
-    divider: rgb(0x343A42),
-    hover: rgb(0x2B3037),
+    border: dark_theme::RAISED,
+    divider: dark_theme::LINE,
+    hover: dark_theme::HOVERED,
     chosen_icon: PALE_SKY,
     titles: [
         TitleColors {
-            icon: rgb(0x747B86),
-            title: rgb(0x747B86),
-            info: rgb(0x747B86),
-            button: rgb(0x747B86),
-            zoom: rgb(0x747B86),
+            icon: dark_theme::DISABLED,
+            title: dark_theme::DISABLED,
+            info: dark_theme::DISABLED,
+            button: dark_theme::DISABLED,
+            zoom: dark_theme::DISABLED,
         },
         TitleColors {
             icon: SKY,
-            title: gray(0xF5),
-            info: rgb(0xA2A9B4),
-            button: gray(0xE5),
-            zoom: gray(0xD4),
+            title: dark_theme::TEXT,
+            info: dark_theme::MUTED,
+            button: dark_theme::LABEL,
+            zoom: dark_theme::LABEL,
         },
     ],
     frame: ACCENT,
-    rail: rgb(0x171A1E),
-    surface: rgb(0x1A1D21),
-    text: WHITE,
+    rail: dark_theme::GROUND,
+    surface: dark_theme::SURFACE,
+    text: dark_theme::TEXT,
     quiet_button: Tint { color: WHITE, opacity: 0x1A },
     shadow: Tint { color: BLACK, opacity: 0x0C },
-    groove: rgb(0x0C0E10),
-    raised: rgb(0x454852),
-    chips: [rgb(0x1A1D21), rgb(0x2D3239)],
-    dial: rgb(0x414750),
-    slab: rgb(0x2A2F36),
-    slab_key: rgb(0xB4BAC4),
-    panel_line: rgb(0x2B3037),
-    link: gray(0xC6),
+    groove: dark_theme::WELL,
+    raised: dark_theme::LIFTED,
+    chips: [dark_theme::SURFACE, dark_theme::RAISED],
+    dial: dark_theme::LIFTED,
+    slab: dark_theme::RAISED,
+    slab_key: dark_theme::LABEL,
+    panel_line: dark_theme::LINE,
+    link: dark_theme::LABEL,
     resting: DialLook {
-        name: rgb(0x8B929D),
-        value: rgb(0x5C636E),
-        track: rgb(0x2A2F36),
-        filled: rgb(0x353B43),
-        knob: rgb(0x555C66),
+        name: dark_theme::DIMMED,
+        value: dark_theme::DISABLED,
+        track: dark_theme::RAISED,
+        filled: dark_theme::RAISED_HOVERED,
+        knob: dark_theme::KEY_EDGE,
     },
-    desk: 0xFF1E_2227,
+    desk: dark_theme::DESK.opaque(),
     floating: FloatingPalette {
         surface: PANEL,
         quiet: HINT,
-        edge: gray(0x3A),
-        divider: gray(0x45),
-        hover: rgb(0x343A42),
-        icon: WHITE,
+        edge: dark_theme::EDGE,
+        divider: dark_theme::EDGE,
+        hover: dark_theme::HOVERED,
+        icon: dark_theme::TEXT,
         fills: CHIP_QUIET_FILLS,
         more: PALE_SKY,
         shadow: SoftShadow { opacity: 0.45, ..PANEL_SHADOW },
     },
     note: DARK_NOTE,
     column: ToolbarPalette {
-        panel: rgb(0x121417),
-        edge: rgb(0x121417),
-        divider: rgb(0x343A42),
-        seam: rgb(0x343A42),
-        hover: rgb(0x2B3037),
-        icon: gray(0xE5),
-        chosen: rgb(0x283548),
-        chosen_hover: rgb(0x33475F),
+        panel: dark_theme::GROUND,
+        edge: dark_theme::GROUND,
+        divider: dark_theme::LINE,
+        seam: dark_theme::LINE,
+        hover: dark_theme::HOVERED,
+        icon: dark_theme::LABEL,
+        chosen: dark_theme::CHOSEN,
+        chosen_hover: dark_theme::CHOSEN_HOVERED,
         chosen_icon: PALE_SKY,
         ring: PALE_SKY,
-        name: rgb(0xA2A9B4),
-        disabled: rgb(0x666D78),
-        key: rgb(0x2A2F36),
-        swatch_edge: Tint::opaque(rgb(0x666D78)),
+        name: dark_theme::MUTED,
+        disabled: dark_theme::DISABLED,
+        key: dark_theme::RAISED,
+        swatch_edge: Tint::opaque(dark_theme::DISABLED),
         ..DARK_TOOLBAR
     },
     card: DARK_CARD,
 };
 
 const LIGHT_WINDOW: WindowPalette = WindowPalette {
-    bar: gray(0xF3),
+    bar: light_theme::GROUND,
     edge: Tint { color: BLACK, opacity: 0x17 },
-    border: gray(0xDD),
-    divider: gray(0xDD),
-    hover: gray(0xE4),
+    border: light_theme::LINE,
+    divider: light_theme::LINE,
+    hover: light_theme::HOVERED,
     chosen_icon: DEEP_BLUE,
     titles: [
         TitleColors {
-            icon: gray(0x9A),
-            title: gray(0x9A),
-            info: gray(0x9A),
-            button: gray(0x9A),
-            zoom: gray(0x9A),
+            icon: light_theme::DISABLED,
+            title: light_theme::DISABLED,
+            info: light_theme::DISABLED,
+            button: light_theme::DISABLED,
+            zoom: light_theme::DISABLED,
         },
         TitleColors {
             icon: PRIMARY,
-            title: gray(0x1A),
-            info: gray(0x6E),
-            button: gray(0x49),
-            zoom: gray(0x49),
+            title: light_theme::TEXT,
+            info: light_theme::QUIET,
+            button: light_theme::LABEL,
+            zoom: light_theme::LABEL,
         },
     ],
     frame: PRIMARY,
-    rail: gray(0xF6),
-    surface: WHITE,
-    text: gray(0x1A),
+    rail: light_theme::GROUND,
+    surface: light_theme::SURFACE,
+    text: light_theme::TEXT,
     quiet_button: Tint { color: BLACK, opacity: 0x0F },
     shadow: Tint { color: BLACK, opacity: 0x04 },
-    groove: gray(0xE2),
-    raised: WHITE,
-    chips: [PANEL, gray(0x3B)],
-    dial: gray(0xC6),
-    slab: gray(0xE4),
-    slab_key: gray(0x5E),
-    panel_line: gray(0xD6),
-    link: gray(0x3C),
+    groove: light_theme::WELL,
+    raised: light_theme::SURFACE,
+    chips: [PANEL, dark_theme::RAISED],
+    dial: light_theme::KEY_EDGE,
+    slab: light_theme::RAISED,
+    slab_key: light_theme::MUTED,
+    panel_line: light_theme::LINE,
+    link: light_theme::LABEL,
     resting: DialLook {
-        name: gray(0x86),
-        value: gray(0xA6),
-        track: gray(0xDE),
-        filled: gray(0xC2),
-        knob: gray(0xAE),
+        name: light_theme::DIMMED,
+        value: light_theme::DISABLED,
+        track: light_theme::LINE,
+        filled: light_theme::KEY_EDGE,
+        knob: light_theme::DISABLED,
     },
-    desk: 0xFFE3_E5E9,
+    desk: light_theme::DESK.opaque(),
     floating: FloatingPalette {
-        surface: WHITE,
-        quiet: gray(0x6E),
-        edge: gray(0xDD),
-        divider: gray(0xDD),
-        hover: gray(0xE4),
-        icon: gray(0x49),
+        surface: light_theme::SURFACE,
+        quiet: light_theme::QUIET,
+        edge: light_theme::LINE,
+        divider: light_theme::LINE,
+        hover: light_theme::HOVERED,
+        icon: light_theme::LABEL,
         fills: [Tint { color: BLACK, opacity: 0x0F }, Tint { color: BLACK, opacity: 0x1C }],
-        more: Color { red: 0x24, green: 0x59, blue: 0xD6 },
+        more: light_theme::CHOSEN_TEXT,
         shadow: PANEL_SHADOW,
     },
     note: LIGHT_NOTE,
     column: ToolbarPalette {
-        panel: gray(0xF3),
-        edge: gray(0xF3),
-        divider: gray(0xDD),
-        seam: gray(0xDD),
-        hover: gray(0xE4),
-        icon: gray(0x49),
-        chosen: Color { red: 0xDA, green: 0xE2, blue: 0xF2 },
-        chosen_hover: Color { red: 0xCC, green: 0xD8, blue: 0xF0 },
+        panel: light_theme::GROUND,
+        edge: light_theme::GROUND,
+        divider: light_theme::LINE,
+        seam: light_theme::LINE,
+        hover: light_theme::HOVERED,
+        icon: light_theme::LABEL,
+        chosen: light_theme::CHOSEN,
+        chosen_hover: light_theme::CHOSEN_HOVERED,
         chosen_icon: DEEP_BLUE,
         ring: DEEP_BLUE,
         ..LIGHT_TOOLBAR
@@ -470,7 +469,7 @@ const MAP_FRAME_RADIUS: f32 = 3.0;
 const MARK_EDGE: f32 = 1.5;
 const ROLLING: Color = Color { red: 0xEF, green: 0x44, blue: 0x44 };
 const BY_HAND: Color = Color { red: 0xFB, green: 0xBF, blue: 0x24 };
-const HINT: Color = Color { red: 0xA3, green: 0xA3, blue: 0xA3 };
+const HINT: Color = dark_theme::MUTED;
 const STARTING: Color = Color { red: 0x8A, green: 0x8A, blue: 0x8A };
 const DARK_AMBER: Color = Color { red: 0xB4, green: 0x53, blue: 0x09 };
 const SCROLL_RINGS: [Color; 4] = [ACCENT, ROLLING, ROLLING, ROLLING];
@@ -497,39 +496,39 @@ struct ToolbarPalette {
 
 const DARK_TOOLBAR: ToolbarPalette = ToolbarPalette {
     panel: PANEL,
-    edge: gray(0x3A),
-    divider: gray(0x45),
-    seam: gray(0x35),
-    hover: gray(0x3F),
-    icon: WHITE,
-    chosen: Color { red: 0x26, green: 0x37, blue: 0x52 },
-    chosen_hover: Color { red: 0x29, green: 0x42, blue: 0x6B },
-    chosen_icon: Color { red: 0x93, green: 0xC5, blue: 0xFD },
+    edge: dark_theme::EDGE,
+    divider: dark_theme::EDGE,
+    seam: dark_theme::LINE,
+    hover: dark_theme::HOVERED,
+    icon: dark_theme::TEXT,
+    chosen: dark_theme::CHOSEN,
+    chosen_hover: dark_theme::CHOSEN_HOVERED,
+    chosen_icon: dark_theme::CHOSEN_TEXT,
     ring: WHITE,
-    disabled: gray(0x6B),
-    name: gray(0xB4),
-    key: gray(0x34),
-    key_text: gray(0xC9),
-    delete: Color { red: 0xF8, green: 0x71, blue: 0x71 },
+    disabled: dark_theme::DISABLED,
+    name: dark_theme::MUTED,
+    key: dark_theme::RAISED,
+    key_text: dark_theme::LABEL,
+    delete: dark_theme::DELETING,
     swatch_edge: Tint { color: WHITE, opacity: 0x4D },
 };
 
 const LIGHT_TOOLBAR: ToolbarPalette = ToolbarPalette {
-    panel: gray(0xF9),
-    edge: gray(0xD0),
-    divider: gray(0xD0),
-    seam: gray(0xE2),
-    hover: gray(0xE8),
-    icon: gray(0x1A),
-    chosen: Color { red: 0xD3, green: 0xE3, blue: 0xFF },
-    chosen_hover: Color { red: 0xBF, green: 0xD6, blue: 0xFF },
-    chosen_icon: Color { red: 0x1D, green: 0x4E, blue: 0xD8 },
-    ring: gray(0x1A),
-    disabled: gray(0xA0),
-    name: gray(0x5F),
-    key: gray(0xE6),
-    key_text: gray(0x4F),
-    delete: Color { red: 0xB3, green: 0x26, blue: 0x1E },
+    panel: light_theme::FLOATING,
+    edge: light_theme::EDGE,
+    divider: light_theme::EDGE,
+    seam: light_theme::LINE,
+    hover: light_theme::HOVERED,
+    icon: light_theme::TEXT,
+    chosen: light_theme::CHOSEN,
+    chosen_hover: light_theme::CHOSEN_HOVERED,
+    chosen_icon: light_theme::CHOSEN_TEXT,
+    ring: light_theme::TEXT,
+    disabled: light_theme::DISABLED,
+    name: light_theme::MUTED,
+    key: light_theme::RAISED,
+    key_text: light_theme::LABEL,
+    delete: light_theme::DELETING,
     swatch_edge: Tint { color: BLACK, opacity: 0x33 },
 };
 
@@ -539,10 +538,6 @@ pub const fn rgb(hex: u32) -> Color {
         green: (hex >> 8) as u8,
         blue: hex as u8,
     }
-}
-
-const fn gray(level: u8) -> Color {
-    Color { red: level, green: level, blue: level }
 }
 
 const TOOLBARS: [ToolbarPalette; 2] = [DARK_TOOLBAR, LIGHT_TOOLBAR];
@@ -1128,7 +1123,7 @@ impl ChromePainter {
         let colors = &self.window.card;
 
         let (fill, edge) = match card.row_look(row.action) {
-            RowLook::Primary => (Tint::opaque(EDIT_FILLS[hovered]), Tint::opaque(ACCENT)),
+            RowLook::Primary => (Tint::opaque(MAIN_FILLS[hovered]), Tint::opaque(ACCENT)),
             RowLook::Quiet => (colors.quiet[hovered], colors.quiet_edge),
             RowLook::Dimmed => (colors.quiet[0], colors.quiet_edge),
         };
@@ -1305,11 +1300,11 @@ impl ChromePainter {
 
         for button in &chip.buttons {
             let state = usize::from(button.is_hovered);
-            let fill = [CHIP_QUIET_FILLS[state], Tint::opaque(CHIP_FILLS[state])][usize::from(button.is_primary)];
+            let fill = [CHIP_QUIET_FILLS[state], Tint::opaque(MAIN_FILLS[state])][usize::from(button.is_primary)];
             canvas.fill_rounded(button.label.area, CIRCLE, fill);
         }
 
-        let plain = [(Some(&chip.rest), CHIP_REST), (chip.doubt.as_ref(), DOUBT)];
+        let plain = [(Some(&chip.rest), HINT), (chip.doubt.as_ref(), DOUBT)];
         let words = plain.into_iter().filter_map(|(label, color)| label.map(|label| (label, color)));
         let written = chip.buttons.iter().map(|button| (&button.label, WHITE)).chain(words);
         let name = &chip.name;
@@ -1475,7 +1470,7 @@ impl ChromePainter {
         form.fields.iter().for_each(|field| self.paint_field(dc, canvas, field, (FIELD_FILL, WHITE)));
 
         center(&form.times, HINT);
-        let apply_fill = COPY_FILLS[usize::from(form.apply.is_hovered)];
+        let apply_fill = MAIN_FILLS[usize::from(form.apply.is_hovered)];
         canvas.fill_rounded(form.apply.area, px(BOX_RADIUS), Tint::opaque(apply_fill));
         center(&form.apply.text, WHITE);
 
@@ -1803,7 +1798,7 @@ impl BarPainter<'_> {
         let is_dot = (self.shape.is_ringed)(item.button);
 
         let [resting, hovered] = match (item.button, item.is_active && !is_dot) {
-            (Button::Copy, _) => COPY_FILLS.map(Some),
+            (Button::Copy, _) => MAIN_FILLS.map(Some),
             (Button::FindData, _) if !item.is_enabled => [self.colors.key; 2].map(Some),
             (Button::FindData | Button::HideData, _) => [PRIMARY, ACCENT].map(Some),
             (_, true) => [self.colors.chosen, self.colors.chosen_hover].map(Some),
@@ -2763,7 +2758,7 @@ mod tests {
             let mut scene = Frame::blank(area.size()).unwrap();
             painter.paint(&mut scene, Point::default(), &chrome_with(vec![item(Button::Copy, area)]));
             let column: Vec<Color> = (0..30).map(|y| Color::from_bgra(pixel_at(&scene, Point { x: 5, y }))).collect();
-            let blue = |y: &usize| column[*y] == ACCENT;
+            let blue = |y: &usize| column[*y] == MAIN_FILLS[0];
             let has_white = scene.pixels().iter().any(|pixel| Color::from_bgra(*pixel).red > 0xE0);
 
             assert!((9..21).all(|y| blue(&y)) && !blue(&1) && !blue(&28), "{column:?}");
