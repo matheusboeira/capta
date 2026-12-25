@@ -5,8 +5,8 @@ pub const READER: usize = 0;
 pub const READER_PARTS: &[ReaderPart] = &[
     ReaderPart {
         file: "capta-reader-1.exe",
-        bytes: 9_554_432,
-        sha256: "a35c9163f2b27c7e38f5e71a8f5aa5d0f8f94bb0810586219560d2d8be256e48",
+        bytes: 9_553_408,
+        sha256: "0faa5595b3bbea2db212873d40e33d7f45428d675cb3bc6e51ef72bcd6654f44",
         names: ["Leitura de texto melhor", "Better text reading"],
     },
     ReaderPart {

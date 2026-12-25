@@ -125,4 +125,4 @@ You need Rust 1.85 or later and the Windows SDK, from the Visual Studio Build To
 
 Copyright © 2026 Matheus Boeira Dias
 
-capta is free software under the [GNU General Public License](LICENSE), version 3 or later.
+capta is free software under the [GNU General Public License](LICENSE), version 3 or later. The libraries and the reading models it uses keep their own licenses, listed in [licenses](licenses/README.md).

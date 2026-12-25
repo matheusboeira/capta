@@ -14,14 +14,15 @@ git tag v0.8.2
 git push origin main v0.8.2
 ```
 
-5. The push is the last step: the version goes out about three minutes later, with nothing left to approve. Check that its release has `capta-setup.exe`, `capta.exe` and `latest.txt`.
+5. The push is the last step: the version goes out about three minutes later, with nothing left to approve. Check that its release has `capta-setup.exe`, `capta.exe`, `latest.txt` and `licenses.zip`.
 
 ## What the workflow does
 
 - Builds `capta.exe` on a Windows runner.
 - Runs `scripts/release.ps1`, which checks that the tag matches `Cargo.toml`, signs the executable with the update key and writes `latest.txt`, the manifest that installed copies read from `releases/latest/download/latest.txt` to find updates.
 - Builds `capta-setup.exe` from `installer/capta.iss` with Inno Setup, which the runner already has.
-- Creates the GitHub release with `capta-setup.exe`, `capta.exe` and `latest.txt`. Its notes are the version's entry in `CHANGELOG.md`, followed by the commits since the previous tag.
+- Packs `licenses` and `LICENSE` into `licenses.zip`: the libraries capta uses ask for their notices to go with it. The installer copies them too.
+- Creates the GitHub release with `capta-setup.exe`, `capta.exe`, `latest.txt` and `licenses.zip`. Its notes are the version's entry in `CHANGELOG.md`, followed by the commits since the previous tag.
 
 It stops without publishing if the tag does not match `Cargo.toml` or if the key does not match `assets/update-key.pub`.
 
@@ -29,11 +30,18 @@ It stops without publishing if the tag does not match `Cargo.toml` or if the key
 
 The better text reading and its extra languages are files of a release of their own, `reader-1`, which capta downloads: the reader by itself when it opens without it, the languages from the Text tab of its settings. It takes only a file with the size and the SHA-256 written in `src/domain/reader_parts.rs`, so publish the very files those numbers came from: another build of the same code has other bytes.
 
-1. Build it with `cargo build --release --locked -p capta-reader`, copy `target/release/capta-reader.exe` to `capta-reader-<number>.exe` and write its size and SHA-256 in the table.
-2. Publish it before the version of capta that has that table:
+1. Build it with the command below, which leaves the path of your user folder out of the program. Copy `target/release/capta-reader.exe` to `capta-reader-<number>.exe` and write its size and SHA-256 in the table.
 
 ```powershell
-gh release create reader-1 capta-reader-1.exe (Get-ChildItem reader-*.pack) reader/models/LICENSE reader/models/NOTICE --latest=false --title "Reader 1" --notes "Text reading for capta, downloaded from its settings."
+cargo build --release --locked -p capta-reader --config "target.x86_64-pc-windows-msvc.rustflags=['--remap-path-prefix=$HOME=home']"
+```
+
+2. Push `main`, so the tag of the release points at the source of that reader.
+3. Publish it before the version of capta that has that table, with the reader and the packs alone in `target/test-build/reader-parts`, where a test build looks for them:
+
+```powershell
+Compress-Archive -Path licenses, LICENSE -DestinationPath target/licenses.zip -Force
+gh release create reader-1 (Get-ChildItem target/test-build/reader-parts/*) target/licenses.zip --target (git rev-parse HEAD) --latest=false --title "Reader 1" --notes "Text reading for capta, which downloads it by itself. The licenses of the models and libraries in it are in licenses.zip."
 ```
 
 `--latest=false` matters: installed copies look for updates in the latest release, and this one has no `latest.txt`.

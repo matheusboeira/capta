@@ -29,8 +29,12 @@ jobs:
         shell: pwsh
         run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DAppVersion=$($env:GITHUB_REF_NAME.Substring(1))" installer/capta.iss'
 
+      - name: Pack the licenses
+        shell: pwsh
+        run: Compress-Archive -Path licenses, LICENSE -DestinationPath target/release/licenses.zip
+
       - name: Create the release
         shell: pwsh
-        run: gh release create $env:GITHUB_REF_NAME target/release/capta-setup.exe target/release/capta.exe target/release/latest.txt --verify-tag --title "capta $($env:GITHUB_REF_NAME.Substring(1))" --notes-file target/release/notes.md
+        run: gh release create $env:GITHUB_REF_NAME target/release/capta-setup.exe target/release/capta.exe target/release/latest.txt target/release/licenses.zip --verify-tag --title "capta $($env:GITHUB_REF_NAME.Substring(1))" --notes-file target/release/notes.md
         env:
           GH_TOKEN: ${{ github.token }}

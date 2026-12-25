@@ -1,6 +1,0 @@
-The models of capta's reader, inside capta-reader and in the language packs, are the PP-OCRv5 and PP-OCRv6 text models of
-PaddleOCR (https://github.com/PaddlePaddle/PaddleOCR), Copyright PaddlePaddle Authors, under the Apache License 2.0, in the
-LICENSE file beside this one.
-
-Changed by capta: the weights were turned into 16-bit numbers, and the signs of other alphabets were taken out of the main
-reading model and of the Chinese and Japanese one.

@@ -52,6 +52,8 @@ Name: "startup"; Description: "{cm:StartWithWindows}"; Check: IsFirstInstall
 
 [Files]
 Source: "..\target\release\capta.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}\licenses"; DestName: "GPL-3.0.txt"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\capta"; Filename: "{app}\capta.exe"
