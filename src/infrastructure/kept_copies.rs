@@ -75,31 +75,37 @@ impl KeptCopies {
     }
 
     fn finished_copies(&self) -> Vec<PathBuf> {
-        let entries = fs::read_dir(&self.folder).into_iter().flatten();
-        let files = entries.filter_map(|entry| entry.ok().map(|entry| entry.path()));
+        self.files().filter(|file| file.is_file() && screenshots::finished_path_of(file).is_none()).collect()
+    }
 
-        files.filter(|file| file.is_file() && screenshots::finished_path_of(file).is_none()).collect()
+    fn files(&self) -> impl Iterator<Item = PathBuf> {
+        let entries = fs::read_dir(&self.folder).into_iter().flatten();
+
+        entries.filter_map(|entry| entry.ok().map(|entry| entry.path()))
     }
 
     pub fn is_copy(&self, file: &Path) -> bool {
         file.parent() == Some(self.folder.as_path())
     }
 
-    pub fn tidy(&self) {
-        let Ok(entries) = fs::read_dir(&self.folder) else {
-            return;
-        };
-
+    fn delete_the_pushed_off(&self, listed_before: Vec<PathBuf>) {
         let listed = self.memory.recall_captures();
-        let files = entries.filter_map(|entry| entry.ok().map(|entry| entry.path()));
-        let is_kept = |file: &PathBuf| {
-            listed.contains(file) || screenshots::finished_path_of(file).is_some_and(|done| listed.contains(&done))
-        };
+        let is_pushed_off = |file: &PathBuf| self.is_copy(file) && !listed.contains(file);
 
-        for stale in files.filter(|file| !is_kept(file)) {
-            let gone = fingerprint(&stale);
-            let _ = fs::remove_file(stale);
+        for copy in listed_before.into_iter().filter(is_pushed_off) {
+            let gone = fingerprint(&copy);
+            let _ = fs::remove_file(copy);
             gone.into_iter().for_each(|copy| self.drawings.forget(copy));
+        }
+    }
+
+    fn delete_the_interrupted(&self) {
+        let listed = self.memory.recall_captures();
+        let is_forgotten =
+            |file: &PathBuf| screenshots::finished_path_of(file).is_some_and(|finished| !listed.contains(&finished));
+
+        for unfinished in self.files().filter(is_forgotten) {
+            let _ = fs::remove_file(unfinished);
         }
     }
 
@@ -155,8 +161,10 @@ impl CaptureMemory for KeptCopies {
     }
 
     fn remember_capture(&self, file: &Path) {
+        let listed_before = self.memory.recall_captures();
         self.memory.remember_capture(file);
-        self.tidy();
+        self.delete_the_pushed_off(listed_before);
+        self.delete_the_interrupted();
     }
 }
 
@@ -422,6 +430,16 @@ mod tests {
         assert_eq!(kept.len(), KEPT_CAPTURES - 1);
         assert!(saved.exists());
         fs::remove_file(saved).unwrap();
+    }
+
+    #[test]
+    fn copies_stay_when_the_list_of_captures_is_gone() {
+        let bench = Bench::new("list-gone");
+        (0..3).for_each(|_| bench.copy(Ok(Receipt::Copied)));
+        bench.memory.0.borrow_mut().clear();
+        bench.copy(Ok(Receipt::Copied));
+
+        assert_eq!((bench.memory.recall_captures().len(), bench.files()), (1, 4));
     }
 
     #[test]
