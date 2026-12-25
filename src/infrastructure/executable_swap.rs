@@ -19,17 +19,16 @@ const OLD_PROCESS_WAIT_MS: u32 = 10_000;
 pub struct RunningExecutable;
 
 impl ExecutableSwap for RunningExecutable {
-    fn replace_and_restart(&self, executable: &[u8]) -> bool {
-        replace_and_restart(executable).is_ok()
+    fn replace(&self, executable: &[u8]) -> bool {
+        env::current_exe().and_then(|current| replace(&current, executable)).is_ok()
     }
-}
 
-fn replace_and_restart(executable: &[u8]) -> io::Result<()> {
-    let current = env::current_exe()?;
-    replace(&current, executable)?;
-    Command::new(&current).arg(REPLACED_ARGUMENT).arg(process::id().to_string()).spawn()?;
+    fn restart(&self) -> bool {
+        let started = env::current_exe()
+            .and_then(|current| Command::new(current).arg(REPLACED_ARGUMENT).arg(process::id().to_string()).spawn());
 
-    Ok(())
+        started.is_ok()
+    }
 }
 
 pub fn replace(current: &Path, executable: &[u8]) -> io::Result<()> {

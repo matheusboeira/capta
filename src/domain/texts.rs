@@ -299,6 +299,8 @@ pub struct Texts {
     pub retry_check: &'static str,
     pub installing: &'static str,
     pub installing_now: &'static str,
+    pub update_waiting: &'static str,
+    pub waiting_now: &'static str,
     pub install_failures: [&'static str; 3],
     pub saved: &'static str,
     pub copy_failed: &'static str,
@@ -794,6 +796,8 @@ pub const PORTUGUESE: Texts = Texts {
     retry_check: "Tentar de novo",
     installing: "Baixando a {}. O capta fecha e abre sozinho no fim",
     installing_now: "Baixando…",
+    update_waiting: "A {} entra quando você fechar as janelas do capta",
+    waiting_now: "Esperando…",
     install_failures: [
         "Não foi possível baixar. Verifique a conexão e tente de novo.",
         "O arquivo baixado não passou na verificação.",
@@ -1325,6 +1329,8 @@ pub const ENGLISH: Texts = Texts {
     retry_check: "Try again",
     installing: "Downloading {}. capta closes and opens by itself at the end",
     installing_now: "Downloading…",
+    update_waiting: "{} goes in once you close the windows of capta",
+    waiting_now: "Waiting…",
     install_failures: [
         "Could not download. Check the connection and try again.",
         "The downloaded file failed verification.",

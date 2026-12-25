@@ -181,13 +181,10 @@ impl UpdateLine {
     fn of(state: &PageState, texts: &Texts) -> UpdateLine {
         match (state.installation, state.update) {
             (Installation::Downloading(version), _) => {
-                let hint = texts.installing.replace(PLACEHOLDER, &version.to_string());
-                let button = RowButton {
-                    look: Look::Button(texts.installing_now.into()),
-                    control: None,
-                };
-
-                UpdateLine::new(hint, TextStyle::Progress, button)
+                UpdateLine::on_its_way(texts.installing, version, texts.installing_now)
+            }
+            (Installation::Waiting(version), _) => {
+                UpdateLine::on_its_way(texts.update_waiting, version, texts.waiting_now)
             }
             (Installation::Failed(failure), UpdateStatus::Available(_)) => UpdateLine::failed(failure, texts),
             (_, UpdateStatus::Available(version)) => UpdateLine::available(version, texts),
@@ -218,6 +215,12 @@ impl UpdateLine {
         let look = Look::PrimaryButton(Glyph::Refresh, label);
 
         UpdateLine::new(hint, TextStyle::Hint, RowButton { look, control: Some(Control::InstallUpdate) })
+    }
+
+    fn on_its_way(hint: &str, version: Version, state: &str) -> UpdateLine {
+        let button = RowButton { look: Look::Button(state.into()), control: None };
+
+        UpdateLine::new(hint.replace(PLACEHOLDER, &version.to_string()), TextStyle::Progress, button)
     }
 
     fn failed(failure: UpdateFailure, texts: &Texts) -> UpdateLine {
@@ -1680,13 +1683,17 @@ mod tests {
             page_on_bench(Tab::About, &Settings::default(), Bench { update, installation, ..Bench::default() })
         };
         let downloading = page(Installation::Downloading(newer));
+        let waiting = page(Installation::Waiting(newer));
         let failed = page(Installation::Failed(UpdateFailure::Download));
         let hint = |page: &[Piece]| hint_after(page, version_title(page));
         let on_its_way = "Baixando a 0.16.0. O capta fecha e abre sozinho no fim";
+        let on_hold = "A 0.16.0 entra quando você fechar as janelas do capta";
         let not_downloaded = "Não foi possível baixar. Verifique a conexão e tente de novo.";
 
         assert_eq!(hint(&downloading), (on_its_way.into(), TextStyle::Progress));
         assert_eq!((update_button(&downloading).0.control, update_button(&downloading).1), (None, "Baixando…".into()));
+        assert_eq!(hint(&waiting), (on_hold.into(), TextStyle::Progress));
+        assert_eq!((update_button(&waiting).0.control, update_button(&waiting).1), (None, "Esperando…".into()));
         assert_eq!(hint(&failed), (not_downloaded.into(), TextStyle::Warning));
         assert_eq!(update_button(&failed).0.look, Look::Button("Tentar de novo".into()));
         assert_eq!(update_button(&failed).0.control, Some(Control::InstallUpdate));

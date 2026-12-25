@@ -357,7 +357,7 @@ fn placement_of(window: HWND) -> Option<WINDOWPLACEMENT> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use windows::{
         Win32::{
             System::Shutdown::ShutdownBlockReasonQuery,
@@ -379,13 +379,20 @@ mod tests {
         }
     }
 
+    pub fn unsaved_editor() -> HWND {
+        let _ = register_class();
+        let unsaved = create(EDITOR_AREA, "unsaved").unwrap();
+        window_state::become_window_of(unsaved, (), unsaved_proc);
+
+        unsaved
+    }
+
     #[test]
     fn quitting_is_held_back_only_while_an_editor_has_unsaved_drawings() {
         let _ = register_class();
         let plain = create(EDITOR_AREA, "plain").unwrap();
-        let unsaved = create(EDITOR_AREA, "unsaved").unwrap();
         let is_held_back_by_plain_editors = warn_before_quitting();
-        window_state::become_window_of(unsaved, (), unsaved_proc);
+        let unsaved = unsaved_editor();
         let is_held_back = warn_before_quitting();
 
         for window in [plain, unsaved] {

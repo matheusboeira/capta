@@ -761,7 +761,7 @@ pub mod tests {
         },
         domain::{
             reader_parts::{PartStatus, READER_PARTS},
-            release::UpdateStatus,
+            release::{UpdateStatus, Version},
             settings::{DEFAULT_JPEG_QUALITY, Settings, Slider, Startup, Switch},
             texts::{ENGLISH, PLACEHOLDER, PORTUGUESE, Texts},
         },
@@ -850,10 +850,14 @@ pub mod tests {
                     let scale = Scale::from_dpi(dpi);
                     let usual = page_with(tab, scale, &fonts, texts, |_| {});
                     let long = page_with(tab, scale, &fonts, texts, |state| longest(state, texts));
+                    let waiting = page_with(tab, scale, &fonts, texts, |state| {
+                        state.installation = Installation::Waiting(Version::parse("10.10.10").unwrap());
+                    });
                     let nothing: [String; 0] = [];
 
                     assert_eq!(cut_texts(&usual, scale, [&fonts, &strong]), nothing, "{dpi}");
                     assert_eq!(cut_texts(&long, scale, [&fonts, &strong]), nothing, "{dpi}");
+                    assert_eq!(cut_texts(&waiting, scale, [&fonts, &strong]), nothing, "{dpi}");
                     assert!(long.iter().all(|piece| piece.area.bottom <= client_size(scale).height));
                 }
             }

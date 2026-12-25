@@ -20,6 +20,7 @@ pub enum Installation {
     #[default]
     Idle,
     Downloading(Version),
+    Waiting(Version),
     Failed(UpdateFailure),
 }
 
@@ -60,9 +61,13 @@ impl Updates {
         Ok(())
     }
 
+    pub fn restart(&self) -> bool {
+        self.swap.restart()
+    }
+
     pub fn catch_up(&self) -> bool {
         match self.check() {
-            Lookup::Newer(release) => self.replace_with(&release).is_ok(),
+            Lookup::Newer(release) => self.replace_with(&release).is_ok() && self.restart(),
             Lookup::Current | Lookup::Unreachable => false,
         }
     }
@@ -74,7 +79,7 @@ impl Updates {
             return Err(UpdateFailure::Signature);
         }
 
-        self.swap.replace_and_restart(&executable).then_some(()).ok_or(UpdateFailure::Replacement)
+        self.swap.replace(&executable).then_some(()).ok_or(UpdateFailure::Replacement)
     }
 }
 
@@ -85,6 +90,7 @@ mod tests {
     use super::*;
 
     const EXECUTABLE: &[u8] = b"capta.exe";
+    const RESTARTED: &[u8] = b"restarted";
 
     struct FixedFeed {
         manifest: Option<String>,
@@ -121,8 +127,14 @@ mod tests {
     }
 
     impl ExecutableSwap for RecordingSwap {
-        fn replace_and_restart(&self, executable: &[u8]) -> bool {
+        fn replace(&self, executable: &[u8]) -> bool {
             self.swapped.lock().unwrap().push(executable.to_vec());
+
+            self.succeeds
+        }
+
+        fn restart(&self) -> bool {
+            self.swapped.lock().unwrap().push(RESTARTED.to_vec());
 
             self.succeeds
         }
@@ -192,12 +204,14 @@ mod tests {
     }
 
     #[test]
-    fn an_authentic_download_replaces_the_executable() {
+    fn an_authentic_download_replaces_the_executable_and_waits_to_be_told_to_restart() {
         let (updates, swapped) = updates(published("0.8.0", &signed_for("0.8.0")), true);
         let release = newer(&updates);
 
         assert_eq!(updates.install(&release), Ok(()));
         assert_eq!(*swapped.lock().unwrap(), [EXECUTABLE.to_vec()]);
+        assert!(updates.restart());
+        assert_eq!(*swapped.lock().unwrap(), [EXECUTABLE.to_vec(), RESTARTED.to_vec()]);
     }
 
     #[test]
@@ -238,7 +252,7 @@ mod tests {
 
         assert!(older.catch_up());
         assert!(!current.catch_up() && !forged.catch_up() && !missing.catch_up());
-        assert_eq!(*swapped.lock().unwrap(), [EXECUTABLE.to_vec()]);
+        assert_eq!(*swapped.lock().unwrap(), [EXECUTABLE.to_vec(), RESTARTED.to_vec()]);
         assert!(untouched.lock().unwrap().is_empty() && refused.lock().unwrap().is_empty());
     }
 

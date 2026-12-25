@@ -246,7 +246,8 @@ pub trait SignatureCheck: Send + Sync {
 }
 
 pub trait ExecutableSwap: Send + Sync {
-    fn replace_and_restart(&self, executable: &[u8]) -> bool;
+    fn replace(&self, executable: &[u8]) -> bool;
+    fn restart(&self) -> bool;
 }
 
 pub trait ReaderInstaller {

@@ -111,6 +111,8 @@ const READER_TIMER: usize = 6;
 const FIRST_READER_TRY_MS: u32 = 3 * 1000;
 const PICTURES_TIMER: usize = 7;
 const PICTURES_STEP_MS: u32 = 15;
+const RESTART_TIMER: usize = 8;
+const RESTART_RETRY_MS: u32 = 30 * 1000;
 const READER_RETRIES_MS: [u32; 3] = [5 * 60 * 1000, 60 * 60 * 1000, 24 * 60 * 60 * 1000];
 
 type Delivery = std::result::Result<Receipt, DeliveryFailure>;
@@ -130,7 +132,7 @@ enum Announced {
 
 enum UpdateEvent {
     Found(Lookup, Asker),
-    Installed(std::result::Result<(), UpdateFailure>),
+    Installed(std::result::Result<(), UpdateFailure>, Asker),
 }
 
 struct App {
@@ -359,7 +361,7 @@ pub fn check_updates_now(window: HWND) {
 
 pub fn install_available_update(window: HWND) {
     if let Some(app) = window_state::state_of::<App>(window) {
-        app.install_update(window);
+        app.install_update(window, Asker::Settings);
     }
 }
 
@@ -495,6 +497,7 @@ impl App {
             WM_TIMER if wparam.0 == COUNTDOWN_TIMER => self.count_down(window),
             WM_TIMER if wparam.0 == UPDATE_TIMER => self.check_for_update(window),
             WM_TIMER if wparam.0 == INSTALL_RETRY_TIMER => self.install_by_itself(window),
+            WM_TIMER if wparam.0 == RESTART_TIMER => self.restart_when_idle(window),
             WM_TIMER if wparam.0 == READING_TIMER => self.copy_what_was_read(window),
             WM_TIMER if wparam.0 == READER_TIMER => self.bring_the_reader(window),
             UPDATE_EVENT => self.receive_update_events(window),
@@ -728,7 +731,7 @@ impl App {
 
     fn update(&self, window: HWND) {
         match self.update_status.get() {
-            UpdateStatus::Available(_) => self.install_update(window),
+            UpdateStatus::Available(_) => self.install_update(window, Asker::Tray),
             _ => self.ask_for_update(window, Asker::Tray),
         }
     }
@@ -867,19 +870,67 @@ impl App {
         open_menu.is_some_and(|menu| tray::show_in_the_menu(&menu, self.kit.texts(), status))
     }
 
-    fn install_update(&self, window: HWND) {
+    fn install_update(&self, window: HWND, asker: Asker) {
+        match self.installation.get() {
+            Installation::Downloading(_) => {}
+            Installation::Waiting(_) => self.move_to_the_new_version(window, asker),
+            Installation::Idle | Installation::Failed(_) => self.download_update(window, asker),
+        }
+    }
+
+    fn download_update(&self, window: HWND, asker: Asker) {
         let Some(release) = self.available.borrow().clone() else {
             return;
         };
 
-        let is_downloading = matches!(self.installation.get(), Installation::Downloading(_));
-
-        if is_downloading || editor_window::warn_before_quitting() {
+        if editor_window::warn_before_quitting() {
             return;
         }
 
         self.show_installation(Installation::Downloading(release.version));
-        self.in_background(window, move |updates| UpdateEvent::Installed(updates.install(&release)));
+        self.in_background(window, move |updates| UpdateEvent::Installed(updates.install(&release), asker));
+    }
+
+    fn move_to_the_new_version(&self, window: HWND, asker: Asker) {
+        match asker {
+            Asker::Schedule => self.restart_when_idle(window),
+            Asker::Tray | Asker::Settings => self.restart_unless_drawings_would_be_lost(window),
+        }
+    }
+
+    fn restart_unless_drawings_would_be_lost(&self, window: HWND) {
+        let is_busy = self.countdown.get() != 0 || is_capturing() || editor_window::warn_before_quitting();
+
+        match is_busy {
+            true => self.wait_to_restart(window),
+            false => self.restart(window),
+        }
+    }
+
+    fn restart_when_idle(&self, window: HWND) {
+        match self.is_idle() {
+            true => self.restart(window),
+            false => self.wait_to_restart(window),
+        }
+    }
+
+    fn wait_to_restart(&self, window: HWND) {
+        if let Installation::Downloading(version) = self.installation.get() {
+            self.show_installation(Installation::Waiting(version));
+        }
+
+        unsafe { SetTimer(Some(window), RESTART_TIMER, RESTART_RETRY_MS, None) };
+    }
+
+    fn restart(&self, window: HWND) {
+        let _ = unsafe { KillTimer(Some(window), RESTART_TIMER) };
+
+        if !self.updates.restart() {
+            self.fail_update(window, UpdateFailure::Replacement);
+            return;
+        }
+
+        let _ = unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
     }
 
     fn show_installation(&self, installation: Installation) {
@@ -908,10 +959,8 @@ impl App {
                     let status = UpdateStatus::after_a_failed_check(self.available.borrow().as_ref());
                     self.settle(window, asker, status, tray::announce_check_failure)
                 }
-                UpdateEvent::Installed(Ok(())) => {
-                    let _ = unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
-                }
-                UpdateEvent::Installed(Err(failure)) => self.fail_update(window, failure),
+                UpdateEvent::Installed(Ok(()), asker) => self.move_to_the_new_version(window, asker),
+                UpdateEvent::Installed(Err(failure), _) => self.fail_update(window, failure),
             }
         }
     }
@@ -942,7 +991,7 @@ impl App {
         match Arrival::of(settings.checks_updates && settings.installs_updates, self.is_idle()) {
             Arrival::Offer => {}
             Arrival::Wait => _ = unsafe { SetTimer(Some(window), INSTALL_RETRY_TIMER, INSTALL_RETRY_MS, None) },
-            Arrival::Install => self.install_update(window),
+            Arrival::Install => self.install_update(window, Asker::Schedule),
         }
     }
 
@@ -1052,30 +1101,50 @@ fn quit(window: HWND) {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        sync::atomic::{AtomicUsize, Ordering},
+        time::Duration,
+    };
+
     use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
 
     use super::*;
     use crate::{
+        application::ports::ExecutableSwap,
         domain::{geometry::Rect, reader_parts::PartStatus},
         infrastructure::{
             executable_swap::RunningExecutable, last_update::LastUpdate, signature::PublishedKey,
             text_reader::tests::keep_the_windows_reader_loaded,
         },
         interface::{
+            editor_window::tests::unsaved_editor,
             floating_window::create_layered_window,
             settings_window::tests::{OnePart, kit},
         },
     };
 
+    struct CountedRestarts(Arc<AtomicUsize>);
+
+    impl ExecutableSwap for CountedRestarts {
+        fn replace(&self, _executable: &[u8]) -> bool {
+            true
+        }
+
+        fn restart(&self) -> bool {
+            self.0.fetch_add(1, Ordering::Relaxed);
+
+            true
+        }
+    }
+
     fn hidden_app(kit: CaptureKit) -> HWND {
+        hidden_app_with(kit, RunningExecutable)
+    }
+
+    fn hidden_app_with(kit: CaptureKit, swap: impl ExecutableSwap + 'static) -> HWND {
         let version = Version::of_this_build();
-        let updates = Updates::new(
-            Box::new(LastUpdate),
-            Box::new(PublishedKey),
-            Box::new(RunningExecutable),
-            Box::new(LastUpdate),
-            version,
-        );
+        let updates =
+            Updates::new(Box::new(LastUpdate), Box::new(PublishedKey), Box::new(swap), Box::new(LastUpdate), version);
         let _ = register_class();
         let window = create().unwrap();
         window_state::attach(window, App::new(kit, updates));
@@ -1132,11 +1201,54 @@ mod tests {
         assert!(installer.contains(&format!("#define MadeWay {}", MADE_WAY.0)));
     }
 
-    #[test]
-    fn a_recording_panel_keeps_a_newer_capta_from_taking_over() {
+    fn hidden_panel() -> HWND {
         let _ = record_window::register_classes();
         let place = Rect { left: 0, top: 0, right: 10, bottom: 10 };
-        let panel = create_layered_window(record_window::PANEL_CLASS, place).unwrap();
+
+        create_layered_window(record_window::PANEL_CLASS, place).unwrap()
+    }
+
+    fn assert_the_update_waits_for(in_the_way: HWND, asker: Asker) {
+        let restarts = Arc::new(AtomicUsize::new(0));
+        let window = hidden_app_with(kit(), CountedRestarts(restarts.clone()));
+        let app = window_state::state_of::<App>(window).unwrap();
+        let version = Version::of_this_build();
+        app.installation.set(Installation::Downloading(version));
+        app.update_events.send(UpdateEvent::Installed(Ok(()), asker)).unwrap();
+        unsafe { SendMessageW(window, UPDATE_EVENT, None, None) };
+        let while_it_is_open = (restarts.load(Ordering::Relaxed), app.installation.get());
+        unsafe { DestroyWindow(in_the_way) }.unwrap();
+
+        for _ in 0..500 {
+            if restarts.load(Ordering::Relaxed) > 0 {
+                break;
+            }
+
+            unsafe { SendMessageW(window, WM_TIMER, Some(WPARAM(RESTART_TIMER)), None) };
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        let is_still_waiting = unsafe { KillTimer(Some(window), RESTART_TIMER) }.is_ok();
+        unsafe { DestroyWindow(window) }.unwrap();
+
+        assert_eq!(while_it_is_open, (0, Installation::Waiting(version)));
+        assert_eq!((restarts.load(Ordering::Relaxed), is_still_waiting), (1, false));
+    }
+
+    #[test]
+    fn an_update_downloaded_during_a_capture_waits_for_its_end() {
+        assert_the_update_waits_for(hidden_panel(), Asker::Schedule);
+        assert_the_update_waits_for(hidden_panel(), Asker::Settings);
+    }
+
+    #[test]
+    fn an_update_asked_by_hand_waits_for_the_drawings_started_while_it_came() {
+        assert_the_update_waits_for(unsaved_editor(), Asker::Tray);
+    }
+
+    #[test]
+    fn a_recording_panel_keeps_a_newer_capta_from_taking_over() {
+        let panel = hidden_panel();
         let is_kept = is_capturing();
         unsafe { DestroyWindow(panel) }.unwrap();
 
