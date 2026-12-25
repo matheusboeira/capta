@@ -18,6 +18,7 @@ use super::{
     video_transport::{Lettering, PickedWords, Transport, TransportWords},
 };
 use crate::domain::{
+    click_away::{CLICK_SLOP, TOOLS_THAT_LET_GO_FIRST, waits_for_a_drag},
     drawing_sizes::{badge_diameter, exactly, font, ink, nearest_preset, preset_thickness},
     geometry::{Point, Rect, Scale, Size},
     gif::fits_a_gif,
@@ -189,6 +190,7 @@ pub struct VideoEditor {
     drag: Option<Drag>,
     has_recorded: bool,
     pressed_at: Option<Point>,
+    lets_go_first: &'static [Tool],
     held_end: Option<Control>,
     bubble: Option<Millis>,
     hovered: Option<Control>,
@@ -240,6 +242,7 @@ impl VideoEditor {
             drag: None,
             has_recorded: false,
             pressed_at: None,
+            lets_go_first: TOOLS_THAT_LET_GO_FIRST,
             held_end: None,
             bubble: None,
             hovered: None,
@@ -1095,7 +1098,22 @@ impl VideoEditor {
         let whole = Stay { from: 0, to: self.layout.length };
         let stay = [self.stay_from_here(), whole][usize::from(stroke == Stroke::Pixelate)];
         self.hold(Drag::Stroke { stroke, points: vec![at], stay });
-        self.draw_on(at, modifiers);
+
+        if !self.waits_for_a_drag(stroke, modifiers) {
+            self.redraw(stroke, &[at], stay, modifiers);
+        }
+    }
+
+    fn waits_for_a_drag(&self, stroke: Stroke, modifiers: Modifiers) -> bool {
+        let tool = Tool::Stroke(stroke);
+
+        self.lets_go_first.contains(&tool) && waits_for_a_drag(tool, self.picked.is_some(), modifiers)
+    }
+
+    fn is_still_a_click(&self, points: &[Point]) -> bool {
+        let pulled = self.layout.on_the_window(Rect::spanning(points[0], points[points.len() - 1]));
+
+        pulled.width().max(pulled.height()) <= self.layout.scale.px(CLICK_SLOP)
     }
 
     pub fn is_dragging(&self) -> bool {
@@ -1150,7 +1168,12 @@ impl VideoEditor {
             }
             Drag::Stroke { stroke, points, stay } => {
                 let points = [points.as_slice(), &[self.layout.on_the_video(at)]].concat();
-                self.redraw(*stroke, &points, *stay, modifiers);
+                let is_waiting = !self.has_recorded && self.waits_for_a_drag(*stroke, modifiers);
+
+                if !is_waiting || !self.is_still_a_click(&points) {
+                    self.redraw(*stroke, &points, *stay, modifiers);
+                }
+
                 self.drag = Some(Drag::Stroke { stroke: *stroke, points, stay: *stay });
             }
             Drag::Scroll { grab, start } => self.scroll_lanes_by(at.y - grab, *start),
@@ -1244,12 +1267,6 @@ impl VideoEditor {
         let to = [free, start.constrained_end(end, free)][usize::from(is_straight)];
 
         start.with_end(end, to.clamped(self.layout.whole_video())).map(Arc::from)
-    }
-
-    fn draw_on(&mut self, at: Point, modifiers: Modifiers) {
-        if let Some(Drag::Stroke { stroke, stay, .. }) = &self.drag {
-            self.redraw(*stroke, &[at], *stay, modifiers);
-        }
     }
 
     fn redraw(&mut self, stroke: Stroke, points: &[Point], stay: Stay, modifiers: Modifiers) {
@@ -1906,6 +1923,20 @@ pub mod tests {
 
         editor.key(Key::Z, CONTROL);
         assert!(editor.montage().clips.is_empty() && !editor.history.can_undo());
+    }
+
+    #[test]
+    fn any_stroke_put_in_the_list_is_born_from_a_drag_and_not_from_a_click() {
+        for stroke in [Stroke::Pen, Stroke::Marker, Stroke::Arrow, Stroke::Rectangle, Stroke::Pixelate] {
+            let (mut editor, _) = editor();
+            editor.tool = Some(Tool::Stroke(stroke));
+            editor.lets_go_first = vec![Tool::Stroke(stroke)].leak();
+            drag(&mut editor, MIDDLE, MIDDLE.translated(Point { x: 3, y: 3 }));
+            assert!(editor.montage().clips.is_empty() && !editor.history.can_undo(), "{stroke:?}");
+
+            drag(&mut editor, MIDDLE, MIDDLE.translated(Point { x: 12, y: 12 }));
+            assert_eq!(editor.montage().clips.len(), 1, "{stroke:?}");
+        }
     }
 
     #[test]

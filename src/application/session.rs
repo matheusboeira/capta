@@ -41,6 +41,7 @@ use super::{
 use crate::domain::{
     assembly::{Assembly, Reassembled},
     backdrop::{Backdrop, Dial},
+    click_away::{CLICK_SLOP, TOOLS_THAT_LET_GO_FIRST, waits_for_a_drag},
     code_content::CodeContent,
     cut_away::CutAway,
     drawing_sizes::{self, badge_diameter, preset_thickness, wheeled_thickness},
@@ -84,7 +85,6 @@ const CARET_INSET_SHARE: i32 = 12;
 const CARD_EDGE: i32 = 2;
 const PANEL_TIP_GAP: i32 = 6;
 const PULL_HANDLE_SIZE: i32 = 12;
-const CLICK_SLOP: i32 = 4;
 const WINDOW_OUTLINE_REACH: i32 = 2;
 const LABEL_GAP: i32 = 10;
 const FIXED_LINE: i32 = 1;
@@ -205,6 +205,8 @@ pub struct CaptureSession {
     picking: Picking,
     gathering: Gathering,
     stroke: Option<Box<dyn Shape>>,
+    waiting_for_a_drag: Option<Point>,
+    lets_go_first: &'static [Tool],
     is_straightening: bool,
     pull_shown: Vec<Rect>,
     typing: TextEditing,
@@ -277,6 +279,8 @@ impl CaptureSession {
             picking: Picking::default(),
             gathering: Gathering::default(),
             stroke: None,
+            waiting_for_a_drag: None,
+            lets_go_first: TOOLS_THAT_LET_GO_FIRST,
             is_straightening: false,
             pull_shown: Vec::new(),
             typing: TextEditing::new(text_measure),
@@ -571,6 +575,7 @@ impl CaptureSession {
         }
 
         let button = self.button_at(at);
+        let waits_for_a_drag = self.waits_for_a_drag(modifiers);
 
         if !button.is_some_and(Button::keeps_typing) {
             self.finish_editing();
@@ -607,7 +612,12 @@ impl CaptureSession {
 
         match (self.tool, self.chosen_area()) {
             (Some(Tool::Select), Some(area)) => self.press_to_select(area, pixel, modifiers),
-            (Some(tool), Some(area)) => self.press_with_tool(tool, area, pixel, modifiers),
+            (Some(tool), Some(area)) => {
+                if self.lands_on_nothing(area, pixel, modifiers) {
+                    self.waiting_for_a_drag = waits_for_a_drag.then_some(pixel);
+                    self.place(tool, pixel);
+                }
+            }
             (None, Some(_)) => self.press_without_tool(pixel, modifiers),
             _ => self.begin_drag(pixel),
         }
@@ -694,6 +704,7 @@ impl CaptureSession {
         let stroke_move = STROKE_MOVES[usize::from(modifiers.is_shift)];
         let pixel = self.kept_on_paper(pixel);
         let changed = self.stroke.as_mut().map(|stroke| stroke_move(stroke.as_mut(), pixel));
+        self.show_once_dragged(pixel);
         self.is_straightening = modifiers.is_shift;
         self.dirty.extend(changed);
         self.dirty_on_window.extend(guide_before.into_iter().chain(self.guide_areas()));
@@ -761,12 +772,15 @@ impl CaptureSession {
 
         self.dirty_on_window.extend(self.guide_areas());
 
+        let is_a_click = self.waiting_for_a_drag.take().is_some();
+
         let Some(stroke) = self.stroke.take() else {
             return;
         };
 
         match spot_clicked(&self.to_hide(), stroke.bounds(), CLICK_SLOP) {
             Some(spot) => self.hide(spot),
+            None if is_a_click => {}
             None => self.keep(stroke),
         }
     }
@@ -1151,7 +1165,11 @@ impl CaptureSession {
         let kept = shown.map(|layer| self.picking.shown(self.gathering.shown(layer)));
         let editing = self.typing.text().into_iter().map(|text| text as &(dyn Shape + 'static));
 
-        kept.chain(self.stroke.as_deref()).chain(editing)
+        kept.chain(self.shown_stroke()).chain(editing)
+    }
+
+    fn shown_stroke(&self) -> Option<&(dyn Shape + 'static)> {
+        self.stroke.as_deref().filter(|_| self.waiting_for_a_drag.is_none())
     }
 
     pub fn marks(&self) -> Vec<Mark> {
@@ -1200,7 +1218,7 @@ impl CaptureSession {
     }
 
     fn guide(&self) -> Option<Guide> {
-        let stroke = self.stroke.as_deref().filter(|_| self.is_straightening)?;
+        let stroke = self.shown_stroke().filter(|_| self.is_straightening)?;
         let span = stroke.guide().filter(|span| span.has_length())?;
         let pointer = self.pointer?;
         let offset = self.scale.px(GUIDE_LABEL_OFFSET);
@@ -1273,27 +1291,38 @@ impl CaptureSession {
         }
     }
 
-    fn press_with_tool(&mut self, tool: Tool, area: Rect, at: Point, modifiers: Modifiers) {
+    fn waits_for_a_drag(&self, modifiers: Modifiers) -> bool {
+        let has_something_in_hand = self.typing.is_typing() || !self.chosen_shapes().is_empty();
+        let careful = self.tool.filter(|tool| self.lets_go_first.contains(tool));
+
+        careful.is_some_and(|tool| waits_for_a_drag(tool, has_something_in_hand, modifiers))
+    }
+
+    fn lands_on_nothing(&mut self, area: Rect, at: Point, modifiers: Modifiers) -> bool {
         if self.grabs_shape(at, modifiers) {
-            return;
+            return false;
         }
 
         let Some(handle) = self.place_under(area, at) else {
-            return;
+            return false;
         };
 
         if handle != Handle::BODY {
             self.begin_drag(at);
-            return;
+            return false;
         }
 
         self.clear_picking();
 
+        true
+    }
+
+    fn place(&mut self, tool: Tool, at: Point) {
         match tool {
-            Tool::Text => self.start_text(at),
+            Tool::Text if self.waiting_for_a_drag.is_none() => self.start_text(at),
             Tool::Stroke(stroke) => self.start_stroke(stroke, at),
             Tool::Badge => self.start_badge(at),
-            Tool::Measure | Tool::Select | Tool::Strip => {}
+            Tool::Text | Tool::Measure | Tool::Select | Tool::Strip => {}
         }
     }
 
@@ -1796,6 +1825,15 @@ impl CaptureSession {
     fn begin_shape(&mut self, shape: Box<dyn Shape>) {
         self.dirty.push(shape.bounds());
         self.stroke = Some(shape);
+    }
+
+    fn show_once_dragged(&mut self, to: Point) {
+        let slop = self.picture_px(CLICK_SLOP);
+
+        if self.waiting_for_a_drag.is_some_and(|from| to.is_dragged_from(from, slop)) {
+            self.waiting_for_a_drag = None;
+            self.dirty.extend(self.stroke.as_deref().map(|stroke| stroke.bounds()));
+        }
     }
 
     fn start_text(&mut self, at: Point) {
@@ -4224,7 +4262,7 @@ mod tests {
 
         session.press(point(500, 400), NO_MODIFIERS);
         session.release();
-        assert_eq!((open_words(&session), session.layers.shapes().len()), ("", 1));
+        assert_eq!((session.typing.is_typing(), session.layers.shapes().len()), (false, 1));
     }
 
     #[test]
@@ -4256,7 +4294,7 @@ mod tests {
 
         session.triple_press(point(500, 400), NO_MODIFIERS);
         session.release();
-        assert_eq!((open_words(&session), session.layers.shapes().len()), ("", 1));
+        assert_eq!((session.typing.is_typing(), session.layers.shapes().len()), (false, 1));
     }
 
     #[test]
@@ -4532,6 +4570,7 @@ mod tests {
         click(&mut session, TEXT);
         click(&mut session, Button::Size(0));
         drag(&mut session, point(900, 450), point(900, 450));
+        session.key(Key::Escape, NO_MODIFIERS);
         session.press(point(500, 200), NO_MODIFIERS);
         session.release();
         type_text(&mut session, "hi");
@@ -6258,6 +6297,88 @@ mod tests {
         session.key(Key::Escape, NO_MODIFIERS);
 
         assert_eq!(session.shapes().count(), 2);
+    }
+
+    const EVERY_STROKE: [Tool; 10] = [
+        Tool::Stroke(Stroke::Pen),
+        Tool::Stroke(Stroke::Marker),
+        Tool::Stroke(Stroke::Line),
+        Tool::Stroke(Stroke::Arrow),
+        Tool::Stroke(Stroke::Rectangle),
+        Tool::Stroke(Stroke::Ellipse),
+        Tool::Stroke(Stroke::Pixelate),
+        Tool::Stroke(Stroke::Blur),
+        Tool::Stroke(Stroke::Spotlight),
+        Tool::Stroke(Stroke::Magnifier),
+    ];
+    const EMPTY_PLACE: Point = Point { x: 500, y: 300 };
+
+    fn with_a_tool_that_lets_go_first(tool: Tool) -> CaptureSession {
+        let mut session = with_line();
+        session.lets_go_first = [&EVERY_STROKE[..], &[Tool::Text, Tool::Badge]].concat().leak();
+        session.tool = Some(tool);
+
+        session
+    }
+
+    fn click_with(session: &mut CaptureSession, at: Point, modifiers: Modifiers) {
+        session.press(at, modifiers);
+        session.move_to(at, modifiers);
+        session.release();
+    }
+
+    #[test]
+    fn a_marker_left_out_of_the_list_leaves_its_dot_with_a_click() {
+        let mut session = with_line();
+        session.lets_go_first = &[Tool::Text];
+        session.choose_tool(Tool::Stroke(Stroke::Marker));
+        click_with(&mut session, EMPTY_PLACE, NO_MODIFIERS);
+
+        assert_eq!(session.shapes().count(), 2);
+    }
+
+    #[test]
+    fn any_stroke_put_in_the_list_is_born_from_a_drag_and_not_from_a_click() {
+        for tool in EVERY_STROKE {
+            let mut session = with_a_tool_that_lets_go_first(tool);
+            drag(&mut session, EMPTY_PLACE, EMPTY_PLACE.translated(point(CLICK_SLOP, CLICK_SLOP)));
+            assert_eq!(session.shapes().count(), 1, "{tool:?}");
+
+            drag(&mut session, EMPTY_PLACE, EMPTY_PLACE.translated(point(CLICK_SLOP + 1, CLICK_SLOP + 1)));
+            assert_eq!(session.shapes().count(), 2, "{tool:?}");
+        }
+    }
+
+    #[test]
+    fn a_text_or_a_number_that_lets_go_first_is_placed_by_the_next_click_or_at_once_with_control() {
+        for tool in [Tool::Text, Tool::Badge] {
+            let picked = || {
+                let mut session = with_a_tool_that_lets_go_first(tool);
+                click_with(&mut session, point(600, 201), NO_MODIFIERS);
+                assert!(session.picking.picked().is_some());
+
+                session
+            };
+
+            let mut session = picked();
+            click_with(&mut session, EMPTY_PLACE, NO_MODIFIERS);
+            assert!(session.picking.picked().is_none() && session.shapes().count() == 1, "{tool:?}");
+
+            click_with(&mut session, EMPTY_PLACE, NO_MODIFIERS);
+            assert_eq!(session.shapes().count(), 2, "{tool:?}");
+
+            let mut quick = picked();
+            click_with(&mut quick, EMPTY_PLACE, CONTROL);
+            assert_eq!(quick.shapes().count(), 2, "{tool:?}");
+        }
+    }
+
+    #[test]
+    fn a_control_click_away_from_an_open_text_ends_it_and_starts_another() {
+        let mut session = writing("um");
+        click_with(&mut session, point(500, 400), CONTROL);
+
+        assert_eq!((open_words(&session), session.layers.shapes().len()), ("", 1));
     }
 
     #[test]

@@ -58,6 +58,10 @@ impl Point {
         Point { x: self.x + by.x, y: self.y + by.y }
     }
 
+    pub fn is_dragged_from(self, start: Point, slop: i32) -> bool {
+        (self.x - start.x).abs().max((self.y - start.y).abs()) > slop
+    }
+
     pub fn opposite(self) -> Point {
         Point { x: -self.x, y: -self.y }
     }

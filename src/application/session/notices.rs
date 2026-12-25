@@ -136,7 +136,7 @@ impl CaptureSession {
 
     pub(super) fn tell_of_a_drag_in_vain(&mut self, at: Point) {
         let slop = self.picture_px(CLICK_SLOP);
-        let is_far = |from: Point| (at.x - from.x).abs().max((at.y - from.y).abs()) > slop;
+        let is_far = |from: Point| at.is_dragged_from(from, slop);
 
         if self.hints.first_drag == FirstDrag::ToCome && self.hints.pressed_in_vain.is_some_and(is_far) {
             self.hints.first_drag = FirstDrag::Told;
