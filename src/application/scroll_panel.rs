@@ -36,7 +36,7 @@ const SCROLL_BUTTON: i32 = 132;
 const SCROLL_BUTTON_LEFT: i32 = 7;
 const CLOCK_MARGINS: [i32; 2] = [6, 10];
 const DOT_GAP: i32 = 8;
-const SIGN_WIDTH: i32 = 21;
+const SIGN_WIDTH: i32 = 25;
 const TEXT_MARGIN: i32 = 4;
 const QUESTION_LEAD: i32 = 10;
 const QUESTION_MARGIN: i32 = 8;
@@ -49,7 +49,6 @@ const CHEVRON: Glyph = Glyph { side: 11, gap: 7 };
 const SWITCH_GLYPH: Glyph = Glyph { side: 15, gap: 7 };
 const SWITCH_PADDING: i32 = 11;
 const PAUSE_GLYPH: Glyph = Glyph { side: 14, gap: 0 };
-const SIGN_GLYPH: Glyph = Glyph { side: 13, gap: 0 };
 const SEGMENT_GLYPH: Glyph = Glyph { side: 12, gap: 6 };
 const TIP_GAP: i32 = 6;
 const DISTANCE: i32 = 8;
@@ -713,7 +712,7 @@ impl PanelLayout {
             Content {
                 icon: Some(icons[is_on]),
                 control: Some(PanelControl::Signs),
-                glyph: SIGN_GLYPH,
+                glyph: SWITCH_GLYPH,
                 after: 0,
                 ..self.content(SIGN_LOOKS[is_on], self.scale.px(SIGN_WIDTH))
             }
@@ -1314,8 +1313,19 @@ mod tests {
         assert_eq!(signs(RecordPhase::Starting, 2), shown);
         assert_eq!(signs(RecordPhase::Recording, 4), shown);
         assert!(!PanelControl::Signs.is_a_button() && PanelControl::Pause.is_a_button());
-        assert_eq!(panel.area_of(PanelControl::Signs).unwrap().width(), 63);
-        assert_eq!(panel.pieces[4].icon_area.unwrap().width(), 13);
+        assert_eq!(panel.area_of(PanelControl::Signs).unwrap().width(), 75);
+
+        let side_of = |phase, icon| {
+            let panel = layout().recording_panel(recording_look(phase, 0));
+            let piece = panel.pieces.iter().find(|piece| piece.icon == Some(icon)).unwrap();
+
+            piece.icon_area.unwrap().width()
+        };
+
+        for (_, icon, _) in shown {
+            assert_eq!(side_of(RecordPhase::Recording, icon), side_of(RecordPhase::Ready, icon));
+        }
+
         assert_eq!(
             layout().tip_text(PanelControl::Signs, rolling),
             Some("Som, microfone e cliques só mudam antes de gravar")
