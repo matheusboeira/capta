@@ -4,8 +4,8 @@ use windows::{
         Graphics::{
             Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
             Gdi::{
-                EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-                MonitorFromPoint, MonitorFromRect, MonitorFromWindow,
+                EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST,
+                MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, MonitorFromRect, MonitorFromWindow,
             },
         },
         System::Threading::GetCurrentThreadId,
@@ -108,6 +108,17 @@ pub fn class_of(window: HWND) -> String {
 
 pub fn scale_around(area: Rect) -> Scale {
     scale_of(unsafe { MonitorFromRect(&win_rect(area), MONITOR_DEFAULTTONEAREST) })
+}
+
+pub fn scale_under_cursor() -> Scale {
+    let mut cursor = POINT::default();
+    let _ = unsafe { GetCursorPos(&mut cursor) };
+
+    scale_of(unsafe { MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST) })
+}
+
+pub fn scale_of_the_tray() -> Scale {
+    scale_of(unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) })
 }
 
 pub fn monitors() -> Vec<Monitor> {

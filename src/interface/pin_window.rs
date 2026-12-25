@@ -905,7 +905,7 @@ impl PinnedCapture {
 
     fn pick_from(&self, window: HWND, groups: &[Vec<Entry>], under: Option<Rect>) -> Option<usize> {
         let groups: Vec<&[Entry]> = groups.iter().map(Vec::as_slice).collect();
-        let menu = Menu::with(window, &groups).ok().map(Rc::new);
+        let menu = Menu::with(window, editor_window::scale_of(window), &groups).ok().map(Rc::new);
         self.open_menu.replace(menu.as_ref().map_or_else(Weak::new, Rc::downgrade));
         let pick = |menu: Rc<Menu>| under.map_or_else(|| menu.pick(), |button| menu.pick_under(button));
         let picked = menu.and_then(|menu| popup_menu::index_of(pick(menu)));

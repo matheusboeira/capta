@@ -14,7 +14,6 @@ use windows::{
         Foundation::{HWND, LPARAM, LRESULT, WPARAM},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
-            HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey},
             WindowsAndMessaging::{
                 ASFW_ANY, AllowSetForegroundWindow, CreateWindowExW, DestroyWindow, DispatchMessageW, FindWindowW,
@@ -30,10 +29,8 @@ use windows::{
 };
 
 use super::{
-    CaptureKit, captures_window, copied_card,
-    dialog::scale_of,
-    editor_window,
-    messages::{is_theme_change, low_word},
+    CaptureKit, captures_window, copied_card, editor_window,
+    messages::is_theme_change,
     overlay,
     recent_menu::RecentMenu,
     record_window, scroll_window, settings_window, video_editor_window, welcome_window,
@@ -191,7 +188,7 @@ pub fn start(window: HWND, kit: CaptureKit, updates: Updates, is_just_updated: b
     let texts = kit.texts();
     let failures = register_hotkeys(window, &settings.hotkeys);
     let app = App::new(kit, updates);
-    app.tray_icon.replace(AppIcon::for_window(window).ok());
+    app.tray_icon.replace(AppIcon::at(screen_areas::scale_of_the_tray()).ok());
     app.taken_hotkeys.replace(taken_warning(failures, &settings.hotkeys, keys::compact_label, texts));
 
     if app.show_tray_icon(window).is_err() {
@@ -479,9 +476,8 @@ impl App {
             WM_HOTKEY if wparam.0 as i32 == RECORD_HOTKEY_ID => self.record(window),
             WM_HOTKEY => self.capture(window, preset_for(wparam.0 as i32)),
             tray::TRAY_MESSAGE => self.on_tray(window, lparam.0 as u32),
-            WM_DPICHANGED => self.fit_tray_icon(window, low_word(wparam.0)),
             WM_SETTINGCHANGE if is_theme_change(lparam) => theme::use_for_menus(theme::system_theme()),
-            WM_DISPLAYCHANGE | WM_SETTINGCHANGE => self.fit_tray_icon(window, unsafe { GetDpiForWindow(window) }),
+            WM_DPICHANGED | WM_DISPLAYCHANGE | WM_SETTINGCHANGE => self.fit_tray_icon(window),
             CAPTURE_REQUEST => self.capture(window, None),
             PAUSE_HOTKEYS => unregister_hotkeys(window),
             RESUME_HOTKEYS => return Some(LRESULT(self.resume_hotkeys(window) as isize)),
@@ -612,6 +608,7 @@ impl App {
 
         let menu = tray::menu_for(
             window,
+            screen_areas::scale_under_cursor(),
             self.kit.texts(),
             &tray::TrayMenu {
                 shortcuts: &self.kit.compact_shortcuts(),
@@ -648,8 +645,10 @@ impl App {
     }
 
     fn read_recent_pictures(&self, window: HWND, menu: HMENU) {
-        if self.open_menu.borrow().upgrade().is_some_and(|open| open.has_submenu(menu)) {
-            self.recent_menu.borrow().read_pictures(popup_menu::thumbnail_size(scale_of(window)));
+        let open = self.open_menu.borrow().upgrade();
+
+        if let Some(open) = open.filter(|open| open.has_submenu(menu)) {
+            self.recent_menu.borrow().read_pictures(open.thumbnail_size());
             unsafe { SetTimer(Some(window), PICTURES_TIMER, PICTURES_STEP_MS, None) };
         }
     }
@@ -785,7 +784,7 @@ impl App {
     }
 
     fn show_count(&self, window: HWND) {
-        let Ok(icon) = AppIcon::counting(window, self.countdown.get()) else {
+        let Ok(icon) = AppIcon::counting(screen_areas::scale_of_the_tray(), self.countdown.get()) else {
             return;
         };
 
@@ -1006,7 +1005,7 @@ impl App {
     }
 
     fn show_recording(&self, window: HWND) {
-        let Ok(icon) = AppIcon::recording(window) else {
+        let Ok(icon) = AppIcon::recording(screen_areas::scale_of_the_tray()) else {
             return;
         };
 
@@ -1037,12 +1036,14 @@ impl App {
         drop(icon);
     }
 
-    fn fit_tray_icon(&self, window: HWND, dpi: u32) {
-        if self.tray_icon.borrow().as_ref().is_some_and(|icon| icon.fits(dpi)) {
+    fn fit_tray_icon(&self, window: HWND) {
+        let scale = screen_areas::scale_of_the_tray();
+
+        if self.tray_icon.borrow().as_ref().is_some_and(|icon| icon.fits(scale)) {
             return;
         }
 
-        let Ok(icon) = AppIcon::for_dpi(dpi) else {
+        let Ok(icon) = AppIcon::at(scale) else {
             return;
         };
 

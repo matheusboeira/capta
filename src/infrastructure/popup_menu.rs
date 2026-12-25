@@ -210,12 +210,12 @@ struct Style {
 }
 
 impl Style {
-    fn for_dpi(dpi: u32) -> Result<Style> {
+    fn at(scale: Scale) -> Result<Style> {
         let palette = &PALETTES[system_theme() as usize];
 
         Ok(Style {
             palette,
-            scale: Scale::from_dpi(dpi as i32),
+            scale,
             fonts: Fonts::new(CHROME_FACE)?,
             narrowest: NARROWEST_MENU,
         })
@@ -461,7 +461,7 @@ impl Piece for PictureRow {
     }
 }
 
-pub fn thumbnail_size(scale: Scale) -> Size {
+fn thumbnail_size(scale: Scale) -> Size {
     Size {
         width: scale.px(PICTURE.width),
         height: scale.px(PICTURE.height),
@@ -765,8 +765,8 @@ fn label_left<'a>(mut entries: impl Iterator<Item = &'a Entry>) -> i32 {
 }
 
 impl Menu {
-    pub fn with(owner: HWND, groups: &[&[Entry]]) -> Result<Menu> {
-        let menu = Menu::new(owner, Style::for_dpi(unsafe { GetDpiForWindow(owner) })?)?;
+    pub fn with(owner: HWND, scale: Scale, groups: &[&[Entry]]) -> Result<Menu> {
+        let menu = Menu::new(owner, Style::at(scale)?)?;
         menu.fill(menu.handle, groups)?;
 
         Ok(menu)
@@ -775,7 +775,7 @@ impl Menu {
     pub fn of_choices(owner: HWND, title: &str, labels: &[String], chosen: usize) -> Result<Menu> {
         let style = Style {
             narrowest: NARROWEST_SELECT,
-            ..Style::for_dpi(unsafe { GetDpiForWindow(owner) })?
+            ..Style::at(Scale::from_dpi(unsafe { GetDpiForWindow(owner) } as i32))?
         };
         let menu = Menu::new(owner, style)?;
         menu.fill(menu.handle, &[&titled_choices(title, labels, chosen)])?;
@@ -819,6 +819,10 @@ impl Menu {
         }
 
         changed.is_ok()
+    }
+
+    pub fn thumbnail_size(&self) -> Size {
+        thumbnail_size(self.style.scale)
     }
 
     pub fn has_submenu(&self, menu: HMENU) -> bool {
@@ -1148,6 +1152,11 @@ fn hide(window: HWND) {
 
 #[cfg(test)]
 mod tests {
+    use windows::{
+        Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WINDOW_STYLE},
+        core::w,
+    };
+
     use super::*;
 
     const MENU_ICONS: [Icon; 11] = [
@@ -1335,6 +1344,27 @@ mod tests {
         assert!(row_of(DRAWITEMSTRUCT_CTL_TYPE(4), ptr::from_ref::<Row>(&row) as usize).is_none());
         assert!(row_of(ODT_MENU, 0).is_none());
         assert!(row_of(ODT_MENU, address(&stranger)).is_none());
+    }
+
+    #[test]
+    fn a_menu_is_drawn_for_the_screen_it_opens_on_and_not_for_the_one_of_its_window() {
+        let (name, nowhere) = (w!("STATIC"), WINDOW_STYLE::default());
+        let owner = unsafe {
+            CreateWindowExW(WINDOW_EX_STYLE::default(), name, None, nowhere, 0, 0, 0, 0, None, None, None, None)
+        }
+        .unwrap();
+        let of_the_window = unsafe { GetDpiForWindow(owner) } as i32;
+        let entries = [Entry::command(1, "Sair", icons::POWER)];
+
+        for dpi in [of_the_window, 2 * of_the_window] {
+            let scale = Scale::from_dpi(dpi);
+            let menu = Menu::with(owner, scale, &[&entries]).unwrap();
+
+            assert_eq!(menu.rows.borrow()[0].size().height, scale.px(ROW_HEIGHT));
+            assert_eq!(menu.thumbnail_size(), thumbnail_size(scale));
+        }
+
+        unsafe { DestroyWindow(owner) }.unwrap();
     }
 
     #[test]

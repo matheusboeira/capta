@@ -1,10 +1,9 @@
 use windows::{
     Win32::{
-        Foundation::HWND,
         Graphics::Gdi::{CreateBitmap, DeleteObject, HBITMAP},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
-            HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi},
+            HiDpi::GetSystemMetricsForDpi,
             WindowsAndMessaging::{CreateIconIndirect, DestroyIcon, HICON, ICONINFO, LoadIconW, SM_CXSMICON},
         },
     },
@@ -22,7 +21,7 @@ use super::{
     renderer::{in_bgra_order, paint_of, push_rounded, traced},
 };
 use crate::domain::{
-    geometry::{Point, Size, Vector},
+    geometry::{Point, Scale, Size, Vector},
     shapes::{Color, FULL_OPACITY},
 };
 
@@ -81,26 +80,22 @@ pub struct AppIcon {
 }
 
 impl AppIcon {
-    pub fn for_window(window: HWND) -> Result<AppIcon> {
-        AppIcon::for_dpi(unsafe { GetDpiForWindow(window) })
+    pub fn at(scale: Scale) -> Result<AppIcon> {
+        AppIcon::sized(small_icon_side(scale), COAT, flower(COAT))
     }
 
-    pub fn for_dpi(dpi: u32) -> Result<AppIcon> {
-        AppIcon::sized(small_icon_side(dpi), COAT, flower(COAT))
+    pub fn recording(scale: Scale) -> Result<AppIcon> {
+        AppIcon::sized(small_icon_side(scale), RED, flower(RED))
     }
 
-    pub fn recording(window: HWND) -> Result<AppIcon> {
-        AppIcon::sized(small_icon_side(unsafe { GetDpiForWindow(window) }), RED, flower(RED))
-    }
-
-    pub fn counting(window: HWND, seconds: usize) -> Result<AppIcon> {
+    pub fn counting(scale: Scale, seconds: usize) -> Result<AppIcon> {
         let digit = seconds.checked_sub(1).and_then(|index| icons::DIGITS.get(index)).ok_or_else(Error::empty)?;
 
-        AppIcon::sized(small_icon_side(unsafe { GetDpiForWindow(window) }), COAT, digit_mark(*digit))
+        AppIcon::sized(small_icon_side(scale), COAT, digit_mark(*digit))
     }
 
-    pub fn fits(&self, dpi: u32) -> bool {
-        self.side == small_icon_side(dpi)
+    pub fn fits(&self, scale: Scale) -> bool {
+        self.side == small_icon_side(scale)
     }
 
     fn sized(side: i32, coat: Coat, mark: impl FnOnce(&mut Frame)) -> Result<AppIcon> {
@@ -135,8 +130,8 @@ pub fn executable_icon() -> Result<HICON> {
     unsafe { LoadIconW(Some(instance.into()), PCWSTR(EXECUTABLE_ICON_ID as *const u16)) }
 }
 
-pub fn small_icon_side(dpi: u32) -> i32 {
-    unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }
+fn small_icon_side(scale: Scale) -> i32 {
+    unsafe { GetSystemMetricsForDpi(SM_CXSMICON, scale.dpi() as u32) }
 }
 
 fn drawn(side: i32, coat: Coat, mark: impl FnOnce(&mut Frame)) -> Result<Vec<u32>> {
@@ -399,11 +394,12 @@ mod tests {
 
     #[test]
     fn an_icon_fits_only_the_scale_it_was_drawn_for() {
-        let icon = AppIcon::for_dpi(96).unwrap();
+        let [usual, zoomed] = [96, 144].map(Scale::from_dpi);
+        let icon = AppIcon::at(usual).unwrap();
 
-        assert!(icon.fits(96));
-        assert!(!icon.fits(144));
-        assert_eq!(AppIcon::for_dpi(144).unwrap().side, 24);
+        assert!(icon.fits(usual));
+        assert!(!icon.fits(zoomed));
+        assert_eq!(AppIcon::at(zoomed).unwrap().side, 24);
     }
 
     #[test]

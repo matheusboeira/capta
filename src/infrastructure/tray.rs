@@ -24,6 +24,7 @@ use crate::{
         update::UpdateFailure,
     },
     domain::{
+        geometry::Scale,
         image::Image,
         release::{BUILD_NAME, UpdateStatus},
         texts::{PLACEHOLDER, Texts},
@@ -235,10 +236,10 @@ pub fn announce_update_failure(window: HWND, failure: UpdateFailure, texts: &'st
     );
 }
 
-pub fn menu_for(window: HWND, texts: &Texts, state: &TrayMenu) -> Result<Menu> {
+pub fn menu_for(window: HWND, scale: Scale, texts: &Texts, state: &TrayMenu) -> Result<Menu> {
     let groups = menu(texts, state);
 
-    Menu::with(window, &groups.each_ref().map(Vec::as_slice))
+    Menu::with(window, scale, &groups.each_ref().map(Vec::as_slice))
 }
 
 pub fn show_in_the_menu(menu: &Menu, texts: &Texts, update: UpdateStatus) -> bool {
