@@ -6,7 +6,7 @@ use std::{
 
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+        Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
         Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT},
         UI::{
             Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
@@ -16,7 +16,7 @@ use windows::{
                 WM_CLOSE, WM_COMMAND, WM_DRAWITEM, WM_ENDSESSION, WM_ENTERIDLE, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
                 WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MEASUREITEM, WM_MOUSEHWHEEL,
                 WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT,
-                WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SIZING, WM_TIMER,
+                WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SIZING, WM_TIMER, WindowFromPoint,
             },
         },
     },
@@ -724,8 +724,9 @@ impl PinnedCapture {
 
     fn leave_when_away(&self, window: HWND) -> Option<LRESULT> {
         let has_a_menu = self.open_menu.borrow().strong_count() > 0;
+        let is_near = is_under_the_pointer(window) || self.pin.borrow().is_near_the_pill(cursor_position(window));
 
-        if has_a_menu || self.pin.borrow().is_near(cursor_position(window)) {
+        if has_a_menu || is_near {
             return HANDLED;
         }
 
@@ -1005,7 +1006,9 @@ fn pin_menu(labels: [&str; 5]) -> Vec<Entry> {
 }
 
 fn is_under_the_pointer(window: HWND) -> bool {
-    Rect::sized(Point::default(), editor_window::size_of_client(window)).contains(cursor_position(window))
+    let at = cursor_position(window).translated(client_origin(window));
+
+    unsafe { WindowFromPoint(POINT { x: at.x, y: at.y }) == window }
 }
 
 fn more_commands(labels: [&str; 4]) -> [Entry; 4] {
@@ -1048,7 +1051,8 @@ mod tests {
             Input::KeyboardAndMouse::EnableWindow,
             WindowsAndMessaging::{
                 DispatchMessageW, FindWindowExW, GW_OWNER, GWL_EXSTYLE, GetMessageW, GetWindow, GetWindowLongPtrW,
-                IsWindow, IsWindowVisible, MSG, SendMessageW, WS_EX_TRANSPARENT,
+                IsWindow, IsWindowVisible, MSG, PM_REMOVE, PeekMessageW, SendMessageW, WM_MOUSEFIRST, WM_MOUSELAST,
+                WS_EX_TRANSPARENT,
             },
         },
         core::{PCWSTR, w},
@@ -1281,24 +1285,35 @@ mod tests {
         windows.iter().copied().filter(|window| unsafe { IsWindowVisible(*window) }.as_bool()).collect()
     }
 
+    fn point_at_the_buttons_of(pin: HWND) {
+        unsafe { SendMessageW(pin, PILL_HOVERED, None, Some(packed(Point::default()))) };
+    }
+
     fn press_the_button(pin: HWND, windows: &[HWND], action: CaptionAction) {
-        let (center, at_the_pin) = {
+        let center = {
             let pinned = window_state::state_of::<PinnedCapture>(pin).unwrap();
             let buttons = pinned.pin.borrow().pill().unwrap().buttons;
-            let button = buttons.into_iter().find(|button| button.action == action).unwrap();
 
-            (button.area.center(), client_origin(pin))
+            buttons.into_iter().find(|button| button.action == action).unwrap().area.center()
         };
-        let on_the_screen = center.translated(at_the_pin);
+
+        let (button, at) = reachable_at(pin, windows, center);
+        unsafe { SendMessageW(button, WM_LBUTTONDOWN, None, Some(at)) };
+    }
+
+    fn reachable_at(pin: HWND, windows: &[HWND], on_the_pin: Point) -> (HWND, LPARAM) {
+        let on_the_screen = on_the_pin.translated(client_origin(pin));
         let is_hit = |window: &&HWND| editor_window::area_of(**window).contains(on_the_screen);
+
         let is_reachable = |window: &&HWND| {
             let style = unsafe { GetWindowLongPtrW(**window, GWL_EXSTYLE) };
 
             style as u32 & WS_EX_TRANSPARENT.0 == 0
         };
+
         let button = *windows.iter().filter(is_hit).find(is_reachable).unwrap();
-        let at = packed(on_the_screen.translated(client_origin(button).opposite()));
-        unsafe { SendMessageW(button, WM_LBUTTONDOWN, None, Some(at)) };
+
+        (button, packed(on_the_screen.translated(client_origin(button).opposite())))
     }
 
     #[test]
@@ -1307,7 +1322,7 @@ mod tests {
         let pin = pin_on_the_screen(PinnedPicture::without_drawings(screen()));
         let windows = buttons_of(pin);
         let place = |area: Rect| editor_window::place(pin, area);
-        let point_at_the_buttons = || unsafe { SendMessageW(pin, PILL_HOVERED, None, Some(packed(Point::default()))) };
+        let point_at_the_buttons = || point_at_the_buttons_of(pin);
         let gap_above = || {
             let pinned = window_state::state_of::<PinnedCapture>(pin).unwrap();
             let panel = pinned.pin.borrow().pill().unwrap().panel;
@@ -1339,6 +1354,66 @@ mod tests {
         press_the_button(pin, &windows, CaptionAction::Close);
         dispatch_until(|| !is_open(pin));
         assert!(windows.into_iter().all(|window| !is_open(window)));
+    }
+
+    #[test]
+    #[ignore]
+    fn a_pin_minimized_by_windows_comes_back_without_its_buttons() {
+        let pin = pin_on_the_screen(PinnedPicture::without_drawings(screen()));
+        let windows = buttons_of(pin);
+        point_at_the_buttons_of(pin);
+        let before = visible_of(&windows).len();
+        show_as(pin, SW_MINIMIZE);
+        show_as(pin, SW_RESTORE);
+
+        assert_eq!((before, visible_of(&windows).len()), (2, 0));
+    }
+
+    #[test]
+    #[ignore]
+    fn a_quick_second_press_on_the_three_dots_is_forgotten_as_a_slow_one_is() {
+        let pin = pin_on_the_screen(PinnedPicture::without_drawings(screen()));
+        point_at_the_buttons_of(pin);
+        let pinned = window_state::state_of::<PinnedCapture>(pin).unwrap();
+        let more = pinned.pin.borrow().menu_anchor().unwrap();
+
+        let [_, buttons, _] = [WM_LBUTTONUP, WM_LBUTTONDOWN, WM_LBUTTONDBLCLK].map(|press| {
+            let (button, at) = reachable_at(pin, &buttons_of(pin), more.center());
+            unsafe { PostMessageW(Some(button), press, WPARAM(0), at) }.unwrap();
+            pinned.pill.forget_a_press_on(more);
+
+            button
+        });
+
+        let mut left = MSG::default();
+
+        let is_next = |left: &mut MSG| {
+            unsafe { PeekMessageW(left, Some(buttons), WM_MOUSEFIRST, WM_MOUSELAST, PM_REMOVE) }.as_bool()
+        };
+
+        assert!(is_next(&mut left) && left.message == WM_LBUTTONUP);
+        assert!(!is_next(&mut left));
+    }
+
+    #[test]
+    #[ignore]
+    fn the_buttons_of_a_pin_leave_when_another_one_is_under_the_pointer() {
+        let new_pin = || pin_on_the_screen(PinnedPicture::without_drawings(screen()));
+        let below = new_pin();
+        let pointer = cursor_position(below).translated(client_origin(below));
+        let around = Rect::sized(pointer, Size { width: 1, height: 1 });
+
+        let keeps_its_buttons = || {
+            unsafe { SendMessageW(below, WM_TIMER, Some(WPARAM(AWAY_TIMER)), None) };
+            window_state::state_of::<PinnedCapture>(below).unwrap().pin.borrow().has_the_pill()
+        };
+
+        editor_window::place(below, around.inflated(80));
+        point_at_the_buttons_of(below);
+        let alone = keeps_its_buttons();
+        editor_window::place(new_pin(), around.inflated(40));
+
+        assert_eq!((alone, keeps_its_buttons()), (true, false));
     }
 
     #[test]

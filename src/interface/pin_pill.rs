@@ -6,10 +6,10 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::IsWindowEnabled,
             WindowsAndMessaging::{
-                CS_DBLCLKS, DestroyWindow, GW_OWNER, GetWindow, KillTimer, MSG, PM_NOREMOVE, PM_REMOVE, PeekMessageW,
-                SW_HIDE, SW_SHOWNOACTIVATE, SendMessageW, SetForegroundWindow, SetTimer, ShowWindow, WM_APP,
-                WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP,
-                WM_SETCURSOR,
+                CS_DBLCLKS, DestroyWindow, GW_OWNER, GetWindow, KillTimer, MSG, PEEK_MESSAGE_REMOVE_TYPE, PM_NOREMOVE,
+                PM_REMOVE, PeekMessageW, SW_HIDE, SW_PARENTOPENING, SW_SHOWNOACTIVATE, SendMessageW,
+                SetForegroundWindow, SetTimer, ShowWindow, WM_APP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEHWHEEL,
+                WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_SETCURSOR, WM_SHOWWINDOW,
             },
         },
     },
@@ -72,6 +72,10 @@ fn hand_to_the_pin(message: Message) -> Option<LRESULT> {
     let Message { window, id, lparam, .. } = message;
     let pin = unsafe { GetWindow(window, GW_OWNER) }.ok()?;
     let on_the_pin = || packed(on_the_pin(pin, window, point_from(lparam)));
+
+    if id == WM_SHOWWINDOW && lparam.0 as u32 == SW_PARENTOPENING.0 {
+        return HANDLED;
+    }
 
     if is_held_by_a_dialog(pin) && !matches!(id, WM_MOUSELEAVE | WM_SETCURSOR) {
         return None;
@@ -190,20 +194,19 @@ impl PinPill {
     }
 
     pub fn forget_a_press_on(&self, button: Rect) {
-        let Some(window) = self.buttons else {
-            return;
-        };
-
-        let mut press = MSG::default();
-
-        let look_for = |press: &mut MSG, taking| {
-            unsafe { PeekMessageW(press, Some(window), WM_LBUTTONDOWN, WM_LBUTTONDOWN, taking) }.as_bool()
-        };
-
-        if look_for(&mut press, PM_NOREMOVE) && button.contains(on_the_pin(self.pin, window, point_from(press.lParam)))
-        {
-            look_for(&mut press, PM_REMOVE);
+        for id in [WM_LBUTTONDOWN, WM_LBUTTONDBLCLK] {
+            if self.waiting_press(id, PM_NOREMOVE).is_some_and(|at| button.contains(at)) {
+                self.waiting_press(id, PM_REMOVE);
+            }
         }
+    }
+
+    fn waiting_press(&self, id: u32, taking: PEEK_MESSAGE_REMOVE_TYPE) -> Option<Point> {
+        let window = self.buttons?;
+        let mut press = MSG::default();
+        let is_waiting = unsafe { PeekMessageW(&mut press, Some(window), id, id, taking) }.as_bool();
+
+        is_waiting.then(|| on_the_pin(self.pin, window, point_from(press.lParam)))
     }
 
     fn put_away(&self) {

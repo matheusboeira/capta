@@ -32,7 +32,7 @@ impl Surroundings {
     pub fn over_the_bottom(&self, size: Size) -> Rect {
         let y = self.of.bottom.min(self.room.bottom) - self.gap - size.height;
 
-        Rect::sized(Point { x: self.left_of(size), y }, size)
+        Rect::sized(Point { x: self.left_of(size), y: y.max(self.room.top) }, size)
     }
 
     pub fn over_the_top(&self, size: Size) -> Rect {
@@ -105,5 +105,13 @@ mod tests {
 
         assert_eq!(whole.over_the_bottom(PILL), Rect { left: 1752, top: 1030, right: 1912, bottom: 1062 });
         assert_eq!(whole.over_the_top(PILL), Rect { left: 1752, top: 18, right: 1912, bottom: 50 });
+    }
+
+    #[test]
+    fn what_is_too_tall_to_go_over_the_bottom_keeps_its_top_on_the_screen() {
+        let half = around(Rect { left: 0, top: 0, right: 1920, bottom: 410 });
+        let tall = Size { width: 460, height: 626 };
+
+        assert_eq!(half.over_the_bottom(tall).top, ROOM.top);
     }
 }

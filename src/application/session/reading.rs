@@ -73,6 +73,7 @@ impl CaptureSession {
 
     pub(super) fn press_on_the_text(&mut self, at: Point) -> Option<Reaction> {
         let card = self.text_card().filter(|card| card.panel.contains(at))?;
+        self.show_notice(None);
 
         match card.action_at(at) {
             Some(TextAction::Copy | TextAction::CopyWhenRead) => return Some(self.copy_what_is_read()),
@@ -413,6 +414,25 @@ mod tests {
         session.receive_text(Ok(ReadText { text: "Olá".into(), is_code: false }));
 
         assert_eq!([below, while_reading, is_told(&session)], [true, true, false]);
+    }
+
+    #[test]
+    fn a_press_on_the_card_takes_the_warning_away_and_the_next_closing_asks_again() {
+        let mut session = selected();
+        let measure = Rc::new(HalfHeightPerCharacter);
+        session.show_text_with(TextFaces { strong: measure.clone(), code: measure });
+        session.key(Key::P, NO_MODIFIERS);
+        drag(&mut session, point(500, 350), point(700, 350));
+        session.key(Key::C, CONTROL_SHIFT);
+        session.area_with_text();
+        session.receive_text(Ok(ReadText { text: "Olá".into(), is_code: false }));
+        session.close();
+        let is_warned = session.notice().is_some();
+        click(&mut session, TextAction::OtherArea);
+
+        assert_eq!((is_warned, session.notice()), (true, None));
+        assert_eq!(session.key(Key::Escape, NO_MODIFIERS), Reaction::Continue);
+        assert!(session.notice().is_some());
     }
 
     #[test]

@@ -394,8 +394,8 @@ impl Pin {
         self.pill.hover(None);
     }
 
-    pub fn is_near(&self, at: Point) -> bool {
-        self.viewport.stage().contains(at) || (self.has_the_pill() && self.pill.is_near(at))
+    pub fn is_near_the_pill(&self, at: Point) -> bool {
+        self.has_the_pill() && self.pill.is_near(at)
     }
 
     pub fn hover(&mut self, pointer: Option<Point>) -> bool {
@@ -961,12 +961,12 @@ mod tests {
     }
 
     #[test]
-    fn the_buttons_and_the_strip_before_them_count_as_near_the_pin_only_while_they_show() {
+    fn the_strip_before_the_buttons_counts_as_near_them_only_while_they_show() {
         let (at_rest, pin) = (pin_over(PLACE), revealed(pin_over(PLACE)));
         let between = point(PLACE.width() - 20, -5);
 
-        assert!(at_rest.is_near(point(10, 10)) && !at_rest.is_near(between));
-        assert!(pin.is_near(between) && !pin.is_near(point(10, -5)));
+        assert!(!at_rest.is_near_the_pill(between));
+        assert!(pin.is_near_the_pill(between) && !pin.is_near_the_pill(point(10, -5)));
     }
 
     #[test]
