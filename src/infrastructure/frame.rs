@@ -27,6 +27,7 @@ const CHANNEL: u32 = 0xFF;
 const ALPHA_SHIFT: u32 = 24;
 const CHANNEL_SHIFTS: [u32; 4] = [0, 8, 16, ALPHA_SHIFT];
 const COLOR_SHIFTS: [u32; 3] = [0, 8, 16];
+const WHOLE_SHARE: u32 = 1 << 16;
 const BITS_PER_PIXEL: u16 = 32;
 const MOST_THREADS: usize = 8;
 const PIXELS_PER_THREAD: usize = 50_000;
@@ -241,6 +242,10 @@ impl Frame {
     }
 
     pub fn fade(&mut self, opacity: u8) {
+        if opacity == u8::MAX {
+            return;
+        }
+
         let faded = |shift: &u32, pixel: u32| (((pixel >> shift) & CHANNEL) * u32::from(opacity) / CHANNEL) << shift;
 
         for pixel in self.pixels_mut() {
@@ -447,11 +452,9 @@ fn shaded(pixel: u32, kept: f32) -> u32 {
 }
 
 fn toned(pixel: u32, tone: f32) -> u32 {
-    let toward = f32::from(u8::from(tone > 0.0)) * CHANNEL as f32;
-    let channel = |shift: &u32| {
-        let value = ((pixel >> shift) & CHANNEL) as f32;
-        ((value + (toward - value) * tone.abs()).round() as u32) << shift
-    };
+    let moved = (tone.abs() * WHOLE_SHARE as f32) as u32;
+    let toward = u32::from(tone > 0.0) * CHANNEL * moved + WHOLE_SHARE / 2;
+    let channel = |shift: &u32| (((pixel >> shift & CHANNEL) * (WHOLE_SHARE - moved) + toward) / WHOLE_SHARE) << shift;
 
     (pixel & OPAQUE) | COLOR_SHIFTS.iter().map(channel).sum::<u32>()
 }

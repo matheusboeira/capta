@@ -25,8 +25,13 @@ impl SoftShadow {
     pub fn lay_on_blank(self, frame: &mut Frame, shape: Rect, radius: f32) {
         let below = shape.translated(Point { x: 0, y: self.drop });
         let spread = self.blur as f32 * BLUR_TO_SPREAD;
+        let hidden = shape.deflated(radius.ceil() as i32);
 
         frame.repaint(frame.bounds(), Point::default(), |at, _| {
+            if hidden.contains(at) {
+                return 0;
+            }
+
             let covered = 1.0 / (1.0 + (STEEPNESS * distance_to(below, radius, at) / spread).exp());
 
             ((self.opacity * covered * f32::from(u8::MAX)).round() as u32) << ALPHA_SHIFT
@@ -43,7 +48,7 @@ fn distance_to(shape: Rect, radius: f32, at: Point) -> f32 {
 
     let (x, y) = (past(at.x, shape.left, shape.right), past(at.y, shape.top, shape.bottom));
 
-    x.max(0.0).hypot(y.max(0.0)) + x.max(y).min(0.0) - radius
+    (x.max(0.0).powi(2) + y.max(0.0).powi(2)).sqrt() + x.max(y).min(0.0) - radius
 }
 
 #[cfg(test)]
