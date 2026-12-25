@@ -1,5 +1,6 @@
 mod joins;
 mod reading;
+mod searching;
 
 use std::{
     cell::{Cell, RefCell},
@@ -35,6 +36,7 @@ use joins::{ShownPanel, ShownPieces};
 
 use super::{
     CaptureKit, app_window,
+    area_search::{AreaSearch, SEARCH_TIMER},
     area_text::{AreaText, TEXT_TIMER},
     chrome_painter::{ChromePainter, desk},
     composition::Composition,
@@ -61,7 +63,7 @@ use crate::{
         delivery::done_text,
         join_panel::TILE_COUNT,
         page_window::Room,
-        ports::{CodeOutlet, DeliveryFailure, Destination, Lines, Receipt},
+        ports::{CodeOutlet, DeliveryFailure, Destination, Receipt},
         scroll_bars::{BOTH_AXES, ONLY_ACROSS, ScrollBars},
         session::{CaptureSession, Ending, Reaction},
         text_card::{Presence, TextCard},
@@ -110,8 +112,6 @@ const BLACK: u32 = 0xFF00_0000;
 const OUTSIDE: Point = Point { x: -1, y: -1 };
 const ELEMENT_TIMER: usize = 2;
 const ELEMENT_POLL_MS: u32 = 10;
-const WORDS_TIMER: usize = 4;
-const WORDS_POLL_MS: u32 = 30;
 const CODES_TIMER: usize = 8;
 const CODES_POLL_MS: u32 = 30;
 const CARET_TIMER: usize = 9;
@@ -286,6 +286,7 @@ struct Overlay {
     painter: RefCell<ChromePainter>,
     reading: ShimmeringReading,
     text: AreaText,
+    search: AreaSearch,
     session: RefCell<CaptureSession>,
     viewport: Cell<Viewport>,
     started_as: WindowState,
@@ -304,7 +305,6 @@ struct Overlay {
     is_polling_element: Cell<bool>,
     last_press: LastPress,
     last_double_press: LastDoublePress,
-    coming_words: RefCell<Option<Receiver<Lines>>>,
     coming_codes: RefCell<Option<Receiver<Vec<QrCode>>>>,
     caret_beat: Cell<Option<u32>>,
 }
@@ -482,7 +482,7 @@ fn pin_in_place(window: HWND) {
 
     let _ = unsafe { ReleaseCapture() };
 
-    for timer in [TIP_TIMER, WORDS_TIMER, REPORT_TIMER, CONFIRM_TIMER, CARET_TIMER, SHELF_TIMER] {
+    for timer in [TIP_TIMER, SEARCH_TIMER, REPORT_TIMER, CONFIRM_TIMER, CARET_TIMER, SHELF_TIMER] {
         let _ = unsafe { KillTimer(Some(window), timer) };
     }
 
@@ -693,6 +693,7 @@ impl Overlay {
             painter: RefCell::new(painter),
             reading: ShimmeringReading::default(),
             text: AreaText::default(),
+            search: AreaSearch::default(),
             session: RefCell::new(session),
             viewport: Cell::new(stage.viewport),
             started_as: stage.started_as,
@@ -711,7 +712,6 @@ impl Overlay {
             is_polling_element: Cell::new(false),
             last_press: LastPress::default(),
             last_double_press: LastDoublePress::default(),
-            coming_words: RefCell::new(None),
             coming_codes: RefCell::new(None),
             caret_beat: Cell::new(None),
         }
@@ -726,7 +726,7 @@ impl Overlay {
             WM_LBUTTONDBLCLK => self.double_press(window, lparam, pointer_modifiers(wparam)),
             WM_MOUSEMOVE => self.move_pointer(window, lparam, pointer_modifiers(wparam)),
             WM_TIMER if wparam.0 == ELEMENT_TIMER => self.change(window, CaptureSession::receive_element),
-            WM_TIMER if wparam.0 == WORDS_TIMER => self.receive_words(window),
+            WM_TIMER if wparam.0 == SEARCH_TIMER => self.follow_the_search(window),
             WM_TIMER if wparam.0 == CODES_TIMER => self.receive_codes(window),
             WM_TIMER if wparam.0 == SHELF_TIMER => self.receive_thumbnails(window),
             WM_TIMER if wparam.0 == REPORT_TIMER => self.end_report(window),
@@ -1098,6 +1098,7 @@ impl Overlay {
 
         self.poll_element(window, is_looking);
         self.look_for_private_data(window);
+        self.time_the_finding(window);
         self.follow_the_caret(window);
 
         if let Reaction::Finish(ending) = reaction {
@@ -1250,30 +1251,6 @@ impl Overlay {
         self.header.show_size(dressed.unwrap_or(viewport.paper()).size()).into_iter().chain(tracks).collect()
     }
 
-    fn look_for_private_data(&self, window: HWND) {
-        let Some(area) = self.session.borrow_mut().area_to_read() else {
-            return;
-        };
-
-        if let Ok(part) = self.composition.borrow().picture().region(area) {
-            self.coming_words.replace(Some(self.kit.words.read(part.image())));
-            unsafe { SetTimer(Some(window), WORDS_TIMER, WORDS_POLL_MS, None) };
-        }
-    }
-
-    fn receive_words(&self, window: HWND) -> Outcome {
-        let received = self.coming_words.borrow().as_ref().map(Receiver::try_recv);
-
-        if received == Some(Err(TryRecvError::Empty)) {
-            return Outcome::Handled;
-        }
-
-        let lines = received.and_then(std::result::Result::ok).unwrap_or_default();
-        let _ = unsafe { KillTimer(Some(window), WORDS_TIMER) };
-
-        self.change(window, |session| session.receive_words(&lines))
-    }
-
     fn look_for_codes(&self, window: HWND) {
         let Some(area) = self.session.borrow_mut().area_with_codes() else {
             return;
@@ -1351,7 +1328,7 @@ impl Overlay {
     fn paint_notice(&self, scene: &mut Frame, dirty: Rect, session: &CaptureSession) {
         let touches = |label: &&Label| label.area.intersection(dirty).is_some();
 
-        if let Some(notice) = session.notice().filter(touches) {
+        for notice in [session.notice(), session.finding()].into_iter().flatten().filter(touches) {
             self.painter.borrow().paint_notice(scene, dirty.origin(), notice);
         }
 

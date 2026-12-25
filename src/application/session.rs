@@ -1,6 +1,7 @@
 mod cuts;
 mod joins;
 mod reading;
+mod searching;
 
 use std::rc::Rc;
 
@@ -24,7 +25,7 @@ use super::{
     picking::{Grab, Picking},
     picture_map::Mark,
     ports::{ElementFinder, TextMeasure},
-    private_spots::{HIDING, PrivateSpots, spot_clicked},
+    private_spots::{DataSearch, HIDING, PrivateSpots, spot_clicked},
     recent_areas::{Recalled, RecentAreas, on_screen},
     size_form::{BadgeButton, FormLook, SizeBadge, SizeForm},
     text_card::TextCard,
@@ -49,7 +50,6 @@ use crate::domain::{
     magnet::Magnet,
     paper::paper_around,
     picture::Drawings,
-    private_data::Word,
     qr::QrCode,
     selection::{
         Adjustable, Croppable, Drag, Handle, Selecting, handle_at, handle_points, handle_squares, label_origin,
@@ -155,7 +155,7 @@ pub enum Reaction {
 #[derive(Default, PartialEq)]
 struct ShownPrivacy {
     outlines: Vec<Rect>,
-    to_hide: usize,
+    search: Option<DataSearch>,
 }
 
 #[derive(Default)]
@@ -332,16 +332,6 @@ impl CaptureSession {
 
     pub fn is_looking_for_element(&self) -> bool {
         self.targets.is_waiting()
-    }
-
-    pub fn area_to_read(&mut self) -> Option<Rect> {
-        let area = self.chosen_area().filter(|_| self.tool == Some(HIDING) && self.drag.is_none())?;
-
-        self.privacy.ask_about(area)
-    }
-
-    pub fn receive_words(&mut self, lines: &[Vec<Word>]) {
-        self.privacy.receive(lines);
     }
 
     pub fn show_codes_with(&mut self, strong: Rc<dyn TextMeasure>) {
@@ -527,6 +517,7 @@ impl CaptureSession {
     pub fn press(&mut self, at: Point, modifiers: Modifiers) -> Reaction {
         self.pointer = Some(at);
         self.hide_tip();
+        self.show_finding(None);
 
         if let Some(reaction) = self.press_on_form(at) {
             return reaction;
@@ -752,6 +743,7 @@ impl CaptureSession {
 
     pub fn key(&mut self, key: Key, modifiers: Modifiers) -> Reaction {
         self.hide_panel_tip();
+        self.show_finding(None);
 
         if self.carry.is_some() && key != Key::Escape {
             return Reaction::Continue;
@@ -911,7 +903,7 @@ impl CaptureSession {
         if self.notices.notice().is_none() {
             self.hide_tip();
             let notice = self.placed_notice(discarded);
-            self.show_report(None);
+            self.hide_report();
             self.show_notice(Some(notice));
         }
 
@@ -925,11 +917,13 @@ impl CaptureSession {
     pub fn report_done(&mut self, text: String) {
         let report = self.placed(report_saying(text, self.chrome_measure.as_ref(), self.scale));
         self.show_notice(None);
+        self.hide_report();
         self.show_report(Some(report));
     }
 
     pub fn hide_report(&mut self) {
         self.show_report(None);
+        self.show_finding(None);
     }
 
     pub fn report(&self) -> Option<&Label> {
@@ -1984,6 +1978,7 @@ impl CaptureSession {
             Button::AnyColor => self.toggle_colors(),
             Button::Size(index) | Button::Zoom(index) => self.choose_size(index),
             Button::Round(is_round) => self.choose_glass(is_round),
+            Button::FindData => self.find_data(),
             Button::HideData => self.hide_all(),
             Button::Backdrop => self.toggle_backdrops(),
             Button::Join => self.toggle_joining(),
@@ -2988,7 +2983,7 @@ impl CaptureSession {
     fn refresh_privacy(&mut self) {
         let privacy = ShownPrivacy {
             outlines: self.private_outlines(),
-            to_hide: self.to_hide().len(),
+            search: self.data_search(),
         };
 
         if privacy == self.shown_privacy {
@@ -3003,10 +2998,9 @@ impl CaptureSession {
     }
 
     fn private_outlines(&self) -> Vec<Rect> {
-        let area = self.chosen_area().filter(|_| self.tool == Some(HIDING));
         let around = |spot: Rect| self.shown(spot).inflated(self.scale.px(PRIVATE_GAP));
 
-        area.into_iter().flat_map(|area| self.privacy.inside(area)).map(around).collect()
+        self.to_hide().into_iter().map(around).collect()
     }
 
     fn coded_area(&self) -> Option<Rect> {
@@ -3071,26 +3065,6 @@ impl CaptureSession {
         }
 
         self.shown_codes = codes;
-    }
-
-    fn to_hide(&self) -> Vec<Rect> {
-        let area = self.chosen_area().filter(|_| self.tool == Some(HIDING));
-
-        area.map(|area| self.privacy.still_shown(area, self.layers.shapes())).unwrap_or_default()
-    }
-
-    fn hide(&mut self, spot: Rect) {
-        let [from, _, to, _] = spot.corners();
-        let one_block = Ink { width: spot.width().max(spot.height()), ..self.ink() };
-        let mut pixelation = Stroke::Pixelate.start(from, one_block);
-        pixelation.extend(to);
-        self.keep(pixelation);
-    }
-
-    fn hide_all(&mut self) -> Reaction {
-        self.to_hide().into_iter().for_each(|spot| self.hide(spot));
-
-        Reaction::Continue
     }
 
     fn refresh_measures(&mut self) {
@@ -3258,7 +3232,7 @@ impl CaptureSession {
             style: self.style(),
             restyled: self.restyled(),
             layers: &self.layers,
-            to_hide: self.to_hide().len(),
+            search: self.data_search(),
             hovered: self.bar_hover.hovered(),
             shows_backdrops: self.backdrop_panel.is_open(),
             shows_joining: self.is_joining(),
@@ -3515,6 +3489,7 @@ mod tests {
         domain::{
             backdrop::OWN,
             elements::Element,
+            private_data::Word,
             shapes::{
                 Color, Extras,
                 tests::{Drawn, colors_of, drawing_of},
@@ -3604,7 +3579,7 @@ mod tests {
         (session, zoomed)
     }
 
-    fn click(session: &mut CaptureSession, button: Button) -> Reaction {
+    pub(super) fn click(session: &mut CaptureSession, button: Button) -> Reaction {
         if area_of(session, button) == Rect::default() {
             return choose_beside_its_family(session, button);
         }
@@ -6397,10 +6372,10 @@ mod tests {
         assert_eq!(second.key(Key::C, CONTROL), Reaction::Finish(Ending::Copy));
     }
 
-    const ADDRESS: Rect = Rect { left: 40, top: 40, right: 160, bottom: 56 };
+    pub(super) const ADDRESS: Rect = Rect { left: 40, top: 40, right: 160, bottom: 56 };
     const PHONE: Rect = Rect { left: 40, top: 90, right: 180, bottom: 106 };
 
-    fn private_lines() -> Vec<Vec<Word>> {
+    pub(super) fn private_lines() -> Vec<Vec<Word>> {
         let word = |text: &str, area: Rect| Word { text: text.into(), area };
 
         vec![vec![word("ana@exemplo.com", ADDRESS)], vec![word("51999990000", PHONE)]]
@@ -6410,27 +6385,18 @@ mod tests {
         let mut session = selected();
         session.key(Key::X, NO_MODIFIERS);
         session.take_dirty();
+        click(&mut session, Button::FindData);
         session.area_to_read();
-        session.receive_words(&private_lines());
+        session.receive_words(&[private_lines()]);
         session.take_dirty();
 
         session
     }
 
-    fn words_on(session: &CaptureSession, button: Button) -> Option<String> {
+    pub(super) fn words_on(session: &CaptureSession, button: Button) -> Option<String> {
         let items = bar_of(session).items.into_iter();
 
         items.filter(|item| item.button == button).find_map(|item| item.text).map(|text| text.words)
-    }
-
-    #[test]
-    fn the_text_of_the_area_is_read_only_with_pixelate_in_hand() {
-        let mut session = selected();
-        assert_eq!(session.area_to_read(), None);
-
-        session.key(Key::X, NO_MODIFIERS);
-        assert_eq!(session.area_to_read(), Some(AREA));
-        assert_eq!(session.area_to_read(), None);
     }
 
     #[test]
@@ -6470,7 +6436,7 @@ mod tests {
 
         assert_eq!(shape_bounds(&session).len(), 2);
         assert_eq!(words_on(&session, Button::HideData), None);
-        assert!(bar_of(&session).title.is_some());
+        assert_eq!(words_on(&session, Button::FindData).as_deref(), Some("Procurar dados"));
 
         session.key(Key::Z, CONTROL);
 

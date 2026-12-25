@@ -45,7 +45,9 @@ impl Overlay {
     }
 
     pub(super) fn paint_the_shimmer(&self, scene: &mut Frame, origin: Point) {
-        self.text.paint(scene, origin, |area| self.viewport.get().area_on_window(area));
+        let on_window = |area| self.viewport.get().area_on_window(area);
+        self.text.paint(scene, origin, on_window);
+        self.search.paint(scene, origin, on_window);
     }
 
     pub(super) fn shown_text(&self, session: &CaptureSession) -> Option<(TextCard, Presence)> {
@@ -66,7 +68,7 @@ impl Overlay {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::{
         application::{ports::ReadText, text_card::TextAction},
@@ -77,10 +79,10 @@ mod tests {
 
     const SCREEN: Rect = Rect { left: 0, top: 0, right: 900, bottom: 600 };
     const AREA: Rect = Rect { left: 200, top: 120, right: 620, bottom: 260 };
-    const PLAIN: Modifiers = Modifiers { is_control: false, is_shift: false };
+    pub(in super::super) const PLAIN: Modifiers = Modifiers { is_control: false, is_shift: false };
     const COPY_THE_TEXT: Modifiers = Modifiers { is_control: true, is_shift: true };
 
-    fn overlay() -> Overlay {
+    pub(in super::super) fn overlay() -> Overlay {
         let shade = |index: i32| 0xFF00_0000 | (index as u32).wrapping_mul(2_654_435_761) >> 8;
         let pixels: Vec<u32> = (0..SCREEN.width() * SCREEN.height()).map(shade).collect();
         let kit = Rc::new(kit());
@@ -114,7 +116,11 @@ mod tests {
         overlay.compose(SCREEN, &overlay.shown(&session, &composition)).unwrap()
     }
 
-    fn repaints_all_that_changes(overlay: &Overlay, what: &str, change: impl FnOnce(&mut CaptureSession)) {
+    pub(in super::super) fn repaints_all_that_changes(
+        overlay: &Overlay,
+        what: &str,
+        change: impl FnOnce(&mut CaptureSession),
+    ) {
         overlay.session.borrow_mut().take_dirty();
         let before = picture_of(overlay);
         change(&mut overlay.session.borrow_mut());

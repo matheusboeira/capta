@@ -1,4 +1,6 @@
 pub mod app_window;
+mod area_light;
+mod area_search;
 mod area_text;
 pub mod captures_window;
 mod chrome_painter;

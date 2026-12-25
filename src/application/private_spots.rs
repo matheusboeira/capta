@@ -1,8 +1,10 @@
+use super::ports::Lines;
 use crate::domain::{
     geometry::{Point, Rect},
     layers::Layer,
-    private_data::{Word, private_data},
+    private_data::private_data,
     shapes::{Stroke, Tool},
+    toolbar::Button,
 };
 
 pub const HIDING: Tool = Tool::Stroke(Stroke::Pixelate);
@@ -10,43 +12,104 @@ pub const LARGEST_READ: i64 = 16_000_000;
 
 const MARGIN: i32 = 2;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DataSearch {
+    Ready,
+    Reading,
+    Found(usize),
+}
+
 #[derive(Default)]
-pub struct PrivateSpots {
-    asked: Option<Rect>,
-    is_reading: bool,
-    spots: Vec<Rect>,
+enum Step {
+    #[default]
+    Unasked,
+    Asked(Rect),
+    Reading(Rect),
+    Read(Rect, Vec<Rect>),
+}
+
+#[derive(Default)]
+pub struct PrivateSpots(Step);
+
+impl DataSearch {
+    pub fn button(self) -> Button {
+        match self {
+            DataSearch::Ready | DataSearch::Reading => Button::FindData,
+            DataSearch::Found(_) => Button::HideData,
+        }
+    }
+}
+
+impl Step {
+    fn area(&self) -> Option<Rect> {
+        match self {
+            Step::Unasked => None,
+            Step::Asked(area) | Step::Reading(area) | Step::Read(area, _) => Some(*area),
+        }
+    }
 }
 
 impl PrivateSpots {
-    pub fn ask_about(&mut self, area: Rect) -> Option<Rect> {
-        if self.is_reading || self.asked == Some(area) || area.pixel_count() > LARGEST_READ {
-            return None;
-        }
+    pub fn ask_about(&mut self, area: Rect) {
+        self.0 = Step::Asked(area);
+    }
 
-        self.asked = Some(area);
-        self.is_reading = true;
-        self.spots.clear();
+    pub fn area_to_read(&mut self) -> Option<Rect> {
+        let Step::Asked(area) = self.0 else {
+            return None;
+        };
+
+        self.0 = Step::Reading(area);
 
         Some(area)
     }
 
-    pub fn receive(&mut self, lines: &[Vec<Word>]) {
-        let Some(area) = self.asked.filter(|_| self.is_reading) else {
+    pub fn receive(&mut self, readings: &[Lines]) {
+        let Step::Reading(area) = self.0 else {
             return;
         };
 
-        let found = private_data(lines).into_iter().map(|spot| spot.inflated(MARGIN).translated(area.origin()));
-        self.spots = found.filter_map(|spot| spot.intersection(area)).collect();
-        self.is_reading = false;
+        let found = private_data(readings).into_iter().map(|spot| spot.inflated(MARGIN).translated(area.origin()));
+        let spots = found.filter_map(|spot| spot.intersection(area)).collect();
+        self.0 = if readings.is_empty() { Step::Unasked } else { Step::Read(area, spots) };
     }
 
-    pub fn inside(&self, area: Rect) -> impl Iterator<Item = Rect> {
-        self.spots.iter().copied().filter(move |spot| spot.union(area) == area)
+    pub fn is_about(&self, area: Rect) -> bool {
+        self.0.area() == Some(area)
+    }
+
+    pub fn found_in(&self, area: Rect) -> Option<usize> {
+        match &self.0 {
+            Step::Read(read, spots) if *read == area => Some(spots.len()),
+            _ => None,
+        }
+    }
+
+    pub fn search_in(&self, area: Rect, drawings: &[Layer]) -> DataSearch {
+        if matches!(self.0, Step::Asked(_) | Step::Reading(_)) && self.is_about(area) {
+            return DataSearch::Reading;
+        }
+
+        match self.still_shown(area, drawings).len() {
+            0 => DataSearch::Ready,
+            data => DataSearch::Found(data),
+        }
+    }
+
+    fn inside(&self, area: Rect) -> impl Iterator<Item = Rect> {
+        let spots = match &self.0 {
+            Step::Read(read, spots) if read.union(area) == *read => &spots[..],
+            _ => &[],
+        };
+
+        spots.iter().copied().filter(move |spot| spot.union(area) == area)
     }
 
     pub fn still_shown(&self, area: Rect, drawings: &[Layer]) -> Vec<Rect> {
         let is_hidden = |spot: Rect| {
-            let covers = |drawing: &Layer| drawing.tool() == HIDING && drawing.bounds().union(spot) == drawing.bounds();
+            let words = spot.deflated(MARGIN);
+            let covers =
+                |drawing: &Layer| drawing.tool() == HIDING && drawing.bounds().union(words) == drawing.bounds();
 
             drawings.iter().any(covers)
         };
@@ -67,7 +130,10 @@ mod tests {
     use std::rc::Rc;
 
     use super::*;
-    use crate::domain::shapes::{FULL_OPACITY, Ink, PALETTE};
+    use crate::domain::{
+        private_data::Word,
+        shapes::{FULL_OPACITY, Ink, PALETTE},
+    };
 
     const AREA: Rect = Rect { left: 100, top: 200, right: 700, bottom: 500 };
     const ADDRESS: Rect = Rect { left: 10, top: 20, right: 110, bottom: 36 };
@@ -76,7 +142,8 @@ mod tests {
     fn read() -> PrivateSpots {
         let mut spots = PrivateSpots::default();
         spots.ask_about(AREA);
-        spots.receive(&[vec![Word { text: "ana@exemplo.com".into(), area: ADDRESS }]]);
+        spots.area_to_read();
+        spots.receive(&[vec![vec![Word { text: "ana@exemplo.com".into(), area: ADDRESS }]]]);
 
         spots
     }
@@ -90,38 +157,48 @@ mod tests {
     }
 
     #[test]
-    fn an_area_is_asked_about_once_and_again_only_when_it_changes() {
+    fn an_area_is_read_once_and_only_after_it_was_asked_about() {
         let mut spots = PrivateSpots::default();
-        let wider = Rect { right: 900, ..AREA };
+        let unasked = (spots.area_to_read(), spots.search_in(AREA, &[]));
+        spots.ask_about(AREA);
+        let asked = spots.search_in(AREA, &[]);
+        let to_read = [spots.area_to_read(), spots.area_to_read()];
 
-        assert_eq!(spots.ask_about(AREA), Some(AREA));
-        spots.receive(&[]);
+        assert_eq!(unasked, (None, DataSearch::Ready));
+        assert_eq!((asked, to_read), (DataSearch::Reading, [Some(AREA), None]));
+        assert_eq!(spots.search_in(AREA, &[]), DataSearch::Reading);
 
-        assert_eq!(spots.ask_about(AREA), None);
-        assert_eq!(spots.ask_about(wider), Some(wider));
-        assert!(spots.is_reading);
+        spots.receive(&[Vec::new()]);
+
+        assert_eq!((spots.found_in(AREA), spots.search_in(AREA, &[])), (Some(0), DataSearch::Ready));
     }
 
     #[test]
-    fn an_area_that_keeps_changing_waits_for_the_reading_under_way() {
-        let moved = |by: i32| AREA.translated(Point { x: by, y: 0 });
+    fn an_area_no_reader_could_read_is_not_taken_for_one_with_nothing_in_it() {
         let mut spots = PrivateSpots::default();
         spots.ask_about(AREA);
-
-        assert_eq!([1, 2, 3].map(|by| spots.ask_about(moved(by))), [None; 3]);
-
+        spots.area_to_read();
         spots.receive(&[]);
 
-        assert_eq!(spots.ask_about(moved(3)), Some(moved(3)));
+        assert_eq!((spots.found_in(AREA), spots.is_about(AREA)), (None, false));
     }
 
     #[test]
-    fn an_area_too_large_to_read_is_not_asked_about() {
-        let page = Rect { left: 0, top: 0, right: 1920, bottom: 20_000 };
-        let mut spots = PrivateSpots::default();
+    fn what_was_found_says_nothing_about_an_area_that_was_not_all_read() {
+        let spots = read();
+        let wider = Rect { right: 900, ..AREA };
+        let narrower = Rect { right: 600, ..AREA };
 
-        assert_eq!(spots.ask_about(page), None);
-        assert!(!spots.is_reading);
+        assert_eq!(spots.search_in(AREA, &[]), DataSearch::Found(1));
+        assert_eq!(spots.search_in(wider, &[]), DataSearch::Ready);
+        assert_eq!((spots.search_in(narrower, &[]), spots.found_in(narrower)), (DataSearch::Found(1), None));
+    }
+
+    #[test]
+    fn data_hidden_before_stays_hidden_when_a_new_reading_places_it_a_little_off() {
+        let hidden = SPOT.translated(Point { x: 1, y: -1 });
+
+        assert_eq!(read().search_in(AREA, &[pixelated(hidden)]), DataSearch::Ready);
     }
 
     #[test]
@@ -130,16 +207,14 @@ mod tests {
 
         assert_eq!(spots.still_shown(AREA, &[]), [SPOT]);
         assert_eq!(spots.still_shown(Rect { left: 150, ..AREA }, &[]), []);
-        assert!(!spots.is_reading);
     }
 
     #[test]
-    fn data_under_a_pixelated_area_is_no_longer_shown_but_keeps_its_place() {
+    fn data_under_a_pixelated_area_is_no_longer_shown() {
         let spots = read();
 
         assert_eq!(spots.still_shown(AREA, &[pixelated(SPOT)]), []);
         assert_eq!(spots.still_shown(AREA, &[pixelated(Rect { right: 150, ..SPOT })]), [SPOT]);
-        assert_eq!(spots.inside(AREA).collect::<Vec<_>>(), [SPOT]);
     }
 
     #[test]

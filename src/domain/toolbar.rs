@@ -20,6 +20,7 @@ pub enum Button {
     Size(usize),
     Zoom(usize),
     Round(bool),
+    FindData,
     HideData,
     Backdrop,
     Join,
@@ -166,7 +167,7 @@ pub struct Options {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OptionsEnd {
     Title,
-    HideData,
+    Button(Button),
 }
 
 #[derive(Clone, Copy)]
@@ -433,7 +434,16 @@ impl Layout {
 
         match options.at_the_end {
             OptionsEnd::Title => Layout { title: Some(end), ..filled },
-            OptionsEnd::HideData => filled.joined(row.single(Button::HideData, end)),
+            OptionsEnd::Button(button) => filled.joined(row.single(button, end)),
+        }
+    }
+}
+
+impl OptionsEnd {
+    pub fn button(self) -> Option<Button> {
+        match self {
+            OptionsEnd::Title => None,
+            OptionsEnd::Button(button) => Some(button),
         }
     }
 }

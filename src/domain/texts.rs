@@ -86,6 +86,17 @@ pub struct StripTexts {
     pub discards: [&'static str; 2],
 }
 
+pub struct PrivateDataTexts {
+    pub find: &'static str,
+    pub finding: &'static str,
+    pub found_one: &'static str,
+    pub found: &'static str,
+    pub found_none: &'static str,
+    pub all_hidden: &'static str,
+    pub too_large: &'static str,
+    pub failed: &'static str,
+}
+
 pub struct JoinTexts {
     pub tool: &'static str,
     pub ways: [&'static str; 3],
@@ -121,6 +132,7 @@ pub struct Texts {
     pub measures: &'static str,
     pub hide_one: &'static str,
     pub hide_all: [&'static str; 2],
+    pub private_data: PrivateDataTexts,
     pub measure: &'static str,
     pub colors: [&'static str; 7],
     pub any_color: &'static str,
@@ -459,6 +471,16 @@ pub const PORTUGUESE: Texts = Texts {
     measures: "Medidas",
     hide_one: "Esconder o dado",
     hide_all: ["Esconder os", "dados"],
+    private_data: PrivateDataTexts {
+        find: "Procurar dados",
+        finding: "Procurando…",
+        found_one: "1 dado sensível encontrado. Confira se falta algum.",
+        found: "{} dados sensíveis encontrados. Confira se falta algum.",
+        found_none: "Nenhum dado sensível encontrado. Confira antes de enviar.",
+        all_hidden: "O que foi encontrado já está escondido. Confira se falta algum.",
+        too_large: "Área grande demais para procurar dados. Selecione uma menor.",
+        failed: "Não foi possível procurar dados nesta área",
+    },
     measure: "Medir distâncias (Alt)",
     colors: ["Vermelho", "Amarelo", "Verde", "Azul", "Roxo", "Branco", "Preto"],
     any_color: "Qualquer cor",
@@ -894,7 +916,17 @@ pub const ENGLISH: Texts = Texts {
     badge: "Numbered steps (N)",
     measures: "Measures",
     hide_one: "Hide the detail",
-    hide_all: ["Hide the", "details"],
+    hide_all: ["Hide", "details"],
+    private_data: PrivateDataTexts {
+        find: "Find details",
+        finding: "Searching…",
+        found_one: "1 sensitive detail found. Check if any is missing.",
+        found: "{} sensitive details found. Check if any is missing.",
+        found_none: "No sensitive details found. Check before you send.",
+        all_hidden: "What was found is already hidden. Check if any is missing.",
+        too_large: "The area is too large to search for details. Select a smaller one.",
+        failed: "Could not search this area for details",
+    },
     measure: "Measure distances (Alt)",
     colors: ["Red", "Yellow", "Green", "Blue", "Purple", "White", "Black"],
     any_color: "Any color",

@@ -1615,6 +1615,7 @@ impl BarPainter<'_> {
             | Button::Size(_)
             | Button::Zoom(_)
             | Button::Round(_)
+            | Button::FindData
             | Button::HideData
             | Button::Delete => self.shape.option_inset,
             _ => self.shape.button_inset,
@@ -1714,7 +1715,8 @@ impl BarPainter<'_> {
 
         let [resting, hovered] = match (item.button, item.is_active && !is_dot) {
             (Button::Copy, _) => COPY_FILLS.map(Some),
-            (Button::HideData, _) => [PRIMARY, ACCENT].map(Some),
+            (Button::FindData, _) if !item.is_enabled => [self.colors.key; 2].map(Some),
+            (Button::FindData | Button::HideData, _) => [PRIMARY, ACCENT].map(Some),
             (Button::DefaultSeam, _) => [self.colors.key, self.colors.hover].map(Some),
             (_, true) => [self.colors.chosen, self.colors.chosen_hover].map(Some),
             (_, false) => [None, Some(self.colors.hover)],
@@ -1725,7 +1727,8 @@ impl BarPainter<'_> {
 
     fn icon_color(&self, item: &ToolbarItem) -> Color {
         match (item.button, item.is_enabled, item.is_active) {
-            (Button::Copy | Button::HideData, ..) => WHITE,
+            (Button::FindData, false, _) => self.colors.key_text,
+            (Button::Copy | Button::FindData | Button::HideData, ..) => WHITE,
             (_, false, _) => self.colors.disabled,
             (Button::Delete, ..) if item.is_hovered => self.colors.delete,
             (_, true, true) => self.colors.chosen_icon,
@@ -1750,7 +1753,8 @@ fn distance(one: Color, other: Color) -> u32 {
 fn icon(button: Button) -> Option<Icon> {
     match button {
         Button::Tool(tool) | Button::Variant(tool) => Some(tool_icon(tool)),
-        Button::Color(_) | Button::AnyColor | Button::Size(_) | Button::Zoom(_) | Button::HideData => None,
+        Button::Color(_) | Button::AnyColor | Button::Size(_) | Button::Zoom(_) => None,
+        Button::FindData | Button::HideData => None,
         Button::Round(is_round) => Some(GLASS_ICONS[usize::from(is_round)]),
         Button::Backdrop => Some(icons::BACKDROP),
         Button::Join => Some(icons::JOIN),
@@ -1950,12 +1954,14 @@ mod tests {
     use crate::{
         application::{
             backdrop_panel::{BackdropLook, BackdropPanel},
+            bar::Bar,
             chrome::{ChromeText, ItemText},
             code_chip::ChipLook,
             color_panel::{ColorLook, ColorPanel},
             loupe::loupe_at,
             pin::PinKind,
             ports::TextMeasure,
+            private_spots::DataSearch,
             session::CaptureSession,
             video_card::RecordedVideo,
         },
@@ -1965,6 +1971,7 @@ mod tests {
             geometry::Size,
             input::Modifiers,
             settings::Language,
+            spine::{Spine, spine_width},
             texts::texts,
         },
         infrastructure::{
@@ -2098,6 +2105,27 @@ mod tests {
             for dial in &chrome.dials {
                 assert!(width_of(&dial.name.text, &dial.name) < dial.name.area.width(), "{dpi} {language:?}");
                 assert!(dial.value.area.left > dial.name.area.right, "{dpi} {language:?} {}", dial.value.text);
+            }
+        }
+    }
+
+    #[test]
+    fn the_words_about_private_data_fit_in_the_column_of_the_editors() {
+        let fonts = Rc::new(Fonts::new(CHROME_FACE).unwrap());
+        let searches = [DataSearch::Ready, DataSearch::Reading, DataSearch::Found(1), DataSearch::Found(88)];
+
+        for (dpi, language) in [96, 120, 144, 192]
+            .into_iter()
+            .flat_map(|dpi| [Language::Portuguese, Language::English].map(|one| (dpi, one)))
+        {
+            let scale = Scale::from_dpi(dpi);
+            let text = ChromeText { measure: fonts.clone(), texts: texts(language) };
+            let bar = Bar::new(scale, &text).at(Box::new(Spine::new(scale)));
+
+            for text in searches.map(|search| bar.text_about_data(search).unwrap()) {
+                let widest = text.words.lines().map(|line| fonts.measure(line, text.height).width).max().unwrap();
+
+                assert!(widest <= spine_width(scale) - scale.px(2), "{dpi}: {} is {widest} wide", text.words);
             }
         }
     }

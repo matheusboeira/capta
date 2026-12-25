@@ -1,3 +1,5 @@
+use std::mem;
+
 use super::{chrome::Label, ports::TextMeasure};
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
@@ -15,6 +17,8 @@ const MARK_GAP: i32 = 8;
 pub struct Notices {
     notice: Option<Label>,
     report: Option<Label>,
+    finding: Option<Label>,
+    is_finding_new: bool,
 }
 
 impl Notices {
@@ -24,6 +28,22 @@ impl Notices {
 
     pub fn report(&self) -> Option<&Label> {
         self.report.as_ref()
+    }
+
+    pub fn finding(&self) -> Option<&Label> {
+        self.finding.as_ref()
+    }
+
+    pub fn takes_finding(&mut self) -> bool {
+        mem::take(&mut self.is_finding_new)
+    }
+
+    pub fn show_finding(&mut self, finding: Option<Label>) -> Vec<Rect> {
+        let changed = areas_of([&self.finding, &finding]);
+        self.is_finding_new = finding.is_some();
+        self.finding = finding;
+
+        changed
     }
 
     pub fn show_notice(&mut self, notice: Option<Label>) -> Vec<Rect> {

@@ -3,7 +3,7 @@ use std::rc::Rc;
 use super::{
     chrome::{ChromeText, ItemText, Label, OptionsTitle, TIP_GAP},
     ports::TextMeasure,
-    private_spots::HIDING,
+    private_spots::{DataSearch, HIDING},
     tips::{name_and_key, tip_text},
 };
 use crate::domain::{
@@ -34,7 +34,7 @@ const WORD_PADDING: i32 = 9;
 const KEY_GAP: i32 = 6;
 const KEY_WIDTH: i32 = 22;
 const KEY_HEIGHT: i32 = 18;
-const MOST_DATA_COUNTED: usize = 88;
+const MOST_DATA_COUNTED: DataSearch = DataSearch::Found(88);
 
 pub struct Bar {
     scale: Scale,
@@ -99,8 +99,8 @@ impl Bar {
         let subjects =
             TOOL_ORDER.into_iter().flat_map(|tool| [false, true].map(|is_picked| Subject { tool, is_picked }));
         let contents = subjects.map(|subject| self.contents(LastChoices::default(), Some(subject)));
-        let hiding =
-            self.contents_hiding(MOST_DATA_COUNTED, LastChoices::default(), Subject { tool: HIDING, is_picked: false });
+        let in_hand = Subject { tool: HIDING, is_picked: false };
+        let hiding = self.contents_about_data(MOST_DATA_COUNTED, LastChoices::default(), in_hand);
 
         contents.chain([hiding]).map(|contents| toolbar::width_of(&contents, &self.metrics)).max().unwrap_or_default()
     }
@@ -117,8 +117,14 @@ impl Bar {
         self.placement.layout(&self.contents(choices, subject), place, &self.metrics)
     }
 
-    pub fn layout_hiding(&self, data: usize, choices: LastChoices, subject: Subject, place: &Place) -> Layout {
-        self.placement.layout(&self.contents_hiding(data, choices, subject), place, &self.metrics)
+    pub fn layout_about_data(
+        &self,
+        search: DataSearch,
+        choices: LastChoices,
+        subject: Subject,
+        place: &Place,
+    ) -> Layout {
+        self.placement.layout(&self.contents_about_data(search, choices, subject), place, &self.metrics)
     }
 
     pub fn reach(&self, place: &Place) -> Rect {
@@ -183,10 +189,10 @@ impl Bar {
         }
     }
 
-    fn contents_hiding(&self, data: usize, choices: LastChoices, subject: Subject) -> Contents {
+    fn contents_about_data(&self, search: DataSearch, choices: LastChoices, subject: Subject) -> Contents {
         let options = Options {
-            at_the_end: OptionsEnd::HideData,
-            end_width: self.width_of(&self.hiding_words(data)) + 2 * self.scale.px(WORD_PADDING),
+            at_the_end: OptionsEnd::Button(search.button()),
+            end_width: self.width_of(&self.words_about_data(search)) + 2 * self.scale.px(WORD_PADDING),
             slots: toolbar::option_slots(subject),
         };
 
@@ -196,14 +202,16 @@ impl Bar {
         }
     }
 
-    pub fn text_hiding(&self, data: usize) -> Option<ItemText> {
-        self.written_on(Button::HideData, self.hiding_words(data))
+    pub fn text_about_data(&self, search: DataSearch) -> Option<ItemText> {
+        self.written_on(search.button(), self.words_about_data(search))
     }
 
-    fn hiding_words(&self, data: usize) -> String {
-        match data {
-            1 => self.texts.hide_one.into(),
-            _ => format!("{} {data} {}", self.texts.hide_all[0], self.texts.hide_all[1]),
+    fn words_about_data(&self, search: DataSearch) -> String {
+        match search {
+            DataSearch::Ready => self.texts.private_data.find.into(),
+            DataSearch::Reading => self.texts.private_data.finding.into(),
+            DataSearch::Found(1) => self.texts.hide_one.into(),
+            DataSearch::Found(data) => format!("{} {data} {}", self.texts.hide_all[0], self.texts.hide_all[1]),
         }
     }
 

@@ -2,6 +2,7 @@ use super::{
     bar::Bar,
     bar_hover::Hovered,
     chrome::{ToolbarChrome, ToolbarItem},
+    private_spots::{DataSearch, HIDING},
 };
 use crate::domain::{
     assembly::Seam,
@@ -23,7 +24,7 @@ pub struct ToolbarView<'a> {
     pub style: Style,
     pub restyled: Option<&'a dyn Shape>,
     pub layers: &'a Layers,
-    pub to_hide: usize,
+    pub search: Option<DataSearch>,
     pub hovered: Option<Hovered>,
     pub shows_backdrops: bool,
     pub shows_joining: bool,
@@ -33,8 +34,8 @@ pub struct ToolbarView<'a> {
 
 impl ToolbarView<'_> {
     pub fn layout(&self, place: &Place) -> Layout {
-        match self.subject.filter(|_| self.to_hide > 0) {
-            Some(subject) => self.bar.layout_hiding(self.to_hide, self.choices, subject, place),
+        match self.subject.filter(|subject| subject.tool == HIDING).zip(self.search) {
+            Some((subject, search)) => self.bar.layout_about_data(search, self.choices, subject, place),
             None => self.bar.layout(self.choices, self.subject, place),
         }
     }
@@ -58,6 +59,7 @@ impl ToolbarView<'_> {
             Button::Redo => self.writing.map_or(self.layers.can_redo(), Writing::can_redo),
             Button::Backdrop | Button::Join | Button::Tool(Tool::Strip) => self.bar.look() == BarLook::Column,
             Button::DefaultSeam => self.seam != Seam::default(),
+            Button::FindData => self.search != Some(DataSearch::Reading),
             Button::Scroll | Button::Record => self.bar.offers(button) && self.layers.shapes().is_empty(),
             _ => true,
         }
@@ -84,7 +86,7 @@ impl ToolbarView<'_> {
             is_hovered: self.hovered == Some((button, area)),
             color: self.item_color(button),
             text: match button {
-                Button::HideData => self.bar.text_hiding(self.to_hide),
+                Button::FindData | Button::HideData => self.search.and_then(|search| self.bar.text_about_data(search)),
                 _ => self.bar.text_on(button),
             },
         }
@@ -163,7 +165,7 @@ mod tests {
             style: choices.style_of(Tool::Badge),
             restyled,
             layers,
-            to_hide: 0,
+            search: None,
             hovered: None,
             shows_backdrops: false,
             shows_joining: false,

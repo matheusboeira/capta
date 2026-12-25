@@ -30,7 +30,9 @@ const WALL: char = '\n';
 const CPF: &[usize] = &[3, 3, 3, 2];
 const DASH_READ_AS_SPACE: &str = " ";
 const LONGEST_JOINT: usize = 3;
-const LOOKALIKES: [(char, char); 5] = [('O', '0'), ('o', '0'), ('I', '1'), ('l', '1'), ('|', '1')];
+const LOOKALIKES: [(char, char); 7] =
+    [('O', '0'), ('o', '0'), ('I', '1'), ('l', '1'), ('|', '1'), ('–', '-'), ('—', '-')];
+const WIDEST_GAP: (i32, i32) = (3, 2);
 
 const PATTERNS: [Pattern; 19] = [
     Pattern { digits: &[2, 2, 5, 4], marks: ANY },
@@ -90,8 +92,18 @@ fn has_dots_but_lost_its_dash(groups: &[Group]) -> bool {
     dotted.iter().all(|group| group.before.contains(DOT)) && last.before == DASH_READ_AS_SPACE
 }
 
-pub fn private_data(lines: &[Vec<Word>]) -> Vec<Rect> {
-    rows_of(lines).iter().flat_map(|row| found_in(row)).collect()
+pub fn private_data(readings: &[Vec<Vec<Word>>]) -> Vec<Rect> {
+    let rows = readings.iter().flat_map(|lines| rows_of(lines));
+
+    rows.flat_map(|row| found_in(&row)).fold(Vec::new(), with_the_same_data_joined)
+}
+
+fn with_the_same_data_joined(found: Vec<Rect>, one: Rect) -> Vec<Rect> {
+    let is_the_same = |other: &Rect| other.contains(one.center()) || one.contains(other.center());
+    let (same, mut joined): (Vec<Rect>, Vec<Rect>) = found.into_iter().partition(is_the_same);
+    joined.push(same.into_iter().fold(one, Rect::union));
+
+    joined
 }
 
 fn rows_of(lines: &[Vec<Word>]) -> Vec<Vec<Word>> {
@@ -175,7 +187,7 @@ fn characters_of(line: &[Word]) -> Vec<(usize, char)> {
 
     for (index, word) in line.iter().enumerate() {
         let gap = index.checked_sub(1).map(|previous| gap_between(line[previous].area, word.area));
-        let text = with_lookalikes_as_digits(&word.text);
+        let text = with_lookalikes_as_meant(&word.text);
         characters.extend(gap.into_iter().chain(text.chars()).map(|character| (index, character)));
     }
 
@@ -184,19 +196,20 @@ fn characters_of(line: &[Word]) -> Vec<(usize, char)> {
 
 fn gap_between(word: Rect, next: Rect) -> char {
     let height = word.height().max(next.height());
+    let (heights, parts) = WIDEST_GAP;
 
-    if next.left - word.right > height { WALL } else { SPACE }
+    if parts * (next.left - word.right) > heights * height { WALL } else { SPACE }
 }
 
-fn with_lookalikes_as_digits(text: &str) -> String {
-    let digit_like = |character: char| LOOKALIKES.iter().find(|(letter, _)| *letter == character);
-    let is_number = text.chars().all(|letter| !letter.is_alphabetic() || digit_like(letter).is_some());
+fn with_lookalikes_as_meant(text: &str) -> String {
+    let meant = |character: char| LOOKALIKES.iter().find(|(read, _)| *read == character);
+    let is_number = text.chars().all(|letter| !letter.is_alphabetic() || meant(letter).is_some());
 
     if !is_number {
         return text.into();
     }
 
-    text.chars().map(|character| digit_like(character).map_or(character, |(_, digit)| *digit)).collect()
+    text.chars().map(|character| meant(character).map_or(character, |(_, meant)| *meant)).collect()
 }
 
 #[cfg(test)]
@@ -225,7 +238,7 @@ mod tests {
         let characters: Vec<char> = text.chars().collect();
         let cut = |area: Rect| characters[(area.left / CHARACTER) as usize..(area.right / CHARACTER) as usize].iter();
 
-        private_data(&[line(text)]).into_iter().map(|area| cut(area).collect()).collect()
+        private_data(&[vec![line(text)]]).into_iter().map(|area| cut(area).collect()).collect()
     }
 
     #[test]
@@ -270,7 +283,7 @@ mod tests {
                 area: start[0].area.translated(Point { x: 0, y: -HEIGHT }),
             }];
 
-            private_data(&[start.clone(), other, line("-44 ativo").into_iter().map(moved).collect()])
+            private_data(&[vec![start.clone(), other, line("-44 ativo").into_iter().map(moved).collect()]])
         };
 
         let whole = Rect { right: end + 2 + 3 * CHARACTER, ..start[0].area };
@@ -296,6 +309,39 @@ mod tests {
     fn letters_read_in_place_of_digits_still_count() {
         assert_eq!(hidden("O00.0l0.000-00"), ["O00.0l0.000-00"]);
         assert_eq!(hidden("ooo.ooo.ooo-oo"), ["ooo.ooo.ooo-oo"]);
+    }
+
+    #[test]
+    fn a_long_dash_read_in_place_of_a_hyphen_still_counts() {
+        assert_eq!(hidden("000.000.000–00"), ["000.000.000–00"]);
+        assert_eq!(hidden("(51) 3222—1234"), ["(51) 3222—1234"]);
+    }
+
+    #[test]
+    fn a_number_with_wide_spaces_is_still_one_number() {
+        assert_eq!(hidden("0000   0000   0000   0000"), ["0000   0000   0000   0000"]);
+    }
+
+    #[test]
+    fn the_same_data_found_by_two_readers_is_one_spot_that_covers_both() {
+        let read = |text: &str, left: i32, right: i32, top: i32| {
+            vec![Word {
+                text: text.into(),
+                area: Rect { left, top, right, bottom: top + HEIGHT },
+            }]
+        };
+        let one = vec![read("ana@exemplo.com", 10, 130, 0), read("00000000000", 10, 98, 17)];
+        let other = vec![read("eana@exemplo.com", 8, 128, 1), read("0000000000000000", 10, 138, 40)];
+
+        assert_eq!(private_data(&[one.clone(), Vec::new()]).len(), 2);
+        assert_eq!(
+            private_data(&[one, other]),
+            [
+                Rect { left: 10, top: 17, right: 98, bottom: 33 },
+                Rect { left: 8, top: 0, right: 130, bottom: 17 },
+                Rect { left: 10, top: 40, right: 138, bottom: 56 },
+            ]
+        );
     }
 
     #[test]

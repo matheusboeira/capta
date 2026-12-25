@@ -1,9 +1,7 @@
 use super::{
     geometry::{Point, Rect, Scale, Size},
     shapes::Tool,
-    toolbar::{
-        Anchor, BarLook, Button, Contents, EFFECTS, Layout, Metrics, Options, OptionsEnd, Place, Placement, WORD_HEIGHT,
-    },
+    toolbar::{Anchor, BarLook, Button, Contents, EFFECTS, Layout, Metrics, Options, Place, Placement, WORD_HEIGHT},
 };
 
 const WIDTH: i32 = 56;
@@ -13,7 +11,7 @@ const AFTER_THE_DIVIDER: i32 = 5;
 const BETWEEN_PARTS: i32 = 4;
 const AROUND_A_DIVIDER: i32 = 6;
 const DIVIDER: Grid = Grid { columns: 1, cell: Size { width: 26, height: 1 }, gap: 0 };
-const HIDE_DATA: Grid = Grid { columns: 1, cell: Size { width: 56, height: 40 }, gap: 0 };
+const ABOUT_DATA: Grid = Grid { columns: 1, cell: Size { width: 56, height: 40 }, gap: 0 };
 const COLORS: Grid = Grid { columns: 2, cell: Size { width: 24, height: 24 }, gap: 0 };
 const CHOICES: Grid = Grid { columns: 2, cell: Size { width: 26, height: 28 }, gap: 0 };
 const TOOL_COUNT: usize = 8;
@@ -26,7 +24,8 @@ const SEAMS: Grid = Grid { columns: 1, cell: Size { width: 32, height: 28 }, gap
 const MOST_CHOICES: usize = 4;
 const HISTORY_COUNT: usize = 2;
 const NOTICE_LIFT: i32 = 3;
-const HIDING_HEIGHT: i32 = 10;
+const ABOUT_DATA_HEIGHT: i32 = 10;
+const GOING_ON: char = '…';
 
 const BEFORE_THE_PICTURE: i32 = BEFORE_THE_DIVIDER + DIVIDER.cell.height + AFTER_THE_DIVIDER;
 const STACKS: [Stack; 2] = [ROOMY, SNUG];
@@ -143,7 +142,7 @@ impl Stack {
         self.divider() + DIVIDER.cell.height + AFTER_THE_DIVIDER
     }
 
-    fn hiding(self) -> i32 {
+    fn about_data(self) -> i32 {
         self.colors() + CHOICES.height(EFFECTS.len())
     }
 
@@ -222,13 +221,13 @@ impl Spine {
         let (sizes, others): (Vec<_>, Vec<_>) = others.into_iter().partition(is_a_size);
         let is_a_seam = |one: &Button| matches!(one, Button::Seam(_) | Button::DefaultSeam);
         let (seams, choices): (Vec<_>, Vec<_>) = others.into_iter().partition(is_a_seam);
-        let hiding = (options.at_the_end == OptionsEnd::HideData).then_some(Button::HideData);
+        let about_data = options.at_the_end.button().into_iter().collect();
         let down = |top: i32| self.down(panel, top);
 
         vec![
             (colors, COLORS, down(stack.colors())),
             (effects, CHOICES, down(stack.colors())),
-            (hiding.into_iter().collect(), HIDE_DATA, down(stack.hiding())),
+            (about_data, ABOUT_DATA, down(stack.about_data())),
             (seams, SEAMS, down(stack.colors())),
             (sizes, stack.sizes, down(stack.sizes())),
             (choices, CHOICES, down(stack.choices())),
@@ -313,14 +312,17 @@ impl Placement for Spine {
 
     fn phrased(&self, button: Button, words: String) -> Option<String> {
         match button {
-            Button::HideData => Some(words.replacen(' ', "\n", 1)),
+            Button::FindData | Button::HideData => Some(words.trim_end_matches(GOING_ON).replacen(' ', "\n", 1)),
             Button::Zoom(_) => Some(words),
             _ => None,
         }
     }
 
     fn word_height(&self, button: Button) -> i32 {
-        if button == Button::HideData { HIDING_HEIGHT } else { WORD_HEIGHT }
+        match button {
+            Button::FindData | Button::HideData => ABOUT_DATA_HEIGHT,
+            _ => WORD_HEIGHT,
+        }
     }
 }
 
@@ -332,7 +334,7 @@ mod tests {
         drawing_sizes::LENS,
         shapes::Stroke,
         styles::TOOL_ORDER,
-        toolbar::{LastChoices, Options, Subject, option_slots, tests::METRICS, tool_groups},
+        toolbar::{LastChoices, Options, OptionsEnd, Subject, option_slots, tests::METRICS, tool_groups},
     };
 
     const STAGE: Rect = Rect { left: 56, top: 36, right: 900, bottom: 740 };
@@ -483,15 +485,18 @@ mod tests {
     }
 
     #[test]
-    fn hiding_the_data_stands_under_the_effects_in_two_lines() {
+    fn finding_and_hiding_the_data_stand_under_the_effects_in_two_lines() {
         let spine = Spine::new(Scale::from_dpi(96));
         let room = Rect { bottom: TALL, ..STAGE };
-        let layout = spine_at(Scale::from_dpi(96), room, &contents(in_hand(PIXELATE), OptionsEnd::HideData));
+        let layout =
+            spine_at(Scale::from_dpi(96), room, &contents(in_hand(PIXELATE), OptionsEnd::Button(Button::HideData)));
         let words = spine.phrased(Button::HideData, "Esconder os 3 dados".into());
 
         assert_eq!(area_of(&layout, Button::HideData), Rect { left: 0, top: 526, right: 56, bottom: 566 });
         assert!(area_of(&layout, Button::Size(0)).top > 566);
         assert_eq!(words.as_deref(), Some("Esconder\nos 3 dados"));
+        assert_eq!(spine.phrased(Button::FindData, "Procurar dados".into()).as_deref(), Some("Procurar\ndados"));
+        assert_eq!(spine.phrased(Button::FindData, "Procurando…".into()).as_deref(), Some("Procurando"));
         assert_eq!(spine.phrased(Button::Variant(PIXELATE), "Pixelar".into()), None);
     }
 

@@ -60,7 +60,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings. For the sin
 - 7 colors, any other you mix, type or take from the capture, and 3 sizes per tool, kept for the next capture
 - Spotlight, pixelate and blur
 - Magnify a detail 2, 3 or 4 times beside it. What was pixelated or blurred stays hidden in the glass
-- Pixelate outlines what looks like an e-mail, a phone, a card or a CPF number, so you can hide it with a click. It can miss some, so look before you send
+- Pixelate has a button that searches the area for what looks like an e-mail, a phone, a card or a CPF number and outlines it, so you can hide each one with a click or all at once. It can miss some, so look before you send
 - Select several drawings to move, recolor or delete them together
 - Put a color or a gradient behind a pinned or long capture, with a margin, round corners and a shadow
 - Join captures in a pinned or long one, side by side, one below the other or in a grid

@@ -331,6 +331,23 @@ pub fn read_words(image: &Image, language: Language) -> Result<Vec<Vec<Word>>> {
     Ok(read_lines(image, language)?.into_iter().map(|line| line.words).collect())
 }
 
+pub fn read_words_apart(image: &Image) -> Option<Vec<Vec<Word>>> {
+    let rows = rows_read_by(&mut ReaderProcess::installed()?, image)?;
+
+    Some(rows.into_iter().map(|row| row.into_iter().map(in_whole_pixels).collect()).collect())
+}
+
+fn in_whole_pixels(word: PlacedText) -> Word {
+    let area = Rect {
+        left: word.left.floor() as i32,
+        top: word.top.floor() as i32,
+        right: word.right.ceil() as i32,
+        bottom: word.bottom.ceil() as i32,
+    };
+
+    Word { text: word.text, area }
+}
+
 fn read_lines(image: &Image, language: Language) -> Result<Vec<Line>> {
     let engine = engine(language)?;
     let mut lines = Vec::new();
@@ -491,7 +508,7 @@ pub mod tests {
         let _ = unsafe { CoIncrementMTAUsage() };
     }
 
-    fn written(lines: &[&str], height: i32) -> Image {
+    pub fn written(lines: &[&str], height: i32) -> Image {
         keep_the_windows_reader_loaded();
         let size = Size { width: 40 * height, height: 3 * height * lines.len() as i32 };
         let mut frame = paper(size, WHITE_PAPER);

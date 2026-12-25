@@ -15,6 +15,7 @@ pub fn tip_text(button: Button, texts: &Texts) -> &'static str {
         Button::Size(index) => texts.sizes.get(index).copied().unwrap_or_default(),
         Button::Zoom(index) => texts.zooms.get(index).copied().unwrap_or_default(),
         Button::Round(is_round) => texts.glasses[usize::from(is_round)],
+        Button::FindData => texts.private_data.find,
         Button::HideData => texts.hide_one,
         Button::Backdrop => texts.backdrop,
         Button::Join => texts.join.tool,

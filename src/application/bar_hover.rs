@@ -30,7 +30,9 @@ impl BarHover {
     }
 
     pub fn tip_on(&self) -> Option<Hovered> {
-        self.hovered.filter(|(button, _)| self.is_tip_shown && *button != Button::HideData)
+        let tells_what_it_does = |button: Button| matches!(button, Button::FindData | Button::HideData);
+
+        self.hovered.filter(|(button, _)| self.is_tip_shown && !tells_what_it_does(*button))
     }
 }
 
@@ -60,7 +62,7 @@ mod tests {
     }
 
     #[test]
-    fn no_tip_shows_while_a_notice_is_up_or_over_the_hide_data_button() {
+    fn no_tip_shows_while_a_notice_is_up_or_over_a_button_that_tells_what_it_does() {
         let mut hover = BarHover::default();
         hover.point_at(Some(UNDO));
         hover.show_tip(false);

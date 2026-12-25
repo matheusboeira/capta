@@ -127,7 +127,7 @@ pub trait ElementFinder {
 pub type Lines = Vec<Vec<Word>>;
 
 pub trait WordReader {
-    fn read(&self, picture: Image) -> Receiver<Lines>;
+    fn read(&self, picture: Image) -> Receiver<Vec<Lines>>;
 }
 
 pub trait CodeReader {

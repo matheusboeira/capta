@@ -718,7 +718,7 @@ pub mod tests {
     struct NoWords;
 
     impl WordReader for NoWords {
-        fn read(&self, _picture: Image) -> Receiver<Lines> {
+        fn read(&self, _picture: Image) -> Receiver<Vec<Lines>> {
             mpsc::channel().1
         }
     }
