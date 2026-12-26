@@ -21,8 +21,10 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: light)" srcset="assets/screenshot-light.png">
-    <img src="assets/screenshot.png" alt="The capture overlay: an area picked over a window, a numbered step pointing at a title, a highlighted line, a small note on a blue background with an arrow pointing at another line, a circle around a card's title, a filled box with round corners on a button, hidden digits, a second numbered step and the toolbar">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: light)" srcset="assets/screenshot-light.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/screenshot.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/demo-light.gif">
+    <img src="assets/demo.gif" alt="A capture from start to end: Ctrl+Shift+S freezes the screen, an area is picked around an order, an arrow and the words Wrong total point at its total, capta finds the e-mail and the card number and hides them, and the picture is copied">
   </picture>
 </p>
 
