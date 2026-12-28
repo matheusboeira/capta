@@ -148,15 +148,20 @@ fn hold(window: HWND, at: Point) {
 }
 
 fn take_the_picture(window: HWND, at: Point) {
-    let state = window_state::state_of::<CardWindow>(window);
+    let card = || window_state::state_of::<CardWindow>(window);
 
-    let Some(card) = state.filter(|card| card.card.borrow().is_dragged_from(card.on_card(at))) else {
+    if !card().is_some_and(|card| card.card.borrow().is_dragged_from(card.on_card(at))) {
+        return;
+    }
+
+    let grabbed = at.translated(client_origin(window));
+    let is_dragged = unsafe { DragDetect(window, POINT { x: grabbed.x, y: grabbed.y }) }.as_bool();
+
+    let Some(card) = card() else {
         return;
     };
 
-    let grabbed = at.translated(client_origin(window));
-
-    if unsafe { DragDetect(window, POINT { x: grabbed.x, y: grabbed.y }) }.as_bool() {
+    if is_dragged {
         drag_out(window, card);
         return;
     }

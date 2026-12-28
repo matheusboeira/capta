@@ -182,13 +182,12 @@ fn drag_out(window: HWND, at: Point) {
         return;
     };
 
+    let file = card.card.borrow().file_in_hand().to_path_buf();
     let grabbed = at.translated(client_origin(window));
 
     if !unsafe { DragDetect(window, POINT { x: grabbed.x, y: grabbed.y }) }.as_bool() {
         return;
     }
-
-    let file = card.card.borrow().file_in_hand().to_path_buf();
 
     if file_drag::drag_file(&file) {
         window_state::close(window);
