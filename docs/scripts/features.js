@@ -70,8 +70,8 @@ const FEATURES = [
     illustration: "edit",
     title: { pt: "Corte e desenhe no vídeo", en: "Cut the video and draw on it" },
     about: {
-      pt: "O lápis no cartão da gravação abre o editor. Corte o início e o fim, desenhe por cima e escolha quando cada desenho aparece. A gravação original não muda.",
-      en: "The pencil on the recording's card opens the editor. Cut the start and the end, draw on top and choose when each drawing shows. The original recording never changes.",
+      pt: "O lápis no cartão da gravação abre o editor. Corte o início, o fim ou um pedaço do meio, desenhe por cima e escolha quando cada desenho aparece. A gravação original não muda.",
+      en: "The pencil on the recording's card opens the editor. Cut the start, the end or a piece of the middle, draw on top and choose when each drawing shows. The original recording never changes.",
     },
   },
 ];

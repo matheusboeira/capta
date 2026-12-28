@@ -22,7 +22,7 @@ use crate::{
     domain::{
         geometry::{Point, Rect, Size},
         image::Image,
-        montage::Millis,
+        montage::{Millis, Stay},
         sound::{SOUND_BITRATE, SOUND_CHANNELS, part_between, peak_of},
     },
 };
@@ -35,7 +35,7 @@ const ROOM_FOR_NEIGHBORS: usize = 96_000_000;
 
 enum Order {
     Show(Millis),
-    Play { from: Millis, until: Millis },
+    Play(Vec<Stay>),
     Pause,
     Silence(bool),
 }
@@ -97,8 +97,8 @@ impl Film for Mp4Film {
         let _ = self.orders.send(Order::Show(at));
     }
 
-    fn play(&self, from: Millis, until: Millis) {
-        let _ = self.orders.send(Order::Play { from, until });
+    fn play(&self, pieces: Vec<Stay>) {
+        let _ = self.orders.send(Order::Play(pieces));
     }
 
     fn pause(&self) {
@@ -206,9 +206,7 @@ impl Player {
     fn obey(&mut self, order: Order) -> Option<Order> {
         match order {
             Order::Show(at) => self.show(at),
-            Order::Play { from, until } => {
-                return self.play(from * UNITS_PER_MILLISECOND, until * UNITS_PER_MILLISECOND);
-            }
+            Order::Play(pieces) => return self.play(&pieces.into_iter().map(in_units).collect::<Vec<Stay>>()),
             Order::Pause => {}
             Order::Silence(is_silent) => self.is_silent = is_silent,
         }
@@ -228,26 +226,55 @@ impl Player {
         }
     }
 
-    fn play(&mut self, from: i64, until: i64) -> Option<Order> {
-        self.reel.go_to(from);
-        self.sound.iter_mut().for_each(|sound| sound.cue(from, until));
+    fn play(&mut self, pieces: &[Stay]) -> Option<Order> {
+        self.reel.go_to(pieces.first().map_or(0, |piece| piece.from));
+        self.sound.iter_mut().for_each(|sound| sound.cue(pieces));
         self.feed();
         self.sound.iter().for_each(Soundtrack::start);
-        let started = Instant::now();
-        let order = self.play_on(started, from, until);
+        let order = self.play_in_a_row(pieces);
         self.sound.iter_mut().for_each(Soundtrack::stop);
+
+        if order.is_none() {
+            self.bulletin.tell(FilmNews::Ended);
+        }
 
         order
     }
 
-    fn play_on(&mut self, started: Instant, from: i64, until: i64) -> Option<Order> {
+    fn play_in_a_row(&mut self, pieces: &[Stay]) -> Option<Order> {
+        let mut started = Instant::now();
+
+        for piece in pieces {
+            self.jump_to(piece.from);
+
+            if let Some(order) = self.play_on(started, *piece) {
+                return Some(order);
+            }
+
+            started += since(piece.from, piece.to);
+        }
+
+        None
+    }
+
+    fn jump_to(&mut self, at: i64) {
+        let (sound, is_silent) = (&mut self.sound, self.is_silent);
+
+        self.reel.go_to_while(at, || sound.iter_mut().for_each(|sound| sound.feed(is_silent)));
+    }
+
+    fn play_on(&mut self, started: Instant, Stay { from, to: until }: Stay) -> Option<Order> {
         let mut delivered = started;
 
         loop {
             let (at, ends) = self.reel.span().unwrap_or((until, until));
 
-            if let Some(order) = self.wait_until(started + since(from, at)) {
+            if let Some(order) = self.wait_until(started + since(from, at.min(until))) {
                 return Some(order);
+            }
+
+            if at >= until {
+                return None;
             }
 
             let is_late = started.elapsed() > since(from, ends);
@@ -258,9 +285,7 @@ impl Player {
             }
 
             if ends >= until || !self.reel.step() {
-                let order = self.wait_until(started + since(from, until.min(ends)));
-                self.bulletin.tell(FilmNews::Ended);
-                return order;
+                return self.wait_until(started + since(from, until.min(ends)));
             }
         }
     }
@@ -291,6 +316,13 @@ impl Player {
     }
 }
 
+fn in_units(stay: Stay) -> Stay {
+    Stay {
+        from: stay.from * UNITS_PER_MILLISECOND,
+        to: stay.to * UNITS_PER_MILLISECOND,
+    }
+}
+
 fn since(from: i64, at: i64) -> Duration {
     Duration::from_nanos((at - from).max(0) as u64 * NANOSECONDS_PER_UNIT)
 }
@@ -299,9 +331,7 @@ struct Soundtrack {
     reel: SoundReel,
     speaker: Option<Speaker>,
     waiting: VecDeque<i16>,
-    from: i64,
-    until: i64,
-    has_ended: bool,
+    pieces: VecDeque<Stay>,
 }
 
 impl Soundtrack {
@@ -310,17 +340,23 @@ impl Soundtrack {
             reel,
             speaker: None,
             waiting: VecDeque::new(),
-            from: 0,
-            until: 0,
-            has_ended: false,
+            pieces: VecDeque::new(),
         }
     }
 
-    fn cue(&mut self, from: i64, until: i64) {
+    fn cue(&mut self, pieces: &[Stay]) {
         self.waiting.clear();
-        (self.from, self.until) = (from, until);
-        self.has_ended = !self.reel.go_to(from);
+        self.pieces = pieces.iter().copied().collect();
+        self.go_to_the_piece();
         self.speaker = Speaker::open().ok();
+    }
+
+    fn go_to_the_piece(&mut self) {
+        let is_there = self.pieces.front().is_some_and(|piece| self.reel.go_to(piece.from));
+
+        if !is_there {
+            self.pieces.clear();
+        }
     }
 
     fn start(&self) {
@@ -336,7 +372,7 @@ impl Soundtrack {
             return;
         };
 
-        while self.waiting.len() < room && !self.has_ended {
+        while self.waiting.len() < room && !self.pieces.is_empty() {
             self.read_more();
         }
 
@@ -350,13 +386,17 @@ impl Soundtrack {
     }
 
     fn read_more(&mut self) {
-        let Some((samples, at)) = self.reel.step() else {
-            self.has_ended = true;
+        let Some((piece, (samples, at))) = self.pieces.front().copied().zip(self.reel.step()) else {
+            self.pieces.clear();
             return;
         };
 
-        self.waiting.extend(part_between(&samples, at, self.from, self.until));
-        self.has_ended = at >= self.until;
+        self.waiting.extend(part_between(&samples, at, piece.from, piece.to));
+
+        if at >= piece.to {
+            self.pieces.pop_front();
+            self.go_to_the_piece();
+        }
     }
 }
 
@@ -439,6 +479,43 @@ fn loudness_of(foundation: &MediaFoundation, video: &Path, length: i64) -> Vec<f
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::infrastructure::video_file::tests::record_a_white_screen_with_a_tone_after_the_cue;
+
+    #[test]
+    #[ignore]
+    fn the_pieces_of_a_video_play_one_right_after_the_other() {
+        let video = std::env::temp_dir().join("capta-played-pieces.mp4");
+        assert!(record_a_white_screen_with_a_tone_after_the_cue(&video));
+        let pieces = [(300, 800), (2_000, 2_400), (2_600, 3_000)].map(|(from, to)| Stay { from, to });
+        let (woken, waking) = mpsc::channel();
+        let film = Mp4Film::open(&video, Arc::new(move || _ = woken.send(())));
+        film.silence(true);
+        film.play(pieces.to_vec());
+        let (mut shown, mut started, mut has_ended) = (Vec::new(), None, false);
+
+        while !has_ended {
+            waking.recv_timeout(Duration::from_secs(20)).unwrap();
+
+            for news in film.news() {
+                match news {
+                    FilmNews::Shown { at, .. } => {
+                        let started = started.get_or_insert_with(Instant::now);
+                        shown.push((at, started.elapsed().as_millis() as Millis));
+                    }
+                    FilmNews::Ended => has_ended = true,
+                    _ => {}
+                }
+            }
+        }
+
+        let took = started.unwrap().elapsed().as_millis();
+        println!("{shown:?} in {took} ms");
+        let _ = std::fs::remove_file(&video);
+        let is_kept = |at: Millis| pieces.iter().any(|piece| at > piece.from - 40 && at < piece.to);
+
+        assert!(shown.iter().all(|(at, _)| is_kept(*at)));
+        assert!(shown.len() >= 30 && (1_200..1_500).contains(&took));
+    }
 
     #[test]
     #[ignore]
@@ -472,7 +549,7 @@ mod tests {
         }
 
         film.silence(true);
-        film.play(1_000, 4_000);
+        film.play(vec![Stay { from: 1_000, to: 4_000 }]);
         let started = Instant::now();
         let mut lags = Vec::new();
 

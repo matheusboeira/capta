@@ -38,6 +38,7 @@ pub const STACKED: Icon = Icon(stacked);
 pub const IN_A_GRID: Icon = Icon(in_a_grid);
 pub const PASTE: Icon = Icon(paste);
 pub const STRIP: Icon = Icon(strip);
+pub const SCISSORS: Icon = Icon(scissors);
 pub const DUPLICATE: Icon = Icon(duplicate);
 pub const SHADOWED: Icon = Icon(shadowed);
 pub const PIECES: [Icon; 2] = [Icon(upper_piece), Icon(lower_piece)];
@@ -301,6 +302,14 @@ fn strip(path: &mut PathBuilder) {
     for (from, to) in [(2.5, 5.5), (8.5, 11.0), (14.0, 16.5), (19.5, 21.5)] {
         lines(path, &[at(from, 12.0), at(to, 12.0)]);
     }
+}
+
+fn scissors(path: &mut PathBuilder) {
+    path.push_circle(6.5, 6.0, 3.0);
+    path.push_circle(6.5, 18.0, 3.0);
+    lines(path, &[at(8.6, 8.1), at(12.5, 12.0)]);
+    lines(path, &[at(20.5, 4.0), at(8.6, 15.9)]);
+    lines(path, &[at(15.3, 14.8), at(20.5, 20.0)]);
 }
 
 fn duplicate(path: &mut PathBuilder) {
@@ -742,7 +751,8 @@ fn handle(center: Vector, radius: f32, degrees: f32, reach: f32) -> Vector {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 70] = [
+    const ALL: [Icon; 71] = [
+        SCISSORS,
         JOIN,
         SIDE_BY_SIDE,
         STACKED,

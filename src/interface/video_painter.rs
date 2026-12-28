@@ -13,7 +13,7 @@ use crate::{
     application::{
         ports::TextMeasure,
         video_editor::{Bar, Control, TOOLS, VideoEditor, percent_of},
-        video_layout::WAVE_STEP,
+        video_layout::{EditorLayout, WAVE_STEP},
         video_notice::NoticeButton,
         video_transport::{
             BUTTON_ICON, BUTTON_TEXT, CANCEL_ICON, CLOCK_TEXT, HINT_TEXT, PickedPieces, TEXT, Transport,
@@ -23,7 +23,7 @@ use crate::{
     domain::{
         geometry::{Point, Rect, Scale, Size},
         image::Image,
-        montage::clock_of,
+        montage::{Stay, clock_of},
         shapes::{Color, FULL_OPACITY, PALETTE, Stroke, Tool},
     },
     infrastructure::{
@@ -97,6 +97,7 @@ const BAR_LINE: f32 = 2.2;
 const TICK_REACH: i32 = 60;
 const SOUND_ICON: i32 = 16;
 const TRACK_ICON: i32 = 14;
+const GAP_ICON: i32 = 14;
 const BUBBLE_PADDING: i32 = 8;
 const BUBBLE_HEIGHT: i32 = 22;
 const BUBBLE_RISE: i32 = 8;
@@ -751,15 +752,33 @@ impl VideoPainter {
     }
 
     fn paint_cut(&self, brush: &mut Brush, editor: &VideoEditor) {
-        let (layout, cut) = (editor.layout(), editor.montage().cut);
-        let blue = Tint::opaque(BLUE);
-        layout.veils(cut).into_iter().filter(|veil| !veil.is_empty()).for_each(|veil| {
-            brush.fill(veil, 0.0, self.colors.veil);
-        });
-        let (radius, line) = (self.exact(FRAME_RADIUS), self.exact(FRAME_LINE));
-        brush.canvas().outline_rounded(layout.kept_frame(cut), radius, blue, line);
+        let kept = editor.montage().kept_from(0);
 
-        let [start, end] = layout.cut_handles(cut);
+        for veil in editor.layout().veils(&kept).into_iter().filter(|veil| !veil.is_empty()) {
+            brush.fill(veil, 0.0, self.colors.veil);
+        }
+
+        for (index, area) in editor.gap_buttons() {
+            let [fill, edge] = self.quiet(editor, Control::BringBack(index));
+            let line = ICON_LINE * GAP_ICON as f32 / icons::GRID;
+            self.paint_button(brush, area, [fill, edge]);
+            brush.icon(
+                icons::UNDO,
+                centered_square(area, self.px(GAP_ICON)),
+                Tint::opaque(self.colors.text),
+                self.exact(line),
+            );
+        }
+
+        kept.into_iter().for_each(|piece| self.paint_kept(brush, editor.layout(), piece));
+    }
+
+    fn paint_kept(&self, brush: &mut Brush, layout: &EditorLayout, piece: Stay) {
+        let blue = Tint::opaque(BLUE);
+        let (radius, line) = (self.exact(FRAME_RADIUS), self.exact(FRAME_LINE));
+        brush.canvas().outline_rounded(layout.kept_frame(piece), radius, blue, line);
+
+        let [start, end] = layout.cut_handles(piece);
         let inner = [Rect { left: start.center().x, ..start }, Rect { right: end.center().x, ..end }];
 
         for (handle, inner) in [start, end].into_iter().zip(inner) {
@@ -776,7 +795,9 @@ impl VideoPainter {
         }
 
         let words = editor.texts().video_editor.silent;
-        let place = editor.layout().silent_tag(editor.montage().cut, self.wide(words, TAG_TEXT));
+        let width = self.wide(words, TAG_TEXT);
+        let kept = editor.montage().kept_from(0);
+        let place = kept.into_iter().find_map(|piece| editor.layout().silent_tag(piece, width));
 
         place.iter().for_each(|tag| {
             brush.fill(*tag, CIRCLE, Tint::opaque(self.colors.tag));
@@ -831,9 +852,8 @@ impl VideoPainter {
         let layout = editor.layout();
         let line = ICON_LINE * TRACK_ICON as f32 / icons::GRID;
 
-        for (icon, area) in [icons::RECORD, icons::PEN].into_iter().zip(layout.track_icons()) {
-            brush.icon(icon, area, Tint::opaque(self.colors.side_sign), self.exact(line));
-        }
+        brush.icon(icons::PEN, layout.lanes_icon(), Tint::opaque(self.colors.side_sign), self.exact(line));
+        self.paint_scissors(brush, editor);
 
         let is_heard = editor.has_sound() && !editor.is_silent();
         let icon = [icons::SPEAKER_OFF, icons::SPEAKER][usize::from(is_heard)];
@@ -847,6 +867,18 @@ impl VideoPainter {
             self.exact(line),
         );
         self.dim(brush, editor.is_dim(Control::Sound), button);
+    }
+
+    fn paint_scissors(&self, brush: &mut Brush, editor: &VideoEditor) {
+        let button = editor.layout().scissors_button();
+        let line = ICON_LINE * SOUND_ICON as f32 / icons::GRID;
+        let (fill, ink) = match editor.is_on_a_gap() {
+            true => (self.colors.chosen, self.colors.chosen_icon),
+            false => (self.quiet(editor, Control::TakeOut)[0], self.colors.text),
+        };
+        brush.fill(button, CIRCLE, Tint::opaque(fill));
+        brush.icon(icons::SCISSORS, centered_square(button, self.px(SOUND_ICON)), Tint::opaque(ink), self.exact(line));
+        self.dim(brush, editor.is_dim(Control::TakeOut), button);
     }
 
     fn paint_head(&self, brush: &mut Brush, editor: &VideoEditor) {

@@ -24,7 +24,9 @@ use crate::domain::{
     gif::fits_a_gif,
     history::History,
     input::{Cursor, Key, Modifiers},
-    montage::{Clip, Drawing, Millis, Montage, SHORTEST_CUT, SHORTEST_STAY, Stay, clock_of, fine_clock_of, lanes},
+    montage::{
+        Clip, Drawing, Edge, Millis, Montage, SHORTEST_STAY, Stay, USUAL_STAY, clock_of, fine_clock_of, lanes, total,
+    },
     selection::{self, handle_at, handle_points, square_around},
     shapes::{Backing, Badge, Color, Extra, Extras, PALETTE, Stroke, Text, Tool},
     styles::{FIRST_OWN_COLOR, Style, StyleChange, ToolStyles},
@@ -47,6 +49,7 @@ const PIXELATE: Tool = Tool::Stroke(Stroke::Pixelate);
 const END_REACH: Millis = 50;
 const STICKING_REACH: i32 = 6;
 const NUDGE: Millis = 100;
+const GAPS_IN_A_VIDEO: Millis = 10;
 const PICK_REACH: i32 = 8;
 const GRIP_SIZE: i32 = 8;
 const GRIP_REACH: i32 = 6;
@@ -82,8 +85,9 @@ pub enum Control {
     Gif,
     Save,
     Sound,
-    CutStart,
-    CutEnd,
+    TakeOut,
+    BringBack(usize),
+    Edge(Edge),
     Track,
     BarStart(usize),
     BarEnd(usize),
@@ -136,8 +140,7 @@ pub enum Notice {
 
 enum Drag {
     Head,
-    CutStart,
-    CutEnd,
+    Edge(Edge),
     BarStart(usize),
     BarEnd(usize),
     Bar { index: usize, grab: Millis, start: Stay },
@@ -199,7 +202,7 @@ pub struct VideoEditor {
     has_recorded: bool,
     pressed_at: Option<Point>,
     lets_go_first: &'static [Tool],
-    held_end: Option<Control>,
+    held_edge: Option<Edge>,
     bubble: Option<Millis>,
     hovered: Option<Control>,
     is_tip_shown: bool,
@@ -251,7 +254,7 @@ impl VideoEditor {
             has_recorded: false,
             pressed_at: None,
             lets_go_first: TOOLS_THAT_LET_GO_FIRST,
-            held_end: None,
+            held_edge: None,
             bubble: None,
             hovered: None,
             is_tip_shown: false,
@@ -276,7 +279,7 @@ impl VideoEditor {
         let rendered = Rendered { montage: montage.clone(), is_silent: order.is_silent, file };
         self.is_silent = order.is_silent;
         self.film.silence(order.is_silent);
-        self.seek(montage.cut.from);
+        self.seek(montage.moment_after(0));
 
         VideoEditor {
             history: History::starting_at(montage),
@@ -470,7 +473,7 @@ impl VideoEditor {
             FilmNews::Failed => self.notice = Some(Notice::Failure(self.texts.video_editor.not_opened.into())),
             FilmNews::Ended if self.is_playing => {
                 self.is_playing = false;
-                self.at = self.montage().cut.to;
+                self.at = self.montage().kept_from(0).last().map_or(self.at, |piece| piece.to);
             }
             _ => {}
         }
@@ -574,7 +577,7 @@ impl VideoEditor {
 
         let words = TransportWords {
             clock: [now, format!(" / {total}")],
-            kept: self.is_cut().then(|| words.kept.replace(TIME, &clock_of(self.montage().cut.length()))),
+            kept: self.is_cut().then(|| words.kept.replace(TIME, &clock_of(self.montage().kept_length()))),
             hint,
             picked: self.picked_clip().map(|clip| self.words_about(clip)),
             copy: words.copy,
@@ -616,7 +619,7 @@ impl VideoEditor {
     }
 
     fn is_cut(&self) -> bool {
-        self.montage().cut != Montage::whole(self.layout.length).cut
+        self.montage().kept_length() != self.layout.length
     }
 
     fn lanes(&self) -> Vec<usize> {
@@ -664,7 +667,8 @@ impl VideoEditor {
             Control::Copy | Control::Shrink | Control::Gif | Control::Save if self.rendering.is_some() => {
                 self.progress_of(control).is_none()
             }
-            Control::Gif => !fits_a_gif(self.montage().cut.length()),
+            Control::Gif => !fits_a_gif(self.montage().kept_length()),
+            Control::TakeOut => self.gap_here().is_none() && self.with_a_gap_here().is_none(),
             Control::Save => !self.has_unsaved_changes(),
             _ => false,
         }
@@ -680,6 +684,7 @@ impl VideoEditor {
             (Control::Gif, transport.gif.1),
             (Control::Save, transport.save),
             (Control::Sound, self.layout.sound_button()),
+            (Control::TakeOut, self.layout.scissors_button()),
         ];
 
         let notice = self.notice_look().and_then(|look| look.button).map(|button| (button.form.control, button.area));
@@ -695,8 +700,15 @@ impl VideoEditor {
     }
 
     fn zones(&self) -> Vec<(Control, Rect)> {
-        let [start, end] = self.layout.cut_handles(self.montage().cut);
         let lanes = self.layout.lanes();
+        let gaps = self.gap_buttons().into_iter().map(|(index, area)| (Control::BringBack(index), area));
+
+        let edges = self.montage().kept().into_iter().flat_map(|piece| {
+            let handles = self.layout.cut_handles(piece.stay);
+
+            piece.edges.map(Control::Edge).into_iter().zip(handles)
+        });
+
         let thumb = self.lanes_thumb().map(|thumb| (Control::LanesThumb, thumb));
 
         let bars = self.bars().into_iter().rev().flat_map(|bar| {
@@ -712,10 +724,18 @@ impl VideoEditor {
 
         thumb
             .into_iter()
-            .chain([(Control::CutStart, start), (Control::CutEnd, end), (Control::Track, self.layout.track())])
+            .chain(edges)
+            .chain(gaps)
+            .chain([(Control::Track, self.layout.track())])
             .chain(bars)
             .chain([(Control::Picture, self.layout.picture())])
             .collect()
+    }
+
+    pub fn gap_buttons(&self) -> Vec<(usize, Rect)> {
+        let gaps = self.montage().gaps_in_sight();
+
+        gaps.filter_map(|(index, gap)| Some((index, self.layout.gap_button(gap)?))).collect()
     }
 
     pub fn control_at(&self, at: Point) -> Option<Control> {
@@ -745,9 +765,7 @@ impl VideoEditor {
                 Cursor::Arrow
             }
             Some(Control::Picture) => [Cursor::Arrow, Cursor::Crosshair][usize::from(self.tool.is_some())],
-            Some(Control::CutStart | Control::CutEnd | Control::BarStart(_) | Control::BarEnd(_)) => {
-                Cursor::ResizeHorizontal
-            }
+            Some(Control::Edge(_) | Control::BarStart(_) | Control::BarEnd(_)) => Cursor::ResizeHorizontal,
             Some(Control::Colors(part)) => cursor_over_the_colors(part),
             Some(_) => Cursor::Hand,
         }
@@ -804,8 +822,11 @@ impl VideoEditor {
             Control::Save => Some(texts.save),
             Control::Sound if !self.has_sound() => Some(words.no_sound),
             Control::Sound => Some(words.sound[usize::from(!self.is_silent)]),
-            Control::CutStart => Some(words.cut_ends[0]),
-            Control::CutEnd => Some(words.cut_ends[1]),
+            Control::TakeOut => Some(words.gaps[usize::from(self.gap_here().is_some())]),
+            Control::BringBack(_) => Some(words.gaps[1]),
+            Control::Edge(Edge::CutStart) => Some(words.cut_ends[0]),
+            Control::Edge(Edge::CutEnd) => Some(words.cut_ends[1]),
+            Control::Edge(Edge::GapStart(_) | Edge::GapEnd(_)) => Some(words.gap_end),
             _ => None,
         }
     }
@@ -822,7 +843,7 @@ impl VideoEditor {
         self.release();
         let control = self.control_at(at);
         self.is_tip_shown = false;
-        self.held_end = None;
+        self.held_edge = None;
         self.pressed_at = Some(at);
 
         if !matches!(control, Some(Control::Close | Control::SaveAndClose)) {
@@ -865,6 +886,8 @@ impl VideoEditor {
             ending if self.progress_of(ending).is_some() => self.stop_rendering(),
             ending @ (Control::Copy | Control::Shrink | Control::Gif | Control::Save) => self.render(ending),
             Control::Sound => self.switch_the_sound(),
+            Control::TakeOut => self.take_out_or_bring_back(),
+            Control::BringBack(index) => self.bring_back(index),
             Control::Picture => return self.press_picture(self.layout.on_the_video(at), modifiers),
             _ => self.grab(control, at),
         }
@@ -974,12 +997,13 @@ impl VideoEditor {
             return;
         }
 
-        let cut = self.montage().cut;
-        let is_outside = self.at < cut.from || self.at >= cut.to - END_REACH;
-        self.at = [self.at, cut.from][usize::from(is_outside)];
+        let rest = self.montage().kept_from(self.at);
+        let is_over = total(&rest) <= END_REACH;
+        let pieces = if is_over { self.montage().kept_from(0) } else { rest };
+        self.at = pieces.first().map_or(self.at, |piece| piece.from);
         self.is_playing = true;
         self.pick(None);
-        self.film.play(self.at, cut.to);
+        self.film.play(pieces);
     }
 
     fn pause(&mut self) {
@@ -987,6 +1011,34 @@ impl VideoEditor {
             self.is_playing = false;
             self.film.pause();
         }
+    }
+
+    fn gap_here(&self) -> Option<(usize, Stay)> {
+        self.montage().gap_at(self.at).filter(|_| !self.is_playing)
+    }
+
+    pub fn is_on_a_gap(&self) -> bool {
+        self.gap_here().is_some()
+    }
+
+    fn with_a_gap_here(&self) -> Option<Montage> {
+        self.montage().with_a_gap_at(self.at, self.layout.length / GAPS_IN_A_VIDEO)
+    }
+
+    fn take_out_or_bring_back(&mut self) {
+        let gap = self.gap_here();
+        self.pause();
+
+        match gap {
+            Some((index, _)) => self.bring_back(index),
+            None => self.with_a_gap_here().into_iter().for_each(|next| self.change(next)),
+        }
+    }
+
+    fn bring_back(&mut self, index: usize) {
+        self.pause();
+        self.held_edge = None;
+        self.change(self.montage().without_gap(index));
     }
 
     fn seek(&mut self, at: Millis) {
@@ -1004,8 +1056,10 @@ impl VideoEditor {
         let time = self.layout.time_at(at.x);
 
         match control {
-            Control::CutStart => self.hold_a_cut_end(control, Drag::CutStart),
-            Control::CutEnd => self.hold_a_cut_end(control, Drag::CutEnd),
+            Control::Edge(edge) => {
+                self.hold(Drag::Edge(edge));
+                self.held_edge = Some(edge);
+            }
             Control::BarStart(index) => self.hold_a_bar(index, Drag::BarStart(index)),
             Control::BarEnd(index) => self.hold_a_bar(index, Drag::BarEnd(index)),
             Control::Bar(index) => {
@@ -1018,11 +1072,6 @@ impl VideoEditor {
                 self.seek(time);
             }
         }
-    }
-
-    fn hold_a_cut_end(&mut self, control: Control, drag: Drag) {
-        self.hold(drag);
-        self.held_end = Some(control);
     }
 
     fn hold_a_bar(&mut self, index: usize, drag: Drag) {
@@ -1064,7 +1113,11 @@ impl VideoEditor {
     }
 
     fn stay_from_here(&self) -> Stay {
-        Stay::starting_at(self.at, self.montage().cut, self.layout.length)
+        let stay = Stay::starting_at(self.at, self.montage().cut, self.layout.length);
+        let seen_from = self.montage().gap_at(self.at).map_or(stay.from, |(_, gap)| gap.to);
+        let to = stay.to.max((seen_from + USUAL_STAY).min(self.layout.length));
+
+        Stay { to, ..stay }
     }
 
     fn first_text(&self, at: Point) -> Drawing {
@@ -1168,8 +1221,7 @@ impl VideoEditor {
 
         match drag {
             Drag::Head => self.seek(time),
-            Drag::CutStart => self.cut_from(time),
-            Drag::CutEnd => self.cut_to(time),
+            Drag::Edge(edge) => self.pull_the_edge(*edge, time),
             Drag::BarStart(index) => self.start_showing(*index, self.stuck_to_the_playhead(at.x)),
             Drag::BarEnd(index) => self.stop_showing(*index, self.stuck_to_the_playhead(at.x)),
             Drag::Bar { index, grab, start } => self.stay_put(*index, start.moved(time - grab, self.layout.length)),
@@ -1207,17 +1259,11 @@ impl VideoEditor {
         self.scroll = (start + pulled * (room + farthest) / room.max(1)).clamp(0, farthest);
     }
 
-    fn cut_from(&mut self, at: Millis) {
-        let cut = self.montage().cut.with_start(at, SHORTEST_CUT.min(self.layout.length));
-        self.change_while_dragging(Montage { cut, ..self.montage().clone() });
-        self.show_the_end_being_pulled(cut.from);
-    }
-
-    fn cut_to(&mut self, at: Millis) {
-        let shortest = SHORTEST_CUT.min(self.layout.length);
-        let cut = self.montage().cut.with_end(at, shortest, self.layout.length);
-        self.change_while_dragging(Montage { cut, ..self.montage().clone() });
-        self.show_the_end_being_pulled(cut.to);
+    fn pull_the_edge(&mut self, edge: Edge, at: Millis) {
+        self.change_while_dragging(self.montage().pulling(edge, at, self.layout.length));
+        let reached = self.montage().time_of(edge);
+        self.bubble = reached;
+        reached.into_iter().for_each(|reached| self.seek(reached));
     }
 
     fn start_showing(&mut self, index: usize, at: Millis) {
@@ -1230,11 +1276,6 @@ impl VideoEditor {
         let stay = self.montage().clips[index].stay.with_end(at, SHORTEST_STAY, self.layout.length);
         self.stay_put(index, stay);
         self.bubble = Some(stay.to);
-    }
-
-    fn show_the_end_being_pulled(&mut self, end: Millis) {
-        self.bubble = Some(end);
-        self.seek(end);
     }
 
     fn stay_put(&mut self, index: usize, stay: Stay) {
@@ -1435,6 +1476,7 @@ impl VideoEditor {
             Key::T => self.take_tool(Some(Tool::Text)),
             Key::N => self.take_tool(Some(Tool::Badge)),
             Key::X => self.take_tool(Some(PIXELATE)),
+            Key::K => self.take_out_or_bring_back(),
             _ => return Reaction::Nothing,
         }
 
@@ -1444,12 +1486,11 @@ impl VideoEditor {
     fn nudge(&mut self, by: Millis) {
         self.pause();
         self.has_recorded = false;
-        let cut = self.montage().cut;
+        let held = self.held_edge.and_then(|edge| Some((edge, self.montage().time_of(edge)?)));
 
-        match self.held_end {
-            Some(Control::CutStart) => self.cut_from(cut.from + by),
-            Some(Control::CutEnd) => self.cut_to(cut.to + by),
-            _ => self.seek((self.at + by).clamp(0, self.layout.length)),
+        match held {
+            Some((edge, at)) => self.pull_the_edge(edge, at + by),
+            None => self.seek((self.at + by).clamp(0, self.layout.length)),
         }
 
         self.bubble = None;
@@ -1656,6 +1697,8 @@ pub mod tests {
     use crate::{
         application::ports::Wake,
         domain::{
+            image::Image,
+            montage::SHORTEST_CUT,
             selection::{Handle, Side},
             settings::Language,
             texts::texts,
@@ -1698,8 +1741,9 @@ pub mod tests {
             self.note(format!("show {at}"));
         }
 
-        fn play(&self, from: Millis, until: Millis) {
-            self.note(format!("play {from}-{until}"));
+        fn play(&self, pieces: Vec<Stay>) {
+            let pieces: Vec<String> = pieces.into_iter().map(|Stay { from, to }| format!("{from}-{to}")).collect();
+            self.note(format!("play {}", pieces.join(" ")));
         }
 
         fn pause(&self) {
@@ -1914,7 +1958,7 @@ pub mod tests {
         let (mut editor, _) = editor();
         assert!(editor.transport().kept.is_none());
 
-        editor.cut_to(21_000);
+        editor.pull_the_edge(Edge::CutEnd, 21_000);
         let (words, area) = editor.transport().kept.unwrap();
 
         assert_eq!(words, "Fica com 0:21");
@@ -2026,7 +2070,8 @@ pub mod tests {
     #[test]
     fn pulling_the_blue_ends_cuts_the_video_and_shows_the_frame_there() {
         let (mut editor, projector) = editor();
-        let (start, end) = (center(&editor, Control::CutStart), center(&editor, Control::CutEnd));
+        let (start, end) =
+            (center(&editor, Control::Edge(Edge::CutStart)), center(&editor, Control::Edge(Edge::CutEnd)));
         editor.press(start, NONE);
         editor.move_to(sideways(start, 3_000), NONE);
         assert!(editor.bubble().is_some());
@@ -2044,7 +2089,7 @@ pub mod tests {
     #[test]
     fn a_held_end_moves_a_tenth_of_a_second_with_the_arrows() {
         let (mut editor, _) = editor();
-        press(&mut editor, Control::CutStart);
+        press(&mut editor, Control::Edge(Edge::CutStart));
         editor.key(Key::Right, NONE);
         editor.key(Key::Right, NONE);
 
@@ -2186,7 +2231,7 @@ pub mod tests {
             }
 
             for _ in 1..times {
-                let start = center(&editor, Control::CutStart);
+                let start = center(&editor, Control::Edge(Edge::CutStart));
                 drag(&mut editor, start, sideways(start, -2_000));
             }
 
@@ -2219,7 +2264,7 @@ pub mod tests {
     #[test]
     fn playing_stays_inside_the_cut_and_any_press_on_the_timeline_pauses() {
         let (mut editor, projector) = editor();
-        let start = center(&editor, Control::CutStart);
+        let start = center(&editor, Control::Edge(Edge::CutStart));
         drag(&mut editor, start, sideways(start, 2_000));
         editor.seek(500);
         editor.key(Key::Space, NONE);
@@ -2234,6 +2279,117 @@ pub mod tests {
         editor.key(Key::Space, NONE);
         editor.hear(&FilmNews::Ended);
         assert_eq!((editor.is_playing(), editor.at()), (false, LENGTH));
+    }
+
+    fn with_a_piece_out() -> (VideoEditor, Rc<Projector>) {
+        let (mut editor, projector) = editor();
+        editor.seek(10_000);
+        press(&mut editor, Control::TakeOut);
+
+        (editor, projector)
+    }
+
+    fn gaps(editor: &VideoEditor) -> &[Stay] {
+        &editor.montage().gaps
+    }
+
+    #[test]
+    fn the_scissors_take_a_piece_out_from_the_playhead_and_bring_it_back() {
+        let (mut editor, _) = with_a_piece_out();
+
+        assert_eq!(gaps(&editor), [Stay { from: 10_000, to: 12_400 }]);
+        assert_eq!(editor.transport().kept.unwrap().0, "Fica com 0:21");
+        assert!(editor.is_on_a_gap());
+
+        editor.key(Key::K, NONE);
+        assert!(gaps(&editor).is_empty() && !editor.is_on_a_gap());
+
+        editor.key(Key::Z, CONTROL);
+        let button = center(&editor, Control::BringBack(0));
+        assert_eq!(editor.control_at(button), Some(Control::BringBack(0)));
+        press(&mut editor, Control::BringBack(0));
+        assert!(gaps(&editor).is_empty() && !editor.is_dragging());
+    }
+
+    #[test]
+    fn a_gap_is_pulled_by_the_blue_ends_around_it_and_shows_the_picture_there() {
+        let (mut editor, projector) = with_a_piece_out();
+        let [start, end] = [Edge::GapStart(0), Edge::GapEnd(0)].map(|edge| center(&editor, Control::Edge(edge)));
+
+        assert!(start.x < editor.layout().x_of(10_000) && end.x > editor.layout().x_of(12_400));
+        assert_eq!(editor.cursor_at(end), Cursor::ResizeHorizontal);
+        editor.press(end, NONE);
+        editor.move_to(sideways(end, 2_000), NONE);
+        assert!(editor.bubble().is_some());
+        editor.release();
+        let to = gaps(&editor)[0].to;
+
+        assert!((14_000..15_000).contains(&to) && editor.at() == to);
+        assert_eq!(projector.asked.borrow().last(), Some(&format!("show {to}")));
+
+        editor.key(Key::Left, NONE);
+        assert_eq!(gaps(&editor)[0], Stay { from: 10_000, to: to - NUDGE });
+
+        editor.key(Key::K, NONE);
+        editor.key(Key::Right, NONE);
+        assert_eq!((gaps(&editor).len(), editor.at()), (0, to));
+    }
+
+    #[test]
+    fn playing_jumps_over_what_was_taken_out() {
+        let (mut editor, projector) = with_a_piece_out();
+        editor.seek(9_000);
+        editor.key(Key::Space, NONE);
+        let played = |projector: &Projector| projector.asked.borrow().last().cloned().unwrap();
+        assert_eq!(played(&projector), format!("play 9000-10000 12400-{LENGTH}"));
+
+        editor.hear(&FilmNews::Ended);
+        assert_eq!((editor.is_playing(), editor.at()), (false, LENGTH));
+
+        editor.seek(11_000);
+        editor.key(Key::Space, NONE);
+        assert_eq!((editor.at(), played(&projector)), (12_400, format!("play 12400-{LENGTH}")));
+    }
+
+    #[test]
+    fn the_scissors_cut_where_the_video_is_playing_and_rest_where_there_is_nothing_to_take() {
+        let (mut editor, _) = editor();
+        assert!(!editor.is_dim(Control::TakeOut));
+        editor.key(Key::Space, NONE);
+        editor.hear(&FilmNews::Shown {
+            at: 6_000,
+            picture: Image { width: 1, height: 1, bgra_pixels: vec![0] },
+        });
+        editor.key(Key::K, NONE);
+
+        assert!(!editor.is_playing());
+        assert_eq!(gaps(&editor), [Stay { from: 6_000, to: 8_400 }]);
+
+        editor.seek(LENGTH);
+        editor.key(Key::K, NONE);
+        assert!(editor.is_dim(Control::TakeOut));
+        assert_eq!(gaps(&editor).len(), 1);
+    }
+
+    #[test]
+    fn a_drawing_made_on_a_gap_also_shows_for_three_seconds_after_it() {
+        let (mut editor, _) = with_a_piece_out();
+        editor.key(Key::T, NONE);
+        editor.press(MIDDLE, NONE);
+
+        assert_eq!(editor.montage().clips[0].stay, Stay { from: 10_000, to: 15_400 });
+    }
+
+    #[test]
+    fn the_gif_limit_counts_only_what_is_kept() {
+        let (mut editor, _) = editor();
+        editor.settle(FilmFacts { length: 64_000, ..editor.footage.facts });
+        assert!(editor.is_dim(Control::Gif));
+
+        editor.seek(10_000);
+        editor.key(Key::K, NONE);
+        assert_eq!(editor.montage().kept_length(), 57_600);
+        assert!(!editor.is_dim(Control::Gif));
     }
 
     #[test]
@@ -2263,7 +2419,7 @@ pub mod tests {
     fn a_gif_or_a_smaller_copy_has_the_cut_and_the_drawings_and_does_not_count_as_the_saved_video() {
         for (ending, name) in [(Control::Gif, "take.gif"), (Control::Shrink, "take (menor).mp4")] {
             let (mut drawn, projector) = with_an_arrow_and_its_projector();
-            let start = center(&drawn, Control::CutStart);
+            let start = center(&drawn, Control::Edge(Edge::CutStart));
             drag(&mut drawn, start, sideways(start, 2_000));
             press(&mut drawn, ending);
 
@@ -2440,7 +2596,7 @@ pub mod tests {
 
         assert!(editor.is_dim(Control::Gif) && projector.orders.borrow().is_empty());
 
-        editor.cut_to(50_000);
+        editor.pull_the_edge(Edge::CutEnd, 50_000);
         press(&mut editor, Control::Gif);
 
         assert_eq!(projector.orders.borrow().len(), 1);
@@ -2468,7 +2624,7 @@ pub mod tests {
 
     fn reopened() -> (VideoEditor, Rc<Projector>) {
         let mut drawn = with_an_arrow();
-        let start = center(&drawn, Control::CutStart);
+        let start = center(&drawn, Control::Edge(Edge::CutStart));
         drag(&mut drawn, start, sideways(start, 2_000));
         press(&mut drawn, Control::Sound);
         drawn.key(Key::S, CONTROL);

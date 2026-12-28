@@ -8,7 +8,7 @@ use crate::domain::{
     elements::Element,
     geometry::{Point, Rect, Size},
     image::Image,
-    montage::{Millis, Montage},
+    montage::{Millis, Montage, Stay},
     picture::Picture,
     private_data::Word,
     qr::QrCode,
@@ -201,7 +201,7 @@ pub enum FilmNews {
 pub trait Film {
     fn news(&self) -> Vec<FilmNews>;
     fn show(&self, at: Millis);
-    fn play(&self, from: Millis, until: Millis);
+    fn play(&self, pieces: Vec<Stay>);
     fn pause(&self);
     fn silence(&self, is_silent: bool);
     fn look_over(&self, pictures: usize, height: i32);

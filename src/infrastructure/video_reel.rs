@@ -98,6 +98,10 @@ impl Reel {
     }
 
     pub fn go_to(&mut self, at: i64) {
+        self.go_to_while(at, || {});
+    }
+
+    pub fn go_to_while(&mut self, at: i64, mut between_pictures: impl FnMut()) {
         if let Some(kept) = self.frames.iter().position(|frame| frame.at <= at && at < frame.ends) {
             self.current = kept;
             return;
@@ -108,7 +112,9 @@ impl Reel {
             self.current = 0;
         }
 
-        while !self.has_reached(at) && self.step() {}
+        while !self.has_reached(at) && self.step() {
+            between_pictures();
+        }
     }
 
     pub fn image(&self) -> Option<(Image, i64)> {

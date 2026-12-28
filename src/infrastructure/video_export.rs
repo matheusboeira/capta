@@ -62,6 +62,13 @@ impl Weight {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Span {
+    from: i64,
+    until: i64,
+    origin: i64,
+}
+
 struct Export<'a> {
     foundation: &'a MediaFoundation,
     order: &'a EditOrder,
@@ -99,7 +106,7 @@ impl Export<'_> {
         weight: Weight,
     ) -> Option<Export<'a>> {
         let mut reel = Reel::open(foundation, &order.video).ok()?;
-        reel.go_to(order.montage.cut.from * UNITS_PER_MILLISECOND);
+        reel.go_to(order.montage.moment_after(0) * UNITS_PER_MILLISECOND);
         let sound = SoundReel::open(foundation, &order.video, weight.sound_bitrate()).ok();
         let sound = sound.filter(|_| !order.is_silent);
 
@@ -123,29 +130,47 @@ impl Export<'_> {
     }
 
     fn write(&mut self, progress: &Progress) -> bool {
-        let cut = self.order.montage.cut;
-        let (from, until) = (cut.from * UNITS_PER_MILLISECOND, cut.to * UNITS_PER_MILLISECOND);
+        let mut written = 0;
+
+        for piece in self.order.montage.kept_from(0) {
+            let span = Span {
+                from: piece.from * UNITS_PER_MILLISECOND,
+                until: piece.to * UNITS_PER_MILLISECOND,
+                origin: (piece.from - written) * UNITS_PER_MILLISECOND,
+            };
+
+            if self.write_piece(span, progress).is_none() || progress.is_stopped() {
+                return false;
+            }
+
+            written += piece.length();
+        }
+
+        self.foundation.finish(&self.tape)
+    }
+
+    fn write_piece(&mut self, span: Span, progress: &Progress) -> Option<()> {
+        let Span { from, until, origin } = span;
+        let length = self.order.montage.kept_length() * UNITS_PER_MILLISECOND;
+        self.reel.go_to(from);
         self.sound.iter().for_each(|sound| _ = sound.go_to(from));
         let mut sounded = from;
 
         while let Some((at, ends)) = self.reel.span().filter(|(at, _)| *at < until && !progress.is_stopped()) {
             let (starts, ends) = (at.max(from), ends.min(until));
 
-            if self.write_picture(starts - from, ends - starts, at / UNITS_PER_MILLISECOND).is_none() {
-                return false;
-            }
-
-            sounded = self.write_sound_until(sounded, ends, (from, until));
-            progress.reach(ends - from, until - from);
+            self.write_picture(starts - origin, ends - starts, at / UNITS_PER_MILLISECOND)?;
+            sounded = self.write_sound_until(sounded, ends, span);
+            progress.reach(ends - origin, length);
 
             if !self.reel.step() {
                 break;
             }
         }
 
-        self.write_sound_until(sounded, until, (from, until));
+        self.write_sound_until(sounded, until, span);
 
-        !progress.is_stopped() && self.foundation.finish(&self.tape)
+        Some(())
     }
 
     fn write_picture(&self, at: i64, duration: i64, shown_at: Millis) -> Option<()> {
@@ -173,7 +198,7 @@ impl Export<'_> {
         Some(packed)
     }
 
-    fn write_sound_until(&self, sounded: i64, ends: i64, (from, until): (i64, i64)) -> i64 {
+    fn write_sound_until(&self, sounded: i64, ends: i64, span: Span) -> i64 {
         let Some(sound) = &self.sound else {
             return ends;
         };
@@ -185,10 +210,10 @@ impl Export<'_> {
                 return i64::MAX;
             };
 
-            let part = part_between(&samples, at, from, until);
+            let part = part_between(&samples, at, span.from, span.until);
             let piece = SoundPiece {
                 samples: part.to_vec(),
-                at: at.max(from) - from,
+                at: at.max(span.from) - span.origin,
                 duration: units_in((part.len() / SOUND_CHANNELS) as u64) as i64,
             };
             reached = at + units_in((samples.len() / SOUND_CHANNELS) as u64) as i64;
@@ -271,7 +296,7 @@ mod tests {
     fn a_cut_video_keeps_its_picture_straight_and_the_drawing_in_its_time() {
         let video = std::env::temp_dir().join("capta-split-test.mp4");
         let shape = Arc::new(Badge::new(Point { x: 100, y: 200 }, 1, PALETTE[0], 100));
-        let montage = Montage { cut: Stay { from: 500, to: 2_500 }, clips: Vec::new() };
+        let montage = Montage { cut: Stay { from: 500, to: 2_500 }, ..Montage::default() };
         let montage = montage.adding(Clip { shape, size: 1, stay: Stay { from: 1_000, to: 2_000 } });
 
         with_media_foundation(|foundation| {
@@ -302,7 +327,7 @@ mod tests {
     fn the_sound_of_a_cut_video_stays_with_its_picture() {
         let video = std::env::temp_dir().join("capta-cut-sound-test.mp4");
         assert!(record_a_white_screen_with_a_tone_after_the_cue(&video));
-        let montage = Montage { cut: Stay { from: 400, to: 2_600 }, clips: Vec::new() };
+        let montage = Montage { cut: Stay { from: 400, to: 2_600 }, ..Montage::default() };
 
         with_media_foundation(|foundation| {
             let edited = cut_out(foundation, &video, montage);
@@ -312,6 +337,30 @@ mod tests {
 
             assert!((5_600_000..=6_400_000).contains(&white) && (white - loud).abs() < 400_000);
             assert!((end - 22_000_000).abs() < 500_000);
+        });
+
+        let _ = std::fs::remove_file(&video);
+    }
+
+    #[test]
+    #[ignore]
+    fn pieces_taken_out_of_the_middle_leave_no_hole_and_the_sound_stays_with_the_picture() {
+        let video = std::env::temp_dir().join("capta-gaps-test.mp4");
+        assert!(record_a_white_screen_with_a_tone_after_the_cue(&video));
+        let gaps = [(200, 400), (700, 1_300), (2_000, 2_500)].map(|(from, to)| Stay { from, to });
+        let montage = Montage { gaps: gaps.to_vec(), ..Montage::whole(3_000) };
+
+        with_media_foundation(|foundation| {
+            let edited = cut_out(foundation, &video, montage);
+            let (white, loud, end) = cues_of(foundation, &edited);
+            let mut reel = Reel::open(foundation, &edited).unwrap();
+            let spans: Vec<(i64, i64)> = std::iter::from_fn(|| reel.step().then(|| reel.span().unwrap())).collect();
+            println!("white {white}, loud {loud}, end of the sound {end}, {} pictures", spans.len());
+            let _ = std::fs::remove_file(&edited);
+
+            assert!((4_600_000..=5_400_000).contains(&white) && (white - loud).abs() < 400_000);
+            assert!((end - 17_000_000).abs() < 500_000 && (spans[spans.len() - 1].1 - 17_000_000).abs() < 500_000);
+            assert!(spans.windows(2).all(|pair| (1..=400_000).contains(&(pair[1].0 - pair[0].0))), "{spans:?}");
         });
 
         let _ = std::fs::remove_file(&video);
@@ -356,7 +405,7 @@ mod tests {
         let share_of_the_recording = |kept: Stay| {
             let shape = Arc::new(Badge::new(Point { x: 100, y: 200 }, 1, PALETTE[0], 100));
             let clip = Clip { shape, size: 1, stay: Stay { from: 0, to: 3_000 } };
-            let montage = Montage { cut: kept, clips: vec![clip] };
+            let montage = Montage { cut: kept, ..Montage::default() }.adding(clip);
             let order = EditOrder { video: video.clone(), montage, is_silent: false };
 
             assert!(with_media_foundation(|foundation| {

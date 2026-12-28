@@ -19,14 +19,15 @@ pub struct KeptEdit {
 
 impl KeptEdit {
     pub fn notes(&self) -> Option<String> {
-        let Stay { from, to } = self.montage.cut;
+        let times = [&[self.montage.cut], self.montage.gaps.as_slice()].concat();
+        let times: Vec<String> = times.into_iter().map(|Stay { from, to }| format!("{from} {to}")).collect();
         let clips: Option<Vec<String>> = self.montage.clips.iter().map(note_of).collect();
         let header = [
             TITLE.to_owned(),
             self.video.to_str()?.to_owned(),
             self.bytes.to_string(),
             SOUNDS[usize::from(self.is_silent)].to_owned(),
-            format!("{from} {to}"),
+            times.join(" "),
         ];
 
         Some(header.into_iter().chain(clips?).collect::<Vec<String>>().join("\n"))
@@ -39,12 +40,26 @@ impl KeptEdit {
         let bytes = lines.next()?.parse().ok()?;
         let sound = lines.next()?;
         let is_silent = SOUNDS.iter().position(|known| *known == sound)? == 1;
-        let (from, to) = lines.next()?.split_once(' ')?;
-        let cut = stay_from(from, to)?;
+        let (cut, gaps) = cut_and_gaps_from(lines.next()?)?;
         let clips = lines.map(clip_from).collect::<Option<Vec<Clip>>>()?;
 
-        Some(KeptEdit { video, bytes, is_silent, montage: Montage { cut, clips } })
+        Some(KeptEdit {
+            video,
+            bytes,
+            is_silent,
+            montage: Montage { cut, gaps, clips },
+        })
     }
+}
+
+fn cut_and_gaps_from(line: &str) -> Option<(Stay, Vec<Stay>)> {
+    let times: Vec<&str> = line.split(' ').collect();
+    let (pairs, left_over) = times.as_chunks::<2>();
+    let stays = pairs.iter().map(|[from, to]| stay_from(from, to)).collect::<Option<Vec<Stay>>>()?;
+    let (cut, gaps) = stays.split_first().filter(|_| left_over.is_empty())?;
+    let is_in_order = gaps.is_sorted_by(|before, after| before.to <= after.from);
+
+    is_in_order.then(|| (*cut, gaps.to_vec()))
 }
 
 fn note_of(clip: &Clip) -> Option<String> {
@@ -108,7 +123,11 @@ mod tests {
             video: "C:\\Vídeos\\Minha gravação.mp4".into(),
             bytes: 5_000_000_000,
             is_silent: true,
-            montage: Montage { cut: Stay { from: 250, to: 9_000 }, clips: clips.collect() },
+            montage: Montage {
+                cut: Stay { from: 250, to: 9_000 },
+                gaps: vec![Stay { from: 1_000, to: 2_000 }, Stay { from: 4_000, to: 4_500 }],
+                clips: clips.collect(),
+            },
         }
     }
 
@@ -121,14 +140,14 @@ mod tests {
         };
 
         assert_eq!((&read.video, read.bytes, read.is_silent), (&kept.video, kept.bytes, kept.is_silent));
-        assert_eq!(read.montage.cut, kept.montage.cut);
+        assert_eq!((read.montage.cut, &read.montage.gaps), (kept.montage.cut, &kept.montage.gaps));
         assert_eq!(described(&read), described(&kept));
         assert_eq!(read.montage.clips.len(), 7);
     }
 
     #[test]
     fn an_edit_that_only_cuts_comes_back_too() {
-        let montage = Montage { clips: Vec::new(), ..edit().montage };
+        let montage = Montage { clips: Vec::new(), gaps: Vec::new(), ..edit().montage };
         let cut = KeptEdit { montage, is_silent: false, ..edit() };
         let read = KeptEdit::from_notes(&cut.notes().unwrap()).unwrap();
 
@@ -149,6 +168,9 @@ mod tests {
             header.into(),
             format!("{header}\n500 100"),
             format!("{header}\n-5 100"),
+            format!("{header}\n0 100 40"),
+            format!("{header}\n0 100 40 30"),
+            format!("{header}\n0 100 40 60 50 70"),
             format!("{header}\n0 100").replace("sound", "loud"),
             format!("{header}\n0 100").replace("10", "ten"),
         ];

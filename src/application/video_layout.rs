@@ -51,8 +51,10 @@ const HEAD_KNOB: i32 = 12;
 const HEAD_KNOB_RISE: i32 = 4;
 const ICON_LEFT: i32 = 19;
 const ICON_SIDE: i32 = 14;
-const STRIP_ICON_TOP: i32 = 36;
+const GAP_BUTTON: i32 = 24;
+const GAP_BUTTON_MARGIN: i32 = 4;
 const LANES_ICON_TOP: i32 = 112;
+const SCISSORS_BUTTON: Rect = Rect { left: 11, top: 34, right: 41, bottom: 64 };
 const SOUND_BUTTON: Rect = Rect { left: 11, top: 68, right: 41, bottom: 98 };
 const LEAST_TICK_GAP: i32 = 80;
 
@@ -380,10 +382,31 @@ impl EditorLayout {
         [Rect { right: frame.left + width, ..frame }, Rect { left: frame.right - width, ..frame }]
     }
 
-    pub fn veils(&self, cut: Stay) -> [Rect; 2] {
-        let covered = self.strip().union(self.wave());
+    fn covered(&self, stay: Stay) -> Rect {
+        Rect {
+            left: self.x_of(stay.from),
+            right: self.x_of(stay.to),
+            ..self.strip().union(self.wave())
+        }
+    }
 
-        [Rect { right: self.x_of(cut.from), ..covered }, Rect { left: self.x_of(cut.to), ..covered }]
+    pub fn veils(&self, kept: &[Stay]) -> Vec<Rect> {
+        let edges = kept.iter().flat_map(|stay| [stay.from, stay.to]);
+        let edges: Vec<Millis> = [0].into_iter().chain(edges).chain([self.length]).collect();
+        let (left_out, _) = edges.as_chunks::<2>();
+
+        left_out.iter().map(|[from, to]| self.covered(Stay { from: *from, to: *to })).collect()
+    }
+
+    pub fn gap_button(&self, gap: Stay) -> Option<Rect> {
+        let room = self.covered(gap);
+        let side = self.px(GAP_BUTTON);
+        let corner = Point {
+            x: room.left + (room.width() - side + 1) / 2,
+            y: self.strip().top + (self.strip().height() - side) / 2,
+        };
+
+        (room.width() >= side + 2 * self.px(GAP_BUTTON_MARGIN)).then(|| self.square(corner, GAP_BUTTON))
     }
 
     pub fn lanes(&self) -> Rect {
@@ -461,20 +484,27 @@ impl EditorLayout {
     }
 
     pub fn sound_button(&self) -> Rect {
+        self.beside_the_tracks(SOUND_BUTTON)
+    }
+
+    pub fn scissors_button(&self) -> Rect {
+        self.beside_the_tracks(SCISSORS_BUTTON)
+    }
+
+    fn beside_the_tracks(&self, button: Rect) -> Rect {
         let corner = Point { x: self.panel().left, y: self.timeline().top };
-        let [from, _, to, _] = SOUND_BUTTON.corners().map(|at| Point { x: self.px(at.x), y: self.px(at.y) });
+        let [from, _, to, _] = button.corners().map(|at| Point { x: self.px(at.x), y: self.px(at.y) });
 
         Rect::spanning(from, to).translated(corner)
     }
 
-    pub fn track_icons(&self) -> [Rect; 2] {
+    pub fn lanes_icon(&self) -> Rect {
         let corner = Point {
             x: self.panel().left + self.px(ICON_LEFT),
-            y: self.timeline().top,
+            y: self.timeline().top + self.px(LANES_ICON_TOP),
         };
 
-        [STRIP_ICON_TOP, LANES_ICON_TOP]
-            .map(|top| self.square(corner.translated(Point { x: 0, y: self.px(top) }), ICON_SIDE))
+        self.square(corner, ICON_SIDE)
     }
 }
 
@@ -509,6 +539,8 @@ mod tests {
         assert_eq!(editor.strip(), rect(108, 619, 1260, 673));
         assert_eq!(editor.wave(), rect(108, 673, 1260, 701));
         assert_eq!(editor.sound_button(), rect(67, 665, 97, 695));
+        assert_eq!(editor.scissors_button(), rect(67, 631, 97, 661));
+        assert_eq!(editor.scissors_button().center().y, editor.strip().center().y);
         assert_eq!(middles([0, 1, 7].map(|index| editor.tool(index))), [63, 103, 343]);
         assert_eq!(middles([0, 2, 6].map(|index| editor.color(TOOLS, index))), [391, 415, 463]);
         assert_eq!(middles([0, 1, 2].map(|index| editor.size_cell(TOOLS, COLORS, index))), [504, 530, 556]);
@@ -532,6 +564,18 @@ mod tests {
 
         assert_eq!(tag(1_000, LENGTH), Some(rect(180, 676, 244, 694)));
         assert_eq!(tag(1_000, 3_000), None);
+    }
+
+    #[test]
+    fn what_is_not_kept_is_veiled_and_a_gap_with_room_has_a_button_in_its_middle() {
+        let editor = layout(1280, 800);
+        let kept = [Stay { from: 0, to: 1_000 }, Stay { from: 3_000, to: 20_000 }];
+        let across = |veil: &Rect| (veil.left, veil.right);
+        let veils: Vec<(i32, i32)> = editor.veils(&kept).iter().map(across).collect();
+
+        assert_eq!(veils, [(108, 108), (156, 252), (1068, 1260)]);
+        assert_eq!(editor.gap_button(Stay { from: 1_000, to: 3_000 }), Some(rect(192, 634, 216, 658)));
+        assert_eq!(editor.gap_button(Stay { from: 1_000, to: 1_600 }), None);
     }
 
     #[test]

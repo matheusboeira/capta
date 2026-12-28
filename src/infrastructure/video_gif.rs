@@ -37,7 +37,7 @@ pub fn export_gif(foundation: &MediaFoundation, order: &EditOrder, target: &Path
 impl GifExport<'_> {
     fn begin<'a>(foundation: &MediaFoundation, order: &'a EditOrder) -> Option<GifExport<'a>> {
         let mut reel = Reel::open(foundation, &order.video).ok()?;
-        reel.go_to(order.montage.cut.from * UNITS_PER_MILLISECOND);
+        reel.go_to(order.montage.moment_after(0) * UNITS_PER_MILLISECOND);
         let size = reel.picture().size;
         let is_doubled = nv12::is_doubled(&reel.packed()?, size);
 
@@ -50,8 +50,8 @@ impl GifExport<'_> {
     }
 
     fn write(mut self, target: &Path, progress: &Progress) -> Option<()> {
-        let cut = self.order.montage.cut;
-        let length = cut.to.min(self.reel.length() / UNITS_PER_MILLISECOND) - cut.from;
+        let montage = self.order.montage.fitted(self.reel.length() / UNITS_PER_MILLISECOND);
+        let length = montage.kept_length();
         let pictures = (length * GIF_FRAMES_PER_SECOND + MILLISECONDS_PER_SECOND - 1) / MILLISECONDS_PER_SECOND;
         let mut gif = GifWriter::new(BufWriter::new(File::create(target).ok()?), self.size()).ok()?;
 
@@ -61,7 +61,7 @@ impl GifExport<'_> {
             }
 
             let at = picture * MILLISECONDS_PER_SECOND / GIF_FRAMES_PER_SECOND;
-            gif.add(self.picture_at(cut.from + at)?.pixels(), hundredths(at)).ok()?;
+            gif.add(self.picture_at(montage.moment_after(at))?.pixels(), hundredths(at)).ok()?;
             progress.reach(at, length);
         }
 
@@ -148,11 +148,37 @@ mod tests {
 
     #[test]
     #[ignore]
+    fn a_gif_jumps_over_the_pieces_taken_out() {
+        let video = std::env::temp_dir().join("capta-gif-gap-test.mp4");
+        let target = video.with_extension("gif");
+        let badge = Arc::new(Badge::new(Point { x: 400, y: 300 }, 1, PALETTE[0], 200));
+        let montage = Montage {
+            cut: Stay { from: 500, to: 2_500 },
+            gaps: vec![Stay { from: 1_200, to: 1_800 }],
+            clips: vec![Clip { shape: badge, size: 1, stay: Stay { from: 1_000, to: 2_000 } }],
+        };
+        let order = EditOrder { video: video.clone(), montage, is_silent: true };
+
+        with_media_foundation(|foundation| {
+            record_a_gray_screen(foundation, &video);
+            assert!(export_gif(foundation, &order, &target, &Progress::default()));
+        });
+
+        let gif = std::fs::read(&target).unwrap();
+        let _ = [&video, &target].map(std::fs::remove_file);
+        let delays: Vec<u32> = played(&gif).1.iter().map(|picture| picture.delay).collect();
+
+        assert_eq!((delays.len(), delays.iter().sum::<u32>()), (3, 140));
+        assert!((50..=54).contains(&delays[0]) && (38..=42).contains(&delays[1]), "{delays:?}");
+    }
+
+    #[test]
+    #[ignore]
     fn a_gif_has_the_cut_and_the_drawings_of_the_edit_and_is_960_pixels_wide() {
         let video = std::env::temp_dir().join("capta-gif-test.mp4");
         let target = video.with_extension("gif");
         let badge = Arc::new(Badge::new(Point { x: 400, y: 300 }, 1, PALETTE[0], 200));
-        let montage = Montage { cut: Stay { from: 500, to: 2_500 }, clips: Vec::new() };
+        let montage = Montage { cut: Stay { from: 500, to: 2_500 }, ..Montage::default() };
         let montage = montage.adding(Clip { shape: badge, size: 1, stay: Stay { from: 1_000, to: 2_000 } });
         let order = EditOrder { video: video.clone(), montage, is_silent: true };
 

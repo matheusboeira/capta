@@ -288,11 +288,12 @@ impl EditingWindow {
         self.areas_of_the_playhead().into_iter().for_each(|area| repaint_now(window, area));
     }
 
-    fn areas_of_the_playhead(&self) -> [Rect; 3] {
+    fn areas_of_the_playhead(&self) -> [Rect; 4] {
         let [now, total] = self.editor.borrow().transport().clock;
         let head = self.head_area();
+        let scissors = self.editor.borrow().layout().scissors_button();
 
-        [now.1.union(total.1).inflated(HEAD_REACH), self.head.replace(head), head]
+        [now.1.union(total.1).inflated(HEAD_REACH), self.head.replace(head), head, scissors]
     }
 
     fn head_area(&self) -> Rect {
@@ -929,6 +930,12 @@ pub mod tests {
         assert_eq!(editing.editor.borrow().bars().len(), 2);
         assert!(editing.editor.borrow().has_unsaved_changes());
 
+        let halfway = editing.editor.borrow().layout().ruler().center();
+        click(window, halfway);
+        editing.editor.borrow_mut().key(Key::K, Modifiers::default());
+        let gaps = editing.editor.borrow().montage().gaps.clone();
+        assert_eq!(gaps.len(), 1);
+
         click(window, place(Control::Save));
         pump_until(|| editing.editor.borrow().told_file().is_some());
         let edited = folder.join("take (editado).mp4");
@@ -941,6 +948,7 @@ pub mod tests {
         let window = opened_again(&edited);
         let editing = window_state::state_of::<EditingWindow>(window).unwrap();
         assert_eq!(described(editing), saved);
+        assert_eq!(editing.editor.borrow().montage().gaps, gaps);
         assert_eq!(editing.editor.borrow().name(), "take.mp4");
         assert!(!editing.editor.borrow().has_unsaved_changes());
         unsafe { DestroyWindow(window) }.unwrap();
@@ -1121,6 +1129,9 @@ pub mod tests {
         let end = editing.editor.borrow().picked_grips()[1].center();
         assert_a_drag_repaints_enough(editing, window, end, aslant);
         assert_a_drag_repaints_enough(editing, window, place_of(editing, Control::BarEnd(0)), along);
+        assert_a_drag_repaints_enough(editing, window, layout.ruler().center(), along);
+        editing.editor.borrow_mut().key(Key::K, Modifiers::default());
+        assert!(editing.editor.borrow().is_on_a_gap());
         assert_a_drag_repaints_enough(editing, window, layout.ruler().center(), along);
         editing.editor.borrow_mut().key(Key::V, Modifiers::default());
         click(window, drawn);
