@@ -78,6 +78,7 @@ pub enum Control {
     Play,
     Whole,
     Copy,
+    Shrink,
     Gif,
     Save,
     Sound,
@@ -109,7 +110,14 @@ pub enum Reaction {
 pub enum Purpose {
     Save,
     Copy,
+    Smaller,
     Gif,
+}
+
+impl Purpose {
+    pub fn keeps_the_edit(self) -> bool {
+        matches!(self, Purpose::Save | Purpose::Copy)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -570,6 +578,7 @@ impl VideoEditor {
             hint,
             picked: self.picked_clip().map(|clip| self.words_about(clip)),
             copy: words.copy,
+            shrink: self.texts.shrink,
             gif: words.make_gif,
         };
         let lettering = Lettering {
@@ -652,7 +661,7 @@ impl VideoEditor {
             Control::Undo => !self.history.can_undo(),
             Control::Redo => !self.history.can_redo(),
             Control::Sound => !self.has_sound(),
-            Control::Copy | Control::Gif | Control::Save if self.rendering.is_some() => {
+            Control::Copy | Control::Shrink | Control::Gif | Control::Save if self.rendering.is_some() => {
                 self.progress_of(control).is_none()
             }
             Control::Gif => !fits_a_gif(self.montage().cut.length()),
@@ -667,6 +676,7 @@ impl VideoEditor {
         let row = [
             (Control::Play, transport.play),
             (Control::Copy, transport.copy.1),
+            (Control::Shrink, transport.shrink.1),
             (Control::Gif, transport.gif.1),
             (Control::Save, transport.save),
             (Control::Sound, self.layout.sound_button()),
@@ -731,7 +741,9 @@ impl VideoEditor {
 
         match control {
             None | Some(Control::Minimize | Control::Maximize | Control::Close) => Cursor::Arrow,
-            Some(ending @ (Control::Copy | Control::Gif | Control::Save)) if self.is_dim(ending) => Cursor::Arrow,
+            Some(ending @ (Control::Copy | Control::Shrink | Control::Gif | Control::Save)) if self.is_dim(ending) => {
+                Cursor::Arrow
+            }
             Some(Control::Picture) => [Cursor::Arrow, Cursor::Crosshair][usize::from(self.tool.is_some())],
             Some(Control::CutStart | Control::CutEnd | Control::BarStart(_) | Control::BarEnd(_)) => {
                 Cursor::ResizeHorizontal
@@ -787,6 +799,7 @@ impl VideoEditor {
             Control::Play => Some(words.play[usize::from(self.is_playing)]),
             ending if self.progress_of(ending).is_some() => Some(words.cancel),
             Control::Copy => Some(texts.copy),
+            Control::Shrink => Some(words.shrink_tip),
             Control::Gif => Some(texts.gif_hints[usize::from(!self.is_dim(Control::Gif))][0]),
             Control::Save => Some(texts.save),
             Control::Sound if !self.has_sound() => Some(words.no_sound),
@@ -850,7 +863,7 @@ impl VideoEditor {
             Control::SaveAndClose => self.save_and_close(),
             Control::Whole => self.show_in_the_whole_video(),
             ending if self.progress_of(ending).is_some() => self.stop_rendering(),
-            ending @ (Control::Copy | Control::Gif | Control::Save) => self.render(ending),
+            ending @ (Control::Copy | Control::Shrink | Control::Gif | Control::Save) => self.render(ending),
             Control::Sound => self.switch_the_sound(),
             Control::Picture => return self.press_picture(self.layout.on_the_video(at), modifiers),
             _ => self.grab(control, at),
@@ -1490,6 +1503,7 @@ impl VideoEditor {
         };
         let job = match (purpose, self.file_already_there(purpose)) {
             (Purpose::Gif, _) => self.studio.render_gif(order),
+            (Purpose::Smaller, _) => self.studio.render_smaller(order),
             (_, Some(file)) => Box::new(Ready(file)),
             (_, None) => self.studio.render(order),
         };
@@ -1541,17 +1555,24 @@ impl VideoEditor {
                 self.rendering = Some(Rendering { done, ..rendering });
                 Outcome::Pending
             }
-            Shrinking::Done(file) if purpose == Purpose::Gif => Outcome::Finished { file, purpose },
+            Shrinking::Done(file) if !purpose.keeps_the_edit() => Outcome::Finished { file, purpose },
             Shrinking::Done(file) => {
                 self.rendered = Some(Rendered { file: file.clone(), ..rendering.rendered });
                 Outcome::Finished { file, purpose }
             }
             Shrinking::Failed => {
-                let told = [self.texts.video_editor.not_saved, self.texts.not_made[1]];
                 self.closes_once_saved = false;
-                self.notice = Some(Notice::Failure(told[usize::from(purpose == Purpose::Gif)].into()));
+                self.notice = Some(Notice::Failure(self.words_of_failure(purpose).into()));
                 Outcome::Failed
             }
+        }
+    }
+
+    fn words_of_failure(&self, purpose: Purpose) -> &'static str {
+        match purpose {
+            Purpose::Save | Purpose::Copy => self.texts.video_editor.not_saved,
+            Purpose::Smaller => self.texts.not_made[0],
+            Purpose::Gif => self.texts.not_made[1],
         }
     }
 
@@ -1616,6 +1637,7 @@ fn number_in(words: &str) -> Option<usize> {
 fn purpose_of(ending: Control) -> Option<Purpose> {
     match ending {
         Control::Copy => Some(Purpose::Copy),
+        Control::Shrink => Some(Purpose::Smaller),
         Control::Gif => Some(Purpose::Gif),
         Control::Save => Some(Purpose::Save),
         _ => None,
@@ -1706,6 +1728,12 @@ pub mod tests {
             self.0.orders.borrow_mut().push(order);
 
             Box::new(Ready("C:\\Videos\\Screen Recordings\\take (editado).mp4".into()))
+        }
+
+        fn render_smaller(&self, order: EditOrder) -> Box<dyn ShrinkJob> {
+            self.0.orders.borrow_mut().push(order);
+
+            Box::new(Ready("C:\\Videos\\Screen Recordings\\take (menor).mp4".into()))
         }
 
         fn render_gif(&self, order: EditOrder) -> Box<dyn ShrinkJob> {
@@ -2232,25 +2260,45 @@ pub mod tests {
     }
 
     #[test]
-    fn a_gif_has_the_cut_and_the_drawings_and_does_not_count_as_the_saved_video() {
-        let (mut drawn, projector) = with_an_arrow_and_its_projector();
-        let start = center(&drawn, Control::CutStart);
-        drag(&mut drawn, start, sideways(start, 2_000));
-        press(&mut drawn, Control::Gif);
+    fn a_gif_or_a_smaller_copy_has_the_cut_and_the_drawings_and_does_not_count_as_the_saved_video() {
+        for (ending, name) in [(Control::Gif, "take.gif"), (Control::Shrink, "take (menor).mp4")] {
+            let (mut drawn, projector) = with_an_arrow_and_its_projector();
+            let start = center(&drawn, Control::CutStart);
+            drag(&mut drawn, start, sideways(start, 2_000));
+            press(&mut drawn, ending);
 
-        assert_eq!([Control::Gif, Control::Save].map(|ending| drawn.progress_of(ending)), [Some(0.0), None]);
+            assert_eq!([ending, Control::Save].map(|ending| drawn.progress_of(ending)), [Some(0.0), None]);
 
-        let Outcome::Finished { file, purpose } = drawn.check_the_rendering() else {
-            panic!("the job was finished");
-        };
+            let Outcome::Finished { file, purpose } = drawn.check_the_rendering() else {
+                panic!("the job was finished");
+            };
 
-        drawn.tell_finished(&file, purpose);
-        let order = &projector.orders.borrow()[0].montage;
+            drawn.tell_finished(&file, purpose);
+            let order = &projector.orders.borrow()[0].montage;
 
-        assert_eq!((order.cut, order.clips.len()), (drawn.montage().cut, 1));
-        assert_eq!((purpose, told(&drawn).as_str()), (Purpose::Gif, "Copiado e salvo em Screen Recordings: take.gif"));
-        assert!(!drawn.is_rendering() && !drawn.is_dim(Control::Save));
-        assert!(drawn.has_unsaved_changes() && drawn.rendered_edit().is_none());
+            assert_eq!((order.cut, order.clips.len()), (drawn.montage().cut, 1));
+            assert_eq!(told(&drawn), format!("Copiado e salvo em Screen Recordings: {name}"));
+            assert!(!drawn.is_rendering() && !drawn.is_dim(Control::Save));
+            assert!(drawn.has_unsaved_changes() && drawn.rendered_edit().is_none());
+        }
+    }
+
+    #[test]
+    fn a_copy_that_could_not_be_made_says_which_one() {
+        let endings = [
+            (Control::Copy, "Não foi possível salvar o vídeo"),
+            (Control::Shrink, "Não foi possível comprimir"),
+            (Control::Gif, "Não foi possível fazer o GIF"),
+        ];
+
+        for (ending, words) in endings {
+            let mut editor = with_an_arrow();
+            press(&mut editor, ending);
+            editor.rendering.as_mut().unwrap().job = Box::new(Broken);
+
+            assert_eq!(editor.check_the_rendering(), Outcome::Failed);
+            assert_eq!(editor.notice.as_ref(), Some(&Notice::Failure(words.into())));
+        }
     }
 
     fn told(editor: &VideoEditor) -> String {
@@ -2299,7 +2347,8 @@ pub mod tests {
         let at = center(&editor, Control::Copy);
 
         assert_eq!(editor.progress_of(Control::Copy).map(percent_of), Some("42%".into()));
-        assert!(editor.is_dim(Control::Gif) && editor.is_dim(Control::Save) && !editor.is_dim(Control::Copy));
+        assert!([Control::Shrink, Control::Gif, Control::Save].iter().all(|ending| editor.is_dim(*ending)));
+        assert!(!editor.is_dim(Control::Copy));
         assert!(editor.takes_one_press_at(at) && !editor.takes_one_press_at(center(&editor, Control::Save)));
 
         press(&mut editor, Control::Save);

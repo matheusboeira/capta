@@ -178,6 +178,7 @@ pub trait VideoStudio {
     fn facts_of(&self, video: &Path) -> Option<FilmFacts>;
     fn open(&self, video: &Path, wake: Wake) -> Box<dyn Film>;
     fn render(&self, order: EditOrder) -> Box<dyn ShrinkJob>;
+    fn render_smaller(&self, order: EditOrder) -> Box<dyn ShrinkJob>;
     fn render_gif(&self, order: EditOrder) -> Box<dyn ShrinkJob>;
 }
 

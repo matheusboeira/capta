@@ -14,8 +14,8 @@ use crate::{
         geometry::{Point, Rect},
         image::Image,
         montage::{Clip, INK_REACH, Millis},
-        settings::Settings,
-        sound::{SOUND_BITRATE, SOUND_CHANNELS, part_between, units_in},
+        settings::{Original, Settings, VideoPlan},
+        sound::{SMALLER_SOUND_BITRATE, SOUND_BITRATE, SOUND_CHANNELS, part_between, units_in},
     },
 };
 
@@ -39,6 +39,29 @@ pub fn drawn_over(picture: &Image, area: Rect, clips: &[&Clip], fonts: &Fonts) -
     Some(drawn)
 }
 
+#[derive(Clone, Copy)]
+enum Weight {
+    Recording,
+    Smaller,
+}
+
+impl Weight {
+    fn sound_bitrate(self) -> u32 {
+        [SOUND_BITRATE, SMALLER_SOUND_BITRATE][self as usize]
+    }
+
+    fn plan(self, settings: &Settings, reel: &Reel, original: Original) -> VideoPlan {
+        let picture = reel.picture();
+        let is_doubled = || reel.packed().is_some_and(|packed| nv12::is_doubled(&packed, picture.size));
+
+        match self {
+            Weight::Smaller => settings.smaller_video_plan(picture.size, picture.frames_per_second, original),
+            Weight::Recording if is_doubled() => settings.doubled_video_plan(picture.size, picture.frames_per_second),
+            Weight::Recording => settings.video_plan(picture.size, picture.frames_per_second),
+        }
+    }
+}
+
 struct Export<'a> {
     foundation: &'a MediaFoundation,
     order: &'a EditOrder,
@@ -54,7 +77,18 @@ pub fn export(
     target: &Path,
     progress: &Progress,
 ) -> bool {
-    Export::begin(foundation, (order, settings), target).is_some_and(|mut export| export.write(progress))
+    Export::begin(foundation, (order, settings), target, Weight::Recording)
+        .is_some_and(|mut export| export.write(progress))
+}
+
+pub fn export_smaller(
+    foundation: &MediaFoundation,
+    (order, settings): (&EditOrder, &Settings),
+    target: &Path,
+    progress: &Progress,
+) -> bool {
+    Export::begin(foundation, (order, settings), target, Weight::Smaller)
+        .is_some_and(|mut export| export.write(progress))
 }
 
 impl Export<'_> {
@@ -62,18 +96,20 @@ impl Export<'_> {
         foundation: &'a MediaFoundation,
         (order, settings): (&'a EditOrder, &Settings),
         target: &Path,
+        weight: Weight,
     ) -> Option<Export<'a>> {
         let mut reel = Reel::open(foundation, &order.video).ok()?;
         reel.go_to(order.montage.cut.from * UNITS_PER_MILLISECOND);
-        let sound = SoundReel::open(foundation, &order.video, SOUND_BITRATE).ok().filter(|_| !order.is_silent);
-        let picture = reel.picture();
-        let is_doubled = reel.packed().is_some_and(|packed| nv12::is_doubled(&packed, picture.size));
+        let sound = SoundReel::open(foundation, &order.video, weight.sound_bitrate()).ok();
+        let sound = sound.filter(|_| !order.is_silent);
 
-        let plan = match is_doubled {
-            true => settings.doubled_video_plan(picture.size, picture.frames_per_second),
-            false => settings.video_plan(picture.size, picture.frames_per_second),
+        let original = Original {
+            bytes: std::fs::metadata(&order.video).map_or(0, |file| file.len()),
+            length: Duration::from_nanos(reel.length() as u64 * NANOSECONDS_PER_UNIT),
+            has_sound: sound.is_some(),
         };
 
+        let plan = weight.plan(settings, &reel, original);
         let tape = foundation.start_quick_tape(plan, target, sound.as_ref().map(|sound| &sound.types))?;
 
         Some(Export {
@@ -182,6 +218,7 @@ mod tests {
 
     const ODD: Size = Size { width: 650, height: 398 };
     const SPLIT: usize = 325;
+    const BAND_HEIGHT: i32 = 8;
 
     fn split_screen() -> Vec<u32> {
         let row = (0..ODD.width as usize).map(|x| [0xFF00_0000, 0xFFFF_FFFF][usize::from(x >= SPLIT)]);
@@ -278,6 +315,74 @@ mod tests {
         });
 
         let _ = std::fs::remove_file(&video);
+    }
+
+    fn noise(seed: u32, length: usize) -> Vec<u8> {
+        let next = |last: &u32| Some(last.wrapping_mul(1_664_525).wrapping_add(1_013_904_223));
+
+        std::iter::successors(Some(seed), next).map(|number| (number >> 24) as u8).take(length).collect()
+    }
+
+    fn gray_with_a_moving_band(frame: u32) -> Vec<u8> {
+        let mut picture = vec![0x80; (ODD.width * ODD.height * 3 / 2) as usize];
+        let band = noise(frame, (ODD.width * BAND_HEIGHT) as usize);
+        let top = (ODD.width * (frame as i32 * 2 + 20)) as usize;
+        picture[top..top + band.len()].copy_from_slice(&band);
+
+        picture
+    }
+
+    fn record_a_moving_band(foundation: &MediaFoundation, video: &Path) {
+        let plan = Settings::default().video_plan(ODD, 30);
+        let tape = foundation.start_quick_tape(plan, video, None).unwrap();
+
+        for frame in 0..90 {
+            let shot = Shot {
+                pixels: gray_with_a_moving_band(frame),
+                at: Duration::from_millis(u64::from(frame) * 1_000 / 30),
+            };
+            foundation.write_frame(&tape, &shot, 333_333).unwrap();
+        }
+
+        assert!(foundation.finish(&tape));
+    }
+
+    #[test]
+    #[ignore]
+    fn a_smaller_copy_takes_its_share_of_the_part_kept_and_has_the_drawings() {
+        let video = std::env::temp_dir().join("capta-smaller-test.mp4");
+        let target = video.with_extension("smaller.mp4");
+        let bytes = |file: &Path| std::fs::metadata(file).unwrap().len();
+        let share_of_the_recording = |kept: Stay| {
+            let shape = Arc::new(Badge::new(Point { x: 100, y: 200 }, 1, PALETTE[0], 100));
+            let clip = Clip { shape, size: 1, stay: Stay { from: 0, to: 3_000 } };
+            let montage = Montage { cut: kept, clips: vec![clip] };
+            let order = EditOrder { video: video.clone(), montage, is_silent: false };
+
+            assert!(with_media_foundation(|foundation| {
+                export_smaller(foundation, (&order, &Settings::default()), &target, &Progress::default())
+            }));
+
+            bytes(&target) * 100 / bytes(&video)
+        };
+
+        with_media_foundation(|foundation| record_a_moving_band(foundation, &video));
+        let shares = [Stay { from: 0, to: 3_000 }, Stay { from: 1_000, to: 2_000 }].map(share_of_the_recording);
+        println!("share of the whole {}%, of a third of it {}%", shares[0], shares[1]);
+
+        with_media_foundation(|foundation| {
+            let mut reel = Reel::open(foundation, &target).unwrap();
+            reel.go_to(500 * UNITS_PER_MILLISECOND);
+            let (picture, _) = reel.image().unwrap();
+            let badge = picture.bgra_pixels[(200 * ODD.width + 135) as usize];
+
+            assert!((950..=1_050).contains(&(reel.length() / UNITS_PER_MILLISECOND)));
+            assert!(badge >> 16 & 0xFF > 0xB0 && badge >> 8 & 0xFF < 0x70, "{badge:08X}");
+        });
+
+        let _ = [&video, &target].map(std::fs::remove_file);
+
+        assert!((35..=65).contains(&shares[0]) && (10..=25).contains(&shares[1]), "{shares:?}");
     }
 
     fn record(foundation: &MediaFoundation, size: Size, pixel: u32, starts: &[u64]) -> PathBuf {

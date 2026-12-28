@@ -40,7 +40,7 @@ use super::{
     library::{Library, made},
     nv12, screenshots,
     sound_capture::SoundCapture,
-    video_export::export,
+    video_export::{export, export_smaller},
     video_gif::export_gif,
 };
 use crate::{
@@ -148,6 +148,18 @@ impl VideoStudio for VideoFiles {
         Box::new(RenderJob::start(
             path,
             Box::new(move |foundation, target, progress| export(foundation, (&order, &settings), target, progress)),
+        ))
+    }
+
+    fn render_smaller(&self, order: EditOrder) -> Box<dyn ShrinkJob> {
+        let settings = self.settings.load();
+        let path = path_beside(&order.video, texts(settings.language).smaller_suffix, EXTENSION);
+
+        Box::new(RenderJob::start(
+            path,
+            Box::new(move |foundation, target, progress| {
+                export_smaller(foundation, (&order, &settings), target, progress)
+            }),
         ))
     }
 

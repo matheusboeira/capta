@@ -520,7 +520,7 @@ impl EditingWindow {
         let outcome = self.editor.borrow_mut().check_the_rendering();
 
         if let Outcome::Finished { file, purpose } = &outcome {
-            if *purpose != Purpose::Gif {
+            if purpose.keeps_the_edit() {
                 self.remember_the_edit(file);
             }
 

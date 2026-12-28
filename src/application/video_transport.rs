@@ -14,6 +14,7 @@ const LEFT: i32 = 14;
 const PLAY: i32 = 32;
 const DIVIDER: Size = Size { width: 1, height: 18 };
 const FIELD: Size = Size { width: 150, height: 28 };
+const LEAST_FIELD: i32 = 40;
 const FIELD_PADDING: i32 = 9;
 const WHOLE_HEIGHT: i32 = 28;
 const WHOLE_PADDING: i32 = 12;
@@ -38,6 +39,7 @@ pub struct TransportWords {
     pub hint: &'static str,
     pub picked: Option<PickedWords>,
     pub copy: &'static str,
+    pub shrink: &'static str,
     pub gif: &'static str,
 }
 
@@ -58,6 +60,7 @@ pub struct Transport {
     pub hint: Option<Piece>,
     pub picked: Option<PickedPieces>,
     pub copy: Piece,
+    pub shrink: Piece,
     pub gif: Piece,
     pub save: Rect,
 }
@@ -108,18 +111,21 @@ impl Row<'_> {
         (text, area)
     }
 
-    fn least_width(&self, words: &PickedWords) -> i32 {
+    fn whole_width(&self, words: &PickedWords) -> i32 {
         let name = self.lettering.strong.measure(&words.name, self.text(TEXT)).width + self.px(PICKED_GAP);
         let field = [0, self.px(FIELD.width + PICKED_GAP)][usize::from(words.has_field)];
+        let stay = self.wide(&words.stay, TEXT) + self.px(PICKED_GAP);
 
-        name + field + self.wide(words.whole, TEXT) + 2 * self.px(WHOLE_PADDING)
+        name + field + stay + self.wide(words.whole, TEXT) + 2 * self.px(WHOLE_PADDING)
     }
 
     fn picked(&mut self, words: PickedWords, end: i32) -> PickedPieces {
         let width = self.lettering.strong.measure(&words.name, self.text(TEXT)).width;
         let name = self.take(width, self.px(FIELD.height), PICKED_GAP);
-        let field = words.has_field.then(|| self.take(self.px(FIELD.width), self.px(FIELD.height), PICKED_GAP));
         let whole = self.wide(words.whole, TEXT) + 2 * self.px(WHOLE_PADDING);
+        let left_for_the_field = end - self.next - self.px(PICKED_GAP) - whole;
+        let field_width = left_for_the_field.clamp(self.px(LEAST_FIELD), self.px(FIELD.width));
+        let field = words.has_field.then(|| self.take(field_width, self.px(FIELD.height), PICKED_GAP));
         let has_room = self.next + self.wide(&words.stay, TEXT) + self.px(PICKED_GAP) + whole <= end;
         let stay = has_room.then(|| self.words(words.stay, TEXT, PICKED_GAP));
 
@@ -143,10 +149,10 @@ impl Transport {
         let [now, total] = words.clock;
         let clock = [row.words(now, CLOCK_TEXT, 0), row.words(total, CLOCK_TEXT, GAP)];
         let divider = row.take(row.px(DIVIDER.width).max(1), row.px(DIVIDER.height), GAP);
-        let [copy, gif, save] = endings(&row, [words.copy, words.gif]);
+        let [copy, shrink, gif, save] = endings(&row, [words.copy, words.shrink, words.gif]);
         let end = copy.left - row.px(GAP);
-        let least = words.picked.as_ref().map_or(0, |picked| row.least_width(picked));
-        let fits_with = |kept: &String| row.next + row.wide(kept, HINT_TEXT) + row.px(GAP) + least <= end;
+        let picked_width = words.picked.as_ref().map_or(0, |picked| row.whole_width(picked));
+        let fits_with = |kept: &String| row.next + row.wide(kept, HINT_TEXT) + row.px(GAP) + picked_width <= end;
         let kept = words.kept.filter(fits_with).map(|kept| row.words(kept, HINT_TEXT, GAP));
         let fits = row.next + row.wide(words.hint, HINT_TEXT) <= end;
         let has_hint = fits && words.picked.is_none();
@@ -159,13 +165,14 @@ impl Transport {
             hint: has_hint.then(|| row.words(words.hint.into(), HINT_TEXT, 0)),
             picked: words.picked.map(|picked| row.picked(picked, end)),
             copy: (words.copy.into(), copy),
+            shrink: (words.shrink.into(), shrink),
             gif: (words.gif.into(), gif),
             save,
         }
     }
 }
 
-fn endings(row: &Row, [copy, gif]: [&str; 2]) -> [Rect; 3] {
+fn endings(row: &Row, [copy, shrink, gif]: [&str; 3]) -> [Rect; 4] {
     let transport = row.layout.transport();
     let height = row.px(BUTTON_HEIGHT);
     let top = transport.center().y - height / 2;
@@ -185,8 +192,9 @@ fn endings(row: &Row, [copy, gif]: [&str; 2]) -> [Rect; 3] {
         }
     };
     let gif = before(save, gif, 2 * BUTTON_PADDING);
+    let shrink = before(gif, shrink, 2 * BUTTON_PADDING);
 
-    [before(gif, copy, 2 * BUTTON_PADDING + BUTTON_ICON + BUTTON_ICON_GAP), gif, save]
+    [before(shrink, copy, 2 * BUTTON_PADDING + BUTTON_ICON + BUTTON_ICON_GAP), shrink, gif, save]
 }
 
 pub fn words_and_cancel(layout: &EditorLayout, button: Rect, words_width: i32) -> [Rect; 2] {
@@ -241,6 +249,10 @@ mod tests {
     }
 
     fn transport(width: i32, picked: Option<&str>) -> Transport {
+        transport_at(width, picked, ["0:16", " / 0:24"])
+    }
+
+    fn transport_at(width: i32, picked: Option<&str>, clock: [&str; 2]) -> Transport {
         let layout = EditorLayout {
             window: Size { width, height: 800 },
             scale: Scale::from_dpi(96),
@@ -249,7 +261,7 @@ mod tests {
         };
 
         let words = TransportWords {
-            clock: ["0:16".into(), " / 0:24".into()],
+            clock: clock.map(String::from),
             kept: Some("Fica com 0:21".into()),
             hint: "Puxe as pontas azuis para cortar o começo e o fim.",
             picked: picked.map(|name| PickedWords {
@@ -259,6 +271,7 @@ mod tests {
                 whole: "Mostrar no vídeo todo",
             }),
             copy: "Copiar",
+            shrink: "Comprimir",
             gif: "Criar GIF",
         };
 
@@ -269,24 +282,41 @@ mod tests {
     fn the_row_starts_at_the_play_button_and_ends_at_the_save_button() {
         let row = transport(1280, None);
 
-        let gif = row.gif.1;
+        let (shrink, gif) = (row.shrink.1, row.gif.1);
 
         assert_eq!([row.play.left, row.clock[0].1.left], [70, 114]);
         assert_eq!([row.save.left, row.save.right], [1118, 1260]);
-        assert_eq!([gif.left, gif.right, row.copy.1.right], [1018, 1106, 1006]);
+        assert_eq!([gif.left, gif.right], [1018, 1106]);
+        assert_eq!([shrink.left, shrink.right, row.copy.1.right], [918, 1006, 906]);
         assert!(row.hint.is_some() && row.picked.is_none());
     }
 
     #[test]
     fn a_narrow_window_drops_the_words_and_never_runs_under_the_copy_button() {
-        let (wide, narrow) = (transport(1280, Some("Texto")), transport(980, Some("Texto")));
+        let [widest, wide, narrow] = [1400, 1280, 980].map(|width| transport(width, Some("Texto")));
         let end = |row: &Transport| row.picked.as_ref().unwrap().whole.1.right;
+        let says_when = |row: &Transport| row.picked.as_ref().unwrap().stay.is_some();
 
-        assert!(wide.kept.is_some() && narrow.kept.is_none());
-        assert!(wide.picked.as_ref().unwrap().stay.is_some());
-        assert!(narrow.picked.as_ref().unwrap().stay.is_none());
-        assert!(end(&narrow) <= narrow.copy.1.left && end(&wide) <= wide.copy.1.left);
+        assert_eq!([&widest, &wide, &narrow].map(|row| row.kept.is_some()), [true, false, false]);
+        assert_eq!([&widest, &wide, &narrow].map(says_when), [true, true, false]);
+        assert!([widest, wide, narrow].iter().all(|row| end(row) <= row.copy.1.left));
         assert!(transport(900, None).hint.is_none());
+    }
+
+    #[test]
+    fn the_field_gets_narrower_before_it_pushes_the_words_under_the_copy_button() {
+        for clock in [["0:16", " / 0:24"], ["1:12:16", " / 1:12:24"]] {
+            let widths = [1280, 980].map(|width| {
+                let row = transport_at(width, Some("Texto"), clock);
+                let picked = row.picked.unwrap();
+                assert!(picked.whole.1.right <= row.copy.1.left, "{width} {clock:?}");
+
+                picked.field.unwrap().width()
+            });
+
+            assert_eq!(widths[0], 150);
+            assert!((40..150).contains(&widths[1]), "{widths:?}");
+        }
     }
 
     #[test]

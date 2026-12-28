@@ -627,19 +627,30 @@ impl VideoPainter {
     }
 
     fn paint_endings(&self, brush: &mut Brush, editor: &VideoEditor, row: &Transport) {
-        let (copy, gif) = (&row.copy, &row.gif);
+        let copy = &row.copy;
         let text = self.plain(BUTTON_TEXT, self.colors.text);
         let save = (editor.texts().video_editor.save, row.save);
         let save_fill = [SAVE_FILL, SAVE_HOVER][usize::from(editor.hovered() == Some(Control::Save))];
 
         self.paint_button(brush, copy.1, self.quiet(editor, Control::Copy));
         self.paint_words_with(brush, editor, icons::COPY, (&copy.0, copy.1), text);
-        self.paint_button(brush, gif.1, self.quiet(editor, Control::Gif));
-        brush.middle(text, &gif.0, gif.1);
+
+        for (ending, (words, area)) in [(Control::Shrink, &row.shrink), (Control::Gif, &row.gif)] {
+            self.paint_button(brush, *area, self.quiet(editor, ending));
+            brush.middle(text, words, *area);
+        }
+
         self.paint_button(brush, save.1, [save_fill, BLUE]);
         self.paint_words_with(brush, editor, icons::SAVE, save, self.plain(BUTTON_TEXT, WHITE));
 
-        for (ending, area) in [(Control::Copy, copy.1), (Control::Gif, gif.1), (Control::Save, save.1)] {
+        let endings = [
+            (Control::Copy, copy.1),
+            (Control::Shrink, row.shrink.1),
+            (Control::Gif, row.gif.1),
+            (Control::Save, save.1),
+        ];
+
+        for (ending, area) in endings {
             self.paint_progress(brush, editor, ending, area);
             self.dim(brush, editor.is_dim(ending), area);
         }
