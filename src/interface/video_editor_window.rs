@@ -486,7 +486,10 @@ impl EditingWindow {
                 self.refresh(window)
             }
             Reaction::ShowInFolder => {
-                let _ = self.editor.borrow().told_file().map(explorer::select_in_folder);
+                if let Some(file) = self.editor.borrow().told_file() {
+                    explorer::select_in_folder(file);
+                }
+
                 HANDLED
             }
             Reaction::TakeColor(at) => self.take_a_color(window, at),

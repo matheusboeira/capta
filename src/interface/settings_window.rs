@@ -223,7 +223,7 @@ impl Content for SettingsWindow {
             Control::FreePrintScreen => explorer::open_print_screen_setting(),
             Control::ShowThisCopy => {
                 let this_copy = self.view.borrow().about.this_copy.clone();
-                let _ = explorer::select_in_folder(Path::new(&this_copy));
+                explorer::select_in_folder(Path::new(&this_copy));
             }
             Control::UpdateOlderCopy => self.update_older_copy(window),
             Control::ReaderPart(part) => {

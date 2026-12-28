@@ -541,9 +541,7 @@ impl Captures {
             }
             CaptureAction::Draw => app_window::draw_on(self.app_window, &self.kit, &file, area),
             CaptureAction::Pin => app_window::preview(self.app_window, &self.kit, &file, area),
-            CaptureAction::Reveal => {
-                let _ = explorer::select_in_folder(&file);
-            }
+            CaptureAction::Reveal => explorer::select_in_folder(&file),
             CaptureAction::Delete => self.delete(window, &[index]),
         }
     }

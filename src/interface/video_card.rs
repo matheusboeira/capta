@@ -277,9 +277,7 @@ impl VideoWindow {
             VideoAction::Shrink | VideoAction::MakeGif | VideoAction::Retry => self.start_making(action),
             VideoAction::Cancel => self.cancel(),
             VideoAction::CopyOriginal => self.copy_the_original(window),
-            VideoAction::Folder => {
-                let _ = explorer::select_in_folder(self.card.borrow().file_in_hand());
-            }
+            VideoAction::Folder => explorer::select_in_folder(self.card.borrow().file_in_hand()),
             VideoAction::Edit => {
                 self.open_the_editor(window);
                 return HANDLED;

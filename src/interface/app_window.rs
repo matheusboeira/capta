@@ -597,7 +597,7 @@ impl App {
         let announced = self.announced.borrow().clone();
 
         match announced {
-            Some(Announced::File(file)) => _ = explorer::select_in_folder(&file),
+            Some(Announced::File(file)) => explorer::select_in_folder(&file),
             Some(Announced::TakenHotkeys) => self.open_settings(window, Tab::Hotkeys),
             None => {}
         }
