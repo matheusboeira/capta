@@ -718,6 +718,10 @@ impl LiveRecording {
     }
 
     fn start(&self, window: HWND) -> Option<LRESULT> {
+        if self.asked_at.get().is_some() {
+            return HANDLED;
+        }
+
         self.options.set(self.kit.settings.load().recording_options());
 
         if !self.recording.borrow_mut().start(self.options.get().sounds) {
@@ -1246,6 +1250,20 @@ mod tests {
 
         assert!(end_of(false, escape(true)).is_empty());
         assert_eq!(end_of(false, escape(false)), ["discarded"]);
+    }
+
+    #[test]
+    fn a_panel_that_is_already_closing_never_starts_another_recording() {
+        let press_three_times = |panel: HWND| {
+            for _ in 0..3 {
+                unsafe { SendMessageW(panel, START_OR_STOP, None, None) };
+            }
+
+            let live = window_state::state_of::<LiveRecording>(panel).unwrap();
+            assert_eq!(live.recording.borrow().phase(), RecordPhase::Ready);
+        };
+
+        assert_eq!(in_a_hidden_panel(|_| {}, press_three_times), ["discarded"]);
     }
 
     #[test]
