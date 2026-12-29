@@ -37,6 +37,13 @@ impl Tint {
     pub const fn opaque(color: Color) -> Tint {
         Tint { color, opacity: FULL_OPACITY }
     }
+
+    pub fn split_over(self, layers: i32) -> Tint {
+        let clear = 1.0 - f32::from(self.opacity) / f32::from(FULL_OPACITY);
+        let opacity = f32::from(FULL_OPACITY) * (1.0 - clear.powf(1.0 / layers as f32));
+
+        Tint { opacity: opacity.round() as u8, ..self }
+    }
 }
 
 pub struct ChromeCanvas<'a> {

@@ -127,9 +127,11 @@ fn shadow_of(surface: &Surface) -> Result<Frame> {
     let mut scene = Frame::blank(surface.area.inflated(room.x).size())?;
     let below = Rect::sized(Point { x: room.x, y: room.y + drop }, surface.area.size());
     let mut canvas = ChromeCanvas::new(&mut scene, Point::default());
+    let steps = room.x - drop;
+    let tint = surface.shadow.split_over(steps);
 
-    for step in 1..=surface.scale.px(SHADOW_ROOM) - drop {
-        canvas.fill_rounded(below.inflated(step), surface.radius + step as f32, surface.shadow);
+    for step in 1..=steps {
+        canvas.fill_rounded(below.inflated(step), surface.radius + step as f32, tint);
     }
 
     Ok(scene)

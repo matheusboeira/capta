@@ -70,7 +70,7 @@ const EDGE: Tint = Tint { color: WHITE, opacity: 0x0A };
 const KEY_RADIUS: f32 = 4.0;
 const LABEL_RADIUS: f32 = 6.0;
 const SHADOW_STEPS: i32 = 6;
-const SHADOW_STEP: Tint = Tint { color: BLACK, opacity: 0x0A };
+const SHADOW: Tint = Tint { color: BLACK, opacity: 0x36 };
 const SHADOW_DROP: i32 = 2;
 const NO_SHADOW: Tint = Tint { color: BLACK, opacity: 0 };
 const PANEL_SHADOW: SoftShadow = SoftShadow { drop: 6, blur: 18, opacity: 0.2 };
@@ -338,7 +338,7 @@ const DARK_WINDOW: WindowPalette = WindowPalette {
     surface: dark_theme::SURFACE,
     text: dark_theme::TEXT,
     quiet_button: Tint { color: WHITE, opacity: 0x1A },
-    shadow: Tint { color: BLACK, opacity: 0x0C },
+    shadow: Tint { color: BLACK, opacity: 0x4D },
     groove: dark_theme::WELL,
     raised: dark_theme::LIFTED,
     chips: [dark_theme::SURFACE, dark_theme::RAISED],
@@ -415,7 +415,7 @@ const LIGHT_WINDOW: WindowPalette = WindowPalette {
     surface: light_theme::SURFACE,
     text: light_theme::TEXT,
     quiet_button: Tint { color: BLACK, opacity: 0x0F },
-    shadow: Tint { color: BLACK, opacity: 0x04 },
+    shadow: Tint { color: BLACK, opacity: 0x22 },
     groove: light_theme::WELL,
     raised: light_theme::SURFACE,
     chips: [PANEL, dark_theme::RAISED],
@@ -825,9 +825,11 @@ impl ChromePainter {
         let below = area.translated(Point { x: 0, y: self.scale.px(SHADOW_DROP) });
         let covered = area.deflated(radius.min(area.width().max(area.height()) as f32).ceil() as i32 + 1);
         let hidden = covered.intersection(below).unwrap_or_default();
+        let steps = self.scale.px(SHADOW_STEPS);
+        let tint = SHADOW.split_over(steps);
 
-        for step in 1..=self.scale.px(SHADOW_STEPS) {
-            canvas.fill_around(below.inflated(step), radius + step as f32, SHADOW_STEP, hidden);
+        for step in 1..=steps {
+            canvas.fill_around(below.inflated(step), radius + step as f32, tint, hidden);
         }
     }
 
@@ -2179,7 +2181,10 @@ pub mod tests {
             frame::{dim, tests::pixel_at},
             gdi::region_areas,
         },
-        interface::settings_painter::tests::{READABLE_CONTRAST, contrast},
+        interface::{
+            floating_window::{floating_scene, shadow_room},
+            settings_painter::tests::{READABLE_CONTRAST, contrast},
+        },
     };
 
     const DESK: u32 = 0xFF8A_B0C4;
@@ -2216,7 +2221,7 @@ pub mod tests {
         let size = Size { width: 300, height: 240 };
         let area = Rect { left: 60, top: 50, right: 240, bottom: 190 };
         let painter = painter();
-        let steps = 1..=painter.scale.px(SHADOW_STEPS);
+        let steps = painter.scale.px(SHADOW_STEPS);
 
         for radius in [0.0, 3.0, 12.0, CIRCLE] {
             let mut frames = [Frame::blank(size).unwrap(), Frame::blank(size).unwrap()];
@@ -2224,14 +2229,41 @@ pub mod tests {
             let [mut whole, mut hollow] = frames.each_mut().map(|frame| ChromeCanvas::new(frame, Point::default()));
             let below = area.translated(Point { x: 0, y: painter.scale.px(SHADOW_DROP) });
 
-            for step in steps.clone() {
-                whole.fill_rounded(below.inflated(step), radius + step as f32, SHADOW_STEP);
+            for step in 1..=steps {
+                whole.fill_rounded(below.inflated(step), radius + step as f32, SHADOW.split_over(steps));
             }
 
             painter.cast_shadow(&mut hollow, area, radius);
             [whole, hollow].iter_mut().for_each(|canvas| canvas.fill_rounded(area, radius, Tint::opaque(WHITE)));
 
             assert!(frames[0].pixels() == frames[1].pixels(), "{radius}");
+        }
+    }
+
+    #[test]
+    fn a_shadow_is_as_dark_at_every_scale() {
+        let area = Rect { left: 60, top: 60, right: 260, bottom: 160 };
+        let below = Point { x: 160, y: 160 };
+        let share_at = |frame: &Frame, at: Point| (pixel_at(frame, at) >> 24) * 100 / 0xFF;
+
+        for scale in [96, 120, 144, 168, 192].map(Scale::from_dpi) {
+            let [dark, light] = [Theme::Dark, Theme::Light]
+                .map(|theme| ChromePainter::new(Rc::new(Fonts::new(TEXT_FACE).unwrap()), scale, theme));
+
+            let floating = [&dark, &light].map(|painter| {
+                let shadow = painter.floating_shadow();
+                let surface = Surface { area, radius: painter.card_radius(), shadow, scale };
+                let corner = area.origin().opposite().translated(shadow_room(scale));
+
+                share_at(&floating_scene(&surface, |_| ()).unwrap(), below.translated(corner))
+            });
+
+            let mut overlay = Frame::blank(area.inflated(60).size()).unwrap();
+            dark.cast_shadow(&mut ChromeCanvas::new(&mut overlay, Point::default()), area, 12.0);
+
+            assert!((29..=33).contains(&floating[0]), "{scale:?} {floating:?}");
+            assert!((11..=16).contains(&floating[1]), "{scale:?} {floating:?}");
+            assert!((19..=23).contains(&share_at(&overlay, below)), "{scale:?} {}", share_at(&overlay, below));
         }
     }
 
