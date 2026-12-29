@@ -53,10 +53,12 @@ const BYTES_PER_MEGABYTE: u64 = 1_000_000;
 const SECONDS_PER_MINUTE: u64 = 60;
 const MILLISECONDS_PER_SECOND: u64 = 1_000;
 
-pub type Hotkeys = [Hotkey; 4];
+pub const HOTKEY_COUNT: usize = 5;
+
+pub type Hotkeys = [Hotkey; HOTKEY_COUNT];
 
 pub const DEFAULT_HOTKEYS: Hotkeys =
-    [control_shift(LETTER_S), control_shift(LETTER_A), control_shift(LETTER_W), control_shift(LETTER_G)];
+    [control_shift(LETTER_S), control_shift(LETTER_A), control_shift(LETTER_W), control_shift(LETTER_G), CONTROL_ALT_G];
 
 pub const PRINT_SCREEN_HOTKEYS: Hotkeys = [
     Hotkey {
@@ -78,7 +80,15 @@ pub const PRINT_SCREEN_HOTKEYS: Hotkeys = [
         is_shift: false,
     },
     control_shift(LETTER_G),
+    CONTROL_ALT_G,
 ];
+
+const CONTROL_ALT_G: Hotkey = Hotkey {
+    key: LETTER_G,
+    is_control: true,
+    is_alt: true,
+    is_shift: false,
+};
 
 const fn control_shift(key: u16) -> Hotkey {
     Hotkey { key, is_control: true, is_alt: false, is_shift: true }
@@ -614,7 +624,7 @@ mod tests {
             folder: Some(PathBuf::from("D:\\Capturas")),
             file_name: "tela {time}".into(),
             jpeg_quality: 70,
-            hotkeys: [DEFAULT_HOTKEYS[0], DEFAULT_HOTKEYS[2], DEFAULT_HOTKEYS[2], DEFAULT_HOTKEYS[3]],
+            hotkeys: [0, 2, 2, 3, 4].map(|index| DEFAULT_HOTKEYS[index]),
             ..Settings::default()
         }
     }

@@ -795,7 +795,7 @@ pub mod tests {
         let warnings = || Some(HotkeyWarning { text: warning.clone(), is_by_windows: false });
         state.startup = Startup::TurnedOffByWindows;
         state.asking = Some(Switch::KeepsDrawings);
-        state.taken = [warnings(), None, warnings(), warnings()];
+        state.taken = [warnings(), None, warnings(), warnings(), warnings()];
         state.recording = Some(1);
         state.wants_a_modifier = true;
         state.installation = Installation::Failed(UpdateFailure::Replacement);
@@ -868,8 +868,8 @@ pub mod tests {
         texts: &Texts,
         change: impl FnOnce(&mut PageState),
     ) -> Vec<Piece> {
-        let keycaps = [&["PrtSc"][..], &["Shift", "PrtSc"], &["Alt", "PrtSc"], &["Ctrl", "Shift", "G"]]
-            .map(|names| names.iter().map(|name| name.to_string()).collect());
+        let names = ["PrtSc", "Shift+PrtSc", "Alt+PrtSc", "Ctrl+Shift+G", "Ctrl+Alt+G"];
+        let keycaps = names.map(|names| names.split('+').map(String::from).collect());
 
         let mut state = PageState {
             tab,

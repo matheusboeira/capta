@@ -52,6 +52,7 @@ use crate::{
     },
     domain::{
         picture::Picture,
+        settings::HOTKEY_COUNT,
         texts::{Texts, texts},
     },
     infrastructure::{
@@ -66,6 +67,7 @@ use crate::{
 
 pub const AREA_HOTKEY: usize = 0;
 pub const RECORD_HOTKEY: usize = 3;
+pub const PAUSE_HOTKEY: usize = 4;
 pub use crate::domain::texts::PLACEHOLDER;
 
 pub struct CaptureKit {
@@ -102,7 +104,7 @@ impl CaptureKit {
         keys::label(self.settings.load().hotkeys[AREA_HOTKEY])
     }
 
-    pub fn compact_shortcuts(&self) -> [String; 4] {
+    pub fn compact_shortcuts(&self) -> [String; HOTKEY_COUNT] {
         self.settings.load().hotkeys.map(keys::compact_label)
     }
 

@@ -29,7 +29,7 @@ use windows::{
 };
 
 use super::{
-    CaptureKit, captures_window, copied_card, editor_window,
+    CaptureKit, PAUSE_HOTKEY, captures_window, copied_card, editor_window,
     messages::is_theme_change,
     overlay,
     recent_menu::RecentMenu,
@@ -93,6 +93,7 @@ const AREA_HOTKEY_ID: i32 = 1;
 const SCREEN_HOTKEY_ID: i32 = 2;
 const WINDOW_HOTKEY_ID: i32 = 3;
 const RECORD_HOTKEY_ID: i32 = 4;
+const PAUSE_PROBE_ID: i32 = 5;
 const HOTKEY_IDS: [i32; 4] = [AREA_HOTKEY_ID, SCREEN_HOTKEY_ID, WINDOW_HOTKEY_ID, RECORD_HOTKEY_ID];
 const TRAY_RETRY_TIMER: usize = 1;
 const TRAY_RETRY_MS: u32 = 2000;
@@ -561,10 +562,12 @@ impl App {
 
     fn resume_hotkeys(&self, window: HWND) -> usize {
         unregister_hotkeys(window);
-        let failures = register_hotkeys(window, &self.kit.settings.load().hotkeys);
+        let hotkeys = self.kit.settings.load().hotkeys;
+        let failures = register_hotkeys(window, &hotkeys);
+        let is_pause_taken = is_pause_taken(window, hotkeys[PAUSE_HOTKEY]);
         tray::retitle(window, &self.resting_tooltip());
 
-        failures
+        failures | usize::from(is_pause_taken) << PAUSE_HOTKEY
     }
 
     fn capture(&self, window: HWND, preset: Option<Rect>) {
@@ -1068,6 +1071,17 @@ fn register_hotkeys(window: HWND, hotkeys: &Hotkeys) -> usize {
     let failed = pairs.filter(|(_, (id, hotkey))| **hotkey != NO_HOTKEY && register(window, *id, **hotkey).is_err());
 
     failed.fold(0, |failures, (index, _)| failures | 1 << index)
+}
+
+fn is_pause_taken(window: HWND, hotkey: Hotkey) -> bool {
+    if hotkey == NO_HOTKEY || record_window::is_open() {
+        return false;
+    }
+
+    let is_taken = register(window, PAUSE_PROBE_ID, hotkey).is_err();
+    let _ = unsafe { UnregisterHotKey(Some(window), PAUSE_PROBE_ID) };
+
+    is_taken
 }
 
 fn register(window: HWND, id: i32, hotkey: Hotkey) -> Result<()> {

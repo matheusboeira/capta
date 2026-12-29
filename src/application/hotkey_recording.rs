@@ -1,7 +1,7 @@
 use std::array;
 
 use crate::domain::{
-    settings::{DELETE, Hotkey, Hotkeys, NO_HOTKEY, PRINT_SCREEN, PRINT_SCREEN_HOTKEYS, Settings},
+    settings::{DELETE, HOTKEY_COUNT, Hotkey, Hotkeys, NO_HOTKEY, PRINT_SCREEN, PRINT_SCREEN_HOTKEYS, Settings},
     texts::{OTHER_PLACEHOLDER, PLACEHOLDER, Texts},
 };
 
@@ -124,7 +124,7 @@ impl HotkeyRecording {
         self.refused.filter(|change| change.to == PLAIN_PRINT_SCREEN && self.slot.is_none())
     }
 
-    pub fn taken(&self, failures: usize, hotkeys: &Hotkeys) -> [Option<Taken>; 4] {
+    pub fn taken(&self, failures: usize, hotkeys: &Hotkeys) -> [Option<Taken>; HOTKEY_COUNT] {
         array::from_fn(|index| {
             let refused = self.refused.filter(|change| change.index == index).map(|change| change.to);
             let failed = has_failed(failures, index).then_some(hotkeys[index]);
@@ -249,31 +249,31 @@ mod tests {
 
         let taken = Taken { hotkey: CONTROL_K, by: Taker::AnotherProgram };
 
-        assert_eq!(recording.taken(0, &PRINT_SCREEN_HOTKEYS), [None, Some(taken), None, None]);
+        assert_eq!(recording.taken(0, &PRINT_SCREEN_HOTKEYS), [None, Some(taken), None, None, None]);
 
         recording.start(0, PRINT_SCREEN_HOTKEYS[0]);
 
-        assert_eq!(recording.taken(0, &PRINT_SCREEN_HOTKEYS), [None; 4]);
+        assert_eq!(recording.taken(0, &PRINT_SCREEN_HOTKEYS), [None; HOTKEY_COUNT]);
     }
 
     #[test]
     fn a_hotkey_windows_did_not_give_is_taken_until_its_row_records_another() {
-        let [area, screen, window, record] = DEFAULT_HOTKEYS;
+        let [area, screen, window, record, pause] = DEFAULT_HOTKEYS;
         let mut recording = HotkeyRecording::default();
         let by_a_program = |hotkey| Some(Taken { hotkey, by: Taker::AnotherProgram });
-        let taken = [by_a_program(area), None, by_a_program(window), by_a_program(record)];
+        let taken = [by_a_program(area), None, by_a_program(window), by_a_program(record), by_a_program(pause)];
 
-        assert_eq!(recording.taken(0b1101, &DEFAULT_HOTKEYS), taken);
+        assert_eq!(recording.taken(0b11101, &DEFAULT_HOTKEYS), taken);
 
         recording.refuse(HotkeyChange { index: 2, from: window, to: screen });
 
         let by_the_second_row = Some(Taken { hotkey: screen, by: Taker::Capta(1) });
 
-        assert_eq!(recording.taken(0b0100, &DEFAULT_HOTKEYS), [None, None, by_the_second_row, None]);
+        assert_eq!(recording.taken(0b0100, &DEFAULT_HOTKEYS), [None, None, by_the_second_row, None, None]);
 
         recording.start(2, window);
 
-        assert_eq!(recording.taken(0b1100, &DEFAULT_HOTKEYS), [None, None, None, by_a_program(record)]);
+        assert_eq!(recording.taken(0b1100, &DEFAULT_HOTKEYS), [None, None, None, by_a_program(record), None]);
     }
 
     #[test]

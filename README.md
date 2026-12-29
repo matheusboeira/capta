@@ -92,6 +92,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings. For the sin
 | Ctrl+Shift+A          | Capture the monitor under the pointer                   |
 | Ctrl+Shift+W          | Capture the active window                               |
 | Ctrl+Shift+G          | Pick an area to record, then start and stop the video   |
+| Ctrl+Alt+G            | Pause and resume the recording                          |
 | Enter or Ctrl+C       | Copy                                                    |
 | Ctrl+S                | Save                                                    |
 | Ctrl+Shift+C          | Copy the text in the area                               |

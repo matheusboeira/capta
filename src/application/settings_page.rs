@@ -14,9 +14,9 @@ use crate::domain::{
     recent::moment_label,
     release::{BUILD_NAME, OlderCopy, UpdateStatus, Version},
     settings::{
-        COLOR_FORMATS, ColorFormat, FRAME_RATES, Field, FrameRate, IMAGE_FORMATS, ImageFormat, Moment, Settings,
-        Slider, Startup, Switch, TOKENS, VIDEO_ENCODERS, VIDEO_FORMATS, VIDEO_QUALITIES, VideoEncoder, VideoFormat,
-        VideoQuality,
+        COLOR_FORMATS, ColorFormat, FRAME_RATES, Field, FrameRate, HOTKEY_COUNT, IMAGE_FORMATS, ImageFormat, Moment,
+        Settings, Slider, Startup, Switch, TOKENS, VIDEO_ENCODERS, VIDEO_FORMATS, VIDEO_QUALITIES, VideoEncoder,
+        VideoFormat, VideoQuality,
     },
     shapes::{Color, Stroke, Tool},
     texts::{PATH, PLACEHOLDER, Texts, VERSION},
@@ -38,9 +38,10 @@ const HEADING_TOP: i32 = 16;
 const HEADING_HEIGHT: i32 = 28;
 const RECORDING_GAP: i32 = 7;
 const RECORDING_ROW: i32 = 52;
-const HOTKEYS_GAP: i32 = 6;
-const HOTKEY_ROW: i32 = 42;
-const HOTKEY_ROW_WITH_HINT: i32 = 50;
+const HOTKEYS_GAP: i32 = 5;
+const HOTKEY_ROW: i32 = 40;
+const HOTKEY_ROW_WITH_HINT: i32 = 48;
+const PAUSE_ROW: usize = 4;
 const HOTKEY_BUTTON_GAP: i32 = 12;
 const NEWS_LINE: i32 = 20;
 const NEWS_STEP: f32 = 28.6;
@@ -58,9 +59,9 @@ const PROMPT_PADDING: i32 = 10;
 const SMALL_KEY_HEIGHT: f32 = 21.5;
 const SMALL_KEY_PADDING: i32 = 8;
 const KEY_ROW_STEP: f32 = 25.5;
-const KEY_CARD_PADDING: i32 = 9;
-const KEY_COLUMN_GAP: i32 = 28;
-const DRAWING_COLUMNS: usize = 3;
+const KEY_CARD_PADDING: i32 = 8;
+const KEY_COLUMN_GAP: i32 = 16;
+const DRAWING_COLUMNS: usize = 4;
 const CAPTURE_COLUMNS: usize = 2;
 const EDITOR_COLUMNS: usize = 3;
 const NOTE_GAP: i32 = 14;
@@ -110,10 +111,10 @@ pub struct PageState<'a> {
     pub folder: &'a str,
     pub video_folder: &'a str,
     pub preview: &'a str,
-    pub hotkeys: &'a [Vec<String>; 4],
+    pub hotkeys: &'a [Vec<String>; HOTKEY_COUNT],
     pub recording: Option<usize>,
     pub wants_a_modifier: bool,
-    pub taken: [Option<HotkeyWarning>; 4],
+    pub taken: [Option<HotkeyWarning>; HOTKEY_COUNT],
     pub update: UpdateStatus,
     pub installation: Installation,
     pub about: &'a About,
@@ -337,7 +338,7 @@ struct HotkeyRow<'a> {
     name: &'a str,
     keycaps: &'a [String],
     is_recording: bool,
-    warning: Option<&'a str>,
+    note: Option<(&'a str, TextStyle)>,
     is_by_windows: bool,
 }
 
@@ -593,12 +594,18 @@ impl Page<'_> {
     }
 
     fn hotkeys(&mut self, state: &PageState, texts: &Texts) {
-        let warnings: [Option<&str>; 4] = std::array::from_fn(|index| match state.recording == Some(index) {
+        let warning_on = |index: usize| match state.recording == Some(index) {
             true => state.wants_a_modifier.then_some(texts.letter_alone),
             false => state.taken[index].as_ref().map(|warning| warning.text.as_str()),
+        };
+
+        let notes: [Option<(&str, TextStyle)>; HOTKEY_COUNT] = std::array::from_fn(|index| {
+            let hint = (index == PAUSE_ROW).then_some((texts.pause_hotkey_hint, TextStyle::Hint));
+
+            warning_on(index).map(|warning| (warning, TextStyle::Warning)).or(hint)
         });
 
-        let heights = warnings.map(|warning| [HOTKEY_ROW, HOTKEY_ROW_WITH_HINT][usize::from(warning.is_some())]);
+        let heights = notes.map(|note| [HOTKEY_ROW, HOTKEY_ROW_WITH_HINT][usize::from(note.is_some())]);
         let card = self.rows(self.px(CONTENT_TOP + HOTKEYS_GAP), &heights);
 
         for (index, row) in card.rows.iter().enumerate() {
@@ -608,7 +615,7 @@ impl Page<'_> {
                 name: texts.hotkeys[index],
                 keycaps: &state.hotkeys[index],
                 is_recording: state.recording == Some(index),
-                warning: warnings[index],
+                note: notes[index],
                 is_by_windows: state.taken[index].as_ref().is_some_and(|warning| warning.is_by_windows),
             };
 
@@ -710,8 +717,9 @@ impl Page<'_> {
             false => self.hotkey_keys(hotkey, texts),
         };
 
-        let hints: Vec<&str> = hotkey.warning.into_iter().collect();
-        self.words_beside(trailing, hotkey.row, &Words::new(hotkey.name, &hints).styled(TextStyle::Warning));
+        let hints: Vec<&str> = hotkey.note.map(|(text, _)| text).into_iter().collect();
+        let style = hotkey.note.map_or(TextStyle::Hint, |(_, style)| style);
+        self.words_beside(trailing, hotkey.row, &Words::new(hotkey.name, &hints).styled(style));
 
         if !hotkey.is_recording {
             let name = self.title_line(hotkey.row, hints.len());
@@ -1006,7 +1014,7 @@ mod tests {
         Bench { update, ..Bench::default() }
     }
 
-    type Taken = [Option<HotkeyWarning>; 4];
+    type Taken = [Option<HotkeyWarning>; HOTKEY_COUNT];
 
     #[derive(Default)]
     struct Bench {
@@ -1023,7 +1031,10 @@ mod tests {
 
     fn page_on_bench(tab: Tab, settings: &Settings, bench: Bench) -> Vec<Piece> {
         let keycaps = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
-        let hotkeys = [&["PrtSc"][..], &["Shift", "PrtSc"], &["Alt", "PrtSc"], &["Ctrl", "Shift", "G"]].map(keycaps);
+        let captures = [&["PrtSc"][..], &["Shift", "PrtSc"], &["Alt", "PrtSc"]];
+        let [area, screen, window] = captures.map(keycaps);
+        let [record, pause] = [["Ctrl", "Shift", "G"], ["Ctrl", "Alt", "G"]].map(|names| keycaps(&names));
+        let hotkeys = [area, screen, window, record, pause];
 
         pieces(&state_on(tab, settings, &hotkeys, &bench), &PORTUGUESE, scale(), &TenPixelsPerCharacter)
     }
@@ -1031,7 +1042,7 @@ mod tests {
     fn state_on<'a>(
         tab: Tab,
         settings: &'a Settings,
-        hotkeys: &'a [Vec<String>; 4],
+        hotkeys: &'a [Vec<String>; HOTKEY_COUNT],
         bench: &'a Bench,
     ) -> PageState<'a> {
         PageState {
@@ -1197,9 +1208,21 @@ mod tests {
     }
 
     #[test]
+    fn the_hotkey_that_pauses_says_it_works_only_while_recording_unless_it_is_taken() {
+        let hint = Look::Text(PORTUGUESE.pause_hotkey_hint.into(), TextStyle::Hint);
+        let warning = HotkeyWarning { text: "Ctrl + Alt + G em uso".into(), is_by_windows: false };
+        let resting = hotkeys_page(None, Taken::default());
+        let taken = hotkeys_page(None, [None, None, None, None, Some(warning)]);
+        let title = last_area_of(&resting, Look::Text(PORTUGUESE.hotkeys[PAUSE_ROW].into(), TextStyle::Title));
+
+        assert!(title.bottom <= last_area_of(&resting, hint.clone()).top + 1);
+        assert!(areas_of(&taken, &hint).is_empty());
+    }
+
+    #[test]
     fn a_changed_hotkey_shows_its_reset_unless_it_is_being_recorded() {
         let settings = Settings {
-            hotkeys: [DEFAULT_HOTKEYS[0], DEFAULT_HOTKEYS[0], DEFAULT_HOTKEYS[2], DEFAULT_HOTKEYS[3]],
+            hotkeys: [0, 0, 2, 3, 4].map(|index| DEFAULT_HOTKEYS[index]),
             ..Settings::default()
         };
 
@@ -1391,10 +1414,10 @@ mod tests {
         let alt = areas_of(&page, &Look::Key("Alt".into()))[0];
         let print_screen = last_area_of(&page, Look::Key("PrtSc".into()));
 
-        assert_eq!(keycaps, 6);
+        assert_eq!(keycaps, 9);
         assert!(looks(&page).contains(&&Look::Prompt("Aperte as teclas (Esc cancela)".into())));
         assert!(alt.right < print_screen.left && alt.top == print_screen.top);
-        assert_eq!(controls(&page)[TABS.len()..], [0, 2, 3].map(Control::ChangeHotkey));
+        assert_eq!(controls(&page)[TABS.len()..], [0, 2, 3, 4].map(Control::ChangeHotkey));
     }
 
     #[test]
@@ -1417,7 +1440,7 @@ mod tests {
             text: PORTUGUESE.taken_by_windows.into(),
             is_by_windows: true,
         };
-        let page = hotkeys_page(None, [Some(warning), None, None, None]);
+        let page = hotkeys_page(None, [Some(warning), None, None, None, None]);
         let button = page.iter().find(|piece| piece.control == Some(Control::FreePrintScreen)).unwrap();
         let change = area_of(&page, Control::ChangeHotkey(0)).unwrap();
 
@@ -1431,7 +1454,7 @@ mod tests {
 
     #[test]
     fn a_row_with_no_hotkey_says_so_where_its_keys_would_be() {
-        let mut hotkeys: [Vec<String>; 4] = Default::default();
+        let mut hotkeys: [Vec<String>; HOTKEY_COUNT] = Default::default();
         hotkeys[1] = vec!["PrtSc".into()];
         let settings = Settings::default();
         let bench = Bench::default();
@@ -1440,7 +1463,7 @@ mod tests {
         let change = area_of(&page, Control::ChangeHotkey(0)).unwrap();
         let empty = areas_of(&page, &Look::Text("Sem atalho".into(), TextStyle::Hint));
 
-        assert_eq!(empty.len(), 3);
+        assert_eq!(empty.len(), 4);
         assert!(empty[0].right < change.left && empty[0].top < change.top);
     }
 
@@ -1451,13 +1474,13 @@ mod tests {
         let name = |text: &str| last_area_of(&page, Look::Text(text.into(), TextStyle::KeyName));
         let key = |text: &str| last_area_of(&page, Look::SmallKey(text.into()));
         let is_beside = |name: Rect, key: Rect| name.right < key.left && name.top == key.top;
-        let (pen, arrow, line, rectangle) = (name("Caneta"), name("Seta"), name("Linha"), name("Retângulo"));
+        let (pen, arrow, line, ellipse) = (name("Caneta"), name("Seta"), name("Linha"), name("Elipse"));
         let listed = |tool: &Tool| DRAWING_TOOLS.contains(tool) || *tool == Tool::Select;
 
         assert_eq!(cards.len(), 4);
         assert!(TOOL_ORDER.iter().all(listed));
         assert!(pen.top == arrow.top && arrow.top == line.top && pen.right < arrow.left && arrow.right < line.left);
-        assert!(pen.left == rectangle.left && pen.bottom < rectangle.top);
+        assert!(pen.left == ellipse.left && pen.bottom < ellipse.top);
         assert!(is_beside(name("Selecionar"), key("V")) && is_beside(name("Copiar"), key("Enter")));
         assert!(is_beside(name("Copiar o texto"), key("C")) && is_beside(name("Fixar na tela"), key("F")));
         assert!(is_beside(name("Área anterior"), key("U")) && is_beside(name("Medir distâncias"), key("Alt")));
@@ -1468,7 +1491,7 @@ mod tests {
     #[test]
     fn every_taken_hotkey_is_named_under_its_row_title() {
         let warning = |text: &str| Some(HotkeyWarning { text: text.into(), is_by_windows: false });
-        let page = hotkeys_page(None, [None, None, warning("Ctrl + F9 em uso"), warning("Ctrl + F8 em uso")]);
+        let page = hotkeys_page(None, [None, None, warning("Ctrl + F9 em uso"), warning("Ctrl + F8 em uso"), None]);
         let warnings = page.iter().filter(|piece| matches!(piece.look, Look::Text(_, TextStyle::Warning))).count();
 
         assert_eq!(warnings, 2);

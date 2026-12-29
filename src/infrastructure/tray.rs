@@ -268,7 +268,7 @@ fn menu(texts: &Texts, state: &TrayMenu) -> [Vec<Entry>; 6] {
 
 fn videos(texts: &Texts, state: &TrayMenu) -> Vec<Entry> {
     let place = usize::from(state.is_recording);
-    let shortcut = state.shortcuts.last().map_or("", String::as_str);
+    let shortcut = state.shortcuts.get(CAPTURES.len()).map_or("", String::as_str);
 
     vec![
         Entry::command(RECORD_COMMAND, &format!("{}\t{shortcut}", texts.record_menu[place]), RECORD_ICONS[place]),
@@ -425,6 +425,8 @@ mod tests {
     use super::*;
     use crate::domain::{release::Version, texts::PORTUGUESE};
 
+    const SHORTCUTS: [&str; 5] = ["PrtSc", "Shift+PrtSc", "Alt+PrtSc", "Ctrl+PrtSc", "Ctrl+Alt+PrtSc"];
+
     #[test]
     #[ignore]
     fn adding_the_icon_again_keeps_it_instead_of_failing() {
@@ -536,7 +538,7 @@ mod tests {
 
     #[test]
     fn while_recording_the_menu_offers_to_stop_it_and_says_that_leaving_saves_it() {
-        let shortcuts = ["PrtSc".to_string()];
+        let shortcuts = SHORTCUTS.map(String::from);
         let state = TrayMenu {
             shortcuts: &shortcuts,
             recent: &[],
@@ -546,7 +548,7 @@ mod tests {
         };
         let [_, videos, _, _, _, leaving] = menu(&PORTUGUESE, &state);
 
-        assert_eq!(label(&videos[0]), "Parar a gravação\tPrtSc");
+        assert_eq!(label(&videos[0]), "Parar a gravação\tCtrl+PrtSc");
         assert!(matches!(videos[0], Entry::Command { id: RECORD_COMMAND, .. }));
         assert_eq!(labels(&leaving), ["Sair e salvar a gravação"]);
     }
@@ -556,7 +558,7 @@ mod tests {
     }
 
     fn menu_holding(recent: &[RecentEntry], update: UpdateStatus, has_image_to_paste: bool) -> [Vec<Entry>; 6] {
-        let shortcuts = ["PrtSc", "Shift+PrtSc", "Alt+PrtSc", "Ctrl+PrtSc"].map(String::from);
+        let shortcuts = SHORTCUTS.map(String::from);
         let state = TrayMenu {
             shortcuts: &shortcuts,
             recent,

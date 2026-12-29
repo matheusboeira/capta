@@ -13,8 +13,8 @@ use crate::{
         geometry::Rect,
         recent::{self, KEPT_AREAS, KEPT_CAPTURES},
         settings::{
-            COLOR_FORMATS, DEFAULT_HOTKEYS, FRAME_RATES, FrameRate, Hotkey, Hotkeys, IMAGE_FORMATS, Language,
-            PRINT_SCREEN_HOTKEYS, Settings, Slider, Switch, VIDEO_ENCODERS, VIDEO_FORMATS, VIDEO_QUALITIES,
+            COLOR_FORMATS, DEFAULT_HOTKEYS, FRAME_RATES, FrameRate, HOTKEY_COUNT, Hotkey, Hotkeys, IMAGE_FORMATS,
+            Language, PRINT_SCREEN_HOTKEYS, Settings, Slider, Switch, VIDEO_ENCODERS, VIDEO_FORMATS, VIDEO_QUALITIES,
             jpeg_quality,
         },
         shapes::Color,
@@ -36,7 +36,8 @@ const VIDEO_FORMAT: PCWSTR = w!("VideoFormat");
 const VIDEO_ENCODER: PCWSTR = w!("VideoEncoder");
 const VIDEO_FOLDER: PCWSTR = w!("VideoFolder");
 const SMALLER_SHARE: PCWSTR = w!("SmallerShare");
-const HOTKEYS: [PCWSTR; 4] = [w!("AreaHotkey"), w!("ScreenHotkey"), w!("WindowHotkey"), w!("RecordHotkey")];
+const HOTKEYS: [PCWSTR; HOTKEY_COUNT] =
+    [w!("AreaHotkey"), w!("ScreenHotkey"), w!("WindowHotkey"), w!("RecordHotkey"), w!("PauseHotkey")];
 const SWITCHES: [(Switch, PCWSTR); 15] = [
     (Switch::ShowsCopy, w!("ShowsCopy")),
     (Switch::Notifies, w!("Notifies")),
@@ -144,8 +145,8 @@ impl RegistrySettings {
     fn hotkeys(&self) -> Hotkeys {
         let stored = HOTKEYS.map(|name| registry::read_number(self.key, name).map(unpacked));
 
-        if let [Some(area), Some(screen), Some(window), Some(record)] = stored {
-            return [area, screen, window, record];
+        if let [Some(area), Some(screen), Some(window), Some(record), Some(pause)] = stored {
+            return [area, screen, window, record, pause];
         }
 
         let first = self.first_hotkeys();
@@ -389,6 +390,7 @@ mod tests {
                 Hotkey { key: 0x53, is_control: true, is_alt: true, is_shift: false },
                 DEFAULT_HOTKEYS[0],
                 Hotkey { key: 0x47, is_control: true, is_alt: true, is_shift: false },
+                Hotkey { key: 0x50, is_control: true, is_alt: true, is_shift: false },
             ],
             video_quality: VideoQuality::Sharp,
             video_rate: FrameRate::Sixty,
@@ -462,7 +464,7 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_from_before_the_recording_hotkey_keeps_its_three_and_gains_the_fourth() {
+    fn a_copy_from_before_the_recording_hotkeys_keeps_its_three_and_gains_the_others() {
         let key = w!("Software\\capta-tests\\three-hotkeys");
         let store = RegistrySettings { key, windows_language: Language::Portuguese };
         let chosen = Hotkey { key: 0x4B, is_control: true, is_alt: false, is_shift: false };
@@ -475,7 +477,7 @@ mod tests {
         let loaded = store.load().hotkeys;
         clean_up(key);
 
-        assert_eq!(loaded, [chosen, chosen, chosen, DEFAULT_HOTKEYS[3]]);
+        assert_eq!(loaded, [chosen, chosen, chosen, DEFAULT_HOTKEYS[3], DEFAULT_HOTKEYS[4]]);
     }
 
     #[test]

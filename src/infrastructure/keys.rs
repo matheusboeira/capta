@@ -93,9 +93,13 @@ mod tests {
     fn the_default_hotkeys_read_as_letters_and_the_older_ones_as_print_screen() {
         assert_eq!(
             DEFAULT_HOTKEYS.map(label),
-            ["Ctrl + Shift + S", "Ctrl + Shift + A", "Ctrl + Shift + W", "Ctrl + Shift + G"]
+            ["Ctrl + Shift + S", "Ctrl + Shift + A", "Ctrl + Shift + W", "Ctrl + Shift + G", "Ctrl + Alt + G"]
         );
-        assert_eq!(PRINT_SCREEN_HOTKEYS.map(label), ["PrtSc", "Shift + PrtSc", "Alt + PrtSc", "Ctrl + Shift + G"]);
+        assert_eq!(
+            PRINT_SCREEN_HOTKEYS[..3].iter().map(|hotkey| label(*hotkey)).collect::<Vec<_>>(),
+            ["PrtSc", "Shift + PrtSc", "Alt + PrtSc"]
+        );
+        assert_eq!(PRINT_SCREEN_HOTKEYS[3..], DEFAULT_HOTKEYS[3..]);
     }
 
     #[test]

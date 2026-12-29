@@ -26,7 +26,7 @@ use windows::{
 };
 
 use super::{
-    RECORD_HOTKEY,
+    PAUSE_HOTKEY, RECORD_HOTKEY,
     chrome_painter::{ChromePainter, record_ring},
     floating_window::{
         KeptShadow, Surface, create_layered_window, create_layered_window_of, present, register, shadow_room,
@@ -50,7 +50,7 @@ use crate::{
         geometry::{Point, Rect, Scale},
         input::Cursor,
         selection::{Drag, handle_at},
-        settings::{RecordingOptions, Settings, Switch},
+        settings::{Hotkey, NO_HOTKEY, RecordingOptions, Settings, Switch},
         sound::Sound,
         texts::texts,
         voice::Voice,
@@ -88,6 +88,7 @@ const START_OR_STOP: u32 = WM_APP + 1;
 const SAVE_AND_CLOSE: u32 = WM_APP + 2;
 const FRAME_DUE: u32 = WM_APP + 3;
 const ESCAPE_HOTKEY: i32 = 1;
+const PAUSE_HOTKEY_ID: i32 = 2;
 const HANDLED: Option<LRESULT> = Some(LRESULT(0));
 const GRIP_WIDTH: i32 = 6;
 const CURSOR_SET: Option<LRESULT> = Some(LRESULT(1));
@@ -128,6 +129,10 @@ pub fn save_before_quitting() {
     }
 }
 
+pub fn is_open() -> bool {
+    open_panels().next().is_some()
+}
+
 fn open_panels() -> impl Iterator<Item = HWND> {
     let below = |panel: Option<HWND>| unsafe { FindWindowExW(None, panel, PANEL_CLASS, PCWSTR::null()) }.ok();
 
@@ -162,6 +167,7 @@ struct LiveRecording {
     pressed: Cell<Option<PanelControl>>,
     has_panel_moved: Cell<bool>,
     has_warned: Cell<bool>,
+    pause_hotkey: Cell<Option<Hotkey>>,
     is_warning: Cell<bool>,
     drawn: Cell<Option<(RecordingLook, u8)>>,
     dragging: Cell<Option<Drag>>,
@@ -265,6 +271,7 @@ fn live_recording(
         pressed: Cell::new(None),
         has_panel_moved: Cell::new(false),
         has_warned: Cell::new(false),
+        pause_hotkey: Cell::new(None),
         is_warning: Cell::new(false),
         drawn: Cell::new(None),
         dragging: Cell::new(None),
@@ -313,6 +320,7 @@ impl LiveRecording {
             WM_TIMER if message.wparam.0 == TIP_TIMER => self.show_tip(window),
             WM_TIMER if message.wparam.0 == NOTICE_TIMER => self.take_the_notice_away(window),
             WM_TIMER => self.tick(window),
+            WM_HOTKEY if message.wparam.0 as i32 == PAUSE_HOTKEY_ID => self.pause_or_resume(window),
             WM_HOTKEY => self.escape(window),
             WM_MEASUREITEM => popup_menu::measure(message.lparam),
             WM_DRAWITEM => popup_menu::draw(message.lparam),
@@ -349,6 +357,19 @@ impl LiveRecording {
 
     fn is_paused(&self) -> bool {
         self.paused_at.get().is_some()
+    }
+
+    fn pause_or_resume(&self, window: HWND) -> Option<LRESULT> {
+        self.last_near.set(Instant::now());
+
+        if self.hovered.get().is_some() {
+            self.hide_tip(window);
+        }
+
+        match self.is_paused() {
+            true => self.resume(window),
+            false => self.pause(window),
+        }
     }
 
     fn pause(&self, window: HWND) -> Option<LRESULT> {
@@ -502,7 +523,7 @@ impl LiveRecording {
         }
 
         let button = self.panel().area_of(control)?;
-        let text = self.layout.tip_text(control, self.look()).map_or_else(|| self.hotkey(), String::from);
+        let text = self.tip_of(control);
         let label = self.layout.tip(&text, button.translated(self.shown_panel.get().origin()), self.screen.get());
 
         let at_origin = Rect::sized(Point::default(), label.area.size());
@@ -562,8 +583,24 @@ impl LiveRecording {
         HANDLED
     }
 
-    fn hotkey(&self) -> String {
-        keys::compact_label(self.kit.settings.load().hotkeys[RECORD_HOTKEY])
+    fn tip_of(&self, control: PanelControl) -> String {
+        let Some(text) = self.layout.tip_text(control, self.look()) else {
+            return keys::compact_label(self.kit.settings.load().hotkeys[RECORD_HOTKEY]);
+        };
+
+        let hotkey = self.pause_hotkey.get().filter(|_| [PanelControl::Pause, PanelControl::Resume].contains(&control));
+
+        hotkey.map_or_else(|| text.into(), |hotkey| format!("{text} ({})", keys::compact_label(hotkey)))
+    }
+
+    fn take_the_pause_hotkey(&self, window: HWND) {
+        let hotkey = self.kit.settings.load().hotkeys[PAUSE_HOTKEY];
+        let (modifiers, key) = (keys::modifiers_of(hotkey), hotkey.key.into());
+
+        let is_ours =
+            hotkey != NO_HOTKEY && unsafe { RegisterHotKey(Some(window), PAUSE_HOTKEY_ID, modifiers, key) }.is_ok();
+
+        self.pause_hotkey.set(is_ours.then_some(hotkey));
     }
 
     fn hide_tip(&self, window: HWND) {
@@ -843,6 +880,7 @@ impl LiveRecording {
         self.clock.replace(FrameClock::start(ring_on(window)).ok());
         self.wait_for_the_next_frame();
         self.give_escape_back(window);
+        self.take_the_pause_hotkey(window);
         recorder::tell(self.kit.app_window, RECORDING_STARTED);
         self.warn_of_the_missing_microphone();
         self.refresh(window);
@@ -1016,6 +1054,7 @@ impl LiveRecording {
     fn forget(&self, window: HWND) -> Option<LRESULT> {
         self.give_escape_back(window);
 
+        let _ = unsafe { UnregisterHotKey(Some(window), PAUSE_HOTKEY_ID) };
         let _ = unsafe { DestroyWindow(self.tip) };
         recorder::tell(self.kit.app_window, RECORDING_ENDED);
 
@@ -1115,7 +1154,10 @@ mod tests {
             ports::{AreaCamera, SettingsNotSaved},
             recording::tests::{CountingCamera, Reel},
         },
-        domain::{image::Image, settings::FrameRate},
+        domain::{
+            image::Image,
+            settings::{DEFAULT_HOTKEYS, FrameRate},
+        },
         infrastructure::{fonts::CHROME_FACE, recording_camera::RecordingCamera, video_file::VideoFiles},
         interface::video_editor_window::tests::kit_keeping_edits_in,
     };
@@ -1322,6 +1364,26 @@ mod tests {
 
         assert!(end_of(false, escape(true)).is_empty());
         assert_eq!(end_of(false, escape(false)), ["discarded"]);
+    }
+
+    #[test]
+    fn the_pause_hotkey_pauses_and_resumes_and_its_tip_says_the_key_only_while_it_is_held() {
+        let press = |panel: HWND| {
+            let live = window_state::state_of::<LiveRecording>(panel).unwrap();
+            let press = || unsafe { SendMessageW(panel, WM_HOTKEY, Some(WPARAM(PAUSE_HOTKEY_ID as usize)), None) };
+            assert_eq!(live.tip_of(PanelControl::Pause), "Pausar");
+
+            live.pause_hotkey.set(Some(DEFAULT_HOTKEYS[PAUSE_HOTKEY]));
+            assert_eq!(live.tip_of(PanelControl::Pause), "Pausar (Ctrl+Alt+G)");
+            assert_eq!(live.tip_of(PanelControl::Resume), "Retomar (Ctrl+Alt+G)");
+
+            press();
+            assert!(live.is_paused());
+            press();
+            assert!(!live.is_paused());
+        };
+
+        assert_eq!(end_of(true, press), ["paused", "resumed"]);
     }
 
     #[test]

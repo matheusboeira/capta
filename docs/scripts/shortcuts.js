@@ -14,6 +14,7 @@ const SHORTCUTS = [
       en: "Pick an area to record, then start and stop the video",
     },
   },
+  { keys: "Ctrl+Alt+G", action: { pt: "Pausar e retomar a gravação", en: "Pause and resume the recording" } },
   {
     keys: { pt: "Clique", en: "Click" },
     action: { pt: "Pegar a janela ou o elemento aceso", en: "Take the lit window or element" },

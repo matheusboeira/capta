@@ -1228,8 +1228,8 @@ pub mod tests {
         let refused = taken();
         bench.content.activate(bench.window, Control::Reset(Field::Hotkey(0)));
 
-        assert_eq!(refused, [Some(Taken { hotkey: to, by: Taker::Capta(1) }), None, None, None]);
-        assert_eq!(taken(), [None; 4]);
+        assert_eq!(refused, [Some(Taken { hotkey: to, by: Taker::Capta(1) }), None, None, None, None]);
+        assert_eq!(taken(), [None; 5]);
         assert_eq!(bench.store.load().hotkeys[0], DEFAULT_HOTKEYS[0]);
     }
 
