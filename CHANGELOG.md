@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.16.1 — 2026-12-29
+
+### App
+
+- **Cut pieces out of the middle of a video.** In the video editor, the scissors or K mark a piece from the playhead on. Pull its ends to adjust it, or bring it back with a click. An older capta opens a video edited this way without its drawings.
+- **An interrupted recording comes back.** When capta stops in the middle of one, it puts the video back together, at once or the next time it opens, and shows its card. About the last half second is lost. Recordings in H.265 cannot come back.
+- **The last five recordings are in the tray menu**, with a picture, the length and the size. A click brings the card of one back, to edit, compress, turn into a GIF or drag. The list starts with the recordings made from this version on.
+- **The recording panel shows the level of the microphone**, and says when it has heard nothing at all for 5 seconds.
+- **Pause and resume a recording with Ctrl+Alt+G.** The Hotkeys tab changes it.
+- **Lines, ellipses and blur in the video editor.** The keys , and . and two buttons beside play go one frame back and forward.
+- **Compress from the video editor**, with the cut and the drawings in the smaller copy. The tip of the button says about how large it will be.
+- **The search in the Captures window finds more**, now that it reads with capta's own reader. Reading 50 captures takes about 15 seconds instead of 2, the newest first.
+- **The shadow of the panels is lighter**, and the same at every zoom of the screen. At 200% it was almost twice as dark as at 100%.
+
+### Fixes
+
+- **Showing a file in its folder no longer closes capta.** It could happen when the folder opened in a new window.
+- **An update started from the tray menu no longer risks a crash**, nor does a card closed in the middle of a drag.
+- **A second press on Stop no longer starts another recording.** It came in while the video was still being finished.
+- **Ctrl+A, Ctrl+Backspace and Ctrl+Delete work in the text fields**, such as the search of the Captures window.
+
 ## 0.16.0 — 2026-12-25
 
 ### App
