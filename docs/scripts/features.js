@@ -70,8 +70,8 @@ const FEATURES = [
     illustration: "edit",
     title: { pt: "Corte e desenhe no vídeo", en: "Cut the video and draw on it" },
     about: {
-      pt: "O lápis no cartão da gravação abre o editor. Corte o início, o fim ou um pedaço do meio, desenhe por cima e escolha quando cada desenho aparece. A gravação original não muda.",
-      en: "The pencil on the recording's card opens the editor. Cut the start, the end or a piece of the middle, draw on top and choose when each drawing shows. The original recording never changes.",
+      pt: "O lápis no cartão da gravação abre o editor. Corte o início, o fim ou pedaços do meio, desenhe por cima, escolha quando cada desenho aparece e comprima ali mesmo. A gravação original não muda.",
+      en: "The pencil on the recording's card opens the editor. Cut the start, the end or pieces of the middle, draw on top, choose when each drawing shows and compress it right there. The original recording never changes.",
     },
   },
 ];
@@ -170,6 +170,17 @@ const EXTRAS = [
   {
     name: { pt: "Cliques no vídeo", en: "Clicks in the video" },
     about: { pt: "um círculo amarelo em cada um, se você ligar", en: "a yellow circle on each, if you turn it on" },
+  },
+  {
+    name: { pt: "Gravações recentes", en: "Recent recordings" },
+    about: { pt: "na bandeja, trazem de volta o cartão das últimas 5", en: "in the tray, bring back the card of the last 5" },
+  },
+  {
+    name: { pt: "Gravação interrompida", en: "Interrupted recording" },
+    about: {
+      pt: "volta quando o capta abre de novo, menos em H.265",
+      en: "comes back when capta opens again, except in H.265",
+    },
   },
   {
     name: { pt: "Editar vídeo…", en: "Edit a video…" },

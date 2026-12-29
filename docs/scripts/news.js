@@ -11,6 +11,82 @@ const CATEGORIES = {
 
 const RELEASES = [
   {
+    version: "0.16.1",
+    date: { pt: "29 de dezembro de 2026", en: "December 29, 2026" },
+    changes: [
+      {
+        category: "record",
+        text: {
+          pt: "<b>Cortar pedaços do meio de um vídeo</b>: a tesoura ou K marcam o pedaço, e um clique traz ele de volta.",
+          en: "<b>Cut pieces out of the middle of a video</b>: the scissors or K mark the piece, and a click brings it back.",
+        },
+      },
+      {
+        category: "record",
+        text: {
+          pt: "<b>Gravação interrompida volta sozinha</b>, menos cerca do último meio segundo. Em H.265 não dá para trazer de volta.",
+          en: "<b>An interrupted recording comes back</b>, short of about the last half second. One in H.265 cannot come back.",
+        },
+      },
+      {
+        category: "record",
+        text: {
+          pt: "<b>Últimas 5 gravações na bandeja</b>: um clique traz o cartão de volta, para editar, comprimir, fazer GIF ou arrastar.",
+          en: "<b>The last 5 recordings in the tray</b>: a click brings the card back, to edit, compress, make a GIF or drag.",
+        },
+      },
+      {
+        category: "record",
+        text: {
+          pt: "<b>Nível do microfone no painel</b>, com um aviso quando ele passa 5 segundos sem som nenhum.",
+          en: "<b>The microphone's level on the panel</b>, with a notice after 5 seconds with no sound at all.",
+        },
+      },
+      {
+        category: "record",
+        text: {
+          pt: "<b>Ctrl+Alt+G pausa e retoma</b> a gravação. Dá para trocar nas configurações.",
+          en: "<b>Ctrl+Alt+G pauses and resumes</b> the recording. You can change it in the settings.",
+        },
+      },
+      {
+        category: "record",
+        text: {
+          pt: "<b>Linha, elipse e desfoque no editor de vídeo</b>, e as teclas , e . para andar um quadro por vez.",
+          en: "<b>Lines, ellipses and blur in the video editor</b>, and the keys , and . to move one frame at a time.",
+        },
+      },
+      {
+        category: "record",
+        text: {
+          pt: "<b>Comprimir direto do editor</b>, já com o corte e os desenhos. A dica do botão diz o tamanho aproximado.",
+          en: "<b>Compress from the editor</b>, with the cut and the drawings in it. The button's tip says about how large it will be.",
+        },
+      },
+      {
+        category: "keep",
+        text: {
+          pt: "<b>A busca nas Capturas acha mais</b>, porque agora lê com o leitor do capta. Ler 50 capturas leva uns 15 segundos.",
+          en: "<b>The search in Captures finds more</b>, now that it reads with capta's own reader. Reading 50 captures takes about 15 seconds.",
+        },
+      },
+      {
+        category: "app",
+        text: {
+          pt: "<b>Sombra mais leve nos painéis</b>, e igual em qualquer zoom da tela.",
+          en: "<b>A lighter shadow on the panels</b>, the same at every zoom of the screen.",
+        },
+      },
+      {
+        category: "app",
+        text: {
+          pt: "<b>Mostrar um arquivo na pasta</b> não fecha mais o capta.",
+          en: "<b>Showing a file in its folder</b> no longer closes capta.",
+        },
+      },
+    ],
+  },
+  {
     version: "0.16.0",
     date: { pt: "25 de dezembro de 2026", en: "December 25, 2026" },
     changes: [
@@ -130,54 +206,6 @@ const RELEASES = [
         text: {
           pt: "<b>Fechar um pin com o menu aberto</b> não derruba mais o capta.",
           en: "<b>Closing a pin with its menu open</b> no longer crashes capta.",
-        },
-      },
-    ],
-  },
-  {
-    version: "0.15.1",
-    date: { pt: "23 de dezembro de 2026", en: "December 23, 2026" },
-    changes: [
-      {
-        category: "draw",
-        text: {
-          pt: "<b>Texto que se corrige no meio</b>: clique onde faltou uma letra, marque, copie e cole. Ctrl+Z volta uma palavra por vez.",
-          en: "<b>Text you can fix in the middle</b>: click where a letter is missing, mark, copy and paste. Ctrl+Z takes back a word at a time.",
-        },
-      },
-      {
-        category: "draw",
-        text: {
-          pt: "<b>Frase longa quebra sozinha</b> antes da borda da área, e o texto muda de lugar pela borda tracejada, ainda aberto.",
-          en: "<b>A long text wraps by itself</b> before the edge of the area, and its dashed border moves it while you type.",
-        },
-      },
-      {
-        category: "draw",
-        text: {
-          pt: "<b>Contorno nas letras</b>, para ler o texto em cima de uma foto sem tampar a foto.",
-          en: "<b>Outlined letters</b>, to read a text over a photo without covering it.",
-        },
-      },
-      {
-        category: "draw",
-        text: {
-          pt: "<b>Emoji coloridos</b> no texto. Tom de pele, famílias e bandeiras ainda não.",
-          en: "<b>Emoji in color</b> in a text. Skin tones, families and flags not yet.",
-        },
-      },
-      {
-        category: "draw",
-        text: {
-          pt: "<b>Lupa</b> com Z: amplia um detalhe 2, 3 ou 4 vezes ao lado dele. O que foi pixelado continua pixelado nela.",
-          en: "<b>Magnifier</b> with Z: shows a detail 2, 3 or 4 times larger beside it. What was pixelated stays pixelated in it.",
-        },
-      },
-      {
-        category: "draw",
-        text: {
-          pt: "<b>A barra mostra a espessura</b> do desenho escolhido, e não a última usada.",
-          en: "<b>The bar shows the thickness</b> of the drawing you pick, not the one used last.",
         },
       },
     ],

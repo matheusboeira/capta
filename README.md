@@ -51,6 +51,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings. For the sin
 - Scrolling capture turns a long page and stitches it into one picture, up to 20 000 px
 - Record the area as an MP4 video after a 3-second count, with the computer sound and, if you turn them on, the microphone and a circle on each click. Choose 15, 30 or 60 frames a second and the quality on the recording panel. Then make a smaller copy to send, about half the size by default, or a GIF of up to 1 minute, with no sound
 - Edit the recording before sending it: cut the start, the end or pieces of the middle, draw on it (pen, arrow, line, rectangle, ellipse, highlighter, text, numbered steps, pixelate, blur) and choose when each drawing shows. The keys , and . go back and forward one frame. It is saved as a new file, the original stays, and the smaller copy and the GIF can be made from the edit too. Open that file again from the tray (Edit a video…) to go on changing the edit, as long as the original recording is still in its folder
+- The last 5 recordings stay in the tray menu, where a click brings back the card of one. If capta stops in the middle of a recording, the video comes back when it opens again, short of about the last half second. One in H.265 cannot come back
 
 **Draw**
 
@@ -80,7 +81,7 @@ To remove it, uninstall it from Installed apps in Windows' Settings. For the sin
 
 **The app**
 
-- One `capta.exe` of about 3.5 MB, using about 2 MB of memory while it waits
+- One `capta.exe` of about 3.7 MB, using about 2 MB of memory while it waits
 - Light and dark, in English and Brazilian Portuguese
 - Updates itself while no window of it is open, and checks each download's signature first. You can turn it off in the settings
 
