@@ -33,6 +33,7 @@ use infrastructure::{
     other_copies,
     process::{self, SingleInstance},
     reader_parts::ReaderParts,
+    recent_recordings::RecentRecordings,
     recorder::{Errand, RecorderProcess, RecordingOrder},
     recording_camera::RecordingCamera,
     release_feed::PublishedReleases,
@@ -89,6 +90,7 @@ fn record(order: RecordingOrder) -> Result<()> {
             record_window::open(kit, Rc::new(RecordingCamera::opening_the_card(settings, area)), area)?
         }
         Errand::Recover => video_card::recover(&kit)?,
+        Errand::ShowCard(video) => video_card::bring_back(&kit, video),
     }
 
     app_window::pump_messages_while(app_window::shows_a_window);
@@ -188,6 +190,7 @@ fn record_kit(app_window: HWND, settings: Rc<RegistrySettings>) -> Result<Record
         app_window,
         settings: settings.clone(),
         recorder: Rc::new(VideoFiles::new(settings.clone())),
+        recent: Rc::new(RecentRecordings::new(settings.clone())),
         video: Rc::new(video_kit(settings, fonts.clone())?),
         fonts,
     })
@@ -254,6 +257,8 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
 
     let video_kit = Rc::new(video_kit(settings.clone(), chrome_fonts.clone())?);
     video_kit.edits.tidy();
+    let recent_recordings = Rc::new(RecentRecordings::new(settings.clone()));
+    recent_recordings.tidy();
 
     let destinations = Destinations {
         clipboard,
@@ -270,6 +275,7 @@ fn capture_kit(window: HWND) -> Result<CaptureKit> {
     Ok(CaptureKit {
         recent_areas: settings.clone(),
         recent_captures: kept_copies.clone(),
+        recent_recordings,
         kept_copies,
         kept_drawings,
         video: video_kit,

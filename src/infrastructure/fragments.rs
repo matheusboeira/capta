@@ -2,7 +2,11 @@ use std::{
     fs::File,
     io::{self, ErrorKind, Read, Seek, SeekFrom, Write},
     iter,
+    path::Path,
+    time::Duration,
 };
+
+use crate::domain::geometry::Size;
 
 type Kind = [u8; 4];
 
@@ -29,6 +33,7 @@ const LARGE_HEADER: u64 = 16;
 const SIZE_FOLLOWS: u64 = 1;
 const KIND_OFFSET: u64 = 4;
 const LONG_DATES: u8 = 1;
+const FRACTION_BITS: u32 = 16;
 const FLAGS: u32 = 0x00FF_FFFF;
 const HAS_BASE: u32 = 0x1;
 const HAS_FORMAT: u32 = 0x2;
@@ -103,11 +108,52 @@ pub fn make_ordinary(video: &mut File) -> io::Result<()> {
     hide_fragments(video, &kept)
 }
 
+pub fn facts_of(video: &Path) -> Option<(Size, Duration)> {
+    let mut video = File::open(video).ok()?;
+    let movie = whole_boxes(&mut video).ok()?.into_iter().find(|place| place.kind == MOVIE)?;
+    let parts = boxes_between(&mut video, movie.content, movie.end).ok()?;
+    let header = parts.iter().find(|place| place.kind == MOVIE_HEADER)?;
+    let length = length_in(&content_of(&mut video, *header).ok()?)?;
+    let mut tracks = parts.iter().filter(|place| place.kind == TRACK);
+
+    Some((tracks.find_map(|track| size_of_track(&mut video, *track))?, length))
+}
+
+fn length_in(movie_header: &[u8]) -> Option<Duration> {
+    let mut fields = Fields(movie_header.get(dates_end(movie_header)?..)?);
+    let scale = fields.number()?;
+
+    let length = match movie_header[0] {
+        LONG_DATES => fields.large_number()?,
+        _ => fields.number()?.into(),
+    };
+
+    (scale > 0).then(|| Duration::from_secs_f64(length as f64 / f64::from(scale)))
+}
+
+fn size_of_track(video: &mut File, track: Place) -> Option<Size> {
+    let parts = boxes_between(video, track.content, track.end).ok()?;
+    let header = content_of(video, *parts.iter().find(|place| place.kind == TRACK_HEADER)?).ok()?;
+    let mut sides = Fields(&header[header.len().checked_sub(2 * size_of::<u32>())?..]);
+
+    let size = Size {
+        width: (sides.number()? >> FRACTION_BITS) as i32,
+        height: (sides.number()? >> FRACTION_BITS) as i32,
+    };
+
+    (size.width > 0 && size.height > 0).then_some(size)
+}
+
 fn whole_boxes(video: &mut File) -> io::Result<Vec<Place>> {
     let length = video.metadata()?.len();
+
+    boxes_between(video, 0, length)
+}
+
+fn boxes_between(video: &mut File, start: u64, end: u64) -> io::Result<Vec<Place>> {
     let mut places: Vec<Place> = Vec::new();
 
-    while let Some(place) = box_at(video, places.last().map_or(0, |last| last.end), length)? {
+    while let Some(place) = box_at(video, places.last().map_or(start, |last| last.end), end)? {
         places.push(place);
     }
 
@@ -589,6 +635,43 @@ mod tests {
 
         assert_eq!(made_ordinary("again", &video), (true, video.clone()));
         assert_eq!(made_ordinary("half-way", &half_way), (true, video));
+    }
+
+    fn facts_told_by(name: &str, video: &[u8]) -> Option<(Size, Duration)> {
+        let path = std::env::temp_dir().join(format!("capta-facts-{name}-{}", std::process::id()));
+        std::fs::write(&path, video).unwrap();
+        let facts = facts_of(&path);
+        std::fs::remove_file(&path).unwrap();
+
+        facts
+    }
+
+    fn whole_video(movie_header: &[u8]) -> Vec<u8> {
+        let track = |sides: [u32; 2]| {
+            let sides = sides.map(|side| side << FRACTION_BITS);
+
+            boxed(TRACK, &boxed(TRACK_HEADER, &[numbers(&[1, 1, 1, 1, 0, 0]), numbers(&sides)].concat()))
+        };
+        let movie = [boxed(MOVIE_HEADER, movie_header), track([0, 0]), track([1280, 720])].concat();
+
+        [boxed(*b"ftyp", b"mp42mp42"), boxed(DATA, b"pictures"), boxed(MOVIE, &movie)].concat()
+    }
+
+    #[test]
+    fn a_video_tells_its_size_and_length_without_being_played() {
+        let size = Size { width: 1280, height: 720 };
+        let short = numbers(&[0, 1, 1, 600, 25_500]);
+        let long = numbers(&[u32::from(LONG_DATES) << 24, 0, 1, 0, 1, 600, 0, 25_500]);
+
+        for (name, header) in [("short", &short), ("long", &long)] {
+            assert_eq!(facts_told_by(name, &whole_video(header)), Some((size, Duration::from_millis(42_500))));
+        }
+
+        let video = whole_video(&short);
+        assert_eq!(facts_told_by("cut", &video[..video.len() - 1]), None);
+        assert_eq!(facts_told_by("no-clock", &whole_video(&numbers(&[0, 1, 1, 0, 9]))), None);
+        assert_eq!(facts_told_by("another", b"this is not a video at all"), None);
+        assert_eq!(facts_of(Path::new("C:\\nowhere\\gone.mp4")), None);
     }
 
     #[test]

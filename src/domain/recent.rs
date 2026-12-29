@@ -9,6 +9,8 @@ use super::{
 pub const KEPT_AREAS: usize = 10;
 pub const KEPT_CAPTURES: usize = 50;
 pub const CAPTURES_IN_THE_MENU: usize = 5;
+pub const KEPT_RECORDINGS: usize = 10;
+pub const RECORDINGS_IN_THE_MENU: usize = 5;
 
 pub fn with_newest<T: PartialEq + Clone>(items: &[T], newest: T, kept: usize) -> Vec<T> {
     let older = items.iter().filter(|item| **item != newest).cloned();

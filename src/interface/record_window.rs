@@ -63,6 +63,7 @@ use crate::{
         frame_clock::FrameClock,
         keys,
         popup_menu::{self, Menu},
+        recent_recordings::RecentRecordings,
         recorder::{self, MICROPHONE_MISSING, RECORDING_ENDED, RECORDING_FAILED, RECORDING_STARTED},
         screen_areas,
         theme::system_theme,
@@ -105,6 +106,7 @@ pub struct RecordKit {
     pub app_window: HWND,
     pub settings: Rc<dyn SettingsStore>,
     pub recorder: Rc<dyn VideoRecorder>,
+    pub recent: Rc<RecentRecordings>,
     pub video: Rc<VideoKit>,
     pub fonts: Rc<Fonts>,
 }
@@ -984,6 +986,7 @@ impl LiveRecording {
             return HANDLED;
         };
 
+        kit.recent.remember(&path, first_frame.as_ref());
         let standing = Standing::after_copying(clipboard::copy_file(window, &path).is_ok());
         let recorded = Recorded {
             path: path.clone(),
@@ -1006,7 +1009,13 @@ impl LiveRecording {
             return self.discard(window);
         }
 
-        self.recording.borrow_mut().finish();
+        let mut recording = self.recording.borrow_mut();
+
+        if let Some(path) = recording.finish() {
+            self.kit.recent.remember(&path, recording.first_frame().as_ref());
+        }
+
+        drop(recording);
 
         close(window)
     }
@@ -1158,7 +1167,10 @@ mod tests {
             image::Image,
             settings::{DEFAULT_HOTKEYS, FrameRate},
         },
-        infrastructure::{fonts::CHROME_FACE, recording_camera::RecordingCamera, video_file::VideoFiles},
+        infrastructure::{
+            fonts::CHROME_FACE, recent_recordings::tests::no_recordings, recording_camera::RecordingCamera,
+            video_file::VideoFiles,
+        },
         interface::video_editor_window::tests::kit_keeping_edits_in,
     };
 
@@ -1234,6 +1246,7 @@ mod tests {
             app_window: HWND::default(),
             settings: Rc::new(SixtyFrames),
             recorder: Rc::new(VideoFiles::new(Rc::new(SixtyFrames))),
+            recent: Rc::new(no_recordings()),
             video: kit_keeping_edits_in(std::env::temp_dir().join("capta-test-no-edits")),
             fonts: Rc::new(Fonts::new(CHROME_FACE).unwrap()),
         });
@@ -1301,6 +1314,7 @@ mod tests {
             app_window: HWND::default(),
             settings: Rc::new(Defaults),
             recorder: Rc::new(Rc::clone(&reel)),
+            recent: Rc::new(no_recordings()),
             video: kit_keeping_edits_in(std::env::temp_dir().join("capta-test-no-edits")),
             fonts: Rc::new(Fonts::new(CHROME_FACE).unwrap()),
         });

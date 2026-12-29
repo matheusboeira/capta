@@ -77,6 +77,16 @@ const PICTURE_EDGE: f32 = 1.0;
 const PICTURE_GAP: i32 = 12;
 const PICTURE_ROW: Size = Size { width: 252, height: 52 };
 const PICTURE_LINE_GAP: i32 = 1;
+const PICTURE_BADGE_INK: Color = Color { red: 0xFF, green: 0xFF, blue: 0xFF };
+const PICTURE_BADGE: Tint = Tint {
+    color: Color { red: 0x14, green: 0x14, blue: 0x14 },
+    opacity: 0xD9,
+};
+const PICTURE_BADGE_INSET: i32 = 3;
+const PICTURE_BADGE_PADDING: i32 = 4;
+const PICTURE_BADGE_HEIGHT: i32 = 14;
+const PICTURE_BADGE_TEXT: i32 = 10;
+const SPOKEN_SEPARATOR: &str = ", ";
 const CAPTION_HEIGHTS: [i32; 3] = [27, 29, 26];
 const CAPTION_DROPS: [i32; 3] = [0, 0, 2];
 const HOVER_INSET: i32 = 4;
@@ -137,15 +147,31 @@ pub enum CaptionPlace {
     InTheMiddle,
 }
 
+#[derive(Clone)]
+pub struct PictureWords {
+    pub title: String,
+    pub detail: String,
+    pub badge: Option<String>,
+}
+
 pub enum Entry {
     Command { id: i32, label: String, icon: Option<Icon> },
     Staying { id: i32, label: String, icon: Icon },
     Note { id: i32, label: String, icon: Option<Icon> },
     Choice { id: i32, label: String, is_chosen: bool },
     Caption { label: String, place: CaptionPlace },
-    Picture { id: i32, title: String, detail: String, picture: Option<Rc<Image>> },
+    Picture { id: i32, words: PictureWords, picture: Option<Rc<Image>> },
     Submenu { label: String, icon: Icon, groups: Vec<Vec<Entry>> },
     Steps { ids: [i32; STEPS], label: String },
+}
+
+impl PictureWords {
+    fn spoken(&self) -> String {
+        let badge = self.badge.iter();
+        let words: Vec<&str> = [&self.title, &self.detail].into_iter().chain(badge).map(String::as_str).collect();
+
+        words.join(SPOKEN_SEPARATOR)
+    }
 }
 
 impl Entry {
@@ -403,8 +429,7 @@ impl Piece for Caption {
 }
 
 struct PictureRow {
-    title: String,
-    detail: String,
+    words: PictureWords,
     picture: Option<Rc<Image>>,
 }
 
@@ -430,12 +455,39 @@ impl PictureRow {
         }
 
         canvas.outline_rounded(area, radius, edge, style.scale.exact_px(PICTURE_EDGE));
+
+        if let Some(badge) = &self.words.badge {
+            paint_badge(frame, style, badge, area);
+        }
     }
+}
+
+fn paint_badge(frame: &mut Frame, style: &Style, words: &str, picture: Rect) {
+    let (scale, inset) = (style.scale, style.scale.px(PICTURE_BADGE_INSET));
+    let font = Font {
+        color: PICTURE_BADGE_INK,
+        height: scale.px(PICTURE_BADGE_TEXT),
+    };
+    let text = style.fonts.measure(words, font.height);
+
+    let size = Size {
+        width: text.width + 2 * scale.px(PICTURE_BADGE_PADDING),
+        height: scale.px(PICTURE_BADGE_HEIGHT),
+    };
+    let corner = Point {
+        x: picture.right - inset - size.width,
+        y: picture.bottom - inset - size.height,
+    };
+
+    let area = Rect::sized(corner, size);
+    ChromeCanvas::new(frame, Point::default()).fill_rounded(area, scale.exact_px(PICTURE_RADIUS), PICTURE_BADGE);
+    style.fonts.write(frame.dc(), centered_in(area, text).origin(), words, font);
 }
 
 impl Piece for PictureRow {
     fn width(&self, style: &Style) -> i32 {
-        let widest = style.text_width(&self.title, LABEL_TEXT).max(style.text_width(&self.detail, SHORTCUT_TEXT));
+        let widest =
+            style.text_width(&self.words.title, LABEL_TEXT).max(style.text_width(&self.words.detail, SHORTCUT_TEXT));
         let taken = PictureRow::text_left(style) + widest + style.scale.px(RIGHT_PADDING);
 
         taken.max(style.scale.px(PICTURE_ROW.width))
@@ -450,16 +502,16 @@ impl Piece for PictureRow {
         let scale = style.scale;
         let [title, detail] = [(ink, LABEL_TEXT), (style.palette.muted, SHORTCUT_TEXT)]
             .map(|(color, height)| Font { color, height: scale.px(height) });
-        let title_height = style.fonts.measure(&self.title, title.height).height;
-        let detail_height = style.fonts.measure(&self.detail, detail.height).height;
+        let title_height = style.fonts.measure(&self.words.title, title.height).height;
+        let detail_height = style.fonts.measure(&self.words.detail, detail.height).height;
         let below = title_height + scale.px(PICTURE_LINE_GAP);
         let at = Point {
             x: PictureRow::text_left(style),
             y: (frame.size().height - below - detail_height) / 2,
         };
 
-        style.fonts.write(frame.dc(), at, &self.title, title);
-        style.fonts.write(frame.dc(), Point { y: at.y + below, ..at }, &self.detail, detail);
+        style.fonts.write(frame.dc(), at, &self.words.title, title);
+        style.fonts.write(frame.dc(), Point { y: at.y + below, ..at }, &self.words.detail, detail);
     }
 }
 
@@ -959,14 +1011,10 @@ fn made_of(entry: &Entry, left: i32) -> (Item, Box<dyn Piece>) {
         Entry::Caption { label, place } => {
             (Item::disabled(label, NO_COMMAND), Box::new(Caption { text: label.clone(), place: *place, left }))
         }
-        Entry::Picture { id, title, detail, picture } => {
-            let row = PictureRow {
-                title: title.clone(),
-                detail: detail.clone(),
-                picture: picture.clone(),
-            };
+        Entry::Picture { id, words, picture } => {
+            let row = PictureRow { words: words.clone(), picture: picture.clone() };
 
-            (Item::enabled(&format!("{title}, {detail}"), *id), Box::new(row))
+            (Item::enabled(&words.spoken(), *id), Box::new(row))
         }
         Entry::Steps { ids, label } => {
             let stepper = Stepper { label: label.clone(), commands: ids.map(|id| id as u32) };
@@ -1418,8 +1466,11 @@ mod tests {
         let menu = Menu::new(HWND::default(), dark(96)).unwrap();
         let recent = |picture: Option<Rc<Image>>| Entry::Picture {
             id: RECENT,
-            title: "Hoje, 23:47".into(),
-            detail: "1180 × 740, salva".into(),
+            words: PictureWords {
+                title: "Hoje, 23:47".into(),
+                detail: "1180 × 740, salva".into(),
+                badge: None,
+            },
             picture,
         };
         let submenu = Entry::Submenu {
@@ -1445,5 +1496,60 @@ mod tests {
 
         assert_eq!((opened.len(), size.height), (1, 52));
         assert!(blues > width * height * 9 / 10 && blues <= width * height);
+    }
+
+    #[test]
+    fn the_length_of_a_recording_sits_in_the_corner_of_its_picture() {
+        const RECORDING: i32 = 41;
+
+        for dpi in [96, 144, 192] {
+            let style = dark(dpi);
+            let scale = style.scale;
+            let words = |badge: Option<&str>| PictureWords {
+                title: "Hoje, 14:32".into(),
+                detail: "1280 × 720, 6,1 MB".into(),
+                badge: badge.map(String::from),
+            };
+            let painted = |badge: Option<&str>| {
+                let row = PictureRow { words: words(badge), picture: None };
+                let size = Size { width: row.width(&style), height: scale.px(row.height()) };
+                let mut frame = Frame::blank(size).unwrap();
+                frame.fill(frame.bounds(), Point::default(), OPAQUE);
+                row.paint(&mut frame, &style, style.palette.text);
+
+                frame
+            };
+            let (plain, timed) = (painted(None), painted(Some("00:42")));
+            let width = plain.size().width;
+            let changed: Vec<i32> = (0..)
+                .zip(plain.pixels().iter().zip(timed.pixels()))
+                .filter(|(_, (before, after))| before != after)
+                .map(|(index, _)| index)
+                .collect();
+            let right = changed.iter().map(|index| index % width).max().unwrap() + 1;
+            let [top, bottom] = [changed[0] / width, changed.last().unwrap() / width + 1];
+            let picture_bottom = (plain.size().height + scale.px(PICTURE.height)) / 2;
+
+            assert_eq!(right, scale.px(ICON_LEFT) + scale.px(PICTURE.width) - scale.px(3), "{dpi}");
+            assert_eq!([bottom, bottom - top], [picture_bottom - scale.px(3), scale.px(14)], "{dpi}");
+        }
+
+        assert_eq!(
+            made_of(
+                &Entry::Picture {
+                    id: RECORDING,
+                    words: PictureWords {
+                        title: "Hoje, 14:32".into(),
+                        detail: "1280 × 720, 6,1 MB".into(),
+                        badge: Some("00:42".into())
+                    },
+                    picture: None
+                },
+                ICONED_LABEL_LEFT
+            )
+            .0
+            .name,
+            "Hoje, 14:32, 1280 × 720, 6,1 MB, 00:42"
+        );
     }
 }

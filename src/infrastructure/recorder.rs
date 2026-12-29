@@ -30,18 +30,20 @@ pub const EDITOR_NOT_OPENED: u32 = WM_APP + 10;
 
 const RECORD_ARGUMENT: &str = "--record";
 const RECOVER_ARGUMENT: &str = "--recover";
+const CARD_ARGUMENT: &str = "--card";
 const SAVED_VIDEO: usize = 1;
 const RECOVERED_VIDEO: usize = 2;
 const ANSWER_WAIT_MS: u32 = 5_000;
 const BYTES_PER_UNIT: usize = size_of::<u16>();
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Errand {
     Record(Rect),
     Recover,
+    ShowCard(PathBuf),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordingOrder {
     pub errand: Errand,
     pub app_window: HWND,
@@ -61,6 +63,7 @@ impl RecordingOrder {
                 bottom: number_in(&mut arguments)?,
             }),
             RECOVER_ARGUMENT => Errand::Recover,
+            CARD_ARGUMENT => Errand::ShowCard(arguments.next()?.into()),
             _ => return None,
         };
 
@@ -70,15 +73,16 @@ impl RecordingOrder {
         })
     }
 
-    fn arguments(self) -> Vec<String> {
-        let (flag, area) = match self.errand {
-            Errand::Record(Rect { left, top, right, bottom }) => (RECORD_ARGUMENT, vec![left, top, right, bottom]),
+    fn arguments(&self) -> Vec<String> {
+        let (flag, facts) = match &self.errand {
+            Errand::Record(Rect { left, top, right, bottom }) => {
+                (RECORD_ARGUMENT, [left, top, right, bottom].map(i32::to_string).to_vec())
+            }
             Errand::Recover => (RECOVER_ARGUMENT, Vec::new()),
+            Errand::ShowCard(video) => (CARD_ARGUMENT, vec![video.to_string_lossy().into_owned()]),
         };
 
-        let area = area.into_iter().map(|side| side.to_string());
-
-        [flag.into()].into_iter().chain(area).chain([(self.app_window.0 as isize).to_string()]).collect()
+        [flag.into()].into_iter().chain(facts).chain([(self.app_window.0 as isize).to_string()]).collect()
     }
 
     fn start(self) -> io::Result<Child> {
@@ -114,6 +118,14 @@ pub fn recover_what_was_left(app_window: HWND, folder: Option<PathBuf>) {
             let _ = RecordingOrder { errand: Errand::Recover, app_window: HWND(app_window as _) }.start();
         }
     });
+}
+
+pub fn show_card_of(app_window: HWND, video: &Path) {
+    let order = RecordingOrder { errand: Errand::ShowCard(video.to_path_buf()), app_window };
+
+    if order.start().is_err() {
+        tell(app_window, EDITOR_NOT_OPENED);
+    }
 }
 
 pub struct RecorderProcess {
@@ -192,7 +204,8 @@ mod tests {
     fn the_recorder_gets_the_area_also_on_a_screen_to_the_left() {
         let area = Rect { left: -1920, top: -40, right: -640, bottom: 680 };
 
-        for errand in [Errand::Record(area), Errand::Recover] {
+        for errand in [Errand::Record(area), Errand::Recover, Errand::ShowCard("C:\\Vídeos\\Gravação 1.mp4".into())]
+        {
             let order = RecordingOrder { errand, app_window: HWND(0x1234 as _) };
 
             assert_eq!(RecordingOrder::from_arguments(order.arguments().into_iter()), Some(order));

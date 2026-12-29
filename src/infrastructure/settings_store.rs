@@ -7,11 +7,11 @@ use windows::{
 
 use super::registry;
 use crate::{
-    application::ports::{AreaMemory, CaptureMemory, ChoiceMemory, SettingsNotSaved, SettingsStore},
+    application::ports::{AreaMemory, CaptureMemory, ChoiceMemory, RecordingMemory, SettingsNotSaved, SettingsStore},
     domain::{
         backdrop::Backdrop,
         geometry::Rect,
-        recent::{self, KEPT_AREAS, KEPT_CAPTURES},
+        recent::{self, KEPT_AREAS, KEPT_CAPTURES, KEPT_RECORDINGS},
         settings::{
             COLOR_FORMATS, DEFAULT_HOTKEYS, FRAME_RATES, FrameRate, HOTKEY_COUNT, Hotkey, Hotkeys, IMAGE_FORMATS,
             Language, PRINT_SCREEN_HOTKEYS, Settings, Slider, Switch, VIDEO_ENCODERS, VIDEO_FORMATS, VIDEO_QUALITIES,
@@ -60,6 +60,7 @@ const INSTALLS_UPDATES_WHEN_OFF_BY_DEFAULT: PCWSTR = w!("InstallsUpdates");
 const LAST_AREA: [PCWSTR; 4] = [w!("LastAreaLeft"), w!("LastAreaTop"), w!("LastAreaRight"), w!("LastAreaBottom")];
 const RECENT_AREAS: PCWSTR = w!("RecentAreas");
 const RECENT_CAPTURES: PCWSTR = w!("RecentCaptures");
+const RECENT_RECORDINGS: PCWSTR = w!("RecentRecordings");
 const FILE_SEPARATOR: &str = "|";
 const AREA_SEPARATOR: &str = ";";
 const SIDE_SEPARATOR: &str = ",";
@@ -250,9 +251,16 @@ impl RegistrySettings {
 }
 
 impl RegistrySettings {
-    fn write_captures(&self, files: &[PathBuf]) {
+    fn recall_files(&self, name: PCWSTR) -> Vec<PathBuf> {
+        let text = registry::read_text(self.key, name).unwrap_or_default();
+
+        text.split(FILE_SEPARATOR).filter(|file| !file.is_empty()).map(PathBuf::from).collect()
+    }
+
+    fn remember_file(&self, name: PCWSTR, file: &Path, kept: usize) {
+        let files = recent::with_newest(&self.recall_files(name), file.to_path_buf(), kept);
         let text: Vec<String> = files.iter().map(|file| file.to_string_lossy().into_owned()).collect();
-        let _ = registry::write_text(self.key, RECENT_CAPTURES, &text.join(FILE_SEPARATOR));
+        let _ = registry::write_text(self.key, name, &text.join(FILE_SEPARATOR));
     }
 }
 
@@ -274,13 +282,21 @@ impl AreaMemory for RegistrySettings {
 
 impl CaptureMemory for RegistrySettings {
     fn recall_captures(&self) -> Vec<PathBuf> {
-        let text = registry::read_text(self.key, RECENT_CAPTURES).unwrap_or_default();
-
-        text.split(FILE_SEPARATOR).filter(|file| !file.is_empty()).map(PathBuf::from).collect()
+        self.recall_files(RECENT_CAPTURES)
     }
 
     fn remember_capture(&self, file: &Path) {
-        self.write_captures(&recent::with_newest(&self.recall_captures(), file.to_path_buf(), KEPT_CAPTURES));
+        self.remember_file(RECENT_CAPTURES, file, KEPT_CAPTURES);
+    }
+}
+
+impl RecordingMemory for RegistrySettings {
+    fn recall_recordings(&self) -> Vec<PathBuf> {
+        self.recall_files(RECENT_RECORDINGS)
+    }
+
+    fn remember_recording(&self, file: &Path) {
+        self.remember_file(RECENT_RECORDINGS, file, KEPT_RECORDINGS);
     }
 }
 
@@ -595,6 +611,20 @@ mod tests {
 
         assert_eq!(nothing, Vec::<PathBuf>::new());
         assert_eq!(recalled, [first, second]);
+    }
+
+    #[test]
+    fn the_last_recordings_are_kept_apart_from_the_captures() {
+        let key = w!("Software\\capta-tests\\recent-recordings");
+        let store = RegistrySettings { key, windows_language: Language::Portuguese };
+        let videos: Vec<PathBuf> =
+            (0..=KEPT_RECORDINGS).map(|number| format!("C:\\Vídeos\\{number}.mp4").into()).collect();
+        videos.iter().for_each(|video| store.remember_recording(video));
+        let (recordings, captures) = (store.recall_recordings(), store.recall_captures());
+        clean_up(key);
+
+        assert!(recordings.iter().eq(videos[1..].iter().rev()));
+        assert!(captures.is_empty());
     }
 
     #[test]

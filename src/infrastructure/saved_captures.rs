@@ -103,7 +103,7 @@ fn two_bytes_at(header: &[u8], at: usize) -> Option<i32> {
     Some(i32::from(u16::from_be_bytes([bytes[0], bytes[1]])))
 }
 
-fn written_at(file: &Path) -> Option<Moment> {
+pub fn written_at(file: &Path) -> Option<Moment> {
     let written = file.metadata().ok()?.last_write_time();
     let file_time = FILETIME {
         dwLowDateTime: written as u32,

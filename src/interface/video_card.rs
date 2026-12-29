@@ -22,7 +22,7 @@ use windows::{
 
 use super::{
     chrome_painter::ChromePainter,
-    copied_card::{self, preview_of},
+    copied_card,
     dialog::{scale_of, vanish},
     floating_window::{Surface, create_layered_window, present, register, shadow_room},
     messages::{WM_MOUSELEAVE, ask_for_leave_notice, client_origin, cursor_position, point_from, show_cursor},
@@ -46,9 +46,11 @@ use crate::{
     },
     infrastructure::{
         clipboard, explorer, file_drag,
+        frame::shrunk,
         recorder::{self, EDITOR_NOT_OPENED},
+        saved_captures,
         screen_areas::{self, work_area_around},
-        theme, video_file,
+        screenshots, theme, video_file,
     },
 };
 
@@ -87,17 +89,15 @@ pub fn register_class() -> Result<()> {
 pub fn recover(kit: &Rc<RecordKit>) -> Result<()> {
     let settings = kit.settings.load();
     let folder = video_file::folder_of_recordings(&settings).ok_or_else(Error::empty)?;
-    let path = video_file::recover_recordings(&folder).pop().ok_or_else(Error::empty)?;
-    let (facts, first_frame) = kit.video.studio.cover_of(&path).ok_or_else(Error::empty)?;
+    let mut newest = None;
 
-    let recorded = Recorded {
-        path: path.clone(),
-        area: screen_areas::work_area_under_cursor().unwrap_or_default(),
-        size: facts.size,
-        length: Duration::from_millis(facts.length as u64),
-        first_frame: Some(first_frame),
-        standing: Standing::Recovered,
-    };
+    for path in video_file::recover_recordings(&folder) {
+        newest = recorded_in(kit, path, Standing::Recovered).or(newest);
+        newest.iter().for_each(|video| kit.recent.remember(&video.path, video.first_frame.as_ref()));
+    }
+
+    let recorded = newest.ok_or_else(Error::empty)?;
+    let path = recorded.path.clone();
 
     if !show(kit, recorded, texts(settings.language)) {
         recorder::tell_of_the_recovered_video(kit.app_window, &path);
@@ -106,11 +106,33 @@ pub fn recover(kit: &Rc<RecordKit>) -> Result<()> {
     Ok(())
 }
 
-pub fn show(kit: &Rc<RecordKit>, recorded: Recorded, texts: &'static Texts) -> bool {
-    if !kit.settings.load().shows_copy {
-        return false;
-    }
+pub fn bring_back(kit: &Rc<RecordKit>, path: PathBuf) {
+    let recorded = saved_captures::written_at(&path)
+        .and_then(|saved_at| recorded_in(kit, path, Standing::Earlier { saved_at, today: screenshots::now() }));
 
+    if !recorded.is_some_and(|recorded| bring_up(kit, recorded, texts(kit.settings.load().language))) {
+        recorder::tell(kit.app_window, EDITOR_NOT_OPENED);
+    }
+}
+
+fn recorded_in(kit: &RecordKit, path: PathBuf, standing: Standing) -> Option<Recorded> {
+    let (facts, first_frame) = kit.video.studio.cover_of(&path)?;
+
+    Some(Recorded {
+        path,
+        area: screen_areas::work_area_under_cursor().unwrap_or_default(),
+        size: facts.size,
+        length: Duration::from_millis(facts.length as u64),
+        first_frame: Some(first_frame),
+        standing,
+    })
+}
+
+pub fn show(kit: &Rc<RecordKit>, recorded: Recorded, texts: &'static Texts) -> bool {
+    kit.settings.load().shows_copy && bring_up(kit, recorded, texts)
+}
+
+fn bring_up(kit: &Rc<RecordKit>, recorded: Recorded, texts: &'static Texts) -> bool {
     leave();
     copied_card::leave();
 
@@ -148,7 +170,7 @@ fn open(kit: Rc<RecordKit>, recorded: Recorded, texts: &'static Texts) -> Result
     let painter = ChromePainter::new(Rc::clone(&kit.fonts), scale, theme::system_theme());
 
     let state = VideoWindow {
-        preview: preview_of(&first_frame, card.picture().size())?,
+        preview: shrunk(&first_frame, card.picture().size())?,
         kit,
         area,
         scale,

@@ -426,6 +426,15 @@ impl Frame {
     }
 }
 
+pub fn shrunk(image: &Image, size: Size) -> Result<Image> {
+    let picture = Frame::from_image(image)?;
+    let mut shrunk = Frame::blank(size)?;
+    shrunk.stretch(&picture, picture.bounds(), shrunk.bounds());
+    shrunk.make_opaque(shrunk.bounds());
+
+    Ok(shrunk.image())
+}
+
 pub fn each_band(pixels: &mut [u32], width: usize, pixel_count: usize, paint: impl Fn(i32, &mut [u32]) + Sync) {
     if pixels.is_empty() {
         return;

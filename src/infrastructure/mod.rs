@@ -40,6 +40,7 @@ pub mod popup_menu;
 pub mod process;
 pub mod reader_parts;
 pub mod reader_process;
+pub mod recent_recordings;
 pub mod recorder;
 pub mod recording_camera;
 pub mod registry;

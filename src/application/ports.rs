@@ -98,6 +98,11 @@ pub trait CaptureMemory {
     fn remember_capture(&self, file: &Path);
 }
 
+pub trait RecordingMemory {
+    fn recall_recordings(&self) -> Vec<PathBuf>;
+    fn remember_recording(&self, file: &Path);
+}
+
 pub trait ChoiceMemory {
     fn recall_choices(&self) -> LastChoices;
     fn remember_choices(&self, choices: LastChoices);

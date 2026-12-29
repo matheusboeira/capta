@@ -11,6 +11,8 @@ use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
     gif::fits_a_gif,
     input::Cursor,
+    recent::day_and_time_label,
+    settings::Moment,
     texts::{PLACEHOLDER, Texts},
 };
 
@@ -55,6 +57,7 @@ pub enum Standing {
     Copied,
     NotCopied,
     Recovered,
+    Earlier { saved_at: Moment, today: Moment },
 }
 
 impl Standing {
@@ -380,6 +383,11 @@ impl VideoCard {
             Standing::Copied => [self.texts.recorded.into(), self.details()],
             Standing::NotCopied => [self.texts.video_saved.into(), self.texts.copy_failed.into()],
             Standing::Recovered => [self.texts.recovered.into(), self.details()],
+            Standing::Earlier { saved_at, today } => {
+                let moment = day_and_time_label(saved_at, today, self.texts).to_lowercase();
+
+                [self.texts.earlier_recording.replace(PLACEHOLDER, &moment), self.details()]
+            }
         }
     }
 
@@ -387,7 +395,7 @@ impl VideoCard {
         match self.video.standing {
             Standing::Copied => self.texts.original_still_copied.into(),
             Standing::NotCopied => self.texts.copy_failed.into(),
-            Standing::Recovered => self.details(),
+            Standing::Recovered | Standing::Earlier { .. } => self.details(),
         }
     }
 
@@ -672,6 +680,23 @@ mod tests {
 
         card.copied_the_original(true);
         assert_eq!(words(&card)[0], "Gravação salva e copiada");
+    }
+
+    #[test]
+    fn a_card_brought_back_says_when_its_recording_was_made() {
+        let size = Size { width: 1280, height: 720 };
+        let today = Moment { year: 2026, month: 3, day: 9, hour: 15, minute: 0, second: 0 };
+        let saved_at = Moment { hour: 14, minute: 32, ..today };
+        let title = |saved_at: Moment, language: Language| {
+            let video = RecordedVideo { standing: Standing::Earlier { saved_at, today }, ..video() };
+
+            words(&VideoCard::new(video, size, Scale::from_dpi(96), texts(language), 26))[0].clone()
+        };
+
+        assert_eq!(title(saved_at, Language::Portuguese), "Gravação de hoje, 14:32");
+        assert_eq!(title(Moment { day: 8, ..saved_at }, Language::Portuguese), "Gravação de ontem, 14:32");
+        assert_eq!(title(Moment { day: 1, ..saved_at }, Language::Portuguese), "Gravação de 01/03, 14:32");
+        assert_eq!(title(saved_at, Language::English), "Recording from today, 14:32");
     }
 
     #[test]

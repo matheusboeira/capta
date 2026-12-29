@@ -37,7 +37,7 @@ use crate::{
         image::Image,
         picture::Picture,
     },
-    infrastructure::{frame::Frame, screen_areas::work_area_around, theme},
+    infrastructure::{frame::shrunk, screen_areas::work_area_around, theme},
 };
 
 const CARD_CLASS: PCWSTR = w!("capta.copied");
@@ -91,7 +91,7 @@ fn open(app_window: HWND, kit: Rc<CaptureKit>, picture: Picture, place: Rect) ->
     let state = CardWindow {
         app_window,
         kit,
-        preview: preview_of(&picture.image, card.picture().size())?,
+        preview: shrunk(&picture.image, card.picture().size())?,
         picture: Rc::new(picture),
         place,
         area,
@@ -109,15 +109,6 @@ fn open(app_window: HWND, kit: Rc<CaptureKit>, picture: Picture, place: Rect) ->
     count(window);
 
     Ok(())
-}
-
-pub fn preview_of(image: &Image, size: Size) -> Result<Image> {
-    let picture = Frame::from_image(image)?;
-    let mut preview = Frame::blank(size)?;
-    preview.stretch(&picture, picture.bounds(), preview.bounds());
-    preview.make_opaque(preview.bounds());
-
-    Ok(preview.image())
 }
 
 fn count(window: HWND) {

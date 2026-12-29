@@ -63,7 +63,9 @@ use crate::{
         },
         screen_areas, screenshots,
         text_reader::ReadingText,
-        theme, tray, video_file,
+        theme,
+        tray::{self, Recent},
+        video_file,
     },
 };
 
@@ -617,7 +619,8 @@ impl App {
             self.kit.texts(),
             &tray::TrayMenu {
                 shortcuts: &self.kit.compact_shortcuts(),
-                recent: self.recent_menu.borrow().entries(),
+                recent: self.recent_menu.borrow().captures(),
+                recordings: self.recent_menu.borrow().recordings(),
                 update: self.update_status.get(),
                 has_image_to_paste: clipboard::has_image(),
                 is_recording: self.is_recording(),
@@ -643,7 +646,10 @@ impl App {
             Ok(tray::EXIT_COMMAND) => quit_unless_drawings_would_be_lost(window),
             Ok(command) => {
                 self.start_countdown(window, tray::delay_of(command));
-                self.copy_recent(window, tray::recent_of(command).and_then(|index| recent.file(index)));
+                self.open_recent(
+                    window,
+                    tray::recent_of(command).and_then(|picked| Some((picked, recent.file(picked)?))),
+                );
             }
             Err(_) => {}
         }
@@ -740,11 +746,15 @@ impl App {
         }
     }
 
-    fn copy_recent(&self, window: HWND, file: Option<&Path>) {
-        let Some(file) = file else {
-            return;
-        };
+    fn open_recent(&self, window: HWND, picked: Option<(Recent, &Path)>) {
+        match picked {
+            Some((Recent::Capture(_), file)) => self.copy_recent(window, file),
+            Some((Recent::Recording(_), file)) => recorder::show_card_of(window, file),
+            None => {}
+        }
+    }
 
+    fn copy_recent(&self, window: HWND, file: &Path) {
         let place = screen_areas::work_area_under_cursor().unwrap_or_default();
 
         if let Some(picture) = copy_again(window, &self.kit, file) {
