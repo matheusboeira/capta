@@ -838,7 +838,7 @@ pub const PORTUGUESE: Texts = Texts {
     shrink: "Comprimir",
     shrink_hint: "Cópia com até {}% do tamanho",
     smaller_share: "Comprimir para enviar",
-    smaller_share_hint: "Tamanho da cópia. O original fica",
+    smaller_share_hint: "A cópia sai em H.264, que abre em tudo",
     shrink_estimate: "até {} · o original fica",
     gif: "GIF",
     gif_hints: [
@@ -1390,7 +1390,7 @@ pub const ENGLISH: Texts = Texts {
     shrink: "Compress",
     shrink_hint: "A copy of up to {}% of the size",
     smaller_share: "Shrink to send",
-    smaller_share_hint: "Size of the copy. The original stays",
+    smaller_share_hint: "The copy is in H.264, which opens anywhere",
     shrink_estimate: "up to {} · original kept",
     gif: "GIF",
     gif_hints: [

@@ -533,7 +533,7 @@ impl Settings {
             bitrate: bits.clamp(LOWEST_SMALLER_BITRATE, u64::from(u32::MAX)) as u32,
             qualities: [quality; VIDEO_FORMATS.len()],
             seconds_between_whole_pictures: SECONDS_BETWEEN_WHOLE_PICTURES_OF_A_COPY,
-            format: self.video_format,
+            format: VideoFormat::H264,
             encoder: self.video_encoder,
             is_doubled: false,
             survives_a_crash: false,
@@ -872,8 +872,9 @@ mod tests {
     fn a_name_left_empty_falls_back_to_the_app_name() {
         assert_eq!(file_name("  . ", MOMENT), FALLBACK_FILE_NAME);
     }
+
     #[test]
-    fn a_smaller_copy_keeps_its_size_and_format_and_aims_at_a_share_of_the_original() {
+    fn a_smaller_copy_keeps_its_size_and_aims_at_a_share_of_the_original_always_in_h264() {
         let settings = Settings {
             video_format: VideoFormat::H265,
             smaller_share: 50,
@@ -885,7 +886,7 @@ mod tests {
         let tiny = settings.smaller_video_plan(size, 15, (original(1_000, 60, true), 60));
         let with_sound = settings.smaller_video_plan(size, 30, (original(24_000_000, 48, true), 60));
 
-        assert_eq!((plan.size, plan.frames_per_second, plan.format), (size, 30, VideoFormat::H265));
+        assert_eq!((plan.size, plan.frames_per_second, plan.format), (size, 30, VideoFormat::H264));
         assert_eq!((plan.qualities, plan.seconds_between_whole_pictures), ([60, 60], 10));
         assert_eq!(plan.bitrate, 2_000_000);
         assert_eq!(tiny.bitrate, 32_000);
