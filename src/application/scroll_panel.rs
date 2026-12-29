@@ -15,6 +15,7 @@ use crate::domain::{
     settings::{FRAME_RATES, FrameRate, RecordingOptions, Settings, VIDEO_QUALITIES},
     sound::Sound,
     texts::{PLACEHOLDER, Texts},
+    voice::{LOUDEST_STEP, VOICE_BARS, Voice},
 };
 
 pub const SEGMENT_WELL: i32 = 2;
@@ -50,7 +51,13 @@ const SWITCH_GLYPH: Glyph = Glyph { side: 15, gap: 7 };
 const SWITCH_PADDING: i32 = 11;
 const PAUSE_GLYPH: Glyph = Glyph { side: 14, gap: 0 };
 const SEGMENT_GLYPH: Glyph = Glyph { side: 12, gap: 6 };
-const TIP_GAP: i32 = 6;
+const VOICE_GAP: i32 = 4;
+const VOICE_BAR: i32 = 2;
+const VOICE_HEIGHTS: [i32; VOICE_BARS] = [6, 11, 8, 13];
+const TIP_GAP: i32 = 12;
+const NOTICE_PADDING: Size = Size { width: 12, height: 7 };
+const NOTICE_DETAIL_HEIGHT: f32 = 11.8;
+const NOTICE_LINE_GAP: i32 = 1;
 const DISTANCE: i32 = 8;
 const RING: i32 = 2;
 const PREVIEW_WIDTH: i32 = 104;
@@ -195,6 +202,7 @@ pub enum PanelLook {
     Unlit,
     Sign,
     DimSign,
+    MuteSign,
     Select,
     Divider,
 }
@@ -238,8 +246,14 @@ pub struct PanelPiece {
     pub time_left: Option<f32>,
     pub control: Option<PanelControl>,
     pub icon_area: Option<Rect>,
+    pub voice_bars: Vec<Rect>,
     pub text_area: Rect,
     pub state: PieceState,
+}
+
+pub struct PanelNotice {
+    pub area: Rect,
+    pub lines: [Label; 2],
 }
 
 pub struct ScrollPanel {
@@ -265,6 +279,7 @@ pub struct RecordingLook {
     pub is_paused: bool,
     pub is_dot_dim: bool,
     pub asks_to_discard: bool,
+    pub voice: Option<Voice>,
     pub pointing: Pointing,
 }
 
@@ -324,6 +339,7 @@ struct Content {
     text: String,
     icon: Option<PanelIcon>,
     time_left: Option<f32>,
+    voice: Option<Voice>,
     control: Option<PanelControl>,
     glyph: Glyph,
     width: i32,
@@ -340,6 +356,12 @@ impl ScrollPanel {
         let held = self.pieces.iter().filter(|piece| piece.control == Some(control));
 
         held.map(|piece| piece.area).reduce(Rect::union)
+    }
+
+    pub fn microphone(&self) -> Rect {
+        let whole = Rect::sized(Point::default(), self.size);
+
+        self.pieces.iter().find(|piece| !piece.voice_bars.is_empty()).map_or(whole, |piece| piece.area)
     }
 
     pub fn segments(&self) -> Option<Rect> {
@@ -420,16 +442,69 @@ impl PanelLayout {
 
     pub fn tip(&self, text: &str, button: Rect, screen: Rect) -> Label {
         let size = label_size(text, self.measure.as_ref(), self.scale);
-        let gap = self.scale.px(TIP_GAP);
-        let left = button.center().x - size.width / 2;
-        let above = button.top - gap - size.height;
-        let top = [above, button.bottom + gap][usize::from(above < screen.top)];
 
         Label {
             text: text.to_string(),
-            area: Rect::sized(Point { x: left, y: top }, size).moved_inside(screen),
+            area: self.place_beside(button, size, screen),
             text_height: self.scale.px(LABEL_TEXT_HEIGHT),
         }
+    }
+
+    pub fn mute_notice(&self, microphone: Rect, screen: Rect) -> PanelNotice {
+        let heights = [self.text_height(), self.scale.nearest_px(NOTICE_DETAIL_HEIGHT)];
+        let words = self.texts.record_mute;
+        let [first, second] = [0, 1].map(|line| self.measure.measure(words[line], heights[line]));
+        let [across, down] = [NOTICE_PADDING.width, NOTICE_PADDING.height].map(|side| self.scale.px(side));
+        let below = first.height + self.scale.px(NOTICE_LINE_GAP);
+        let size = Size {
+            width: first.width.max(second.width) + 2 * across,
+            height: below + second.height + 2 * down,
+        };
+        let line = |index: usize, top: i32, size: Size| Label {
+            text: words[index].into(),
+            area: Rect::sized(Point { x: across, y: down + top }, size),
+            text_height: heights[index],
+        };
+
+        PanelNotice {
+            area: self.place_beside(microphone, size, screen),
+            lines: [line(0, 0, first), line(1, below, second)],
+        }
+    }
+
+    fn place_beside(&self, button: Rect, size: Size, screen: Rect) -> Rect {
+        let gap = self.scale.px(TIP_GAP);
+        let left = button.center().x - size.width / 2;
+        let below = button.bottom + gap;
+        let is_too_low = below + size.height > screen.bottom;
+        let top = [below, button.top - gap - size.height][usize::from(is_too_low)];
+
+        Rect::sized(Point { x: left, y: top }, size).moved_inside(screen)
+    }
+
+    fn bars(&self, voice: Voice, icon: Rect) -> Vec<Rect> {
+        let width = self.scale.px(VOICE_BAR);
+        let start = icon.right + self.scale.px(VOICE_GAP);
+
+        let bar = |(index, step): (usize, u8)| {
+            let tallest = self.scale.px(VOICE_HEIGHTS[index]);
+            let height = width + (tallest - width) * i32::from(step) / i32::from(LOUDEST_STEP);
+            let height = height + (icon.height() - height) % 2;
+            let corner = Point {
+                x: start + 2 * width * index as i32,
+                y: icon.top + (icon.height() - height) / 2,
+            };
+
+            Rect::sized(corner, Size { width, height })
+        };
+
+        voice.steps.into_iter().enumerate().map(bar).collect()
+    }
+
+    fn voice_room(&self, voice: Option<Voice>) -> i32 {
+        let bars = self.scale.px(VOICE_BAR) * (2 * VOICE_BARS as i32 - 1);
+
+        voice.map_or(0, |_| self.scale.px(VOICE_GAP) + bars)
     }
 
     fn row(&self, contents: Vec<Content>, pointing: Pointing) -> ScrollPanel {
@@ -443,6 +518,7 @@ impl PanelLayout {
             let corner = Point { x: left + content.before, y: (height - size.height) / 2 };
             let area = Rect::sized(corner, size);
             let (icon_area, text_area) = self.parts(&content, area);
+            let voice_bars = content.voice.zip(icon_area).map_or_else(Vec::new, |(voice, icon)| self.bars(voice, icon));
             left = area.right + content.after;
 
             pieces.push(PanelPiece {
@@ -453,6 +529,7 @@ impl PanelLayout {
                 time_left: content.time_left,
                 control: content.control,
                 icon_area,
+                voice_bars,
                 text_area,
                 state: pointing.state_of(content.control),
             });
@@ -480,7 +557,7 @@ impl PanelLayout {
         let side = self.scale.px(content.glyph.side);
         let labeled = self.labeled_width(&content.text, content.glyph);
         let room = [labeled, side][usize::from(content.text.is_empty())];
-        let left = area.left + (area.width() - room) / 2;
+        let left = area.left + (area.width() - self.voice_room(content.voice) - room) / 2;
         let icon = Rect::sized(Point { x: left, y: area.top + (area.height() - side) / 2 }, square(side));
         let text = Rect {
             left: left + labeled - self.text_width(&content.text),
@@ -718,8 +795,22 @@ impl PanelLayout {
             }
         });
         signs[2].after = self.scale.px(GAP);
+        let [speaker, microphone, clicks] = signs;
 
-        signs
+        [speaker, self.with_the_voice(microphone, look.voice), clicks]
+    }
+
+    fn with_the_voice(&self, microphone: Content, voice: Option<Voice>) -> Content {
+        let Some(shown) = voice else {
+            return microphone;
+        };
+
+        Content {
+            look: [PanelLook::Sign, PanelLook::MuteSign][usize::from(shown.is_mute)],
+            voice,
+            width: microphone.width + self.voice_room(voice),
+            ..microphone
+        }
     }
 
     fn starting_text(&self, waited: Duration) -> String {
@@ -842,6 +933,7 @@ impl PanelLayout {
             text: String::new(),
             icon: None,
             time_left: None,
+            voice: None,
             control: None,
             glyph: BUTTON_GLYPH,
             width,
@@ -1136,6 +1228,7 @@ mod tests {
 
     fn recording_look(phase: RecordPhase, seconds: u64) -> RecordingLook {
         RecordingLook {
+            voice: None,
             phase,
             elapsed: Duration::from_secs(seconds),
             waited: Duration::ZERO,
@@ -1526,14 +1619,69 @@ mod tests {
     }
 
     #[test]
-    fn a_tip_sits_centered_above_its_button_or_below_it_at_the_top_of_the_screen() {
+    fn a_tip_sits_centered_below_its_button_or_above_it_at_the_bottom_of_the_screen() {
         let button = Rect { left: 400, top: 500, right: 428, bottom: 528 };
-        let above = layout().tip("Pausar", button, SCREEN);
-        let below = layout().tip("Pausar", Rect { top: 2, bottom: 30, ..button }, SCREEN);
+        let low = Rect { top: SCREEN.bottom - 30, bottom: SCREEN.bottom - 2, ..button };
+        let below = layout().tip("Pausar", button, SCREEN);
+        let above = layout().tip("Pausar", low, SCREEN);
 
-        assert_eq!(above.area.center().x, button.center().x);
-        assert_eq!(above.area.bottom, button.top - 6);
-        assert_eq!(below.area.top, 30 + 6);
+        assert_eq!(below.area.center().x, button.center().x);
+        assert_eq!(below.area.top, button.bottom + 12);
+        assert_eq!(above.area.bottom, low.top - 12);
+    }
+
+    fn hearing(steps: [u8; VOICE_BARS], is_mute: bool) -> RecordingLook {
+        RecordingLook {
+            voice: Some(Voice { steps, is_mute }),
+            options: RecordingOptions { sounds: [true; 2], ..Settings::default().recording_options() },
+            ..recording_look(RecordPhase::Recording, 6)
+        }
+    }
+
+    #[test]
+    fn four_bars_beside_the_microphone_grow_with_the_voice_around_the_middle_of_its_icon() {
+        for scale in [96, 120, 144, 192].map(Scale::from_dpi) {
+            let layout = PanelLayout { scale, ..layout() };
+            let panel = |steps| layout.recording_panel(hearing(steps, false));
+            let (loud, flat) = (panel([LOUDEST_STEP; VOICE_BARS]), panel([0; VOICE_BARS]));
+            let [loud, flat] =
+                [&loud, &flat].map(|panel| panel.pieces.iter().find(|piece| !piece.voice_bars.is_empty()));
+            let (loud, flat) = (loud.unwrap(), flat.unwrap());
+            let (icon, width) = (loud.icon_area.unwrap(), scale.px(2));
+
+            assert_eq!((loud.icon, loud.look), (Some(PanelIcon::Microphone), PanelLook::Sign));
+            assert_eq!(loud.voice_bars[0].left - icon.right, scale.px(4));
+            assert!((loud.area.right - loud.voice_bars[3].right - (icon.left - loud.area.left)).abs() <= 1);
+
+            for (tall, short) in loud.voice_bars.iter().zip(&flat.voice_bars) {
+                assert_eq!((tall.left, tall.width()), (short.left, width));
+                assert!(tall.height() > short.height() && short.height() - width <= 1);
+                assert_eq!(tall.top - icon.top, icon.bottom - tall.bottom);
+                assert_eq!(short.top - icon.top, icon.bottom - short.bottom);
+            }
+        }
+    }
+
+    #[test]
+    fn a_mute_microphone_is_amber_and_its_notice_goes_under_it() {
+        let panel = layout().recording_panel(hearing([0; VOICE_BARS], true));
+        let microphone = panel.pieces.iter().find(|piece| piece.look == PanelLook::MuteSign).unwrap();
+        let notice = layout().mute_notice(microphone.area.translated(Point { x: 400, y: 300 }), SCREEN);
+
+        assert_eq!(panel.microphone(), microphone.area);
+        assert_eq!(notice.lines[0].text, "O microfone está mudo");
+        assert_eq!(notice.area.top, 300 + microphone.area.bottom + 12);
+        assert_eq!(notice.area.center().x, 400 + microphone.area.center().x);
+
+        let whole = Rect::sized(Point::default(), notice.area.size());
+        assert!(notice.lines.iter().all(|line| whole.intersection(line.area) == Some(line.area)));
+    }
+
+    #[test]
+    fn a_shrunk_panel_points_the_notice_at_itself() {
+        let panel = layout().recording_panel(RecordingLook { is_hidden: true, ..hearing([0; VOICE_BARS], true) });
+
+        assert_eq!(panel.microphone(), Rect::sized(Point::default(), panel.size));
     }
 
     #[test]

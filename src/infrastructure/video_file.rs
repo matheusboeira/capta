@@ -407,6 +407,10 @@ impl VideoTake for Mp4Take {
         self.sound.as_ref().is_some_and(SoundCapture::misses_microphone)
     }
 
+    fn take_the_loudest_voice(&self) -> u16 {
+        self.sound.as_ref().map_or(0, SoundCapture::take_the_loudest_voice)
+    }
+
     fn finish(mut self: Box<Self>) -> Option<PathBuf> {
         if !self.end() {
             return None;

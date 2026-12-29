@@ -1,9 +1,9 @@
 use super::{
-    BY_HAND, ChromePainter, DARK_AMBER, DEEP_BLUE, HAIRLINE, PALE_SKY, PRIMARY, ROLLING, WHITE, rgb, with_viewport,
-    write_centered, write_left,
+    BY_HAND, ChromePainter, DARK_AMBER, DEEP_BLUE, HAIRLINE, HINT, PALE_SKY, PRIMARY, ROLLING, WHITE, rgb,
+    with_viewport, write_centered, write_left,
 };
 use crate::{
-    application::scroll_panel::{PanelIcon, PanelLook, PanelPiece, PieceState, SEGMENT_WELL, ScrollPanel},
+    application::scroll_panel::{PanelIcon, PanelLook, PanelNotice, PanelPiece, PieceState, SEGMENT_WELL, ScrollPanel},
     domain::{
         geometry::{Point, Rect, Size},
         shapes::Color,
@@ -158,6 +158,18 @@ impl ChromePainter {
         });
     }
 
+    pub fn paint_panel_notice(&self, scene: &mut Frame, notice: &PanelNotice) {
+        let dc = scene.dc();
+        let whole = Rect::sized(Point::default(), notice.area.size());
+        self.paint_note(&mut ChromeCanvas::new(scene, Point::default()), whole);
+
+        with_viewport(dc, Point::default(), || {
+            for (line, color) in notice.lines.iter().zip([WHITE, HINT]) {
+                write_left(dc, &line.text, line.area, self.fonts.font(line.text_height), colorref(color));
+            }
+        });
+    }
+
     fn paint_piece(&self, canvas: &mut ChromeCanvas, piece: &PanelPiece) {
         let (fill, ink) = self.piece_colors(piece);
 
@@ -175,6 +187,7 @@ impl ChromePainter {
         }
 
         self.paint_panel_icon(canvas, piece, ink);
+        piece.voice_bars.iter().for_each(|bar| canvas.fill_rounded(*bar, CIRCLE, Tint::opaque(ink)));
     }
 
     fn piece_colors(&self, piece: &PanelPiece) -> (Option<Tint>, Color) {
@@ -200,6 +213,7 @@ impl ChromePainter {
             PanelLook::PausedClock => (None, panel.waiting),
             PanelLook::Sign => (None, panel.sign),
             PanelLook::DimSign => (None, panel.dim_sign),
+            PanelLook::MuteSign => (None, panel.waiting),
             PanelLook::RollingDot => (Some(Tint::opaque(ROLLING)), WHITE),
             PanelLook::PausedDot => (Some(Tint::opaque(BY_HAND)), WHITE),
             PanelLook::DimDot => (Some(Tint { color: ROLLING, opacity: DIM_DOT_OPACITY }), WHITE),

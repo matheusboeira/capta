@@ -2,7 +2,7 @@ use std::{
     slice,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU16, Ordering},
         mpsc::{self, Receiver, Sender},
     },
     thread,
@@ -26,7 +26,10 @@ use windows::{
     core::Result,
 };
 
-use crate::domain::sound::{Heard, RollingClock, SOUND_CHANNELS, SOUND_RATE, SOUNDS, Sound, UNITS_PER_SECOND};
+use crate::domain::{
+    sound::{Heard, RollingClock, SOUND_CHANNELS, SOUND_RATE, SOUNDS, Sound, UNITS_PER_SECOND},
+    voice::loudest_in,
+};
 
 const LISTEN_EVERY: Duration = Duration::from_millis(10);
 const CHECK_DEVICE_EVERY: Duration = Duration::from_secs(1);
@@ -41,6 +44,7 @@ pub struct SoundCapture {
     clock: Arc<Mutex<RollingClock>>,
     stops: Arc<AtomicBool>,
     misses_microphone: Arc<AtomicBool>,
+    loudest_voice: Arc<AtomicU16>,
 }
 
 impl SoundCapture {
@@ -49,12 +53,14 @@ impl SoundCapture {
             clock: Arc::default(),
             stops: Arc::default(),
             misses_microphone: Arc::new(AtomicBool::new(wanted[Sound::Microphone as usize])),
+            loudest_voice: Arc::default(),
         };
 
         let (heard, arriving) = mpsc::channel();
         let (clock, stops) = (Arc::clone(&capture.clock), Arc::clone(&capture.stops));
         let misses_microphone = Arc::clone(&capture.misses_microphone);
-        thread::spawn(move || Listening { clock, stops, misses_microphone, heard }.run(wanted));
+        let loudest_voice = Arc::clone(&capture.loudest_voice);
+        thread::spawn(move || Listening { clock, stops, misses_microphone, loudest_voice, heard }.run(wanted));
 
         (capture, arriving)
     }
@@ -74,6 +80,10 @@ impl SoundCapture {
     pub fn misses_microphone(&self) -> bool {
         self.misses_microphone.load(Ordering::Relaxed)
     }
+
+    pub fn take_the_loudest_voice(&self) -> u16 {
+        self.loudest_voice.swap(0, Ordering::Relaxed)
+    }
 }
 
 impl Drop for SoundCapture {
@@ -86,6 +96,7 @@ struct Listening {
     clock: Arc<Mutex<RollingClock>>,
     stops: Arc<AtomicBool>,
     misses_microphone: Arc<AtomicBool>,
+    loudest_voice: Arc<AtomicU16>,
     heard: Sender<Heard>,
 }
 
@@ -133,6 +144,10 @@ impl Listening {
             let Some(at) = held(&self.clock).frame_at(packet.at) else {
                 continue;
             };
+
+            if ear.sound == Sound::Microphone {
+                self.loudest_voice.fetch_max(loudest_in(&packet.samples), Ordering::Relaxed);
+            }
 
             let _ = self.heard.send(Heard { sound: ear.sound, at, samples: packet.samples });
         }

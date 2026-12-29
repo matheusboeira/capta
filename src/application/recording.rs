@@ -8,6 +8,7 @@ use crate::domain::{
     geometry::{Point, Rect, Size},
     image::Image,
     selection::{Drag, handle_at},
+    voice::{Voice, VoiceMeter},
 };
 
 pub const COUNTDOWN: Duration = Duration::from_secs(3);
@@ -39,6 +40,7 @@ pub struct ScreenRecording {
     is_locked: bool,
     is_rolling: bool,
     first_frame: Option<Image>,
+    voice: VoiceMeter,
 }
 
 impl ScreenRecording {
@@ -53,6 +55,7 @@ impl ScreenRecording {
             is_locked: false,
             is_rolling: false,
             first_frame: None,
+            voice: VoiceMeter::default(),
         }
     }
 
@@ -134,6 +137,10 @@ impl ScreenRecording {
 
         self.next_slot = slot + 1;
 
+        if self.voice.is_due(elapsed) {
+            self.voice.hear(take.take_the_loudest_voice(), elapsed);
+        }
+
         if self.first_frame.is_none() {
             self.first_frame = Some(copy_of(&frame));
         }
@@ -155,6 +162,10 @@ impl ScreenRecording {
 
     pub fn misses_microphone(&self) -> bool {
         self.take.as_ref().is_some_and(|take| take.misses_microphone())
+    }
+
+    pub fn voice(&self) -> Voice {
+        self.voice.voice()
     }
 
     pub fn video_size(&self) -> Size {
@@ -282,6 +293,7 @@ pub mod tests {
         is_light: bool,
         polls_while_opening: Cell<usize>,
         fails_to_open: bool,
+        pub loudest_voice: Cell<u16>,
     }
 
     struct Take(Rc<Reel>);
@@ -348,6 +360,10 @@ pub mod tests {
 
         fn misses_microphone(&self) -> bool {
             true
+        }
+
+        fn take_the_loudest_voice(&self) -> u16 {
+            self.0.loudest_voice.get()
         }
 
         fn finish(self: Box<Self>) -> Option<PathBuf> {
@@ -548,6 +564,23 @@ pub mod tests {
 
         assert_eq!(*reel.ended.borrow(), ["paused", "resumed"]);
         assert!(recording.misses_microphone());
+    }
+
+    #[test]
+    fn the_voice_is_asked_while_the_pictures_roll_and_goes_mute_after_five_silent_seconds() {
+        let (camera, reel) = (Rc::new(CountingCamera::default()), Rc::new(Reel::default()));
+        let mut recording = rolling(&camera, &reel);
+        let mut voice_at = |seconds, loudest| {
+            reel.loudest_voice.set(loudest);
+            recording.tick(Duration::from_secs(seconds));
+
+            recording.voice()
+        };
+
+        assert!(voice_at(1, 6_000).steps[0] > 0);
+        assert!(!voice_at(5, 2).is_mute);
+        assert!(voice_at(6, 2).is_mute);
+        assert!(!voice_at(7, 6_000).is_mute);
     }
 
     #[test]

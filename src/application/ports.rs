@@ -226,6 +226,7 @@ pub trait VideoTake {
     fn pause(&mut self);
     fn resume(&mut self);
     fn misses_microphone(&self) -> bool;
+    fn take_the_loudest_voice(&self) -> u16;
     fn finish(self: Box<Self>) -> Option<PathBuf>;
     fn discard(self: Box<Self>);
 }

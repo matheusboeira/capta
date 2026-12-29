@@ -1,3 +1,5 @@
+use super::voice::loudest_in;
+
 pub const SOUND_RATE: u32 = 48_000;
 pub const SOUND_CHANNELS: usize = 2;
 pub const SOUND_BITRATE: u32 = 128_000;
@@ -110,7 +112,7 @@ pub fn part_between(samples: &[i16], at: i64, from: i64, to: i64) -> &[i16] {
 }
 
 pub fn peak_of(samples: &[i16]) -> f32 {
-    samples.iter().map(|sample| sample.unsigned_abs()).max().map_or(0.0, |peak| f32::from(peak) / PEAK)
+    f32::from(loudest_in(samples)) / PEAK
 }
 
 #[cfg(test)]

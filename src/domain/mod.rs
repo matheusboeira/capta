@@ -44,4 +44,5 @@ pub mod styles;
 pub mod surroundings;
 pub mod texts;
 pub mod toolbar;
+pub mod voice;
 pub mod writing;

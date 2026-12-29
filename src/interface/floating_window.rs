@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use windows::{
     Win32::{
         Foundation::HWND,
@@ -36,6 +38,27 @@ pub struct Surface {
     pub radius: f32,
     pub shadow: Tint,
     pub scale: Scale,
+}
+
+#[derive(Default)]
+pub struct KeptShadow(Cell<Option<Frame>>);
+
+impl KeptShadow {
+    pub fn present_faded(
+        &self,
+        window: HWND,
+        surface: Surface,
+        opacity: u8,
+        paint: impl FnOnce(&mut Frame),
+    ) -> Result<()> {
+        let shaded = surface.area.inflated(shadow_room(surface.scale).x);
+        let kept = self.0.take().filter(|shadow| shadow.size() == shaded.size());
+        let shadow = kept.map_or_else(|| shadow_of(&surface), Ok)?;
+        let scene = laid_over(shadow.region(shadow.bounds())?, &surface, paint)?;
+        self.0.set(Some(shadow));
+
+        show_layered_at(window, &scene, shaded.origin(), opacity)
+    }
 }
 
 pub fn register(name: PCWSTR, procedure: WNDPROC, style: WNDCLASS_STYLES) -> Result<()> {
@@ -83,28 +106,33 @@ pub fn present_faded(window: HWND, surface: Surface, opacity: u8, paint: impl Fn
 }
 
 pub fn floating_scene(surface: &Surface, paint: impl FnOnce(&mut Frame)) -> Result<Frame> {
-    let room = shadow_room(surface.scale);
+    laid_over(shadow_of(surface)?, surface, paint)
+}
+
+fn laid_over(mut scene: Frame, surface: &Surface, paint: impl FnOnce(&mut Frame)) -> Result<Frame> {
     let mut look = Frame::blank(surface.area.size())?;
     paint(&mut look);
     let mut shape = Frame::blank(surface.area.size())?;
     let whole = shape.bounds();
     ChromeCanvas::new(&mut shape, Point::default()).fill_rounded(whole, surface.radius, SHAPE);
     look.cut_to(&shape);
-    let mut scene = Frame::blank(surface.area.inflated(room.x).size())?;
-    cast_shadow(&mut scene, whole.translated(room), surface);
-    scene.blend(&look, room, Point::default());
+    scene.blend(&look, shadow_room(surface.scale), Point::default());
 
     Ok(scene)
 }
 
-fn cast_shadow(scene: &mut Frame, shape: Rect, surface: &Surface) {
+fn shadow_of(surface: &Surface) -> Result<Frame> {
+    let room = shadow_room(surface.scale);
     let drop = surface.scale.px(SHADOW_DROP);
-    let below = shape.translated(Point { x: 0, y: drop });
-    let mut canvas = ChromeCanvas::new(scene, Point::default());
+    let mut scene = Frame::blank(surface.area.inflated(room.x).size())?;
+    let below = Rect::sized(Point { x: room.x, y: room.y + drop }, surface.area.size());
+    let mut canvas = ChromeCanvas::new(&mut scene, Point::default());
 
     for step in 1..=surface.scale.px(SHADOW_ROOM) - drop {
         canvas.fill_rounded(below.inflated(step), surface.radius + step as f32, surface.shadow);
     }
+
+    Ok(scene)
 }
 
 fn create_styled(style: WINDOW_EX_STYLE, class: PCWSTR, area: Rect, owner: Option<HWND>) -> Result<HWND> {

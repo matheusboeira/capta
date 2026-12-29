@@ -29,7 +29,7 @@ use super::{
     RECORD_HOTKEY,
     chrome_painter::{ChromePainter, record_ring},
     floating_window::{
-        Surface, create_layered_window, create_layered_window_of, present, present_faded, register, shadow_room,
+        KeptShadow, Surface, create_layered_window, create_layered_window_of, present, register, shadow_room,
     },
     messages::{WM_MOUSELEAVE, ask_for_leave_notice, point_from, show_cursor},
     video_card::{self, Recorded},
@@ -53,6 +53,7 @@ use crate::{
         settings::{RecordingOptions, Settings, Switch},
         sound::Sound,
         texts::texts,
+        voice::Voice,
     },
     infrastructure::{
         chrome_canvas::CIRCLE,
@@ -80,6 +81,8 @@ const TICK_MS: u32 = 15;
 const COUNT_STEP: Duration = Duration::from_millis(40);
 const TIP_TIMER: usize = 2;
 const TIP_DELAY_MS: u32 = 500;
+const NOTICE_TIMER: usize = 3;
+const NOTICE_MS: u32 = 6_000;
 const BLINK: Duration = Duration::from_millis(500);
 const START_OR_STOP: u32 = WM_APP + 1;
 const SAVE_AND_CLOSE: u32 = WM_APP + 2;
@@ -142,6 +145,7 @@ struct LiveRecording {
     press: Press<PanelControl>,
     layout: PanelLayout,
     painter: ChromePainter,
+    shadow: KeptShadow,
     screen: Cell<Rect>,
     bounds: Rect,
     ring: [RingSide; RING_SIDES],
@@ -157,6 +161,8 @@ struct LiveRecording {
     hovered: Cell<Option<PanelControl>>,
     pressed: Cell<Option<PanelControl>>,
     has_panel_moved: Cell<bool>,
+    has_warned: Cell<bool>,
+    is_warning: Cell<bool>,
     drawn: Cell<Option<(RecordingLook, u8)>>,
     dragging: Cell<Option<Drag>>,
     panel_grab: Cell<Option<Point>>,
@@ -242,6 +248,7 @@ fn live_recording(
         press: Press::default(),
         layout: PanelLayout { scale, measure: kit.fonts.clone(), texts },
         painter: ChromePainter::new(Rc::clone(&kit.fonts), scale, system_theme()),
+        shadow: KeptShadow::default(),
         screen: Cell::new(screen_areas::work_area_around(area).unwrap_or(area)),
         bounds: screen_areas::monitors().into_iter().map(|monitor| monitor.area).reduce(Rect::union).unwrap_or(area),
         ring: ring.map(RingSide::new),
@@ -257,6 +264,8 @@ fn live_recording(
         hovered: Cell::new(None),
         pressed: Cell::new(None),
         has_panel_moved: Cell::new(false),
+        has_warned: Cell::new(false),
+        is_warning: Cell::new(false),
         drawn: Cell::new(None),
         dragging: Cell::new(None),
         panel_grab: Cell::new(None),
@@ -302,6 +311,7 @@ impl LiveRecording {
             WM_CAPTURECHANGED => self.drop_what_is_held(),
             WM_SETCURSOR => self.show_panel_cursor(),
             WM_TIMER if message.wparam.0 == TIP_TIMER => self.show_tip(window),
+            WM_TIMER if message.wparam.0 == NOTICE_TIMER => self.take_the_notice_away(window),
             WM_TIMER => self.tick(window),
             WM_HOTKEY => self.escape(window),
             WM_MEASUREITEM => popup_menu::measure(message.lparam),
@@ -374,11 +384,21 @@ impl LiveRecording {
             is_paused: self.is_paused(),
             is_dot_dim: is_blinking && beat_of(elapsed) % 2 == 1,
             asks_to_discard: self.discard_asked_at.get().is_some(),
+            voice: self.voice_in(&recording),
             pointing: Pointing {
                 hovered: self.hovered.get(),
                 pressed: self.pressed.get().or(self.open_select.get()),
             },
         }
+    }
+
+    fn voice_in(&self, recording: &ScreenRecording) -> Option<Voice> {
+        let voice = recording.voice();
+        let steps = [voice.steps, Default::default()][usize::from(self.is_paused())];
+        let hears =
+            recording.phase() == RecordPhase::Recording && self.options.get().sounds[Sound::Microphone as usize];
+
+        hears.then_some(Voice { steps, ..voice })
     }
 
     fn panel(&self) -> ScrollPanel {
@@ -476,21 +496,68 @@ impl LiveRecording {
     fn show_tip(&self, window: HWND) -> Option<LRESULT> {
         let _ = unsafe { KillTimer(Some(window), TIP_TIMER) };
         let control = self.hovered.get()?;
+
+        if control == PanelControl::Signs && self.is_mute() {
+            return self.show_the_mute_notice();
+        }
+
         let button = self.panel().area_of(control)?;
         let text = self.layout.tip_text(control, self.look()).map_or_else(|| self.hotkey(), String::from);
         let label = self.layout.tip(&text, button.translated(self.shown_panel.get().origin()), self.screen.get());
 
+        let at_origin = Rect::sized(Point::default(), label.area.size());
+
+        self.show_beside(label.area, |scene| self.painter.paint_tip(scene, &Label { area: at_origin, ..label }))
+    }
+
+    fn show_beside(&self, area: Rect, paint: impl FnOnce(&mut Frame)) -> Option<LRESULT> {
         let surface = Surface {
-            area: label.area,
+            area,
             radius: self.painter.tip_radius(),
             shadow: self.painter.floating_shadow(),
             scale: self.layout.scale,
         };
 
-        let at_origin = Rect::sized(Point::default(), label.area.size());
-        let painted =
-            present(self.tip, surface, |scene| self.painter.paint_tip(scene, &Label { area: at_origin, ..label }));
+        let painted = present(self.tip, surface, paint);
         let _ = painted.map(|_| unsafe { ShowWindow(self.tip, SW_SHOWNOACTIVATE) });
+
+        HANDLED
+    }
+
+    fn is_mute(&self) -> bool {
+        self.look().voice.is_some_and(|voice| voice.is_mute)
+    }
+
+    fn show_the_mute_notice(&self) -> Option<LRESULT> {
+        let microphone = self.panel().microphone().translated(self.shown_panel.get().origin());
+        let notice = self.layout.mute_notice(microphone, self.screen.get());
+        self.is_warning.set(true);
+
+        self.show_beside(notice.area, |scene| self.painter.paint_panel_notice(scene, &notice))
+    }
+
+    fn show_the_voice(&self, window: HWND) {
+        if self.look().voice != self.drawn.get().and_then(|(look, _)| look.voice) {
+            self.refresh(window);
+        }
+
+        match (self.is_mute(), self.is_warning.get(), self.has_warned.get()) {
+            (true, false, false) => self.warn_of_the_mute(window),
+            (false, true, _) => self.hide_tip(window),
+            _ => {}
+        }
+    }
+
+    fn warn_of_the_mute(&self, window: HWND) {
+        self.has_warned.set(true);
+        self.last_near.set(Instant::now());
+        self.hide_tip(window);
+        self.show_the_mute_notice();
+        unsafe { SetTimer(Some(window), NOTICE_TIMER, NOTICE_MS, None) };
+    }
+
+    fn take_the_notice_away(&self, window: HWND) -> Option<LRESULT> {
+        self.hide_tip(window);
 
         HANDLED
     }
@@ -500,7 +567,12 @@ impl LiveRecording {
     }
 
     fn hide_tip(&self, window: HWND) {
-        let _ = unsafe { KillTimer(Some(window), TIP_TIMER) };
+        self.is_warning.set(false);
+
+        for timer in [TIP_TIMER, NOTICE_TIMER] {
+            let _ = unsafe { KillTimer(Some(window), timer) };
+        }
+
         let _ = unsafe { ShowWindow(self.tip, SW_HIDE) };
     }
 
@@ -559,6 +631,7 @@ impl LiveRecording {
     fn take_the_frame_due(&self, panel: HWND) -> Option<LRESULT> {
         let tick = self.shoot();
         self.wait_for_the_next_frame();
+        self.show_the_voice(panel);
 
         self.keep_rolling(panel, tick)
     }
@@ -975,7 +1048,8 @@ impl LiveRecording {
             scale: self.layout.scale,
         };
 
-        let _ = present_faded(window, surface, opacity, |scene| self.painter.paint_scroll_panel(scene, &panel));
+        let paint = |scene: &mut Frame| self.painter.paint_scroll_panel(scene, &panel);
+        let _ = self.shadow.present_faded(window, surface, opacity, paint);
         self.place_ring();
     }
 }

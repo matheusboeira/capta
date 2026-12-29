@@ -1467,10 +1467,14 @@ impl ChromePainter {
     }
 
     fn paint_label(&self, dc: HDC, canvas: &mut ChromeCanvas, label: &Label) {
-        let radius = self.scale.exact_px(LABEL_RADIUS);
-        canvas.fill_rounded(label.area, radius, Tint::opaque(PANEL));
-        canvas.outline_rounded(label.area, radius, EDGE, self.scale.exact_px(HAIRLINE));
+        self.paint_note(canvas, label.area);
         write_centered(dc, &label.text, label.area, self.fonts.font(label.text_height), colorref(WHITE));
+    }
+
+    fn paint_note(&self, canvas: &mut ChromeCanvas, area: Rect) {
+        let radius = self.scale.exact_px(LABEL_RADIUS);
+        canvas.fill_rounded(area, radius, Tint::opaque(PANEL));
+        canvas.outline_rounded(area, radius, EDGE, self.scale.exact_px(HAIRLINE));
     }
 
     fn paint_size_badge(&self, dc: HDC, canvas: &mut ChromeCanvas, badge: &SizeBadge) {
