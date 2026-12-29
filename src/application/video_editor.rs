@@ -1250,14 +1250,6 @@ impl VideoEditor {
         self.drag.is_some()
     }
 
-    pub fn is_dragging_on_the_picture(&self) -> bool {
-        matches!(self.drag, Some(Drag::Shape { .. } | Drag::Grip { .. } | Drag::Stroke { .. }))
-    }
-
-    pub fn is_dragging_the_playhead(&self) -> bool {
-        matches!(self.drag, Some(Drag::Head))
-    }
-
     pub fn has_recorded(&self) -> bool {
         self.has_recorded
     }

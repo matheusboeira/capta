@@ -32,7 +32,7 @@ impl VideoEditor {
     }
 
     pub fn areas_of_the_color(&self) -> Vec<Rect> {
-        self.color_area().into_iter().chain([self.layout.column(), self.layout.lanes()]).collect()
+        self.color_area().into_iter().chain([self.layout.column()]).collect()
     }
 
     pub fn is_writing_a_color(&self) -> bool {

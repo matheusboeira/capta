@@ -33,7 +33,7 @@ use super::{
     overlay::{TIP_DELAY_MS, TIP_TIMER},
     picture_scene::show,
     text_field::{self, FOCUS_LOST, TEXT_CHANGED, TextField},
-    video_painter::{Reel, VideoPainter, colors_for},
+    video_painter::{PanelMarks, Reel, VideoPainter, colors_for},
     video_preview::VideoPreview,
     window_state::{self, Message},
 };
@@ -72,7 +72,6 @@ const JOB_MS: u32 = 33;
 const NOTICE_TIMER: usize = 3;
 const NOTICE_MS: u32 = 8_000;
 const LONGEST_TEXT: usize = 200;
-const HEAD_REACH: i32 = 8;
 const OUTLINE_REACH: i32 = 6;
 
 pub struct VideoKit {
@@ -96,7 +95,7 @@ struct EditingWindow {
     pictures: RefCell<Vec<Option<Image>>>,
     strip: RefCell<Image>,
     loudness: RefCell<Vec<f32>>,
-    head: Cell<Rect>,
+    marks: RefCell<PanelMarks>,
     wheel_rest: Cell<i32>,
 }
 
@@ -166,7 +165,7 @@ fn create(kit: &Rc<VideoKit>, footage: Footage, recollection: Recollection, work
         pictures: RefCell::default(),
         strip: RefCell::new(Image { width: 0, height: 0, bgra_pixels: Vec::new() }),
         loudness: RefCell::default(),
-        head: Cell::default(),
+        marks: RefCell::default(),
         wheel_rest: Cell::new(0),
     };
 
@@ -285,22 +284,15 @@ impl EditingWindow {
         let drawn = self.draw_on_the_picture();
         let picture = self.editor.borrow().layout().picture();
         repaint_now(window, drawn.map_or(picture, |area| area.union(picture)));
-        self.areas_of_the_playhead().into_iter().for_each(|area| repaint_now(window, area));
+        self.areas_changed_on_the_panel().into_iter().for_each(|area| repaint_now(window, area));
     }
 
-    fn areas_of_the_playhead(&self) -> [Rect; 4] {
-        let [now, total] = self.editor.borrow().transport().clock;
-        let head = self.head_area();
-        let scissors = self.editor.borrow().layout().scissors_button();
+    fn areas_changed_on_the_panel(&self) -> Vec<Rect> {
+        let marks = self.painter.marks_on_the_panel(&self.editor.borrow());
+        let changed = marks.changed_since(&self.marks.borrow());
+        self.marks.replace(marks);
 
-        [now.1.union(total.1).inflated(HEAD_REACH), self.head.replace(head), head, scissors]
-    }
-
-    fn head_area(&self) -> Rect {
-        let editor = self.editor.borrow();
-        let (layout, at) = (editor.layout(), editor.at());
-
-        layout.head(at).union(layout.head_knob(at)).inflated(self.painter.scale.px(HEAD_REACH / 2))
+        Rect::joined_when_compact(&changed)
     }
 
     fn draw_on_the_picture(&self) -> Option<Rect> {
@@ -310,7 +302,9 @@ impl EditingWindow {
         let changed = preview.draw(editor.shown(), &self.kit.drawn);
         self.preview.replace(Some(preview));
         let outline = editor.picked_outline().map(|outline| outline.inflated(self.painter.scale.px(OUTLINE_REACH)));
-        let outlines = [self.outline.replace(outline), outline].into_iter().flatten();
+        let before = self.outline.replace(outline);
+        let is_another = changed.is_some() || before != outline;
+        let outlines = [before, outline].into_iter().flatten().filter(|_| is_another);
 
         changed.map(|area| area.translated(picture.origin())).into_iter().chain(outlines).reduce(Rect::union)
     }
@@ -323,17 +317,11 @@ impl EditingWindow {
 
     fn areas_dragged_over(&self) -> Vec<Rect> {
         let on_the_picture = self.draw_on_the_picture();
-        let playhead = self.areas_of_the_playhead();
+        let on_the_panel = self.areas_changed_on_the_panel();
         let editor = self.editor.borrow();
+        let of_the_color = editor.is_pulling_a_color().then(|| editor.areas_of_the_color());
 
-        let on_the_panel = match (editor.is_dragging_on_the_picture(), editor.is_dragging_the_playhead()) {
-            (true, _) => Vec::new(),
-            (_, true) => playhead.to_vec(),
-            _ if editor.is_pulling_a_color() => editor.areas_of_the_color(),
-            _ => vec![editor.layout().panel()],
-        };
-
-        on_the_picture.into_iter().chain(on_the_panel).collect()
+        on_the_picture.into_iter().chain(on_the_panel).chain(of_the_color.into_iter().flatten()).collect()
     }
 
     fn keep_in_the_strip(&self, window: HWND, index: usize, picture: Image) {
@@ -372,7 +360,7 @@ impl EditingWindow {
     fn refresh(&self, window: HWND) -> Option<LRESULT> {
         self.draw_on_the_picture();
         self.follow_the_field();
-        self.head.set(self.head_area());
+        self.areas_changed_on_the_panel();
         self.remember_the_color();
         repaint(window);
 
@@ -636,7 +624,7 @@ impl EditingWindow {
         self.wheel_rest.set(rest);
 
         if self.editor.borrow_mut().turn_wheel(cursor_position(window), notches) {
-            repaint(window);
+            self.refresh(window);
         }
 
         HANDLED
@@ -1035,16 +1023,20 @@ pub mod tests {
         places.find(|(place, _)| *place == control).unwrap().1.center()
     }
 
-    fn farthest(one: &Frame, other: &Frame) -> i32 {
+    fn left_behind(one: &Frame, other: &Frame) -> Option<Rect> {
         let channels = |pixel: u32| [16, 8, 0].map(|shift| (pixel >> shift & 0xFF) as i32);
 
-        let distance = |(one, other): (&u32, &u32)| {
-            let pairs = channels(*one).into_iter().zip(channels(*other));
+        let is_far = |(one, other): (&u32, &u32)| {
+            let mut pairs = channels(*one).into_iter().zip(channels(*other));
 
-            pairs.map(|(one, other)| (one - other).abs()).max().unwrap()
+            pairs.any(|(one, other)| (one - other).abs() > ROUNDING_OF_AN_EDGE)
         };
 
-        one.pixels().iter().zip(other.pixels()).map(distance).max().unwrap()
+        let far = (0..).zip(one.pixels().iter().zip(other.pixels())).filter(|(_, pair)| is_far(*pair));
+        let width = one.size().width;
+        let places = far.map(|(index, _)| Point { x: index % width, y: index / width });
+
+        places.map(|at| Rect::sized(at, Size { width: 1, height: 1 })).reduce(Rect::union)
     }
 
     #[test]
@@ -1083,7 +1075,8 @@ pub mod tests {
         std::fs::remove_file(&video).unwrap();
     }
 
-    fn assert_a_drag_repaints_enough(editing: &EditingWindow, window: HWND, from: Point, by: Point) {
+    fn most_repainted_in_a_drag(editing: &EditingWindow, window: HWND, (from, by): (Point, Point)) -> i64 {
+        let mut most = 0;
         let whole = Rect::sized(Point::default(), editing.editor.borrow().layout().window);
         let mut kept = Frame::blank(whole.size()).unwrap();
         tell(window, WM_LBUTTONDOWN, from);
@@ -1094,7 +1087,10 @@ pub mod tests {
             let at = Point { x: from.x + by.x * step, y: from.y + by.y * step };
             assert!(editing.editor.borrow_mut().move_to(at, Modifiers::default()));
 
-            for area in editing.areas_dragged_over().into_iter().filter_map(|area| area.intersection(whole)) {
+            let areas = editing.areas_dragged_over();
+            most = most.max(areas.iter().map(|area| area.pixel_count()).sum());
+
+            for area in areas.into_iter().filter_map(|area| area.intersection(whole)) {
                 let mut piece = Frame::blank(area.size()).unwrap();
                 editing.compose(&mut piece, area.origin());
                 kept.copy_area(&piece, piece.bounds(), area.origin().opposite(), std::convert::identity);
@@ -1102,10 +1098,64 @@ pub mod tests {
 
             let mut fresh = Frame::blank(whole.size()).unwrap();
             editing.compose(&mut fresh, Point::default());
-            assert!(farthest(&kept, &fresh) <= ROUNDING_OF_AN_EDGE, "from {from:?} step {step}");
+            assert_eq!(left_behind(&kept, &fresh), None, "from {from:?} step {step}");
         }
 
         tell(window, WM_LBUTTONUP, from);
+
+        most
+    }
+
+    #[test]
+    #[ignore]
+    fn pulling_the_ends_and_the_bars_repaints_only_what_changed() {
+        let video = std::env::temp_dir().join("capta-pulled.mp4");
+        assert!(record_a_white_screen_with_a_tone_after_the_cue(&video));
+        let window = opened_on(&video);
+        let editing = window_state::state_of::<EditingWindow>(window).unwrap();
+        let layout = *editing.editor.borrow().layout();
+        let (middle, right, left) = (layout.picture().center(), Point { x: 23, y: 0 }, Point { x: -23, y: 0 });
+        let arrow = TOOLS.iter().position(|family| family.contains(&Tool::Stroke(Stroke::Arrow))).unwrap();
+        let bar = || editing.editor.borrow().bars().pop().unwrap().area;
+        let ends = || {
+            let kept = editing.editor.borrow().montage().kept_from(0);
+
+            kept.into_iter().flat_map(|piece| layout.cut_handles(piece)).map(|end| end.center()).collect::<Vec<Point>>()
+        };
+
+        let assert_pulled = |from: Point, by: Point| {
+            let most = most_repainted_in_a_drag(editing, window, (from, by));
+
+            assert!(most < layout.panel().pixel_count() / 3, "{from:?} {most}");
+        };
+
+        click(window, Point { x: layout.x_of(1_500), y: layout.ruler().center().y });
+        assert_pulled(ends()[0], right);
+        assert_pulled(ends()[1], left);
+        click(window, Point { x: layout.x_of(1_500), y: layout.ruler().center().y });
+        editing.editor.borrow_mut().key(Key::K, Modifiers::default());
+        assert_eq!(ends().len(), 4);
+        assert_pulled(ends()[1], left);
+        assert_pulled(ends()[2], right);
+        click(window, layout.sound_button().center());
+
+        for _ in 0..5 {
+            click(window, place_of(editing, Control::Tool(arrow)));
+            tell(window, WM_LBUTTONDOWN, middle);
+            tell(window, WM_MOUSEMOVE, middle.translated(Point { x: 90, y: 60 }));
+            tell(window, WM_LBUTTONUP, middle);
+        }
+
+        let [start, end] = layout.bar_ends(bar()).map(|end| end.center());
+        assert_pulled(start, right);
+        assert_pulled(end, left);
+        assert_pulled(bar().center(), right);
+        assert_pulled(ends()[0], right);
+        let thumb = editing.editor.borrow().lanes_thumb().unwrap().center();
+        assert_pulled(thumb, Point { x: 0, y: -3 });
+
+        unsafe { DestroyWindow(window) }.unwrap();
+        std::fs::remove_file(&video).unwrap();
     }
 
     #[test]
@@ -1120,24 +1170,24 @@ pub mod tests {
         let arrow = TOOLS.iter().position(|family| family.contains(&Tool::Stroke(Stroke::Arrow))).unwrap();
 
         click(window, place_of(editing, Control::Tool(arrow)));
-        assert_a_drag_repaints_enough(editing, window, middle, aslant);
+        most_repainted_in_a_drag(editing, window, (middle, aslant));
         click(window, place_of(editing, Control::Tool(0)));
         let drawn = editing.editor.borrow().shown().next().unwrap().shape.bounds();
         let drawn = layout.on_the_window(drawn).center();
         click(window, drawn);
-        assert_a_drag_repaints_enough(editing, window, drawn, aslant);
+        most_repainted_in_a_drag(editing, window, (drawn, aslant));
         let end = editing.editor.borrow().picked_grips()[1].center();
-        assert_a_drag_repaints_enough(editing, window, end, aslant);
-        assert_a_drag_repaints_enough(editing, window, place_of(editing, Control::BarEnd(0)), along);
-        assert_a_drag_repaints_enough(editing, window, layout.ruler().center(), along);
+        most_repainted_in_a_drag(editing, window, (end, aslant));
+        most_repainted_in_a_drag(editing, window, (place_of(editing, Control::BarEnd(0)), along));
+        most_repainted_in_a_drag(editing, window, (layout.ruler().center(), along));
         editing.editor.borrow_mut().key(Key::K, Modifiers::default());
         assert!(editing.editor.borrow().is_on_a_gap());
-        assert_a_drag_repaints_enough(editing, window, layout.ruler().center(), along);
+        most_repainted_in_a_drag(editing, window, (layout.ruler().center(), along));
         editing.editor.borrow_mut().key(Key::V, Modifiers::default());
         click(window, drawn);
         click(window, place_of(editing, Control::AnyColor));
         let square = editing.editor.borrow().color_chrome().unwrap().shades.square.center();
-        assert_a_drag_repaints_enough(editing, window, square, aslant);
+        most_repainted_in_a_drag(editing, window, (square, aslant));
 
         unsafe { DestroyWindow(window) }.unwrap();
         std::fs::remove_file(&video).unwrap();

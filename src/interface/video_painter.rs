@@ -1,3 +1,5 @@
+mod marks;
+
 use std::rc::Rc;
 
 use windows::Win32::{
@@ -16,7 +18,7 @@ use crate::{
         video_layout::{EditorLayout, WAVE_STEP},
         video_notice::NoticeButton,
         video_transport::{
-            BUTTON_ICON, BUTTON_TEXT, CANCEL_ICON, CLOCK_TEXT, HINT_TEXT, PickedPieces, TEXT, Transport,
+            BUTTON_ICON, BUTTON_TEXT, CANCEL_ICON, CLOCK_TEXT, HINT_TEXT, PickedPieces, Piece, TEXT, Transport,
             icon_and_words, words_and_cancel,
         },
     },
@@ -38,6 +40,8 @@ use crate::{
         theme::Theme,
     },
 };
+
+pub use marks::PanelMarks;
 
 const WHITE: Color = rgb(0xFFFFFF);
 const BLACK: Color = rgb(0x000000);
@@ -372,8 +376,11 @@ impl VideoPainter {
             self.paint_column(&mut brush, editor);
         }
 
-        if is_dirty(layout.panel()) {
+        if is_dirty(layout.panel_line().union(layout.transport())) {
             self.paint_transport(&mut brush, editor);
+        }
+
+        if is_dirty(layout.panel()) {
             self.paint_timeline(&mut brush, editor, &reel);
         }
 
@@ -729,6 +736,11 @@ impl VideoPainter {
     fn paint_ticks(&self, brush: &mut Brush, editor: &VideoEditor) {
         let (layout, reach) = (editor.layout(), self.px(TICK_REACH));
         let ruler = layout.ruler();
+
+        if !brush.sees(ruler) {
+            return;
+        }
+
         let letters = self.plain(SMALL_TEXT, self.colors.muted);
         let line = self.plain.measure("0", self.text_px(SMALL_TEXT)).height;
         let top = ruler.top + self.px(1);
@@ -810,19 +822,23 @@ impl VideoPainter {
     }
 
     fn paint_silent_tag(&self, brush: &mut Brush, editor: &VideoEditor) {
-        if editor.has_sound() && !editor.is_silent() {
+        let Some(tag) = self.silent_tag(editor) else {
             return;
+        };
+
+        brush.fill(tag, CIRCLE, Tint::opaque(self.colors.tag));
+        brush.middle(self.plain(TAG_TEXT, self.colors.tag_ink), editor.texts().video_editor.silent, tag);
+    }
+
+    fn silent_tag(&self, editor: &VideoEditor) -> Option<Rect> {
+        if editor.has_sound() && !editor.is_silent() {
+            return None;
         }
 
-        let words = editor.texts().video_editor.silent;
-        let width = self.wide(words, TAG_TEXT);
+        let width = self.wide(editor.texts().video_editor.silent, TAG_TEXT);
         let kept = editor.montage().kept_from(0);
-        let place = kept.into_iter().find_map(|piece| editor.layout().silent_tag(piece, width));
 
-        place.iter().for_each(|tag| {
-            brush.fill(*tag, CIRCLE, Tint::opaque(self.colors.tag));
-            brush.middle(self.plain(TAG_TEXT, self.colors.tag_ink), words, *tag);
-        });
+        kept.into_iter().find_map(|piece| editor.layout().silent_tag(piece, width))
     }
 
     fn paint_lanes(&self, brush: &mut Brush, editor: &VideoEditor) {
@@ -940,15 +956,17 @@ impl VideoPainter {
     }
 
     fn paint_bubble(&self, brush: &mut Brush, editor: &VideoEditor) {
-        let Some((words, at)) = editor.bubble() else {
-            return;
-        };
+        self.bubble(editor).iter().for_each(|(words, area)| self.paint_label(brush, words, *area));
+    }
 
+    fn bubble(&self, editor: &VideoEditor) -> Option<Piece> {
+        let (words, at) = editor.bubble()?;
         let (ruler, margin) = (editor.layout().ruler(), self.px(BUBBLE_MARGIN));
         let middle = at.x.clamp(ruler.left + margin, ruler.right - margin);
         let width = self.wide(&words, TIP_TEXT) + 2 * self.px(BUBBLE_PADDING);
         let corner = Point { x: middle - width / 2, y: at.y - self.px(BUBBLE_RISE) };
-        self.paint_label(brush, &words, Rect::sized(corner, Size { width, height: self.px(BUBBLE_HEIGHT) }));
+
+        Some((words, Rect::sized(corner, Size { width, height: self.px(BUBBLE_HEIGHT) })))
     }
 
     fn paint_label(&self, brush: &mut Brush, words: &str, area: Rect) {
