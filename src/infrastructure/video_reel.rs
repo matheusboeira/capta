@@ -176,9 +176,8 @@ impl SoundReel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::infrastructure::video_file::{
-        pixels_of,
-        tests::{record_a_white_screen_with_a_tone_after_the_cue, with_media_foundation},
+    use crate::infrastructure::video_file::tests::{
+        pixels_of, record_a_white_screen_with_a_tone_after_the_cue, with_media_foundation,
     };
 
     const ROOM: usize = 64_000_000;

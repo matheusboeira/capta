@@ -255,8 +255,8 @@ mod tests {
             shapes::{Badge, Ink, PALETTE, Stroke},
         },
         infrastructure::video_file::{
-            FIRST_VIDEO_STREAM, next_sample, pixels_of,
-            tests::{cues_of, record_a_white_screen_with_a_tone_after_the_cue, with_media_foundation},
+            FIRST_VIDEO_STREAM, next_sample,
+            tests::{cues_of, pixels_of, record_a_white_screen_with_a_tone_after_the_cue, with_media_foundation},
         },
     };
 
@@ -272,7 +272,7 @@ mod tests {
 
     fn record_a_split_screen(foundation: &MediaFoundation, path: &Path) {
         let plan = Settings::default().video_plan(ODD, 30);
-        let tape = foundation.start_tape(plan, path, None).unwrap();
+        let tape = foundation.start_recording_tape(plan, path, None).unwrap();
 
         for frame in 0..90 {
             let shot = Shot {

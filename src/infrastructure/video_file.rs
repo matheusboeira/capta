@@ -59,9 +59,9 @@ use crate::{
     domain::{
         geometry::Size,
         image::Image,
-        settings::{FrameRate, Original, Settings, VideoEncoder, VideoFormat, VideoPlan, file_name, smaller_bytes},
+        settings::{FrameRate, Settings, VideoEncoder, VideoFormat, VideoPlan, file_name, smaller_bytes},
         smaller_copy::{SmallerCopy, TRIES},
-        sound::{Heard, Mixer, SMALLER_SOUND_BITRATE, SOUND_BITRATE, SOUND_CHANNELS, SOUND_RATE, frames_in, units_in},
+        sound::{Heard, Mixer, SOUND_BITRATE, SOUND_CHANNELS, SOUND_RATE, frames_in, units_in},
         texts::texts,
     },
 };
@@ -132,18 +132,6 @@ impl VideoRecorder for VideoFiles {
         let path = screenshots::free_path_ending_in(&folder, &stem, EXTENSION, |_| false);
 
         Some(Box::new(Mp4Take::start(settings.recording_plan(size), path, sounds)))
-    }
-
-    fn shrink(&self, video: &Path, size: Size, length: Duration) -> Box<dyn ShrinkJob> {
-        let settings = self.settings.load();
-        let path = path_beside(video, texts(settings.language).smaller_suffix, EXTENSION);
-        let bytes = std::fs::metadata(video).map_or(0, |file| file.len());
-        let order = ShrinkOrder { source: video.to_path_buf(), size, length, bytes, settings };
-
-        Box::new(RenderJob::start(
-            path,
-            Box::new(move |foundation, target, progress| foundation.shrink(&order, target, progress)),
-        ))
     }
 }
 
@@ -445,14 +433,6 @@ impl Drop for Mp4Take {
     }
 }
 
-struct ShrinkOrder {
-    source: PathBuf,
-    size: Size,
-    length: Duration,
-    bytes: u64,
-    settings: Settings,
-}
-
 pub struct RenderJob {
     done: Arc<AtomicU32>,
     stops: Arc<AtomicBool>,
@@ -593,12 +573,6 @@ pub fn in_media_foundation(work: impl FnOnce(&MediaFoundation) -> bool) -> bool 
 pub struct Picture {
     pub size: Size,
     pub frames_per_second: u32,
-}
-
-struct Decoded {
-    pixels: Vec<u32>,
-    at: i64,
-    duration: i64,
 }
 
 struct Reel {
@@ -750,68 +724,7 @@ impl MediaFoundation {
         is_finished || is_ordinary
     }
 
-    fn shrink(&self, order: &ShrinkOrder, target: &Path, progress: &Progress) -> bool {
-        let share = order.settings.smaller_share;
-        let copy = SmallerCopy::within(smaller_bytes(order.bytes, share), share);
-
-        write_within(copy, target, progress, |quality, progress| self.shrink_at(quality, order, target, progress))
-    }
-
-    fn shrink_at(&self, quality: u32, order: &ShrinkOrder, target: &Path, progress: &Progress) -> bool {
-        let Ok((reader, picture)) = self.open_reader(&order.source) else {
-            return false;
-        };
-
-        let sound = self.sound_of(&reader, SMALLER_SOUND_BITRATE).ok();
-
-        let read = Size {
-            width: picture.size.width.min(order.size.width),
-            height: picture.size.height.min(order.size.height),
-        };
-        let original = Original {
-            bytes: order.bytes,
-            length: order.length,
-            has_sound: sound.is_some(),
-        };
-        let plan = order.settings.smaller_video_plan(read, picture.frames_per_second, (original, quality));
-
-        let Some(tape) = self.start_tape(plan, target, sound.as_ref()) else {
-            return false;
-        };
-
-        let mut copied = 0;
-
-        let (length, usual) = (in_hundred_nanoseconds(order.length).max(1), frame_duration(plan.frames_per_second));
-
-        while !progress.is_stopped() {
-            let decoded = match self.read_frame(&reader, read) {
-                Ok(Some(decoded)) => decoded,
-                Ok(None) => return self.finish_copy(&reader, &tape, copied),
-                Err(_) => return false,
-            };
-
-            let shot = Shot {
-                pixels: decoded.pixels,
-                at: Duration::from_nanos(decoded.at.max(0) as u64 * NANOSECONDS_PER_UNIT as u64),
-            };
-            let duration = [decoded.duration, usual][usize::from(decoded.duration <= 0)];
-
-            if self.write_frame(&tape, &shot, duration).is_err() {
-                return false;
-            }
-
-            copied = match copy_sound(&reader, &tape, copied, decoded.at) {
-                Ok(copied) => copied,
-                Err(_) => return false,
-            };
-
-            progress.reach(decoded.at, length);
-        }
-
-        false
-    }
-
-    fn start_recording_tape(&self, plan: VideoPlan, path: &Path, sound: Option<&SoundTypes>) -> Option<Tape> {
+    pub fn start_recording_tape(&self, plan: VideoPlan, path: &Path, sound: Option<&SoundTypes>) -> Option<Tape> {
         let plan = readable_here(plan);
 
         let (colors, bytes_per_pixel) = match plan.is_doubled {
@@ -864,13 +777,6 @@ impl MediaFoundation {
         }
     }
 
-    pub fn start_tape(&self, plan: VideoPlan, path: &Path, sound: Option<&SoundTypes>) -> Option<Tape> {
-        let plan = readable_here(plan);
-        let input = &self.fed_type(plan, &MFVideoFormat_RGB32, BYTES_PER_PIXEL).ok()?;
-
-        self.tape_for(TapeOrder { plan, path, sound, input })
-    }
-
     pub fn start_quick_tape(&self, plan: VideoPlan, path: &Path, sound: Option<&SoundTypes>) -> Option<Tape> {
         let plan = readable_here(plan);
         let input = &self.fed_type(plan, &MFVideoFormat_NV12, 1).ok()?;
@@ -891,10 +797,6 @@ impl MediaFoundation {
 
     pub fn finish(&self, tape: &Tape) -> bool {
         unsafe { tape.writer.Finalize() }.is_ok()
-    }
-
-    fn finish_copy(&self, reader: &IMFSourceReader, tape: &Tape, copied: i64) -> bool {
-        copy_sound(reader, tape, copied, i64::MAX).is_ok() && self.finish(tape)
     }
 
     pub fn open_reader(&self, source: &Path) -> Result<(IMFSourceReader, Picture)> {
@@ -935,14 +837,6 @@ impl MediaFoundation {
 
             Ok((reader, picture))
         }
-    }
-
-    fn read_frame(&self, reader: &IMFSourceReader, read: Size) -> Result<Option<Decoded>> {
-        let Some(TimedSample { sample, at, duration }) = next_sample(reader, FIRST_VIDEO_STREAM)? else {
-            return Ok(None);
-        };
-
-        Ok(Some(Decoded { pixels: pixels_of(reader, &sample, read)?, at, duration }))
     }
 
     pub fn open_sound(&self, source: &Path, bitrate: u32) -> Result<(IMFSourceReader, SoundTypes)> {
@@ -1123,29 +1017,6 @@ pub fn next_sample(reader: &IMFSourceReader, stream: u32) -> Result<Option<Timed
     }
 }
 
-#[derive(Clone, Copy)]
-struct StoredRows {
-    count: usize,
-    stride: i32,
-}
-
-fn stored_rows(reader: &IMFSourceReader) -> Result<StoredRows> {
-    unsafe {
-        let current = reader.GetCurrentMediaType(FIRST_VIDEO_STREAM)?;
-        let size = current.GetUINT64(&MF_MT_FRAME_SIZE)?;
-        let packed = (size >> HIGH_HALF) as i32 * BYTES_PER_PIXEL as i32;
-        let stride = current.GetUINT32(&MF_MT_DEFAULT_STRIDE).map_or(packed, |stride| stride as i32);
-
-        Ok(StoredRows { count: (size & LOW_HALF) as usize, stride })
-    }
-}
-
-pub fn pixels_of(reader: &IMFSourceReader, sample: &IMFSample, read: Size) -> Result<Vec<u32>> {
-    let rows = stored_rows(reader)?;
-
-    with_bytes_of(sample, |bytes| top_down_pixels(bytes, rows, read))
-}
-
 pub fn stored_bytes(sample: &IMFSample, kept: &mut Vec<u8>) -> Result<()> {
     kept.clear();
 
@@ -1202,37 +1073,6 @@ fn add_sound(writer: &IMFSinkWriter, types: &SoundTypes) -> Result<u32> {
     }
 }
 
-fn copy_sound(reader: &IMFSourceReader, tape: &Tape, copied: i64, until: i64) -> Result<i64> {
-    let Some(stream) = tape.sound else {
-        return Ok(i64::MAX);
-    };
-
-    let mut copied = copied;
-
-    while copied < until {
-        let (mut flags, mut at, mut sample) = (0u32, 0i64, None::<IMFSample>);
-
-        unsafe {
-            reader.ReadSample(FIRST_SOUND_STREAM, 0, None, Some(&mut flags), Some(&mut at), Some(&mut sample))?;
-        }
-
-        if flags & READ_ERROR != 0 {
-            return Err(Error::empty());
-        }
-
-        if flags & END_OF_STREAM != 0 {
-            return Ok(i64::MAX);
-        }
-
-        if let Some(sample) = sample {
-            unsafe { tape.writer.WriteSample(stream, &sample)? };
-            copied = at;
-        }
-    }
-
-    Ok(copied)
-}
-
 fn pair(high: u64, low: u64) -> u64 {
     high << 32 | low
 }
@@ -1276,24 +1116,6 @@ fn attempts<'a>(plan: VideoPlan) -> impl Iterator<Item = Attempt<'a>> {
     })
 }
 
-fn top_down_pixels(bytes: &[u8], rows: StoredRows, read: Size) -> Vec<u32> {
-    let (width, height) = (read.width.max(0) as usize, read.height.max(0) as usize);
-    let step = rows.stride.unsigned_abs() as usize;
-    let mut pixels = vec![0u32; width * height];
-
-    for (row, line) in pixels.chunks_exact_mut(width.max(1)).enumerate().take(height) {
-        let stored = [row, rows.count.saturating_sub(row + 1)][usize::from(rows.stride < 0)];
-        let start = stored * step;
-        let source = bytes.get(start..start + width * BYTES_PER_PIXEL).unwrap_or_default();
-
-        for (pixel, channels) in line.iter_mut().zip(source.as_chunks::<BYTES_PER_PIXEL>().0) {
-            *pixel = u32::from_le_bytes([channels[0], channels[1], channels[2], channels[3]]);
-        }
-    }
-
-    pixels
-}
-
 fn frames_per_second_of(rate: u64) -> u32 {
     let (frames, seconds) = ((rate >> HIGH_HALF) as u32, (rate & LOW_HALF) as u32);
 
@@ -1320,9 +1142,69 @@ pub mod tests {
     use super::*;
 
     use crate::domain::{
+        montage::Montage,
         settings::{Settings, VIDEO_FORMATS, VideoEncoder, VideoQuality},
         sound::Sound,
     };
+
+    #[derive(Clone, Copy)]
+    struct StoredRows {
+        count: usize,
+        stride: i32,
+    }
+
+    fn stored_rows(reader: &IMFSourceReader) -> Result<StoredRows> {
+        unsafe {
+            let current = reader.GetCurrentMediaType(FIRST_VIDEO_STREAM)?;
+            let size = current.GetUINT64(&MF_MT_FRAME_SIZE)?;
+            let packed = (size >> HIGH_HALF) as i32 * BYTES_PER_PIXEL as i32;
+            let stride = current.GetUINT32(&MF_MT_DEFAULT_STRIDE).map_or(packed, |stride| stride as i32);
+
+            Ok(StoredRows { count: (size & LOW_HALF) as usize, stride })
+        }
+    }
+
+    pub fn pixels_of(reader: &IMFSourceReader, sample: &IMFSample, read: Size) -> Result<Vec<u32>> {
+        let rows = stored_rows(reader)?;
+
+        with_bytes_of(sample, |bytes| top_down_pixels(bytes, rows, read))
+    }
+
+    fn top_down_pixels(bytes: &[u8], rows: StoredRows, read: Size) -> Vec<u32> {
+        let (width, height) = (read.width.max(0) as usize, read.height.max(0) as usize);
+        let step = rows.stride.unsigned_abs() as usize;
+        let mut pixels = vec![0u32; width * height];
+
+        for (row, line) in pixels.chunks_exact_mut(width.max(1)).enumerate().take(height) {
+            let stored = [row, rows.count.saturating_sub(row + 1)][usize::from(rows.stride < 0)];
+            let start = stored * step;
+            let source = bytes.get(start..start + width * BYTES_PER_PIXEL).unwrap_or_default();
+
+            for (pixel, channels) in line.iter_mut().zip(source.as_chunks::<BYTES_PER_PIXEL>().0) {
+                *pixel = u32::from_le_bytes([channels[0], channels[1], channels[2], channels[3]]);
+            }
+        }
+
+        pixels
+    }
+
+    fn frames_of(reader: &IMFSourceReader, read: Size) -> impl Iterator<Item = (i64, Vec<u32>)> {
+        std::iter::from_fn(move || {
+            let TimedSample { sample, at, .. } = next_sample(reader, FIRST_VIDEO_STREAM).unwrap()?;
+
+            Some((at, pixels_of(reader, &sample, read).unwrap()))
+        })
+    }
+
+    fn is_copied_smaller(video: &Path, length: Duration, settings: Settings, target: &Path) -> bool {
+        let order = EditOrder {
+            video: video.to_path_buf(),
+            montage: Montage::whole(length.as_millis() as i64),
+            is_silent: false,
+        };
+
+        in_media_foundation(|foundation| export_smaller(foundation, (&order, &settings), target, &Progress::default()))
+    }
 
     fn tried(settings: Settings) -> Vec<(VideoFormat, bool)> {
         let plan = settings.recording_plan(Size { width: 1920, height: 1080 });
@@ -1367,19 +1249,6 @@ pub mod tests {
         assert_eq!(containers(settings.recording_plan(SMALL)), [[ordinary; 4], [in_pieces; 4]].concat());
         assert_eq!(containers(av1.recording_plan(SMALL)), [in_pieces; 8]);
         assert_eq!(containers(settings.video_plan(SMALL, 30)), [ordinary; 8]);
-    }
-
-    #[test]
-    fn decoded_rows_come_out_top_down_and_cropped_to_the_recorded_size() {
-        let rows: Vec<u8> =
-            [[1u8, 0, 0, 0], [2, 0, 0, 0], [3, 0, 0, 0], [4, 0, 0, 0], [5, 0, 0, 0], [6, 0, 0, 0]].concat();
-        let size = Size { width: 3, height: 2 };
-        let top_down = StoredRows { count: 2, stride: 12 };
-        let bottom_up = StoredRows { stride: -12, ..top_down };
-
-        assert_eq!(top_down_pixels(&rows, top_down, size), [1, 2, 3, 4, 5, 6]);
-        assert_eq!(top_down_pixels(&rows, bottom_up, size), [4, 5, 6, 1, 2, 3]);
-        assert_eq!(top_down_pixels(&rows, top_down, Size { width: 2, height: 1 }), [1, 2]);
     }
 
     #[test]
@@ -1608,7 +1477,7 @@ pub mod tests {
         let shown = with_media_foundation(|foundation| {
             let (reader, _) = foundation.open_reader(&video).unwrap();
 
-            std::iter::from_fn(|| foundation.read_frame(&reader, SMALL).unwrap()).count()
+            frames_of(&reader, SMALL).count()
         });
 
         std::fs::remove_dir_all(&folder).unwrap();
@@ -1644,9 +1513,9 @@ pub mod tests {
 
     fn shown_in(foundation: &MediaFoundation, video: &Path) -> (i64, Vec<(i64, u32)>) {
         let (reader, _) = foundation.open_reader(video).unwrap();
-        let frames = std::iter::from_fn(|| foundation.read_frame(&reader, SMALL).unwrap());
+        let frames = frames_of(&reader, SMALL).map(|(at, pixels)| (at, pixels[0])).collect();
 
-        (length_of(&reader).unwrap(), frames.map(|frame| (frame.at, frame.pixels[0])).collect())
+        (length_of(&reader).unwrap(), frames)
     }
 
     #[test]
@@ -1756,8 +1625,7 @@ pub mod tests {
 
     pub fn cues_of(foundation: &MediaFoundation, video: &Path) -> (i64, i64, i64) {
         let (reader, _) = foundation.open_reader(video).unwrap();
-        let frames = std::iter::from_fn(|| foundation.read_frame(&reader, SMALL).unwrap());
-        let white = frames.into_iter().find(|frame| frame.pixels[0] & 0xFF > 0x80).unwrap().at;
+        let (white, _) = frames_of(&reader, SMALL).find(|(_, pixels)| pixels[0] & 0xFF > 0x80).unwrap();
 
         let (reader, _) = foundation.open_reader(video).unwrap();
         let heard = foundation.sound_types(SOUND_BITRATE).unwrap().heard;
@@ -1890,23 +1758,14 @@ pub mod tests {
 
         drop(frames);
         let was_written = writer.join().unwrap();
-
-        let order = ShrinkOrder {
-            source: video.clone(),
-            size: plan.size,
-            length: 2 * CUE,
-            bytes: std::fs::metadata(&video).map_or(0, |file| file.len()),
-            settings,
-        };
-
-        let was_shrunk = in_media_foundation(|foundation| foundation.shrink(&order, &smaller, &Progress::default()));
+        let was_shrunk = is_copied_smaller(&video, 2 * CUE, settings, &smaller);
 
         let seen = with_media_foundation(|foundation| {
             [&video, &smaller].map(|file| {
                 let (reader, picture) = foundation.open_reader(file).unwrap();
-                let last = std::iter::from_fn(|| foundation.read_frame(&reader, plan.size).unwrap()).last().unwrap();
+                let (_, last) = frames_of(&reader, plan.size).last().unwrap();
 
-                (picture.size, last.pixels)
+                (picture.size, last)
             })
         });
         let _ = [&video, &smaller].map(std::fs::remove_file);
@@ -1936,15 +1795,9 @@ pub mod tests {
         for format in VIDEO_FORMATS {
             assert!(record_with_sound(&video, format, |_| {}));
 
-            let order = ShrinkOrder {
-                source: video.clone(),
-                size: SMALL,
-                length: 3 * CUE,
-                bytes: std::fs::metadata(&video).map_or(0, |file| file.len()),
-                settings: Settings { video_format: format, ..Settings::default() },
-            };
+            let settings = Settings { video_format: format, ..Settings::default() };
+            assert!(is_copied_smaller(&video, 3 * CUE, settings, &smaller));
 
-            assert!(in_media_foundation(|foundation| foundation.shrink(&order, &smaller, &Progress::default())));
             let files = [&video, &smaller];
             let cues = with_media_foundation(|foundation| files.map(|file| cues_of(foundation, file)));
             let written_in = with_media_foundation(|foundation| files.map(|file| format_of(foundation, file)));

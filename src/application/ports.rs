@@ -148,7 +148,6 @@ pub trait CodeOutlet {
 
 pub trait VideoRecorder {
     fn start(&self, size: Size, sounds: [bool; 2], fastest: FrameRate) -> Option<Box<dyn VideoTake>>;
-    fn shrink(&self, video: &Path, size: Size, length: Duration) -> Box<dyn ShrinkJob>;
 }
 
 #[derive(Clone, Debug, PartialEq)]

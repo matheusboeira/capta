@@ -236,14 +236,11 @@ fn with_even_sides(area: Rect) -> Rect {
 
 #[cfg(test)]
 pub mod tests {
-    use std::{
-        cell::{Cell, RefCell},
-        path::Path,
-    };
+    use std::cell::{Cell, RefCell};
 
     use super::*;
     use crate::{
-        application::ports::{AreaCamera, ShrinkJob, Shrinking},
+        application::ports::AreaCamera,
         domain::{geometry::Size, settings::FrameRate},
     };
 
@@ -304,18 +301,6 @@ pub mod tests {
             self.fastest.set(Some(fastest));
 
             (!self.refuses).then(|| Box::new(Take(Rc::clone(self))) as Box<dyn VideoTake>)
-        }
-
-        fn shrink(&self, _video: &Path, _size: Size, _length: Duration) -> Box<dyn ShrinkJob> {
-            Box::new(Refused)
-        }
-    }
-
-    struct Refused;
-
-    impl ShrinkJob for Refused {
-        fn state(&mut self) -> Shrinking {
-            Shrinking::Failed
         }
     }
 

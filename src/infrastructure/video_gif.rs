@@ -133,7 +133,7 @@ mod tests {
     const GRAY: u32 = 0xFF80_8080;
 
     fn record_a_gray_screen(foundation: &MediaFoundation, video: &Path) {
-        let tape = foundation.start_tape(Settings::default().video_plan(SIZE, 30), video, None).unwrap();
+        let tape = foundation.start_recording_tape(Settings::default().video_plan(SIZE, 30), video, None).unwrap();
 
         for frame in 0..90 {
             let shot = Shot {

@@ -364,13 +364,15 @@ impl VideoWindow {
             return;
         };
 
+        let order = EditOrder {
+            video: card.original().to_path_buf(),
+            montage: Montage::whole(card.length().as_millis() as i64),
+            is_silent: false,
+        };
+
         let job = match copy {
-            VideoCopy::Smaller => self.kit.recorder.shrink(card.original(), card.video_size(), card.length()),
-            VideoCopy::Gif => self.kit.video.studio.render_gif(EditOrder {
-                video: card.original().to_path_buf(),
-                montage: Montage::whole(card.length().as_millis() as i64),
-                is_silent: true,
-            }),
+            VideoCopy::Smaller => self.kit.video.studio.render_smaller(order),
+            VideoCopy::Gif => self.kit.video.studio.render_gif(order),
         };
 
         self.job.replace(Some(job));
