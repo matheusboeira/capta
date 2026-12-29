@@ -3,6 +3,7 @@ const MAKERS: [(u32, &str); 3] = [(0x10DE, "NVIDIA"), (0x8086, "Intel"), (0x1002
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GraphicsCard {
     pub maker: Option<&'static str>,
+    pub records_av1: bool,
 }
 
 pub fn maker_of(vendor: u32) -> Option<&'static str> {

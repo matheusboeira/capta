@@ -889,7 +889,7 @@ pub mod tests {
             installation: Installation::Idle,
             about: &About::default(),
             reader: &[PartStatus::Installed; READER_PARTS.len()],
-            card: Some(GraphicsCard { maker: Some("NVIDIA") }),
+            card: Some(GraphicsCard { maker: Some("NVIDIA"), records_av1: true }),
         };
 
         change(&mut state);

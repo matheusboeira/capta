@@ -19,7 +19,7 @@ pub const DEFAULT_SMALLER_SHARE: u8 = 50;
 pub const COLOR_FORMATS: [ColorFormat; 3] = [ColorFormat::Hex, ColorFormat::Rgb, ColorFormat::Hsl];
 pub const VIDEO_QUALITIES: [VideoQuality; 3] = [VideoQuality::Light, VideoQuality::Normal, VideoQuality::Sharp];
 pub const FRAME_RATES: [FrameRate; 3] = [FrameRate::Fifteen, FrameRate::Thirty, FrameRate::Sixty];
-pub const VIDEO_FORMATS: [VideoFormat; 2] = [VideoFormat::H264, VideoFormat::H265];
+pub const VIDEO_FORMATS: [VideoFormat; 3] = [VideoFormat::H264, VideoFormat::H265, VideoFormat::Av1];
 pub const VIDEO_ENCODERS: [VideoEncoder; 2] = [VideoEncoder::Automatic, VideoEncoder::Processor];
 
 const FALLBACK_FILE_NAME: &str = "capta";
@@ -44,15 +44,18 @@ const BITS_PER_THOUSAND_DOUBLED_PIXELS: u64 = 40;
 const MOST_PIXELS_TO_DOUBLE: u64 = 1_280 * 720;
 const LONGEST_SIDE_TO_DOUBLE: i32 = 2_048;
 const THOUSAND: u64 = 1_000;
-const FORMAT_SHARES: [u64; 2] = [100, 70];
-const QUALITIES: [Qualities; 3] = [[65, 60], [75, 70], [80, 75]];
-const DOUBLED_QUALITIES: Qualities = [65, 65];
+const FORMAT_SHARES: [u64; 3] = [100, 70, 70];
+const QUALITIES: [Qualities; 3] = [[65, 60, 70], [75, 70, 85], [80, 75, 90]];
+const DOUBLED_QUALITIES: Qualities = [65, 65, 75];
 const SECONDS_BETWEEN_WHOLE_PICTURES: u32 = 3;
 const SECONDS_BETWEEN_WHOLE_PICTURES_OF_A_COPY: u32 = 10;
 const FULL_HD_PIXELS: u64 = 1_920 * 1_080;
-const FULL_HD_MINUTES: [KilobytesByFormat; 3] =
-    [[[3_800, 11_000], [3_100, 6_000]], [[4_400, 22_400], [3_500, 10_000]], [[4_700, 40_000], [4_000, 16_000]]];
-const DOUBLED_FULL_HD_MINUTES: KilobytesByFormat = [[2_400, 30_000], [2_400, 25_000]];
+const FULL_HD_MINUTES: [KilobytesByFormat; 3] = [
+    [[3_800, 11_000], [3_100, 6_000], [2_900, 5_000]],
+    [[4_400, 22_400], [3_500, 10_000], [3_300, 7_500]],
+    [[4_700, 40_000], [4_000, 16_000], [3_400, 9_000]],
+];
+const DOUBLED_FULL_HD_MINUTES: KilobytesByFormat = [[2_400, 30_000], [2_400, 25_000], [2_400, 28_000]];
 const MOVING_SHARES: [u64; 3] = [80, 100, 150];
 const HUNDRED: u64 = 100;
 const SLIDER_STEP: i32 = 5;
@@ -221,6 +224,7 @@ pub enum VideoFormat {
     #[default]
     H264,
     H265,
+    Av1,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -503,16 +507,23 @@ impl Settings {
             bitrate: self.bitrate(size, frames_per_second, BITS_PER_THOUSAND_PIXELS[self.video_quality as usize]),
             qualities: QUALITIES[self.video_quality as usize],
             seconds_between_whole_pictures: SECONDS_BETWEEN_WHOLE_PICTURES,
-            format: self.video_format,
+            format: self.recorded_format(),
             encoder: self.video_encoder,
             is_doubled: false,
             survives_a_crash: false,
         }
     }
 
+    pub fn recorded_format(&self) -> VideoFormat {
+        match (self.video_format, self.video_encoder) {
+            (VideoFormat::Av1, VideoEncoder::Processor) => VideoFormat::H264,
+            (chosen, _) => chosen,
+        }
+    }
+
     fn bitrate(&self, size: Size, frames_per_second: u32, bits_per_thousand_pixels: u64) -> u32 {
         let bits = pixels_in(size) * u64::from(frames_per_second) * bits_per_thousand_pixels / THOUSAND;
-        let shared = bits * FORMAT_SHARES[self.video_format as usize] / HUNDRED;
+        let shared = bits * FORMAT_SHARES[self.recorded_format() as usize] / HUNDRED;
 
         shared.min(u64::from(u32::MAX)) as u32
     }
@@ -806,7 +817,7 @@ mod tests {
 
         assert_eq!(Settings::default().video_quality, VideoQuality::Normal);
         assert_eq!(plans.map(|plan| plan.frames_per_second), [15, 30, 30]);
-        assert_eq!(plans.map(|plan| plan.qualities), [[65, 60], [75, 70], [80, 75]]);
+        assert_eq!(plans.map(|plan| plan.qualities), [[65, 60, 70], [75, 70, 85], [80, 75, 90]]);
         assert!(plans.iter().all(|plan| plan.seconds_between_whole_pictures == 3));
         assert!(plans.iter().all(|plan| !plan.is_doubled && plan.size == FULL_HD));
     }
@@ -869,6 +880,17 @@ mod tests {
     }
 
     #[test]
+    fn av1_needs_the_graphics_card_so_with_the_processor_alone_the_recording_is_in_h264() {
+        const FULL_HD: Size = Size { width: 1920, height: 1080 };
+        let av1 = Settings { video_format: VideoFormat::Av1, ..Settings::default() };
+        let by_the_processor = Settings { video_encoder: VideoEncoder::Processor, ..av1.clone() };
+        let plans = [av1.recording_plan(FULL_HD), by_the_processor.recording_plan(FULL_HD)];
+
+        assert_eq!(plans.map(|plan| plan.format), [VideoFormat::Av1, VideoFormat::H264]);
+        assert_eq!([av1.megabytes_a_minute(FULL_HD), by_the_processor.megabytes_a_minute(FULL_HD)], [[4, 8], [5, 23]]);
+    }
+
+    #[test]
     fn a_name_left_empty_falls_back_to_the_app_name() {
         assert_eq!(file_name("  . ", MOMENT), FALLBACK_FILE_NAME);
     }
@@ -887,7 +909,7 @@ mod tests {
         let with_sound = settings.smaller_video_plan(size, 30, (original(24_000_000, 48, true), 60));
 
         assert_eq!((plan.size, plan.frames_per_second, plan.format), (size, 30, VideoFormat::H264));
-        assert_eq!((plan.qualities, plan.seconds_between_whole_pictures), ([60, 60], 10));
+        assert_eq!((plan.qualities, plan.seconds_between_whole_pictures), ([60; 3], 10));
         assert_eq!(plan.bitrate, 2_000_000);
         assert_eq!(tiny.bitrate, 32_000);
         assert_eq!(with_sound.bitrate, 2_000_000 - SMALLER_SOUND_BITRATE);

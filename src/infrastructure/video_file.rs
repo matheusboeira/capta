@@ -30,8 +30,9 @@ use windows::{
             MF_SOURCE_READER_FIRST_AUDIO_STREAM, MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READER_MEDIASOURCE,
             MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR, MF_TRANSCODE_CONTAINERTYPE, MF_VERSION,
             MFAudioFormat_AAC, MFAudioFormat_PCM, MFMediaType_Audio, MFMediaType_Video, MFSTARTUP_LITE,
-            MFTranscodeContainerType_FMPEG4, MFTranscodeContainerType_MPEG4, MFVideoFormat_H264, MFVideoFormat_HEVC,
-            MFVideoFormat_NV12, MFVideoFormat_RGB32, MFVideoInterlace_Progressive, eAVEncCommonRateControlMode_Quality,
+            MFTranscodeContainerType_FMPEG4, MFTranscodeContainerType_MPEG4, MFVideoFormat_AV1, MFVideoFormat_H264,
+            MFVideoFormat_HEVC, MFVideoFormat_NV12, MFVideoFormat_RGB32, MFVideoInterlace_Progressive,
+            eAVEncCommonRateControlMode_Quality,
         },
         System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize, StructuredStorage::PROPVARIANT},
         UI::Shell::FOLDERID_Videos,
@@ -43,7 +44,7 @@ use super::{
     direct3d::Direct3D,
     film::{self, Mp4Film},
     fragments,
-    graphics_cards::GraphicsCards,
+    graphics_cards::{GraphicsCards, records_av1},
     library::{Library, made},
     nv12, screenshots,
     sound_capture::SoundCapture,
@@ -77,10 +78,11 @@ const BYTES_PER_PIXEL: usize = 4;
 const HUNDRED_NANOSECONDS_PER_SECOND: i64 = 10_000_000;
 const NANOSECONDS_PER_UNIT: u128 = 100;
 const SQUARE_PIXELS: u64 = 1 << 32 | 1;
-const FORMAT_THAT_SURVIVES_A_CRASH: VideoFormat = VideoFormat::H264;
-const SUBTYPES: [GUID; 2] = [MFVideoFormat_H264, MFVideoFormat_HEVC];
+const FORMAT_LOST_IN_A_CRASH: VideoFormat = VideoFormat::H265;
+const SUBTYPES: [GUID; 3] = [MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_AV1];
 const ENCODERS_TO_TRY: [&[bool]; 2] = [&[true, false], &[false]];
-const FORMATS_TO_TRY: [&[VideoFormat]; 2] = [&[VideoFormat::H264], &[VideoFormat::H265, VideoFormat::H264]];
+const FORMATS_TO_TRY: [&[VideoFormat]; 3] =
+    [&[VideoFormat::H264], &[VideoFormat::H265, VideoFormat::H264], &[VideoFormat::Av1, VideoFormat::H264]];
 const ATTRIBUTES: u32 = 2;
 const READER_ATTRIBUTES: u32 = 1;
 const ENCODER_PARAMETERS: u32 = 3;
@@ -810,6 +812,8 @@ impl MediaFoundation {
     }
 
     fn start_recording_tape(&self, plan: VideoPlan, path: &Path, sound: Option<&SoundTypes>) -> Option<Tape> {
+        let plan = readable_here(plan);
+
         let (colors, bytes_per_pixel) = match plan.is_doubled {
             true => (&MFVideoFormat_NV12, 1),
             false => (&MFVideoFormat_RGB32, BYTES_PER_PIXEL),
@@ -861,12 +865,14 @@ impl MediaFoundation {
     }
 
     pub fn start_tape(&self, plan: VideoPlan, path: &Path, sound: Option<&SoundTypes>) -> Option<Tape> {
+        let plan = readable_here(plan);
         let input = &self.fed_type(plan, &MFVideoFormat_RGB32, BYTES_PER_PIXEL).ok()?;
 
         self.tape_for(TapeOrder { plan, path, sound, input })
     }
 
     pub fn start_quick_tape(&self, plan: VideoPlan, path: &Path, sound: Option<&SoundTypes>) -> Option<Tape> {
+        let plan = readable_here(plan);
         let input = &self.fed_type(plan, &MFVideoFormat_NV12, 1).ok()?;
 
         self.tape_for(TapeOrder { plan, path, sound, input })
@@ -1240,8 +1246,15 @@ struct Attempt<'a> {
     card: Option<&'a IMFDXGIDeviceManager>,
 }
 
+fn readable_here(plan: VideoPlan) -> VideoPlan {
+    let is_unreadable = plan.format == VideoFormat::Av1 && !records_av1();
+    let format = if is_unreadable { VideoFormat::H264 } else { plan.format };
+
+    VideoPlan { format, ..plan }
+}
+
 fn container_of(Attempt { plan, format, .. }: Attempt) -> GUID {
-    match plan.survives_a_crash && format == FORMAT_THAT_SURVIVES_A_CRASH {
+    match plan.survives_a_crash && format != FORMAT_LOST_IN_A_CRASH {
         true => MFTranscodeContainerType_FMPEG4,
         false => MFTranscodeContainerType_MPEG4,
     }
@@ -1307,7 +1320,7 @@ pub mod tests {
     use super::*;
 
     use crate::domain::{
-        settings::{Settings, VideoEncoder, VideoQuality},
+        settings::{Settings, VIDEO_FORMATS, VideoEncoder, VideoQuality},
         sound::Sound,
     };
 
@@ -1335,20 +1348,24 @@ pub mod tests {
     }
 
     #[test]
-    fn h265_falls_back_to_h264_when_this_computer_cannot_write_it() {
-        let h265 = Settings { video_format: VideoFormat::H265, ..Settings::default() };
-        let formats: Vec<VideoFormat> = tried(h265).into_iter().map(|(format, _)| format).collect();
+    fn a_format_this_computer_cannot_write_falls_back_to_h264() {
+        for format in [VideoFormat::H265, VideoFormat::Av1] {
+            let settings = Settings { video_format: format, ..Settings::default() };
+            let formats: Vec<VideoFormat> = tried(settings).into_iter().map(|(format, _)| format).collect();
 
-        assert_eq!(formats, [VideoFormat::H265, VideoFormat::H265, VideoFormat::H264, VideoFormat::H264]);
+            assert_eq!(formats, [format, format, VideoFormat::H264, VideoFormat::H264]);
+        }
     }
 
     #[test]
-    fn a_recording_in_h264_survives_a_crash_and_one_in_h265_keeps_its_format() {
+    fn a_recording_survives_a_crash_unless_it_is_in_h265() {
         let settings = Settings { video_format: VideoFormat::H265, ..Settings::default() };
+        let av1 = Settings { video_format: VideoFormat::Av1, ..Settings::default() };
         let containers = |plan: VideoPlan| attempts(plan).map(container_of).collect::<Vec<GUID>>();
         let (ordinary, in_pieces) = (MFTranscodeContainerType_MPEG4, MFTranscodeContainerType_FMPEG4);
 
         assert_eq!(containers(settings.recording_plan(SMALL)), [[ordinary; 4], [in_pieces; 4]].concat());
+        assert_eq!(containers(av1.recording_plan(SMALL)), [in_pieces; 8]);
         assert_eq!(containers(settings.video_plan(SMALL, 30)), [ordinary; 8]);
     }
 
@@ -1638,7 +1655,7 @@ pub mod tests {
         let folder = folder_of("ordinary");
         let videos = ["ordinary.mp4", "crash.mp4"].map(|name| folder.join(name));
 
-        for format in [VideoFormat::H264, VideoFormat::H265] {
+        for format in VIDEO_FORMATS {
             let settings = Settings { video_format: format, ..Settings::default() };
             videos
                 .iter()
@@ -1661,25 +1678,27 @@ pub mod tests {
         let (whole, cut) = (folder.join("whole.mp4"), folder.join("cut.mp4"));
         let being_written = folder.join("being-written.mp4");
 
-        record_with_sound(&whole, |frame| {
-            thread::sleep(Duration::from_millis(33));
+        for format in [VideoFormat::H264, VideoFormat::Av1] {
+            record_with_sound(&whole, format, |frame| {
+                thread::sleep(Duration::from_millis(33));
 
-            if frame == 80 {
-                std::fs::copy(&whole, &being_written).unwrap();
+                if frame == 80 {
+                    std::fs::copy(&whole, &being_written).unwrap();
+                }
+            });
+
+            let (_, all) = with_media_foundation(|foundation| shown_in(foundation, &whole));
+            let caught = std::fs::read(&being_written).unwrap();
+
+            for share in [100, 77, 50] {
+                std::fs::write(&cut, &caught[..caught.len() * share / 100]).unwrap();
+                assert!(is_made_ordinary(&cut));
+                let (length, shown) = with_media_foundation(|foundation| shown_in(foundation, &cut));
+
+                println!("{format:?}, {share}% of what was written: {} pictures, {length}", shown.len());
+                assert!(shown.len() > 20 && all.starts_with(&shown));
+                assert!(film::facts_of(&cut).is_some_and(|facts| facts.length > 700 && facts.has_sound));
             }
-        });
-
-        let (_, all) = with_media_foundation(|foundation| shown_in(foundation, &whole));
-        let caught = std::fs::read(&being_written).unwrap();
-
-        for share in [100, 77, 50] {
-            std::fs::write(&cut, &caught[..caught.len() * share / 100]).unwrap();
-            assert!(is_made_ordinary(&cut));
-            let (length, shown) = with_media_foundation(|foundation| shown_in(foundation, &cut));
-
-            println!("{share}% of what was written: {} pictures, {length}", shown.len());
-            assert!(shown.len() > 20 && all.starts_with(&shown));
-            assert!(film::facts_of(&cut).is_some_and(|facts| facts.length > 700 && facts.has_sound));
         }
 
         std::fs::remove_dir_all(&folder).unwrap();
@@ -1697,10 +1716,10 @@ pub mod tests {
     }
 
     pub fn record_a_white_screen_with_a_tone_after_the_cue(path: &Path) -> bool {
-        record_with_sound(path, |_| {})
+        record_with_sound(path, VideoFormat::H264, |_| {})
     }
 
-    fn record_with_sound(path: &Path, after_each: impl Fn(u64)) -> bool {
+    fn record_with_sound(path: &Path, video_format: VideoFormat, after_each: impl Fn(u64)) -> bool {
         let (frames, arriving) = mpsc::sync_channel(QUEUED_FRAMES);
         let (is_ready, _opened) = mpsc::channel();
         let (sounds, heard) = mpsc::channel();
@@ -1711,7 +1730,8 @@ pub mod tests {
             is_ready,
             soundtrack: Some(Soundtrack::new(heard)),
         };
-        let (plan, target) = (Settings::default().recording_plan(SMALL), path.to_path_buf());
+        let settings = Settings { video_format, ..Settings::default() };
+        let (plan, target) = (settings.recording_plan(SMALL), path.to_path_buf());
         let writer = thread::spawn(move || write_video(plan, &target, reel));
 
         (0..300).for_each(|packet| sounds.send(tone_after_the_cue(packet * PACKET)).unwrap());
@@ -1909,30 +1929,41 @@ pub mod tests {
 
     #[test]
     #[ignore]
-    fn the_sound_comes_back_in_time_with_the_picture_also_in_the_smaller_copy() {
-        let folder = std::env::temp_dir();
-        let (video, smaller) = (folder.join("capta-sound-test.mp4"), folder.join("capta-sound-test-smaller.mp4"));
-        let was_written = record_a_white_screen_with_a_tone_after_the_cue(&video);
+    fn the_sound_comes_back_in_time_with_the_picture_also_in_the_smaller_copy_which_is_always_in_h264() {
+        let folder = folder_of("sound");
+        let (video, smaller) = (folder.join("video.mp4"), folder.join("smaller.mp4"));
 
-        let order = ShrinkOrder {
-            source: video.clone(),
-            size: SMALL,
-            length: 3 * CUE,
-            bytes: std::fs::metadata(&video).map_or(0, |file| file.len()),
-            settings: Settings::default(),
-        };
+        for format in VIDEO_FORMATS {
+            assert!(record_with_sound(&video, format, |_| {}));
 
-        let progress = Progress::default();
-        let was_shrunk = in_media_foundation(|foundation| foundation.shrink(&order, &smaller, &progress));
-        let cues = with_media_foundation(|foundation| [&video, &smaller].map(|file| cues_of(foundation, file)));
-        let _ = [&video, &smaller].map(std::fs::remove_file);
+            let order = ShrinkOrder {
+                source: video.clone(),
+                size: SMALL,
+                length: 3 * CUE,
+                bytes: std::fs::metadata(&video).map_or(0, |file| file.len()),
+                settings: Settings { video_format: format, ..Settings::default() },
+            };
 
-        println!("white, loud, end of the sound: {cues:?}");
-        assert!(was_written && was_shrunk);
+            assert!(in_media_foundation(|foundation| foundation.shrink(&order, &smaller, &Progress::default())));
+            let files = [&video, &smaller];
+            let cues = with_media_foundation(|foundation| files.map(|file| cues_of(foundation, file)));
+            let written_in = with_media_foundation(|foundation| files.map(|file| format_of(foundation, file)));
+            println!("{format:?}: white, loud, end of the sound: {cues:?}");
 
-        for (white, loud, end) in cues {
-            assert!((white - loud).abs() <= CUE_ERROR);
-            assert!((end - in_hundred_nanoseconds(3 * CUE)).abs() <= CUE_ERROR);
+            assert_eq!(written_in, [SUBTYPES[format as usize], MFVideoFormat_H264]);
+
+            for (white, loud, end) in cues {
+                assert!((white - loud).abs() <= CUE_ERROR);
+                assert!((end - in_hundred_nanoseconds(3 * CUE)).abs() <= CUE_ERROR);
+            }
         }
+
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    fn format_of(foundation: &MediaFoundation, video: &Path) -> GUID {
+        let (reader, _) = foundation.open_reader(video).unwrap();
+
+        unsafe { reader.GetNativeMediaType(FIRST_VIDEO_STREAM, 0).unwrap().GetGUID(&MF_MT_SUBTYPE).unwrap() }
     }
 }

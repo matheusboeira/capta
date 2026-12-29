@@ -85,7 +85,8 @@ const SLIDER_VALUE: Size = Size { width: 44, height: 30 };
 const FORMAT_LABELS: [&str; 2] = ["PNG", "JPEG"];
 const COLOR_FORMAT_LABELS: [&str; 3] = ["HEX", "RGB", "HSL"];
 const FRAME_RATE_LABELS: [&str; 3] = ["15", "30", "60"];
-const VIDEO_FORMAT_LABELS: [&str; 2] = ["MP4 H.264", "MP4 H.265"];
+const VIDEO_FORMAT_LABELS: [&str; 3] = ["H.264", "H.265", "AV1"];
+const FORMATS_FOR_ANY_CARD: usize = 2;
 const FULL_HD: Size = Size { width: 1920, height: 1080 };
 const DRAWING_TOOLS: [Tool; 12] = [
     Tool::Stroke(Stroke::Pen),
@@ -145,10 +146,12 @@ pub fn client_size(scale: Scale) -> Size {
 }
 
 pub fn pieces(state: &PageState, texts: &Texts, scale: Scale, measure: &dyn TextMeasure) -> Vec<Piece> {
+    let shown = Settings { video_format: format_shown(state), ..state.settings.clone() };
+
     let mut page = Page {
         scale,
         measure,
-        settings: state.settings,
+        settings: &shown,
         left: scale.px(CONTENT_LEFT),
         width: scale.px(CLIENT.width - PADDING) - scale.px(CONTENT_LEFT),
         pieces: Vec::new(),
@@ -238,6 +241,20 @@ fn checked_label(about: &About, texts: &Texts) -> String {
     let sentence = [texts.checked_before, texts.checked_today][usize::from(checked.is_same_day(about.now))];
 
     sentence.replace(PLACEHOLDER, &moment_label(checked, about.now, texts))
+}
+
+fn offers_av1(state: &PageState) -> bool {
+    let is_chosen = state.settings.video_format == VideoFormat::Av1;
+    let can_record = state.card.map_or(is_chosen, |card| card.records_av1);
+
+    can_record && state.settings.video_encoder == VideoEncoder::Automatic
+}
+
+fn format_shown(state: &PageState) -> VideoFormat {
+    match state.settings.video_format {
+        VideoFormat::Av1 if !offers_av1(state) => VideoFormat::default(),
+        chosen => chosen,
+    }
 }
 
 fn card_in_use(card: GraphicsCard, texts: &Texts) -> String {
@@ -856,7 +873,7 @@ impl Page<'_> {
         self.smaller_share(file.rows[0], settings.smaller_share, texts);
         let words = Words::new(texts.video_folder, &[state.video_folder]).styled(TextStyle::Path);
         self.folder_row(file.rows[1], &words, (Field::VideoFolder, Control::VideoFolder), texts);
-        self.video_format(file.rows[2], texts);
+        self.video_format(file.rows[2], offers_av1(state), texts);
         self.video_encoder(file.rows[3], state.card, texts);
     }
 
@@ -883,17 +900,19 @@ impl Page<'_> {
         self.choice(rate, &choice, &FRAME_RATES.map(option));
     }
 
-    fn video_format(&mut self, row: Rect, texts: &Texts) {
-        let choice = Choice {
-            title: texts.video_format,
-            hint: texts.video_format_hint,
-            field: Field::VideoFormat,
+    fn video_format(&mut self, row: Rect, offers_av1: bool, texts: &Texts) {
+        let (formats, hint) = match offers_av1 {
+            true => (&VIDEO_FORMATS[..], texts.video_format_av1_hint),
+            false => (&VIDEO_FORMATS[..FORMATS_FOR_ANY_CARD], texts.video_format_hint),
         };
+
+        let choice = Choice { title: texts.video_format, hint, field: Field::VideoFormat };
 
         let chosen = self.settings.video_format;
         let label = |format: VideoFormat| VIDEO_FORMAT_LABELS[format as usize];
         let option = |format: VideoFormat| (Control::VideoFormat(format), label(format), format == chosen);
-        self.choice(row, &choice, &VIDEO_FORMATS.map(option));
+        let options: Vec<_> = formats.iter().copied().map(option).collect();
+        self.choice(row, &choice, &options);
     }
 
     fn video_encoder(&mut self, row: Rect, card: Option<GraphicsCard>, texts: &Texts) {
@@ -1364,7 +1383,7 @@ mod tests {
         let page = page_of(Tab::Recording, &Settings::default());
         let qualities = VIDEO_QUALITIES.map(Control::VideoQuality);
         let rates = FRAME_RATES.map(Control::VideoRate);
-        let formats = VIDEO_FORMATS.map(Control::VideoFormat);
+        let formats = [VideoFormat::H264, VideoFormat::H265].map(Control::VideoFormat);
         let encoders = VIDEO_ENCODERS.map(Control::VideoEncoder);
         let sounds = [Switch::HearsComputer, Switch::HearsMicrophone].map(Control::Switch);
         let video = qualities.into_iter().chain(rates).chain([Control::Switch(Switch::MarksClicks)]).chain(sounds);
@@ -1374,7 +1393,7 @@ mod tests {
         assert_eq!(controls(&page)[TABS.len()..], expected);
         assert!(looks(&page).contains(&&Look::Segment("Normal".into(), true)));
         assert!(looks(&page).contains(&&Look::Segment("30".into(), true)));
-        assert!(looks(&page).contains(&&Look::Segment("MP4 H.264".into(), true)));
+        assert!(looks(&page).contains(&&Look::Segment("H.264".into(), true)));
         assert!(looks(&page).contains(&&Look::Segment("Automático".into(), true)));
         assert!(looks(&page).contains(&&Look::Text("De 5 a 23 MB por minuto em Full HD".into(), TextStyle::Hint)));
         assert!(looks(&page).contains(&&Look::Text("C:\\Videos".into(), TextStyle::Path)));
@@ -1400,12 +1419,43 @@ mod tests {
             hints.next_back().unwrap()
         };
 
-        let [nvidia, unknown] = [Some("NVIDIA"), None].map(|maker| Some(GraphicsCard { maker }));
+        let [nvidia, unknown] = [Some("NVIDIA"), None].map(|maker| Some(GraphicsCard { maker, records_av1: false }));
 
         assert_eq!(hint(VideoEncoder::Automatic, nvidia), "Usando a placa NVIDIA. Se der defeito, troque");
         assert_eq!(hint(VideoEncoder::Automatic, unknown), "Usando a placa de vídeo. Se der defeito, troque");
         assert_eq!(hint(VideoEncoder::Automatic, None), PORTUGUESE.video_encoder_hint);
         assert_eq!(hint(VideoEncoder::Processor, nvidia), PORTUGUESE.video_encoder_hint);
+    }
+
+    #[test]
+    fn av1_is_offered_only_when_the_card_records_it_and_may_be_used() {
+        let page = |video_encoder, card| {
+            let settings = Settings {
+                video_format: VideoFormat::Av1,
+                video_encoder,
+                ..Settings::default()
+            };
+
+            page_on_bench(Tab::Recording, &settings, Bench { card, ..Bench::default() })
+        };
+
+        let [with_av1, without] =
+            [true, false].map(|records_av1| Some(GraphicsCard { maker: Some("NVIDIA"), records_av1 }));
+        let offered = [page(VideoEncoder::Automatic, with_av1), page(VideoEncoder::Automatic, None)];
+        let hidden = [page(VideoEncoder::Automatic, without), page(VideoEncoder::Processor, with_av1)];
+
+        for page in offered {
+            assert!(looks(&page).contains(&&Look::Segment("AV1".into(), true)));
+            assert!(looks(&page).contains(&&Look::Text(PORTUGUESE.video_format_av1_hint.into(), TextStyle::Hint)));
+            assert!(looks(&page).contains(&&Look::Text("De 4 a 8 MB por minuto em Full HD".into(), TextStyle::Hint)));
+        }
+
+        for page in hidden {
+            assert!(!controls(&page).contains(&Control::VideoFormat(VideoFormat::Av1)));
+            assert!(looks(&page).contains(&&Look::Segment("H.264".into(), true)));
+            assert!(looks(&page).contains(&&Look::Text(PORTUGUESE.video_format_hint.into(), TextStyle::Hint)));
+            assert!(looks(&page).contains(&&Look::Text("De 5 a 23 MB por minuto em Full HD".into(), TextStyle::Hint)));
+        }
     }
 
     #[test]
