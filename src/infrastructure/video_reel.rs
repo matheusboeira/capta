@@ -4,6 +4,7 @@ use windows::{Win32::Media::MediaFoundation::IMFSourceReader, core::Result};
 
 use super::{
     nv12::{bgra_from, packed},
+    nv12_sizes::shrunk,
     video_file::{
         FIRST_SOUND_STREAM, FIRST_VIDEO_STREAM, MediaFoundation, Picture, SoundTypes, frame_duration, length_of,
         next_sample, seek, sound_in, stored_bytes, stored_width,
@@ -14,6 +15,7 @@ use crate::domain::{image::Image, montage::Millis};
 pub const UNITS_PER_MILLISECOND: i64 = 10_000;
 
 const SHORTLY_AHEAD: i64 = 2_000 * UNITS_PER_MILLISECOND;
+const PICTURES_READ_AT_ONCE: i64 = 8;
 
 pub fn first_millisecond_of(at: i64) -> Millis {
     (at + UNITS_PER_MILLISECOND - 1) / UNITS_PER_MILLISECOND
@@ -59,6 +61,10 @@ impl Reel {
 
     pub fn length(&self) -> i64 {
         self.length
+    }
+
+    pub fn count(&self) -> i64 {
+        self.length / frame_duration(self.picture.frames_per_second)
     }
 
     pub fn span(&self) -> Option<(i64, i64)> {
@@ -115,24 +121,54 @@ impl Reel {
         self.span().is_some_and(|(_, ends)| ends > at)
     }
 
-    pub fn go_to(&mut self, at: i64) {
-        self.go_to_while(at, || {});
+    fn kept(&self, at: i64) -> Option<usize> {
+        self.frames.iter().position(|frame| frame.at <= at && at < frame.ends)
     }
 
-    pub fn go_to_while(&mut self, at: i64, mut between_pictures: impl FnMut()) {
-        if let Some(kept) = self.frames.iter().position(|frame| frame.at <= at && at < frame.ends) {
+    pub fn is_at_hand(&self, at: i64) -> bool {
+        let reach = PICTURES_READ_AT_ONCE * frame_duration(self.picture.frames_per_second);
+        let is_next = self.frames.back().is_some_and(|newest| (newest.at..newest.at + reach).contains(&at));
+
+        is_next || self.kept(at).is_some()
+    }
+
+    pub fn go_to(&mut self, at: i64) {
+        self.go_to_while(at, || true);
+    }
+
+    pub fn go_to_while(&mut self, at: i64, mut goes_on: impl FnMut() -> bool) -> bool {
+        if let Some(kept) = self.kept(at) {
             self.current = kept;
-            return;
+            return true;
         }
 
-        if !self.is_shortly_ahead(at) && seek(&self.reader, at).is_ok() {
+        self.jump_unless_shortly_ahead(at);
+
+        while !self.has_reached(at) && self.step() {
+            if !goes_on() {
+                return false;
+            }
+        }
+
+        true
+    }
+
+    pub fn go_near(&mut self, at: i64) {
+        match self.jump_unless_shortly_ahead(at) {
+            true => _ = self.step(),
+            false => self.go_to(at),
+        }
+    }
+
+    fn jump_unless_shortly_ahead(&mut self, at: i64) -> bool {
+        let has_jumped = !self.is_shortly_ahead(at) && seek(&self.reader, at).is_ok();
+
+        if has_jumped {
             self.frames.clear();
             self.current = 0;
         }
 
-        while !self.has_reached(at) && self.step() {
-            between_pictures();
-        }
+        has_jumped
     }
 
     pub fn image(&self) -> Option<(Image, i64)> {
@@ -141,6 +177,13 @@ impl Reel {
         let bgra_pixels = bgra_from(&frame.bytes, stored_width(&self.reader).ok()?, size);
 
         Some((Image { width: size.width, height: size.height, bgra_pixels }, frame.at))
+    }
+
+    pub fn shrunk(&self, by: usize) -> Option<(Vec<u8>, i64)> {
+        let frame = self.frames.get(self.current)?;
+        let small = shrunk(&frame.bytes, stored_width(&self.reader).ok()?, self.picture.size, by)?;
+
+        Some((small, frame.at))
     }
 
     pub fn packed(&self) -> Option<Vec<u8>> {

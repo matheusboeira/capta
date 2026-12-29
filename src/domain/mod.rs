@@ -13,6 +13,7 @@ pub mod exact_size;
 pub mod gaps;
 pub mod geometry;
 pub mod gif;
+pub mod glimpses;
 pub mod graphics_card;
 pub mod groups;
 pub mod history;

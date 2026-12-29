@@ -13,6 +13,7 @@ use windows::core::Result;
 
 use super::{
     frame::Frame,
+    glimpses::{Album, Gathering},
     speaker::Speaker,
     video_file::{MediaFoundation, in_media_foundation},
     video_reel::{Reel, SoundReel, UNITS_PER_MILLISECOND, first_millisecond_of},
@@ -30,6 +31,7 @@ use crate::{
 const NANOSECONDS_PER_UNIT: u64 = 100;
 const SHORT_NAP: Duration = Duration::from_millis(4);
 const LONGEST_FREEZE: Duration = Duration::from_millis(250);
+const REST_OF_THE_POINTER: Duration = Duration::from_millis(40);
 const LOUDNESS_STEPS: usize = 2_000;
 const ROOM_FOR_NEIGHBORS: usize = 96_000_000;
 
@@ -80,10 +82,12 @@ impl Mp4Film {
         let bulletin = Arc::new(Bulletin { news: Mutex::default(), wake });
         let (orders, arriving) = mpsc::channel();
         let (lookouts, wanted) = mpsc::channel();
+        let album = Album::default();
         let (for_the_player, for_the_scout) = (Arc::clone(&bulletin), Arc::clone(&bulletin));
+        let (seen, gathered) = (album.clone(), album);
         let (played, scouted) = (video.to_path_buf(), video.to_path_buf());
-        thread::spawn(move || play_film(&played, arriving, for_the_player));
-        thread::spawn(move || scout_film(&scouted, &wanted, &for_the_scout));
+        thread::spawn(move || play_film(&played, arriving, (for_the_player, seen)));
+        thread::spawn(move || scout_film(&scouted, &wanted, (&for_the_scout, gathered)));
 
         Mp4Film { orders, lookouts, bulletin }
     }
@@ -164,9 +168,9 @@ fn facts_in(reel: &Reel, has_sound: bool) -> FilmFacts {
     }
 }
 
-fn play_film(video: &Path, orders: Receiver<Order>, bulletin: Arc<Bulletin>) {
+fn play_film(video: &Path, orders: Receiver<Order>, (bulletin, album): (Arc<Bulletin>, Album)) {
     let has_played = in_media_foundation(|foundation| {
-        let Ok(mut player) = Player::open(foundation, video, orders, Arc::clone(&bulletin)) else {
+        let Ok(mut player) = Player::open(foundation, video, orders, (Arc::clone(&bulletin), album)) else {
             return false;
         };
 
@@ -185,6 +189,7 @@ struct Player {
     sound: Option<Soundtrack>,
     orders: Receiver<Order>,
     bulletin: Arc<Bulletin>,
+    album: Album,
     is_silent: bool,
     shown: i64,
 }
@@ -194,14 +199,22 @@ impl Player {
         foundation: &MediaFoundation,
         video: &Path,
         orders: Receiver<Order>,
-        bulletin: Arc<Bulletin>,
+        (bulletin, album): (Arc<Bulletin>, Album),
     ) -> Result<Player> {
         let reel = Reel::open(foundation, video)?.remembering(ROOM_FOR_NEIGHBORS);
         let sound = SoundReel::open(foundation, video, SOUND_BITRATE).ok().map(Soundtrack::new);
 
         bulletin.tell(FilmNews::Opened(facts_in(&reel, sound.is_some())));
 
-        Ok(Player { reel, sound, orders, bulletin, is_silent: false, shown: 0 })
+        Ok(Player {
+            reel,
+            sound,
+            orders,
+            bulletin,
+            album,
+            is_silent: false,
+            shown: 0,
+        })
     }
 
     fn follow_orders(&mut self) {
@@ -214,7 +227,7 @@ impl Player {
 
     fn obey(&mut self, order: Order) -> Option<Order> {
         match order {
-            Order::Show(at) => return self.show_the_latest(at),
+            Order::Show(at) => return self.show(at),
             Order::Step(to) => self.step(to),
             Order::Play(pieces) => return self.play(&pieces.into_iter().map(in_units).collect::<Vec<Stay>>()),
             Order::Pause => {}
@@ -224,24 +237,50 @@ impl Player {
         None
     }
 
-    fn show_the_latest(&mut self, asked: Millis) -> Option<Order> {
-        let mut at = asked;
+    fn show(&mut self, asked: Millis) -> Option<Order> {
+        let at = (asked * UNITS_PER_MILLISECOND).min(self.reel.length() - 1);
+        let waiting = self.orders.try_recv().ok();
 
-        loop {
-            match self.orders.try_recv().ok() {
-                Some(Order::Show(newer)) => at = newer,
-                other => {
-                    self.show(at);
-                    return other;
-                }
-            }
+        if asks_for_another(&waiting) {
+            return waiting;
         }
+
+        if waiting.is_none() && !self.reel.is_at_hand(at) && self.show_a_glimpse_of(at) {
+            return self.show_once_the_pointer_rests(at);
+        }
+
+        self.reel.go_to(at);
+        self.deliver();
+
+        waiting
     }
 
-    fn show(&mut self, at: Millis) {
-        let last = self.reel.length() - 1;
-        self.reel.go_to((at * UNITS_PER_MILLISECOND).min(last));
-        self.deliver();
+    fn show_once_the_pointer_rests(&mut self, at: i64) -> Option<Order> {
+        let mut waiting = self.orders.recv_timeout(REST_OF_THE_POINTER).ok();
+        let (reel, orders) = (&mut self.reel, &self.orders);
+
+        let has_arrived = !asks_for_another(&waiting)
+            && reel.go_to_while(at, || {
+                waiting = waiting.take().or_else(|| orders.try_recv().ok());
+
+                !asks_for_another(&waiting)
+            });
+
+        if has_arrived {
+            self.deliver();
+        }
+
+        waiting
+    }
+
+    fn show_a_glimpse_of(&self, at: i64) -> bool {
+        let Some(picture) = self.album.near(at) else {
+            return false;
+        };
+
+        self.bulletin.tell(FilmNews::Shown { picture, at: first_millisecond_of(at) });
+
+        true
     }
 
     fn step(&mut self, to: Neighbor) {
@@ -296,7 +335,11 @@ impl Player {
     fn jump_to(&mut self, at: i64) {
         let (sound, is_silent) = (&mut self.sound, self.is_silent);
 
-        self.reel.go_to_while(at, || sound.iter_mut().for_each(|sound| sound.feed(is_silent)));
+        self.reel.go_to_while(at, || {
+            sound.iter_mut().for_each(|sound| sound.feed(is_silent));
+
+            true
+        });
     }
 
     fn play_on(&mut self, started: Instant, Stay { from, to: until }: Stay) -> Option<Order> {
@@ -350,6 +393,10 @@ impl Player {
         let is_silent = self.is_silent;
         self.sound.iter_mut().for_each(|sound| sound.feed(is_silent));
     }
+}
+
+fn asks_for_another(waiting: &Option<Order>) -> bool {
+    matches!(waiting, Some(Order::Show(_)))
 }
 
 fn in_units(stay: Stay) -> Stay {
@@ -436,13 +483,14 @@ impl Soundtrack {
     }
 }
 
-fn scout_film(video: &Path, wanted: &Receiver<LookOver>, bulletin: &Bulletin) {
+fn scout_film(video: &Path, wanted: &Receiver<LookOver>, (bulletin, album): (&Bulletin, Album)) {
     in_media_foundation(|foundation| {
         let Ok(mut reel) = Reel::open(foundation, video) else {
             return false;
         };
 
         let length = reel.length();
+        let mut gathering = Gathering::of(&reel, album);
         let mut next = wanted.recv().ok();
         let mut has_heard = false;
 
@@ -454,11 +502,22 @@ fn scout_film(video: &Path, wanted: &Receiver<LookOver>, bulletin: &Bulletin) {
                 bulletin.tell(FilmNews::Loudness(loudness_of(foundation, video, length)));
             }
 
-            next = next.or_else(|| wanted.recv().ok());
+            next = next.or_else(|| next_after_gathering(&mut gathering, &mut reel, wanted));
         }
 
         true
     });
+}
+
+fn next_after_gathering(gathering: &mut Gathering, reel: &mut Reel, wanted: &Receiver<LookOver>) -> Option<LookOver> {
+    while gathering.takes_another(reel) {
+        match wanted.try_recv() {
+            Err(TryRecvError::Empty) => {}
+            other => return other.ok(),
+        }
+    }
+
+    wanted.recv().ok()
 }
 
 fn look_over(
@@ -551,6 +610,60 @@ mod tests {
 
         assert!(shown.iter().all(|(at, _)| is_kept(*at)));
         assert!(shown.len() >= 30 && (1_200..1_500).contains(&took));
+    }
+
+    #[test]
+    #[ignore]
+    fn a_fast_drag_shows_every_place_it_goes_through_and_ends_on_the_real_picture() {
+        let video = std::env::temp_dir().join("capta-dragged-film.mp4");
+        assert!(record_a_white_screen_with_a_tone_after_the_cue(&video));
+        let album = Album::default();
+
+        assert!(in_media_foundation(|foundation| {
+            let mut reel = Reel::open(foundation, &video).unwrap();
+            let mut gathering = Gathering::of(&reel, album.clone());
+            while gathering.takes_another(&mut reel) {}
+
+            true
+        }));
+
+        let (woken, waking) = mpsc::channel();
+        let bulletin = Arc::new(Bulletin {
+            news: Mutex::default(),
+            wake: Arc::new(move || _ = woken.send(())),
+        });
+        let (orders, arriving) = mpsc::channel();
+        let (played, told) = (video.clone(), Arc::clone(&bulletin));
+        let playing = thread::spawn(move || play_film(&played, arriving, (told, album)));
+
+        let shown = |patience: u64| {
+            let is_woken = waking.recv_timeout(Duration::from_millis(patience)).is_ok();
+            let news = std::mem::take(&mut *bulletin.held());
+            let found = news.into_iter().find_map(|news| match news {
+                FilmNews::Shown { picture, at } => Some((picture.bgra_pixels[0] & 0xFF, at)),
+                _ => None,
+            });
+
+            is_woken.then_some(found)
+        };
+
+        assert_eq!(shown(20_000), Some(None));
+
+        for asked in [2_500, 300, 2_700, 200, 1_900, 100, 2_800] {
+            orders.send(Order::Show(asked)).unwrap();
+            let (light, at) = shown(1_000).unwrap().unwrap();
+
+            assert_eq!(at, asked);
+            assert!(light.abs_diff([0x20, 0xFF][usize::from(asked > 1_000)]) < 0x40, "{asked} {light:X}");
+        }
+
+        let (_, at) = shown(1_000).unwrap().unwrap();
+        assert!((2_760..=2_800).contains(&at), "{at}");
+        assert_eq!(shown(200), None);
+
+        drop(orders);
+        playing.join().unwrap();
+        let _ = std::fs::remove_file(&video);
     }
 
     #[test]
