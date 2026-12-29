@@ -2155,7 +2155,7 @@ pub mod tests {
             ports::TextMeasure,
             private_spots::DataSearch,
             session::CaptureSession,
-            video_card::{RecordedVideo, VideoCopy},
+            video_card::{RecordedVideo, Standing, VideoCopy},
         },
         domain::{
             backdrop::{Backdrop, DIALS, OWN},
@@ -2446,7 +2446,7 @@ pub mod tests {
                 bytes: 888_800_000,
                 smaller_bytes: 488_800_000,
                 smaller_share: 55,
-                is_copied: true,
+                standing: Standing::Copied,
             };
             let mut card = VideoCard::new(video, size, scale, texts, scale.px(26));
 
@@ -2475,7 +2475,7 @@ pub mod tests {
                     bytes: 1,
                     smaller_bytes: 1,
                     smaller_share: 55,
-                    is_copied: true,
+                    standing: Standing::Copied,
                 };
                 let painter = ChromePainter::new(Rc::new(Fonts::new(CHROME_FACE).unwrap()), scale, Theme::Dark);
                 let mut card = VideoCard::new(video, size, scale, texts, scale.px(26));

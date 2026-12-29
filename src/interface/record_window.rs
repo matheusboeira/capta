@@ -44,6 +44,7 @@ use crate::{
         recording::{COUNTDOWN, RecordPhase, ScreenRecording},
         scroll_panel::{Choice, PanelControl, PanelLayout, Pointing, RecordingLook, ScrollPanel, ring_width},
         scrolling::Tick,
+        video_card::Standing,
     },
     domain::{
         geometry::{Point, Rect, Scale},
@@ -99,7 +100,6 @@ const FADED: u8 = 0x5A;
 pub struct RecordKit {
     pub app_window: HWND,
     pub settings: Rc<dyn SettingsStore>,
-    pub camera: Rc<dyn FilmCamera>,
     pub recorder: Rc<dyn VideoRecorder>,
     pub video: Rc<VideoKit>,
     pub fonts: Rc<Fonts>,
@@ -195,8 +195,8 @@ impl RingSide {
     }
 }
 
-pub fn open(kit: Rc<RecordKit>, place: Rect) -> Result<()> {
-    let recording = ScreenRecording::new(place, Rc::clone(&kit.camera), Rc::clone(&kit.recorder));
+pub fn open(kit: Rc<RecordKit>, camera: Rc<dyn FilmCamera>, place: Rect) -> Result<()> {
+    let recording = ScreenRecording::new(place, camera, Rc::clone(&kit.recorder));
     let area = recording.area();
     let panel = create_layered_window(PANEL_CLASS, area)?;
     let scale = Scale::from_dpi(unsafe { GetDpiForWindow(panel) } as i32);
@@ -873,14 +873,14 @@ impl LiveRecording {
             return HANDLED;
         };
 
-        let is_copied = clipboard::copy_file(window, &path).is_ok();
+        let standing = Standing::after_copying(clipboard::copy_file(window, &path).is_ok());
         let recorded = Recorded {
             path: path.clone(),
             area,
             size,
             length,
             first_frame,
-            is_copied,
+            standing,
         };
 
         if !video_card::show(&kit, recorded, texts) {
@@ -1117,13 +1117,12 @@ mod tests {
         let kit = Rc::new(RecordKit {
             app_window: HWND::default(),
             settings: Rc::new(SixtyFrames),
-            camera: camera.clone(),
             recorder: Rc::new(VideoFiles::new(Rc::new(SixtyFrames))),
             video: kit_keeping_edits_in(std::env::temp_dir().join("capta-test-no-edits")),
             fonts: Rc::new(Fonts::new(CHROME_FACE).unwrap()),
         });
 
-        let recording = ScreenRecording::new(area, Rc::clone(&kit.camera), Rc::clone(&kit.recorder));
+        let recording = ScreenRecording::new(area, camera.clone(), Rc::clone(&kit.recorder));
         let panel = create_layered_window(PANEL_CLASS, area).unwrap();
         window_state::attach(panel, live_recording(kit, recording, Scale::from_dpi(96), Default::default()));
         let live = window_state::state_of::<LiveRecording>(panel).unwrap();
@@ -1185,13 +1184,12 @@ mod tests {
         let kit = Rc::new(RecordKit {
             app_window: HWND::default(),
             settings: Rc::new(Defaults),
-            camera: Rc::new(CountingCamera::default()),
             recorder: Rc::new(Rc::clone(&reel)),
             video: kit_keeping_edits_in(std::env::temp_dir().join("capta-test-no-edits")),
             fonts: Rc::new(Fonts::new(CHROME_FACE).unwrap()),
         });
 
-        let mut recording = ScreenRecording::new(AREA, Rc::clone(&kit.camera), Rc::clone(&kit.recorder));
+        let mut recording = ScreenRecording::new(AREA, Rc::new(CountingCamera::default()), Rc::clone(&kit.recorder));
         prepare(&mut recording);
 
         let panel = create_layered_window(PANEL_CLASS, AREA).unwrap();

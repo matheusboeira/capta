@@ -115,20 +115,37 @@ impl Film for Mp4Film {
 }
 
 pub fn facts_of(video: &Path) -> Option<FilmFacts> {
+    read_from(video, |_, facts| Some(facts))
+}
+
+pub fn cover_of(video: &Path) -> Option<(FilmFacts, Image)> {
+    read_from(video, |reel, facts| {
+        reel.go_to(0);
+
+        reel.image().map(|(picture, _)| (facts, picture))
+    })
+}
+
+fn read_from<T: Send + 'static>(video: &Path, read: fn(&mut Reel, FilmFacts) -> Option<T>) -> Option<T> {
     let video = video.to_path_buf();
 
     let reading = thread::spawn(move || {
-        let mut facts = None;
+        let mut found = None;
 
         in_media_foundation(|foundation| {
             let sound = SoundReel::open(foundation, &video, SOUND_BITRATE).ok();
-            let reel = Reel::open(foundation, &video).ok();
-            facts = reel.map(|reel| facts_in(&reel, sound.is_some())).filter(|facts| facts.length > 0);
 
-            facts.is_some()
+            let Ok(mut reel) = Reel::open(foundation, &video) else {
+                return false;
+            };
+
+            let facts = facts_in(&reel, sound.is_some());
+            found = Some(facts).filter(|facts| facts.length > 0).and_then(|facts| read(&mut reel, facts));
+
+            found.is_some()
         });
 
-        facts
+        found
     });
 
     reading.join().ok().flatten()

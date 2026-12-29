@@ -58,7 +58,8 @@ use crate::{
         clipboard, explorer, folder_picker, keys,
         popup_menu::{self, Menu},
         recorder::{
-            EDITOR_NOT_OPENED, MICROPHONE_MISSING, RECORDING_ENDED, RECORDING_FAILED, RECORDING_STARTED, video_told_in,
+            self, EDITOR_NOT_OPENED, MICROPHONE_MISSING, RECORDING_ENDED, RECORDING_FAILED, RECORDING_STARTED,
+            video_told_in,
         },
         screen_areas, screenshots,
         text_reader::ReadingText,
@@ -206,6 +207,7 @@ pub fn start(window: HWND, kit: CaptureKit, updates: Updates, is_just_updated: b
 
     app.warn_of_taken_hotkeys(window);
     window_state::attach(window, app);
+    recorder::recover_what_was_left(window, video_file::folder_of_recordings(&settings));
 }
 
 pub fn welcome(window: HWND) {
@@ -1023,8 +1025,8 @@ impl App {
         self.report(window, &Err(DeliveryFailure::NotRecorded));
     }
 
-    fn report_the_video(&self, window: HWND, video: Option<PathBuf>) {
-        video.into_iter().for_each(|video| self.report(window, &Ok(Receipt::Recorded(video))));
+    fn report_the_video(&self, window: HWND, video: Option<Receipt>) {
+        video.into_iter().for_each(|video| self.report(window, &Ok(video)));
     }
 
     fn stop_showing_recording(&self, window: HWND) {

@@ -215,6 +215,7 @@ pub struct VideoPlan {
     pub format: VideoFormat,
     pub encoder: VideoEncoder,
     pub is_doubled: bool,
+    pub survives_a_crash: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -432,7 +433,10 @@ impl Settings {
     }
 
     pub fn recording_plan(&self, area: Size) -> VideoPlan {
-        let plan = self.video_plan(area, self.video_rate.per_second());
+        let plan = VideoPlan {
+            survives_a_crash: true,
+            ..self.video_plan(area, self.video_rate.per_second())
+        };
 
         if self.video_quality != VideoQuality::Sharp || !can_be_doubled(area) {
             return plan;
@@ -442,6 +446,7 @@ impl Settings {
 
         VideoPlan {
             is_doubled: true,
+            survives_a_crash: true,
             ..self.doubled_video_plan(size, plan.frames_per_second)
         }
     }
@@ -460,6 +465,7 @@ impl Settings {
             format: self.video_format,
             encoder: self.video_encoder,
             is_doubled: false,
+            survives_a_crash: false,
         }
     }
 
@@ -482,6 +488,7 @@ impl Settings {
             format: self.video_format,
             encoder: self.video_encoder,
             is_doubled: false,
+            survives_a_crash: false,
         }
     }
 

@@ -1,7 +1,8 @@
 use std::{
     ffi::c_void,
-    fs::DirEntry,
+    fs::{DirEntry, File},
     mem,
+    os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     ptr,
     rc::Rc,
@@ -12,7 +13,7 @@ use std::{
         mpsc::{self, Receiver, Sender, SyncSender, TryRecvError, TrySendError},
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use windows::{
@@ -26,8 +27,9 @@ use windows::{
             MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, MF_SOURCE_READER_FIRST_AUDIO_STREAM,
             MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READER_MEDIASOURCE, MF_SOURCE_READERF_ENDOFSTREAM,
             MF_SOURCE_READERF_ERROR, MF_TRANSCODE_CONTAINERTYPE, MF_VERSION, MFAudioFormat_AAC, MFAudioFormat_PCM,
-            MFMediaType_Audio, MFMediaType_Video, MFSTARTUP_LITE, MFTranscodeContainerType_MPEG4, MFVideoFormat_H264,
-            MFVideoFormat_HEVC, MFVideoFormat_NV12, MFVideoFormat_RGB32, MFVideoInterlace_Progressive,
+            MFMediaType_Audio, MFMediaType_Video, MFSTARTUP_LITE, MFTranscodeContainerType_FMPEG4,
+            MFTranscodeContainerType_MPEG4, MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_NV12,
+            MFVideoFormat_RGB32, MFVideoInterlace_Progressive,
         },
         System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize, StructuredStorage::PROPVARIANT},
         UI::Shell::FOLDERID_Videos,
@@ -37,6 +39,7 @@ use windows::{
 
 use super::{
     film::{self, Mp4Film},
+    fragments,
     library::{Library, made},
     nv12, screenshots,
     sound_capture::SoundCapture,
@@ -63,11 +66,13 @@ const GIF_EXTENSION: &str = "gif";
 const QUEUED_FRAMES: usize = 8;
 const SPARE_FRAMES: usize = 1;
 const INTERRUPTED_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
-const RENAME_WAITS_MS: [u64; 5] = [0, 100, 200, 300, 400];
+const WAITS_FOR_THE_FILE_MS: [u64; 5] = [0, 100, 200, 300, 400];
+const SHARES_NOTHING: u32 = 0;
 const BYTES_PER_PIXEL: usize = 4;
 const HUNDRED_NANOSECONDS_PER_SECOND: i64 = 10_000_000;
 const NANOSECONDS_PER_UNIT: u128 = 100;
 const SQUARE_PIXELS: u64 = 1 << 32 | 1;
+const FORMAT_THAT_SURVIVES_A_CRASH: VideoFormat = VideoFormat::H264;
 const SUBTYPES: [GUID; 2] = [MFVideoFormat_H264, MFVideoFormat_HEVC];
 const ENCODERS_TO_TRY: [&[bool]; 2] = [&[true, false], &[false]];
 const FORMATS_TO_TRY: [&[VideoFormat]; 2] = [&[VideoFormat::H264], &[VideoFormat::H265, VideoFormat::H264]];
@@ -137,6 +142,10 @@ impl VideoStudio for VideoFiles {
         film::facts_of(video)
     }
 
+    fn cover_of(&self, video: &Path) -> Option<(FilmFacts, Image)> {
+        film::cover_of(video)
+    }
+
     fn open(&self, video: &Path, wake: Wake) -> Box<dyn Film> {
         Box::new(Mp4Film::open(video, wake))
     }
@@ -180,14 +189,25 @@ fn path_beside(video: &Path, suffix: &str, extension: &str) -> PathBuf {
     screenshots::free_path_ending_in(folder, &format!("{stem}{suffix}"), extension, |_| false)
 }
 
-fn put_in_place(unfinished: &Path, path: &Path) -> Option<PathBuf> {
-    let is_renamed = RENAME_WAITS_MS.into_iter().any(|wait| {
+fn patiently<T>(mut attempt: impl FnMut() -> Option<T>) -> Option<T> {
+    WAITS_FOR_THE_FILE_MS.into_iter().find_map(|wait| {
         thread::sleep(Duration::from_millis(wait));
 
-        std::fs::rename(unfinished, path).is_ok()
-    });
+        attempt()
+    })
+}
 
-    if is_renamed { Some(path.to_path_buf()) } else { copied_beside(unfinished, path) }
+fn is_made_ordinary(video: &Path) -> bool {
+    let opened = patiently(|| File::options().read(true).write(true).open(video).ok());
+
+    opened.is_some_and(|mut video| fragments::make_ordinary(&mut video).is_ok())
+}
+
+fn put_in_place(unfinished: &Path, path: &Path) -> Option<PathBuf> {
+    match patiently(|| std::fs::rename(unfinished, path).ok()) {
+        Some(()) => Some(path.to_path_buf()),
+        None => copied_beside(unfinished, path),
+    }
 }
 
 fn copied_beside(unfinished: &Path, path: &Path) -> Option<PathBuf> {
@@ -212,24 +232,61 @@ fn recordings_folder(chosen: Option<PathBuf>) -> Result<PathBuf> {
     Ok(folder)
 }
 
+fn interrupted_recordings(folder: &Path) -> Vec<Interrupted> {
+    let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+
+    let mut interrupted: Vec<Interrupted> = files.filter_map(|file| Interrupted::of(&file)).collect();
+    interrupted.sort_by_key(|recording| recording.stopped_at);
+
+    interrupted
+}
+
+struct Interrupted {
+    unfinished: PathBuf,
+    video: PathBuf,
+    stopped_at: SystemTime,
+}
+
+impl Interrupted {
+    fn of(file: &DirEntry) -> Option<Interrupted> {
+        let unfinished = file.path();
+        let video = unfinished.with_extension("");
+        let is_ours = screenshots::unfinished_copy_of(&video) == unfinished;
+        video.extension().filter(|extension| is_ours && *extension == EXTENSION)?;
+
+        Some(Interrupted {
+            unfinished,
+            video,
+            stopped_at: file.metadata().and_then(|facts| facts.modified()).ok()?,
+        })
+    }
+
+    fn is_old(&self) -> bool {
+        self.stopped_at.elapsed().is_ok_and(|age| age > INTERRUPTED_AFTER)
+    }
+
+    fn recover(self) -> Option<PathBuf> {
+        let mut alone = File::options();
+        alone.read(true).write(true).share_mode(SHARES_NOTHING);
+        let mut held = patiently(|| alone.open(&self.unfinished).ok())?;
+        fragments::make_ordinary(&mut held).ok()?;
+        drop(held);
+
+        put_in_place(&self.unfinished, &path_beside(&self.video, "", EXTENSION))
+    }
+}
+
+pub fn has_interrupted_recordings(folder: &Path) -> bool {
+    !interrupted_recordings(folder).is_empty()
+}
+
+pub fn recover_recordings(folder: &Path) -> Vec<PathBuf> {
+    interrupted_recordings(folder).into_iter().filter_map(Interrupted::recover).collect()
+}
+
 fn forget_interrupted_recordings(folder: &Path) {
-    let is_unfinished = |path: &Path| {
-        let video = path.with_extension("");
-
-        video.extension().is_some_and(|extension| extension == EXTENSION)
-            && screenshots::unfinished_copy_of(&video) == path
-    };
-
-    let is_old = |file: &DirEntry| {
-        let modified = file.metadata().and_then(|facts| facts.modified());
-
-        modified.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > INTERRUPTED_AFTER))
-    };
-
-    for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-        if is_unfinished(&file.path()) && is_old(&file) {
-            let _ = std::fs::remove_file(file.path());
-        }
+    for recording in interrupted_recordings(folder).iter().filter(|recording| recording.is_old()) {
+        let _ = std::fs::remove_file(&recording.unfinished);
     }
 }
 
@@ -601,8 +658,11 @@ impl MediaFoundation {
         let rest = reel.soundtrack.as_mut().map(|soundtrack| soundtrack.end(end));
 
         let _ = self.write_sound(&tape, rest);
+        let is_finished = self.finish(&tape);
+        drop(tape);
+        let is_ordinary = is_made_ordinary(path);
 
-        unsafe { tape.writer.Finalize() }.is_ok()
+        is_finished || is_ordinary
     }
 
     fn shrink(&self, order: &ShrinkOrder, target: &Path, progress: &Progress) -> bool {
@@ -773,7 +833,7 @@ impl MediaFoundation {
 
         unsafe {
             attributes.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, u32::from(uses_hardware))?;
-            attributes.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
+            attributes.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &container_of(attempt))?;
         }
 
         let name = HSTRING::from(path);
@@ -1034,6 +1094,13 @@ struct Attempt {
     uses_hardware: bool,
 }
 
+fn container_of(Attempt { plan, format, .. }: Attempt) -> GUID {
+    match plan.survives_a_crash && format == FORMAT_THAT_SURVIVES_A_CRASH {
+        true => MFTranscodeContainerType_FMPEG4,
+        false => MFTranscodeContainerType_MPEG4,
+    }
+}
+
 fn attempts(plan: VideoPlan) -> impl Iterator<Item = Attempt> {
     let formats = FORMATS_TO_TRY[plan.format as usize];
     let encoders = ENCODERS_TO_TRY[plan.encoder as usize];
@@ -1084,8 +1151,6 @@ pub fn in_hundred_nanoseconds(at: Duration) -> i64 {
 
 #[cfg(test)]
 pub mod tests {
-    use std::os::windows::fs::OpenOptionsExt;
-
     use super::*;
 
     use crate::domain::{
@@ -1116,6 +1181,16 @@ pub mod tests {
         let formats: Vec<VideoFormat> = tried(h265).into_iter().map(|(format, _)| format).collect();
 
         assert_eq!(formats, [VideoFormat::H265, VideoFormat::H265, VideoFormat::H264, VideoFormat::H264]);
+    }
+
+    #[test]
+    fn a_recording_in_h264_survives_a_crash_and_one_in_h265_keeps_its_format() {
+        let settings = Settings { video_format: VideoFormat::H265, ..Settings::default() };
+        let containers = |plan: VideoPlan| attempts(plan).map(container_of).collect::<Vec<GUID>>();
+        let (ordinary, in_pieces) = (MFTranscodeContainerType_MPEG4, MFTranscodeContainerType_FMPEG4);
+
+        assert_eq!(containers(settings.recording_plan(SMALL)), [ordinary, ordinary, in_pieces, in_pieces]);
+        assert_eq!(containers(settings.video_plan(SMALL, 30)), [ordinary; 4]);
     }
 
     #[test]
@@ -1180,9 +1255,35 @@ pub mod tests {
         assert_eq!(left, [false, true, true, true]);
     }
 
+    const PLAYABLE: &[u8] = b"\0\0\0\x10moov12345678";
+
+    #[test]
+    fn interrupted_recordings_come_back_with_their_names_and_the_newest_last() {
+        let folder = folder_of("recovered");
+        let names = ["newest.mp4", "oldest.mp4", "held.mp4", "broken.mp4"];
+        let contents = [PLAYABLE, PLAYABLE, PLAYABLE, b"nothing to play"];
+
+        for ((name, content), hours) in names.into_iter().zip(contents).zip([0, 3, 1, 1]) {
+            let unfinished = screenshots::unfinished_copy_of(&folder.join(name));
+            std::fs::write(&unfinished, content).unwrap();
+            let stopped_at = SystemTime::now() - Duration::from_secs(hours * 60 * 60);
+            File::options().write(true).open(&unfinished).unwrap().set_modified(stopped_at).unwrap();
+        }
+
+        std::fs::write(folder.join("oldest.mp4"), b"another video").unwrap();
+        let holder = held(&screenshots::unfinished_copy_of(&folder.join("held.mp4")), SHARES_READING);
+        let recovered = recover_recordings(&folder);
+        drop(holder);
+        let left = interrupted_recordings(&folder).len();
+        let untouched = std::fs::read(folder.join("oldest.mp4")).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+
+        assert_eq!(recovered, ["oldest (2).mp4", "newest.mp4"].map(|name| folder.join(name)));
+        assert_eq!((left, untouched.as_slice()), (2, b"another video".as_slice()));
+    }
+
     const VIDEO: &[u8] = b"a whole video";
     const SHARES_READING: u32 = 1;
-    const SHARES_NOTHING: u32 = 0;
 
     fn folder_of(name: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!("capta-take-{name}-{}", std::process::id()));
@@ -1316,6 +1417,92 @@ pub mod tests {
         assert_eq!((is_written, shown as u64), (true, FAILED));
     }
 
+    fn record_pictures_that_come_when_they_can(path: &Path, settings: &Settings, survives_a_crash: bool) {
+        let (frames, arriving) = mpsc::sync_channel(QUEUED_FRAMES);
+        let reel = Reel {
+            arriving,
+            encoded: mpsc::sync_channel(SPARE_FRAMES).0,
+            is_ready: mpsc::channel().0,
+            soundtrack: None,
+        };
+        let (plan, target) = (settings.recording_plan(SMALL), path.to_path_buf());
+        let writer = thread::spawn(move || write_video(VideoPlan { survives_a_crash, ..plan }, &target, reel));
+
+        for frame in (0..240).filter(|frame| frame % 7 != 3 && !(100..130).contains(frame)) {
+            let shade = 0xFF00_0000 | (frame as u32 * 0x01_0101);
+            let at = Duration::from_millis(frame * 1_000 / 30 + frame % 5);
+            frames
+                .send(Shot {
+                    pixels: vec![shade; (SMALL.width * SMALL.height) as usize],
+                    at,
+                })
+                .unwrap();
+        }
+
+        drop(frames);
+        assert!(writer.join().unwrap());
+    }
+
+    fn shown_in(foundation: &MediaFoundation, video: &Path) -> (i64, Vec<(i64, u32)>) {
+        let (reader, _) = foundation.open_reader(video).unwrap();
+        let frames = std::iter::from_fn(|| foundation.read_frame(&reader, SMALL).unwrap());
+
+        (length_of(&reader).unwrap(), frames.map(|frame| (frame.at, frame.pixels[0])).collect())
+    }
+
+    #[test]
+    #[ignore]
+    fn a_recording_that_survives_a_crash_ends_the_same_as_an_ordinary_one() {
+        let folder = folder_of("ordinary");
+        let videos = ["ordinary.mp4", "crash.mp4"].map(|name| folder.join(name));
+
+        for format in [VideoFormat::H264, VideoFormat::H265] {
+            let settings = Settings { video_format: format, ..Settings::default() };
+            videos
+                .iter()
+                .zip([false, true])
+                .for_each(|(video, survives)| record_pictures_that_come_when_they_can(video, &settings, survives));
+            let [ordinary, crash] = with_media_foundation(|read| videos.each_ref().map(|video| shown_in(read, video)));
+
+            println!("{format:?}: {} pictures, {} and {}", crash.1.len(), ordinary.0, crash.0);
+            assert!(crash.1.len() > 180);
+            assert_eq!(ordinary, crash);
+        }
+
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    #[ignore]
+    fn a_recording_cut_anywhere_plays_until_shortly_before_the_cut() {
+        let folder = folder_of("cut");
+        let (whole, cut) = (folder.join("whole.mp4"), folder.join("cut.mp4"));
+        let being_written = folder.join("being-written.mp4");
+
+        record_with_sound(&whole, |frame| {
+            thread::sleep(Duration::from_millis(33));
+
+            if frame == 80 {
+                std::fs::copy(&whole, &being_written).unwrap();
+            }
+        });
+
+        let (_, all) = with_media_foundation(|foundation| shown_in(foundation, &whole));
+        let caught = std::fs::read(&being_written).unwrap();
+
+        for share in [100, 77, 50] {
+            std::fs::write(&cut, &caught[..caught.len() * share / 100]).unwrap();
+            assert!(is_made_ordinary(&cut));
+            let (length, shown) = with_media_foundation(|foundation| shown_in(foundation, &cut));
+
+            println!("{share}% of what was written: {} pictures, {length}", shown.len());
+            assert!(shown.len() > 20 && all.starts_with(&shown));
+            assert!(film::facts_of(&cut).is_some_and(|facts| facts.length > 700 && facts.has_sound));
+        }
+
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
     fn tone_after_the_cue(at: u64) -> Heard {
         let is_silent = units_in(at) < in_hundred_nanoseconds(CUE) as u64;
         let sample = |frame: u64| [LOUD, -LOUD][(frame / 24 % 2) as usize] * i16::from(!is_silent);
@@ -1328,6 +1515,10 @@ pub mod tests {
     }
 
     pub fn record_a_white_screen_with_a_tone_after_the_cue(path: &Path) -> bool {
+        record_with_sound(path, |_| {})
+    }
+
+    fn record_with_sound(path: &Path, after_each: impl Fn(u64)) -> bool {
         let (frames, arriving) = mpsc::sync_channel(QUEUED_FRAMES);
         let (is_ready, _opened) = mpsc::channel();
         let (sounds, heard) = mpsc::channel();
@@ -1353,6 +1544,7 @@ pub mod tests {
                     at,
                 })
                 .unwrap();
+            after_each(frame);
         }
 
         drop(frames);

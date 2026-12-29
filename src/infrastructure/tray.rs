@@ -127,6 +127,11 @@ pub fn announce(window: HWND, delivery: &std::result::Result<Receipt, DeliveryFa
             text: path.display().to_string(),
             flags: NIIF_INFO,
         },
+        Ok(Receipt::Recovered(path)) => Balloon {
+            title: texts.recovered,
+            text: path.display().to_string(),
+            flags: NIIF_INFO,
+        },
         Err(DeliveryFailure::NoMicrophone) => Balloon {
             title: texts.record_without_microphone,
             text: texts.record_without_microphone_hint.into(),

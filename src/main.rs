@@ -33,7 +33,7 @@ use infrastructure::{
     other_copies,
     process::{self, SingleInstance},
     reader_parts::ReaderParts,
-    recorder::{RecorderProcess, RecordingOrder},
+    recorder::{Errand, RecorderProcess, RecordingOrder},
     recording_camera::RecordingCamera,
     release_feed::PublishedReleases,
     screen_camera::ScreenCamera,
@@ -81,7 +81,16 @@ fn record(order: RecordingOrder) -> Result<()> {
     editor_window::register_class()?;
     record_window::register_classes()?;
     video_card::register_class()?;
-    record_window::open(Rc::new(record_kit(order)?), order.area)?;
+    let settings = Rc::new(RegistrySettings::new());
+    let kit = Rc::new(record_kit(order.app_window, settings.clone())?);
+
+    match order.errand {
+        Errand::Record(area) => {
+            record_window::open(kit, Rc::new(RecordingCamera::opening_the_card(settings, area)), area)?
+        }
+        Errand::Recover => video_card::recover(&kit)?,
+    }
+
     app_window::pump_messages_while(app_window::shows_a_window);
 
     Ok(())
@@ -172,14 +181,12 @@ fn video_kit(settings: Rc<RegistrySettings>, fonts: Rc<Fonts>) -> Result<VideoKi
     })
 }
 
-fn record_kit(order: RecordingOrder) -> Result<RecordKit> {
-    let settings = Rc::new(RegistrySettings::new());
+fn record_kit(app_window: HWND, settings: Rc<RegistrySettings>) -> Result<RecordKit> {
     let fonts = Rc::new(Fonts::new(CHROME_FACE)?);
 
     Ok(RecordKit {
-        app_window: order.app_window,
+        app_window,
         settings: settings.clone(),
-        camera: Rc::new(RecordingCamera::opening_the_card(settings.clone(), order.area)),
         recorder: Rc::new(VideoFiles::new(settings.clone())),
         video: Rc::new(video_kit(settings, fonts.clone())?),
         fonts,

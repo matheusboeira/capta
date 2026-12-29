@@ -34,6 +34,7 @@ const SURE_SHARE: f32 = 0.05;
 const MILLISECONDS_PER_SECOND: f32 = 1000.0;
 const BYTES_PER_MEGABYTE: f64 = 1_000_000.0;
 const SMALLEST_MEGABYTES: f64 = 0.1;
+const NO_TENTHS: &str = ".0";
 const PERCENT: f32 = 100.0;
 const DETAILS_SEPARATOR: &str = " · ";
 const FOOTER_WHILE_MAKING: [VideoAction; 1] = [VideoAction::Folder];
@@ -46,7 +47,20 @@ pub struct RecordedVideo {
     pub bytes: u64,
     pub smaller_bytes: u64,
     pub smaller_share: u8,
-    pub is_copied: bool,
+    pub standing: Standing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    Copied,
+    NotCopied,
+    Recovered,
+}
+
+impl Standing {
+    pub fn after_copying(is_copied: bool) -> Standing {
+        [Standing::NotCopied, Standing::Copied][usize::from(is_copied)]
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -339,18 +353,13 @@ impl VideoCard {
             Stage::Ready if hovered == Some(VideoAction::MakeGif) => {
                 return texts.gif_hints[usize::from(self.fits_a_gif())].map(String::from);
             }
-            Stage::Ready if !self.video.is_copied => [texts.video_saved.into(), texts.copy_failed.into()],
-            Stage::Ready => [texts.recorded.into(), self.details()],
+            Stage::Ready => self.standing_words(),
             Stage::Making { copy, done } => [texts.making[*copy as usize].into(), self.time_left_words(*done)],
             Stage::Made { copy, is_copied: false, .. } => {
                 [texts.made_only[*copy as usize].into(), texts.copy_failed.into()]
             }
             Stage::Made { copy, bytes, .. } => [texts.made[*copy as usize].into(), self.made_details(*bytes)],
-            Stage::Failed { copy } => {
-                let original = [texts.copy_failed, texts.original_still_copied][usize::from(self.video.is_copied)];
-
-                [texts.not_made[*copy as usize].into(), original.into()]
-            }
+            Stage::Failed { copy } => [texts.not_made[*copy as usize].into(), self.what_is_left()],
         };
 
         if hovered == Some(VideoAction::Folder) {
@@ -364,6 +373,22 @@ impl VideoCard {
         };
 
         [named.map_or(status, String::from), details]
+    }
+
+    fn standing_words(&self) -> [String; 2] {
+        match self.video.standing {
+            Standing::Copied => [self.texts.recorded.into(), self.details()],
+            Standing::NotCopied => [self.texts.video_saved.into(), self.texts.copy_failed.into()],
+            Standing::Recovered => [self.texts.recovered.into(), self.details()],
+        }
+    }
+
+    fn what_is_left(&self) -> String {
+        match self.video.standing {
+            Standing::Copied => self.texts.original_still_copied.into(),
+            Standing::NotCopied => self.texts.copy_failed.into(),
+            Standing::Recovered => self.details(),
+        }
     }
 
     fn details(&self) -> String {
@@ -452,7 +477,7 @@ impl VideoCard {
     }
 
     pub fn copied_the_original(&mut self, is_copied: bool) {
-        self.video.is_copied = is_copied;
+        self.video.standing = Standing::after_copying(is_copied);
         self.stage = Stage::Ready;
         self.shown_ms = 0;
     }
@@ -493,9 +518,10 @@ impl VideoCard {
 
 pub fn megabytes(bytes: u64, texts: &Texts) -> String {
     let amount = (bytes as f64 / BYTES_PER_MEGABYTE).max(SMALLEST_MEGABYTES);
-    let written = format!("{amount:.1}").replace('.', texts.decimal_mark);
+    let written = format!("{amount:.1}");
+    let shortest = written.strip_suffix(NO_TENTHS).unwrap_or(&written);
 
-    texts.megabytes.replace(PLACEHOLDER, &written)
+    texts.megabytes.replace(PLACEHOLDER, &shortest.replace('.', texts.decimal_mark))
 }
 
 #[cfg(test)]
@@ -513,7 +539,7 @@ mod tests {
             bytes: 24_300_000,
             smaller_bytes: 14_580_000,
             smaller_share: 60,
-            is_copied: true,
+            standing: Standing::Copied,
         }
     }
 
@@ -626,9 +652,32 @@ mod tests {
     }
 
     #[test]
+    fn a_recovered_recording_says_so_until_it_is_copied() {
+        let size = Size { width: 1280, height: 720 };
+        let length = Duration::from_secs(192);
+        let video = RecordedVideo {
+            size,
+            length,
+            bytes: 31_000_000,
+            standing: Standing::Recovered,
+            ..video()
+        };
+        let mut card = VideoCard::new(video, size, Scale::from_dpi(96), texts(Language::Portuguese), 26);
+        assert_eq!(words(&card), ["Gravação recuperada", "03:12 · 1280 × 720 · 31 MB"]);
+        assert_eq!(card.row_look(VideoAction::MakeGif), RowLook::Dimmed);
+
+        card.start_making(VideoCopy::Smaller);
+        card.failed();
+        assert_eq!(words(&card), ["Não foi possível comprimir", "03:12 · 1280 × 720 · 31 MB"]);
+
+        card.copied_the_original(true);
+        assert_eq!(words(&card)[0], "Gravação salva e copiada");
+    }
+
+    #[test]
     fn a_copy_that_fails_is_told_and_the_file_stays_in_hand() {
         let size = Size { width: 1920, height: 1080 };
-        let video = RecordedVideo { is_copied: false, ..video() };
+        let video = RecordedVideo { standing: Standing::NotCopied, ..video() };
         let mut card = VideoCard::new(video, size, Scale::from_dpi(96), texts(Language::Portuguese), 26);
         assert_eq!(words(&card), ["Gravação salva", "Não foi possível copiar"]);
 
@@ -716,5 +765,6 @@ mod tests {
         assert_eq!(megabytes(24_349_999, texts(Language::Portuguese)), "24,3 MB");
         assert_eq!(megabytes(24_350_001, english), "24.4 MB");
         assert_eq!(megabytes(10, english), "0.1 MB");
+        assert_eq!(megabytes(31_020_000, english), "31 MB");
     }
 }

@@ -1764,6 +1764,10 @@ pub mod tests {
             None
         }
 
+        fn cover_of(&self, _video: &Path) -> Option<(FilmFacts, Image)> {
+            None
+        }
+
         fn open(&self, _video: &Path, _wake: Wake) -> Box<dyn Film> {
             Box::new(FakeFilm(Rc::clone(&self.0)))
         }

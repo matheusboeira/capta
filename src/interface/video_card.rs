@@ -17,7 +17,7 @@ use windows::{
             },
         },
     },
-    core::{PCWSTR, Result, w},
+    core::{Error, PCWSTR, Result, w},
 };
 
 use super::{
@@ -35,20 +35,20 @@ use crate::{
         ports::{EditOrder, FilmFacts, ShrinkJob, Shrinking, TextMeasure},
         press::Press,
         recording::clock,
-        video_card::{BADGE_TEXT, RecordedVideo, VideoAction, VideoCard, VideoCopy},
+        video_card::{BADGE_TEXT, RecordedVideo, Standing, VideoAction, VideoCard, VideoCopy},
     },
     domain::{
         geometry::{Point, Rect, Scale, Size},
         image::Image,
         montage::Montage,
         settings::smaller_bytes,
-        texts::Texts,
+        texts::{Texts, texts},
     },
     infrastructure::{
         clipboard, explorer, file_drag,
         recorder::{self, EDITOR_NOT_OPENED},
-        screen_areas::work_area_around,
-        theme,
+        screen_areas::{self, work_area_around},
+        theme, video_file,
     },
 };
 
@@ -65,7 +65,7 @@ pub struct Recorded {
     pub size: Size,
     pub length: Duration,
     pub first_frame: Option<Image>,
-    pub is_copied: bool,
+    pub standing: Standing,
 }
 
 struct VideoWindow {
@@ -82,6 +82,28 @@ struct VideoWindow {
 
 pub fn register_class() -> Result<()> {
     register(CARD_CLASS, Some(card_proc), NO_CLASS_STYLE)
+}
+
+pub fn recover(kit: &Rc<RecordKit>) -> Result<()> {
+    let settings = kit.settings.load();
+    let folder = video_file::folder_of_recordings(&settings).ok_or_else(Error::empty)?;
+    let path = video_file::recover_recordings(&folder).pop().ok_or_else(Error::empty)?;
+    let (facts, first_frame) = kit.video.studio.cover_of(&path).ok_or_else(Error::empty)?;
+
+    let recorded = Recorded {
+        path: path.clone(),
+        area: screen_areas::work_area_under_cursor().unwrap_or_default(),
+        size: facts.size,
+        length: Duration::from_millis(facts.length as u64),
+        first_frame: Some(first_frame),
+        standing: Standing::Recovered,
+    };
+
+    if !show(kit, recorded, texts(settings.language)) {
+        recorder::tell_of_the_recovered_video(kit.app_window, &path);
+    }
+
+    Ok(())
 }
 
 pub fn show(kit: &Rc<RecordKit>, recorded: Recorded, texts: &'static Texts) -> bool {
@@ -117,7 +139,7 @@ fn open(kit: Rc<RecordKit>, recorded: Recorded, texts: &'static Texts) -> Result
         path: recorded.path,
         size: recorded.size,
         length: recorded.length,
-        is_copied: recorded.is_copied,
+        standing: recorded.standing,
     };
 
     let clock_width = kit.fonts.measure(&clock(recorded.length), scale.px(BADGE_TEXT)).width;

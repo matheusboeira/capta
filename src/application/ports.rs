@@ -30,6 +30,7 @@ pub enum Receipt {
     Scrolling,
     Recording,
     Recorded(PathBuf),
+    Recovered(PathBuf),
     Dropped,
     Opened,
 }
@@ -43,6 +44,7 @@ impl Receipt {
             | Receipt::Scrolling
             | Receipt::Recording
             | Receipt::Recorded(_)
+            | Receipt::Recovered(_)
             | Receipt::Dropped
             | Receipt::Opened => None,
         }
@@ -50,7 +52,7 @@ impl Receipt {
 
     pub fn shown_file(&self) -> Option<&Path> {
         match self {
-            Receipt::Recorded(path) => Some(path),
+            Receipt::Recorded(path) | Receipt::Recovered(path) => Some(path),
             _ => self.file(),
         }
     }
@@ -176,6 +178,7 @@ pub trait EditMemory {
 
 pub trait VideoStudio {
     fn facts_of(&self, video: &Path) -> Option<FilmFacts>;
+    fn cover_of(&self, video: &Path) -> Option<(FilmFacts, Image)>;
     fn open(&self, video: &Path, wake: Wake) -> Box<dyn Film>;
     fn render(&self, order: EditOrder) -> Box<dyn ShrinkJob>;
     fn render_smaller(&self, order: EditOrder) -> Box<dyn ShrinkJob>;

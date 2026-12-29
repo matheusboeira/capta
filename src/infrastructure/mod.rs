@@ -16,6 +16,7 @@ pub mod file_drag;
 pub mod film;
 pub mod folder_picker;
 pub mod fonts;
+pub mod fragments;
 pub mod frame;
 pub mod frame_clock;
 pub mod framing;
