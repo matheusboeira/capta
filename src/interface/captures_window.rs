@@ -145,6 +145,7 @@ impl Content for Captures {
 
     fn opened(&self, window: HWND) {
         if let Ok(field) = TextField::create(window, SEARCH_LIMIT) {
+            field.hint(self.kit.texts().search_text);
             let _ = self.field.set(field);
         }
 
@@ -277,7 +278,6 @@ impl Captures {
             client: view.client,
             scroll: view.scroll,
             is_confirming: view.is_confirming,
-            is_typing: self.is_typing(),
             scale: view.scale,
         })
     }
@@ -497,6 +497,10 @@ impl Captures {
         let Some(typed) = self.field.get().map(|field| field.text()) else {
             return;
         };
+
+        if typed.is_empty() != self.view.borrow().query.is_empty() {
+            self.repaint_the_field();
+        }
 
         {
             let mut view = self.view.borrow_mut();

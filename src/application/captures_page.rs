@@ -86,7 +86,6 @@ pub struct Shelf<'a> {
     pub client: Size,
     pub scroll: i32,
     pub is_confirming: bool,
-    pub is_typing: bool,
     pub scale: Scale,
 }
 
@@ -421,7 +420,7 @@ impl Shelf<'_> {
             right: page.pieces[search_at].area.left - self.px(SEARCH_GAP),
             ..row
         };
-        let placeholder = [texts.search_text, ""][usize::from(self.is_typing || !self.query.is_empty())];
+        let placeholder = [texts.search_text, ""][usize::from(!self.query.is_empty())];
         let placeholder = Look::Text(placeholder.into(), TextStyle::Soft);
         let typed = Piece {
             area: text_field(field, self.scale),
@@ -725,7 +724,6 @@ mod tests {
             client: client_size(scale()),
             scroll: 0,
             is_confirming: false,
-            is_typing: false,
             scale: scale(),
         }
     }

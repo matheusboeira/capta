@@ -46,12 +46,12 @@ pub struct Palette {
     pub field: Color,
     pub name_field: Color,
     pub text: Color,
+    pub muted: Color,
     sidebar: Color,
     card: Color,
     card_edge: Tint,
     well: Color,
     button: Color,
-    muted: Color,
     label: Color,
     chosen_segment_text: Color,
     segment_text: Color,
@@ -981,7 +981,6 @@ pub mod tests {
                 client,
                 scroll: 0,
                 is_confirming: false,
-                is_typing: false,
                 scale,
             };
 
