@@ -313,6 +313,10 @@ impl Brush<'_> {
             return;
         };
 
+        if seen == self.seen() {
+            return paint(self);
+        }
+
         let Ok(mut part) = self.scene.region(seen.translated(self.origin.opposite())) else {
             return;
         };
@@ -358,10 +362,9 @@ impl VideoPainter {
 
     pub fn paint(&self, scene: &mut Frame, origin: Point, editor: &VideoEditor, reel: Reel) {
         let mut brush = Brush { scene, origin, painter: self };
-        let whole = Rect::sized(Point::default(), editor.layout().window);
-        brush.color(whole, self.colors.bar);
         let layout = editor.layout();
         let dirty = brush.seen();
+        dirty.without(&[layout.desk()]).into_iter().for_each(|piece| brush.color(piece, self.colors.bar));
         let is_dirty = |area: Rect| area.intersection(dirty).is_some();
 
         if is_dirty(layout.desk()) {
@@ -394,7 +397,8 @@ impl VideoPainter {
         let (layout, area) = (editor.layout(), editor.layout().picture());
 
         brush.inside(layout.desk(), |desk| {
-            desk.color(layout.desk(), self.colors.desk);
+            let hidden = area.deflated(self.px(PICTURE_RADIUS));
+            desk.seen().without(&[hidden]).into_iter().for_each(|piece| desk.color(piece, self.colors.desk));
             desk.cast(area, self.px(PICTURE_RADIUS), &PICTURE_SHADOW);
 
             match picture {
@@ -745,8 +749,11 @@ impl VideoPainter {
         let line = self.plain.measure("0", self.text_px(SMALL_TEXT)).height;
         let top = ruler.top + self.px(1);
 
-        for at in layout.ticks() {
-            let (words, x) = (clock_of(at), layout.x_of(at));
+        let near = |x: i32| Rect { left: x - reach, right: x + reach, ..ruler };
+
+        for (at, x) in layout.ticks().into_iter().map(|at| (at, layout.x_of(at))).filter(|(_, x)| brush.sees(near(*x)))
+        {
+            let words = clock_of(at);
             let width = self.wide(&words, SMALL_TEXT);
             let left = (x - width / 2).clamp(ruler.left, ruler.right - width);
             let area = Rect { left, top, right: left + reach, bottom: top + line };

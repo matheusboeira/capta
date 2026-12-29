@@ -200,7 +200,7 @@ pub struct FilmFacts {
 
 pub enum FilmNews {
     Opened(FilmFacts),
-    Shown { picture: Image, at: Millis },
+    Shown { picture: Image, fitted: Image, at: Millis },
     Ended,
     StripPicture { index: usize, picture: Image },
     Loudness(Vec<f32>),
@@ -215,6 +215,7 @@ pub enum Neighbor {
 
 pub trait Film {
     fn news(&self) -> Vec<FilmNews>;
+    fn fit(&self, size: Size);
     fn show(&self, at: Millis);
     fn step(&self, to: Neighbor);
     fn play(&self, pieces: Vec<Stay>);

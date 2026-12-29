@@ -235,6 +235,7 @@ impl VideoEditor {
     ) -> VideoEditor {
         let FilmFacts { size, length, .. } = footage.facts;
         let layout = EditorLayout { window, scale, video: size, length };
+        film.fit(layout.picture().size());
         film.show(0);
         film.look_over(layout.strip_slots().len(), layout.strip().height());
 
@@ -472,6 +473,7 @@ impl VideoEditor {
     pub fn resize(&mut self, window: Size) {
         let before = self.layout.strip_slots().len();
         self.layout.window = window;
+        self.film.fit(self.layout.picture().size());
         let slots = self.layout.strip_slots().len();
 
         if slots != before {
@@ -499,6 +501,7 @@ impl VideoEditor {
         self.layout = EditorLayout { video: facts.size, length: facts.length, ..self.layout };
 
         if has_changed {
+            self.film.fit(self.layout.picture().size());
             let settled = |montage: &Montage| match montage.is_same_as(&Montage::whole(before)) {
                 true => Montage::whole(facts.length),
                 false => montage.fitted(facts.length),
@@ -1801,6 +1804,10 @@ pub mod tests {
             Vec::new()
         }
 
+        fn fit(&self, size: Size) {
+            self.note(format!("fit {}x{}", size.width, size.height));
+        }
+
         fn show(&self, at: Millis) {
             self.note(format!("show {at}"));
         }
@@ -2111,9 +2118,25 @@ pub mod tests {
     }
 
     fn shown_at(at: Millis) -> FilmNews {
-        let picture = Image { width: 1, height: 1, bgra_pixels: vec![0] };
+        let picture = || Image { width: 1, height: 1, bgra_pixels: vec![0] };
 
-        FilmNews::Shown { picture, at }
+        FilmNews::Shown { picture: picture(), fitted: picture(), at }
+    }
+
+    #[test]
+    fn the_film_is_told_the_size_of_the_picture_at_first_and_when_the_window_changes() {
+        let (mut editor, projector) = editor();
+        let told = || {
+            let asked = projector.asked.borrow();
+
+            asked.iter().rfind(|asked| asked.starts_with("fit")).cloned()
+        };
+
+        assert_eq!(told().unwrap(), "fit 841x473");
+        editor.resize(Size { width: 1600, height: 900 });
+        let Size { width, height } = editor.layout.picture().size();
+
+        assert!(width > 841 && told().unwrap() == format!("fit {width}x{height}"));
     }
 
     #[test]
@@ -2124,7 +2147,7 @@ pub mod tests {
         editor.key(Key::Comma, NONE);
         editor.key(Key::Period, NONE);
 
-        assert_eq!(projector.asked.borrow()[2..], ["step Next", "step Previous", "step Next"]);
+        assert_eq!(projector.asked.borrow()[3..], ["step Next", "step Previous", "step Next"]);
         editor.hear(&shown_at(4_034));
         assert_eq!(editor.at(), 4_034);
 
@@ -2538,10 +2561,7 @@ pub mod tests {
         let (mut editor, _) = editor();
         assert!(!editor.is_dim(Control::TakeOut));
         editor.key(Key::Space, NONE);
-        editor.hear(&FilmNews::Shown {
-            at: 6_000,
-            picture: Image { width: 1, height: 1, bgra_pixels: vec![0] },
-        });
+        editor.hear(&shown_at(6_000));
         editor.key(Key::K, NONE);
 
         assert!(!editor.is_playing());

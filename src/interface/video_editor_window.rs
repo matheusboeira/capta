@@ -264,9 +264,8 @@ impl EditingWindow {
         self.editor.borrow_mut().hear(&news);
 
         match news {
-            FilmNews::Shown { picture, .. } => {
-                let size = self.editor.borrow().layout().picture().size();
-                self.preview.replace(VideoPreview::of(&picture, size));
+            FilmNews::Shown { picture, fitted, .. } => {
+                self.preview.replace(VideoPreview::of(picture, &fitted));
                 self.follow_the_playing(window);
             }
             FilmNews::StripPicture { index, picture } => self.keep_in_the_strip(window, index, picture),

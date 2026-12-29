@@ -1,7 +1,10 @@
 use std::ops::Range;
 
-use super::frame::Frame;
-use crate::domain::geometry::{Point, Rect};
+use super::frame::{Frame, each_band};
+use crate::domain::{
+    geometry::{Point, Rect, Size},
+    image::Image,
+};
 
 const WHOLE: i32 = 1000;
 const ALL_SHARES: u32 = (WHOLE * WHOLE) as u32;
@@ -18,6 +21,11 @@ pub struct Zooming {
     pub origin: Point,
 }
 
+struct Picture<'a> {
+    pixels: &'a [u32],
+    size: Size,
+}
+
 struct Blend {
     first: usize,
     last: usize,
@@ -25,31 +33,60 @@ struct Blend {
     zoom: u32,
 }
 
+pub fn zoom_between(whole: Size, shown: Size) -> i32 {
+    (shown.width * WHOLE / whole.width.max(1)).max(1)
+}
+
+pub fn fitted(image: &Image, size: Size) -> Image {
+    let whole = Size { width: image.width, height: image.height };
+    let to = Rect::sized(Point::default(), size);
+    let mut bgra_pixels = vec![OPAQUE; to.pixel_count() as usize];
+    let effort = bgra_pixels.len().max(image.bgra_pixels.len());
+
+    let zooming = Zooming {
+        zoom: zoom_between(whole, size),
+        corner: Point::default(),
+        from: Point::default(),
+        to,
+        origin: Point::default(),
+    };
+
+    let paint = painting(Picture { pixels: &image.bgra_pixels, size: whole }, zooming, size.width as usize);
+    each_band(&mut bgra_pixels, size.width as usize, effort, paint);
+
+    Image { width: size.width, height: size.height, bgra_pixels }
+}
+
 pub fn resample(scene: &mut Frame, part: &Frame, zooming: Zooming) {
-    let Zooming { zoom, corner, from, to, origin } = zooming;
+    let Zooming { to, origin, .. } = zooming;
 
     if to.is_empty() {
         return;
     }
 
-    let (size, scene_width) = (part.size(), scene.size().width as usize);
+    let read_or_written = to.pixel_count().max(part.bounds().pixel_count()) as usize;
+    let paint = painting(Picture { pixels: part.pixels(), size: part.size() }, zooming, scene.size().width as usize);
+    scene.each_piece(to.top - origin.y..to.bottom - origin.y, read_or_written, paint);
+}
+
+fn painting(part: Picture<'_>, zooming: Zooming, width: usize) -> impl Fn(i32, &mut [u32]) + Sync {
+    let Zooming { zoom, corner, from, to, origin } = zooming;
+    let Picture { pixels: source, size } = part;
     let columns = (to.left - corner.x)..(to.right - corner.x);
     let columns: Vec<Blend> = columns.map(|column| Blend::of(column, zoom, from.x..from.x + size.width)).collect();
     let across = (to.left - origin.x) as usize..(to.right - origin.x) as usize;
-    let read_or_written = to.pixel_count().max(part.bounds().pixel_count()) as usize;
-    let source = part.pixels();
 
-    scene.each_piece(to.top - origin.y..to.bottom - origin.y, read_or_written, |top, piece| {
+    move |top, piece| {
         let mut line = vec![Light::default(); size.width as usize];
 
-        for (row, pixels) in (origin.y - corner.y + top..).zip(piece.chunks_mut(scene_width)) {
+        for (row, pixels) in (origin.y - corner.y + top..).zip(piece.chunks_mut(width)) {
             Blend::of(row, zoom, from.y..from.y + size.height).gather(source, &mut line);
 
             for (pixel, column) in pixels[across.clone()].iter_mut().zip(&columns) {
                 *pixel = column.average(&line);
             }
         }
-    });
+    }
 }
 
 impl Blend {
@@ -101,7 +138,7 @@ fn more(total: Light, light: Light, share: u32) -> Light {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{domain::geometry::Size, infrastructure::frame::tests::frame_of};
+    use crate::infrastructure::frame::tests::frame_of;
 
     const SIDE: i32 = 60;
     const CHANNEL: u32 = 0xFF;
@@ -145,6 +182,26 @@ mod tests {
 
             assert_eq!(pixel, OPAQUE | expected[0] | expected[1] | expected[2]);
         }
+    }
+
+    #[test]
+    fn a_picture_fitted_away_from_the_window_is_the_one_the_window_would_paint() {
+        for side in [17, 30, 59, 60, 144] {
+            let area = Rect::sized(Point::default(), Size { width: side, height: side });
+            let mut scene = Frame::blank(area.size()).unwrap();
+            let zooming = Zooming {
+                zoom: zoom_between(noise().size(), area.size()),
+                corner: Point::default(),
+                from: Point::default(),
+                to: area,
+                origin: Point::default(),
+            };
+            resample(&mut scene, &noise(), zooming);
+
+            assert!(fitted(&noise().image(), area.size()).bgra_pixels == scene.pixels(), "{side}");
+        }
+
+        assert!(fitted(&noise().image(), Size::default()).bgra_pixels.is_empty());
     }
 
     #[test]

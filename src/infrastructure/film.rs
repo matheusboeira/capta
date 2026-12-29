@@ -14,6 +14,7 @@ use windows::core::Result;
 use super::{
     frame::Frame,
     glimpses::{Album, Gathering},
+    resampling::fitted,
     speaker::Speaker,
     video_file::{MediaFoundation, in_media_foundation},
     video_reel::{Reel, SoundReel, UNITS_PER_MILLISECOND, first_millisecond_of},
@@ -50,6 +51,7 @@ struct LookOver {
 
 struct Bulletin {
     news: Mutex<Vec<FilmNews>>,
+    room: Mutex<Size>,
     wake: Wake,
 }
 
@@ -69,6 +71,16 @@ impl Bulletin {
         drop(news);
         (self.wake)();
     }
+
+    fn room(&self) -> MutexGuard<'_, Size> {
+        self.room.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn show(&self, picture: Image, at: i64) {
+        let room = *self.room();
+        let fitted = fitted(&picture, room);
+        self.tell(FilmNews::Shown { picture, fitted, at: first_millisecond_of(at) });
+    }
 }
 
 pub struct Mp4Film {
@@ -79,7 +91,7 @@ pub struct Mp4Film {
 
 impl Mp4Film {
     pub fn open(video: &Path, wake: Wake) -> Mp4Film {
-        let bulletin = Arc::new(Bulletin { news: Mutex::default(), wake });
+        let bulletin = Arc::new(Bulletin { news: Mutex::default(), room: Mutex::default(), wake });
         let (orders, arriving) = mpsc::channel();
         let (lookouts, wanted) = mpsc::channel();
         let album = Album::default();
@@ -96,6 +108,10 @@ impl Mp4Film {
 impl Film for Mp4Film {
     fn news(&self) -> Vec<FilmNews> {
         std::mem::take(&mut self.bulletin.held())
+    }
+
+    fn fit(&self, size: Size) {
+        *self.bulletin.room() = size;
     }
 
     fn show(&self, at: Millis) {
@@ -278,7 +294,7 @@ impl Player {
             return false;
         };
 
-        self.bulletin.tell(FilmNews::Shown { picture, at: first_millisecond_of(at) });
+        self.bulletin.show(picture, at);
 
         true
     }
@@ -297,7 +313,7 @@ impl Player {
     fn deliver(&mut self) {
         if let Some((picture, at)) = self.reel.image() {
             self.shown = at;
-            self.bulletin.tell(FilmNews::Shown { picture, at: first_millisecond_of(at) });
+            self.bulletin.show(picture, at);
         }
     }
 
@@ -630,6 +646,7 @@ mod tests {
         let (woken, waking) = mpsc::channel();
         let bulletin = Arc::new(Bulletin {
             news: Mutex::default(),
+            room: Mutex::new(Size { width: 100, height: 75 }),
             wake: Arc::new(move || _ = woken.send(())),
         });
         let (orders, arriving) = mpsc::channel();
@@ -640,7 +657,7 @@ mod tests {
             let is_woken = waking.recv_timeout(Duration::from_millis(patience)).is_ok();
             let news = std::mem::take(&mut *bulletin.held());
             let found = news.into_iter().find_map(|news| match news {
-                FilmNews::Shown { picture, at } => Some((picture.bgra_pixels[0] & 0xFF, at)),
+                FilmNews::Shown { fitted, at, .. } => Some((fitted.bgra_pixels[0] & 0xFF, at)),
                 _ => None,
             });
 
