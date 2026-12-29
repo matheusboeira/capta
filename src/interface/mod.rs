@@ -46,8 +46,8 @@ use crate::{
     application::{
         delivery::Destinations,
         ports::{
-            AreaMemory, CaptureMemory, ChoiceMemory, CodeReader, Destination, ElementFinder, ReaderInstaller,
-            SettingsStore, WordReader,
+            AreaMemory, CaptureMemory, CardSurvey, ChoiceMemory, CodeReader, Destination, ElementFinder,
+            ReaderInstaller, SettingsStore, WordReader,
         },
     },
     domain::{
@@ -84,6 +84,7 @@ pub struct CaptureKit {
     pub words: Rc<dyn WordReader>,
     pub codes: Rc<dyn CodeReader>,
     pub reader: Rc<dyn ReaderInstaller>,
+    pub card: Rc<dyn CardSurvey>,
     pub text: Rc<TextCopy>,
     pub destinations: Destinations,
     pub clipboard_as_is: Rc<dyn Destination>,

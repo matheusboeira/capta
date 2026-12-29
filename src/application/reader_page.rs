@@ -216,6 +216,7 @@ mod tests {
             installation: Installation::Idle,
             about: &About::default(),
             reader: statuses,
+            card: None,
         };
 
         pieces(&state, &PORTUGUESE, Scale::from_dpi(STANDARD_DPI), &SixPixelsPerCharacter)

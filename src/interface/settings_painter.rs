@@ -757,6 +757,7 @@ pub mod tests {
             update::{Installation, UpdateFailure},
         },
         domain::{
+            graphics_card::GraphicsCard,
             reader_parts::{PartStatus, READER_PARTS},
             release::{UpdateStatus, Version},
             settings::{DEFAULT_JPEG_QUALITY, Settings, Slider, Startup, Switch},
@@ -888,6 +889,7 @@ pub mod tests {
             installation: Installation::Idle,
             about: &About::default(),
             reader: &[PartStatus::Installed; READER_PARTS.len()],
+            card: Some(GraphicsCard { maker: Some("NVIDIA") }),
         };
 
         change(&mut state);

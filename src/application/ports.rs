@@ -7,6 +7,7 @@ use std::{
 use crate::domain::{
     elements::Element,
     geometry::{Point, Rect, Size},
+    graphics_card::GraphicsCard,
     image::Image,
     montage::{Millis, Montage, Stay},
     picture::Picture,
@@ -273,6 +274,11 @@ pub trait ReaderInstaller {
     fn download(&self, part: usize);
     fn cancel(&self);
     fn remove(&self, part: usize);
+}
+
+pub trait CardSurvey {
+    fn look(&self, wake: Wake);
+    fn found(&self) -> Option<GraphicsCard>;
 }
 
 pub trait UpdateMemory: Send + Sync {

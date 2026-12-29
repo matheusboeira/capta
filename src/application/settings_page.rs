@@ -10,6 +10,7 @@ use super::{
 };
 use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
+    graphics_card::GraphicsCard,
     reader_parts::PartStatus,
     recent::moment_label,
     release::{BUILD_NAME, OlderCopy, UpdateStatus, Version},
@@ -119,6 +120,7 @@ pub struct PageState<'a> {
     pub installation: Installation,
     pub about: &'a About,
     pub reader: &'a [PartStatus],
+    pub card: Option<GraphicsCard>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -236,6 +238,13 @@ fn checked_label(about: &About, texts: &Texts) -> String {
     let sentence = [texts.checked_before, texts.checked_today][usize::from(checked.is_same_day(about.now))];
 
     sentence.replace(PLACEHOLDER, &moment_label(checked, about.now, texts))
+}
+
+fn card_in_use(card: GraphicsCard, texts: &Texts) -> String {
+    let named = |maker| texts.card_of.replace(PLACEHOLDER, maker);
+    let card = card.maker.map_or(texts.some_card.into(), named);
+
+    texts.video_encoder_card_hint.replace(PLACEHOLDER, &card)
 }
 
 fn folder_of(file: &str) -> &str {
@@ -847,7 +856,8 @@ impl Page<'_> {
         self.smaller_share(file.rows[0], settings.smaller_share, texts);
         let words = Words::new(texts.video_folder, &[state.video_folder]).styled(TextStyle::Path);
         self.folder_row(file.rows[1], &words, (Field::VideoFolder, Control::VideoFolder), texts);
-        self.video_file_choices([file.rows[2], file.rows[3]], texts);
+        self.video_format(file.rows[2], texts);
+        self.video_encoder(file.rows[3], state.card, texts);
     }
 
     fn video_choices(&mut self, [quality, rate]: [Rect; 2], texts: &Texts) {
@@ -873,28 +883,32 @@ impl Page<'_> {
         self.choice(rate, &choice, &FRAME_RATES.map(option));
     }
 
-    fn video_file_choices(&mut self, [format, encoder]: [Rect; 2], texts: &Texts) {
-        let settings = self.settings;
+    fn video_format(&mut self, row: Rect, texts: &Texts) {
         let choice = Choice {
             title: texts.video_format,
             hint: texts.video_format_hint,
             field: Field::VideoFormat,
         };
-        let chosen = settings.video_format;
+
+        let chosen = self.settings.video_format;
         let label = |format: VideoFormat| VIDEO_FORMAT_LABELS[format as usize];
         let option = |format: VideoFormat| (Control::VideoFormat(format), label(format), format == chosen);
-        self.choice(format, &choice, &VIDEO_FORMATS.map(option));
+        self.choice(row, &choice, &VIDEO_FORMATS.map(option));
+    }
+
+    fn video_encoder(&mut self, row: Rect, card: Option<GraphicsCard>, texts: &Texts) {
+        let chosen = self.settings.video_encoder;
+        let card = card.filter(|_| chosen == VideoEncoder::Automatic);
 
         let choice = Choice {
             title: texts.video_encoder,
-            hint: texts.video_encoder_hint,
+            hint: &card.map_or(texts.video_encoder_hint.into(), |card| card_in_use(card, texts)),
             field: Field::VideoEncoder,
         };
 
-        let chosen = settings.video_encoder;
         let label = |encoder: VideoEncoder| texts.video_encoders[encoder as usize];
         let option = |encoder: VideoEncoder| (Control::VideoEncoder(encoder), label(encoder), encoder == chosen);
-        self.choice(encoder, &choice, &VIDEO_ENCODERS.map(option));
+        self.choice(row, &choice, &VIDEO_ENCODERS.map(option));
     }
 
     fn file_name(&mut self, row: Rect, state: &PageState, texts: &Texts) {
@@ -1026,6 +1040,7 @@ mod tests {
         startup: Startup,
         asking: Option<Switch>,
         kept_copies: usize,
+        card: Option<GraphicsCard>,
     }
 
     fn page_on_bench(tab: Tab, settings: &Settings, bench: Bench) -> Vec<Piece> {
@@ -1061,6 +1076,7 @@ mod tests {
             installation: bench.installation,
             about: &bench.about,
             reader: &[PartStatus::Missing; READER_PARTS.len()],
+            card: bench.card,
         }
     }
 
@@ -1368,6 +1384,28 @@ mod tests {
 
         let changed = page_of(Tab::Recording, &Settings { smaller_share: 40, ..Settings::default() });
         assert!(controls(&changed).contains(&Control::Reset(Field::SmallerShare)));
+    }
+
+    #[test]
+    fn the_encoder_says_which_card_it_uses_only_when_it_may_use_one() {
+        let hint = |video_encoder, card| {
+            let settings = Settings { video_encoder, ..Settings::default() };
+            let page = page_on_bench(Tab::Recording, &settings, Bench { card, ..Bench::default() });
+
+            let mut hints = looks(&page).into_iter().filter_map(|look| match look {
+                Look::Text(text, TextStyle::Hint) => Some(text.clone()),
+                _ => None,
+            });
+
+            hints.next_back().unwrap()
+        };
+
+        let [nvidia, unknown] = [Some("NVIDIA"), None].map(|maker| Some(GraphicsCard { maker }));
+
+        assert_eq!(hint(VideoEncoder::Automatic, nvidia), "Usando a placa NVIDIA. Se der defeito, troque");
+        assert_eq!(hint(VideoEncoder::Automatic, unknown), "Usando a placa de vídeo. Se der defeito, troque");
+        assert_eq!(hint(VideoEncoder::Automatic, None), PORTUGUESE.video_encoder_hint);
+        assert_eq!(hint(VideoEncoder::Processor, nvidia), PORTUGUESE.video_encoder_hint);
     }
 
     #[test]

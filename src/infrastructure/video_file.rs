@@ -18,19 +18,20 @@ use std::{
 
 use windows::{
     Win32::{
+        Graphics::Dxgi::IDXGIAdapter1,
         Media::MediaFoundation::{
             CODECAPI_AVEncCommonQuality, CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncMPVGOPSize, IMFAttributes,
-            IMFMediaBuffer, IMFMediaType, IMFSample, IMFSinkWriter, IMFSourceReader, MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
-            MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_BLOCK_ALIGNMENT, MF_MT_AUDIO_NUM_CHANNELS,
-            MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE,
-            MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE,
-            MF_PD_DURATION, MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SOURCE_READER_ALL_STREAMS,
-            MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, MF_SOURCE_READER_FIRST_AUDIO_STREAM,
-            MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READER_MEDIASOURCE, MF_SOURCE_READERF_ENDOFSTREAM,
-            MF_SOURCE_READERF_ERROR, MF_TRANSCODE_CONTAINERTYPE, MF_VERSION, MFAudioFormat_AAC, MFAudioFormat_PCM,
-            MFMediaType_Audio, MFMediaType_Video, MFSTARTUP_LITE, MFTranscodeContainerType_FMPEG4,
-            MFTranscodeContainerType_MPEG4, MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_NV12,
-            MFVideoFormat_RGB32, MFVideoInterlace_Progressive, eAVEncCommonRateControlMode_Quality,
+            IMFDXGIDeviceManager, IMFMediaBuffer, IMFMediaType, IMFSample, IMFSinkWriter, IMFSourceReader,
+            MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_BLOCK_ALIGNMENT,
+            MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE,
+            MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_PIXEL_ASPECT_RATIO,
+            MF_MT_SUBTYPE, MF_PD_DURATION, MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SINK_WRITER_D3D_MANAGER,
+            MF_SOURCE_READER_ALL_STREAMS, MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING,
+            MF_SOURCE_READER_FIRST_AUDIO_STREAM, MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READER_MEDIASOURCE,
+            MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR, MF_TRANSCODE_CONTAINERTYPE, MF_VERSION,
+            MFAudioFormat_AAC, MFAudioFormat_PCM, MFMediaType_Audio, MFMediaType_Video, MFSTARTUP_LITE,
+            MFTranscodeContainerType_FMPEG4, MFTranscodeContainerType_MPEG4, MFVideoFormat_H264, MFVideoFormat_HEVC,
+            MFVideoFormat_NV12, MFVideoFormat_RGB32, MFVideoInterlace_Progressive, eAVEncCommonRateControlMode_Quality,
         },
         System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize, StructuredStorage::PROPVARIANT},
         UI::Shell::FOLDERID_Videos,
@@ -39,8 +40,10 @@ use windows::{
 };
 
 use super::{
+    direct3d::Direct3D,
     film::{self, Mp4Film},
     fragments,
+    graphics_cards::GraphicsCards,
     library::{Library, made},
     nv12, screenshots,
     sound_capture::SoundCapture,
@@ -55,7 +58,7 @@ use crate::{
     domain::{
         geometry::Size,
         image::Image,
-        settings::{FrameRate, Original, Settings, VideoFormat, VideoPlan, file_name, smaller_bytes},
+        settings::{FrameRate, Original, Settings, VideoEncoder, VideoFormat, VideoPlan, file_name, smaller_bytes},
         smaller_copy::{SmallerCopy, TRIES},
         sound::{Heard, Mixer, SMALLER_SOUND_BITRATE, SOUND_BITRATE, SOUND_CHANNELS, SOUND_RATE, frames_in, units_in},
         texts::texts,
@@ -102,6 +105,7 @@ type Startup = unsafe extern "system" fn(u32, u32) -> HRESULT;
 type Shutdown = unsafe extern "system" fn() -> HRESULT;
 type CreateAttributes = unsafe extern "system" fn(*mut *mut c_void, u32) -> HRESULT;
 type CreateObject = unsafe extern "system" fn(*mut *mut c_void) -> HRESULT;
+type CreateManager = unsafe extern "system" fn(*mut u32, *mut *mut c_void) -> HRESULT;
 type CreateMemoryBuffer = unsafe extern "system" fn(u32, *mut *mut c_void) -> HRESULT;
 type CreateSinkWriter = unsafe extern "system" fn(PCWSTR, *mut c_void, *mut c_void, *mut *mut c_void) -> HRESULT;
 type CreateSourceReader = unsafe extern "system" fn(PCWSTR, *mut c_void, *mut *mut c_void) -> HRESULT;
@@ -650,6 +654,20 @@ pub struct Tape {
     writer: IMFSinkWriter,
     video: u32,
     sound: Option<u32>,
+    _card: Option<Card>,
+}
+
+struct Card {
+    manager: IMFDXGIDeviceManager,
+    _direct3d: Direct3D,
+}
+
+#[derive(Clone, Copy)]
+struct TapeOrder<'a> {
+    plan: VideoPlan,
+    path: &'a Path,
+    sound: Option<&'a SoundTypes>,
+    input: &'a IMFMediaType,
 }
 
 fn write_video(plan: VideoPlan, path: &Path, reel: Reel) -> bool {
@@ -666,6 +684,7 @@ pub struct MediaFoundation {
     create_media_type: CreateObject,
     create_sample: CreateObject,
     create_memory_buffer: CreateMemoryBuffer,
+    create_manager: CreateManager,
     create_sink_writer: CreateSinkWriter,
     create_source_reader: CreateSourceReader,
     _read_write: Library,
@@ -684,6 +703,7 @@ impl MediaFoundation {
             create_media_type: platform.export(s!("MFCreateMediaType"))?,
             create_sample: platform.export(s!("MFCreateSample"))?,
             create_memory_buffer: platform.export(s!("MFCreateMemoryBuffer"))?,
+            create_manager: platform.export(s!("MFCreateDXGIDeviceManager"))?,
             create_sink_writer: read_write.export(s!("MFCreateSinkWriterFromURL"))?,
             create_source_reader: read_write.export(s!("MFCreateSourceReaderFromURL"))?,
             _read_write: read_write,
@@ -790,10 +810,42 @@ impl MediaFoundation {
     }
 
     fn start_recording_tape(&self, plan: VideoPlan, path: &Path, sound: Option<&SoundTypes>) -> Option<Tape> {
-        match plan.is_doubled {
-            true => self.start_quick_tape(plan, path, sound),
-            false => self.start_tape(plan, path, sound),
+        let (colors, bytes_per_pixel) = match plan.is_doubled {
+            true => (&MFVideoFormat_NV12, 1),
+            false => (&MFVideoFormat_RGB32, BYTES_PER_PIXEL),
+        };
+
+        let input = &self.fed_type(plan, colors, bytes_per_pixel).ok()?;
+        let order = TapeOrder { plan, path, sound, input };
+
+        self.tape_on_the_strongest_card(order).or_else(|| self.tape_for(order))
+    }
+
+    fn tape_on_the_strongest_card(&self, order: TapeOrder) -> Option<Tape> {
+        if order.plan.encoder == VideoEncoder::Processor {
+            return None;
         }
+
+        GraphicsCards::strongest_first()?.adapters().find_map(|adapter| self.tape_on(adapter, order))
+    }
+
+    fn tape_on(&self, adapter: &IDXGIAdapter1, order: TapeOrder) -> Option<Tape> {
+        let card = self.card_on(adapter)?;
+        let on_the_card = attempts(order.plan).filter(|one| one.uses_hardware && one.format == order.plan.format);
+        let on_the_card = on_the_card.map(|one| Attempt { card: Some(&card.manager), ..one });
+        let tape = on_the_card.into_iter().find_map(|attempt| self.open(attempt, order).ok())?;
+
+        Some(Tape { _card: Some(card), ..tape })
+    }
+
+    fn card_on(&self, adapter: &IDXGIAdapter1) -> Option<Card> {
+        let direct3d = Direct3D::load()?;
+        let device = direct3d.video_device_on(adapter).ok()?;
+        let mut token = 0;
+        let manager: IMFDXGIDeviceManager = made(|raw| unsafe { (self.create_manager)(&mut token, raw) }).ok()?;
+        unsafe { manager.ResetDevice(&device, token) }.ok()?;
+
+        Some(Card { manager, _direct3d: direct3d })
     }
 
     fn write_shot(&self, tape: &Tape, plan: VideoPlan, shot: &Shot) -> Result<()> {
@@ -809,21 +861,19 @@ impl MediaFoundation {
     }
 
     pub fn start_tape(&self, plan: VideoPlan, path: &Path, sound: Option<&SoundTypes>) -> Option<Tape> {
-        self.tape_fed_with(&self.fed_type(plan, &MFVideoFormat_RGB32, BYTES_PER_PIXEL).ok()?, plan, path, sound)
+        let input = &self.fed_type(plan, &MFVideoFormat_RGB32, BYTES_PER_PIXEL).ok()?;
+
+        self.tape_for(TapeOrder { plan, path, sound, input })
     }
 
     pub fn start_quick_tape(&self, plan: VideoPlan, path: &Path, sound: Option<&SoundTypes>) -> Option<Tape> {
-        self.tape_fed_with(&self.fed_type(plan, &MFVideoFormat_NV12, 1).ok()?, plan, path, sound)
+        let input = &self.fed_type(plan, &MFVideoFormat_NV12, 1).ok()?;
+
+        self.tape_for(TapeOrder { plan, path, sound, input })
     }
 
-    fn tape_fed_with(
-        &self,
-        input: &IMFMediaType,
-        plan: VideoPlan,
-        path: &Path,
-        sound: Option<&SoundTypes>,
-    ) -> Option<Tape> {
-        attempts(plan).find_map(|attempt| self.open(attempt, input, path, sound).ok())
+    fn tape_for(&self, order: TapeOrder) -> Option<Tape> {
+        attempts(order.plan).find_map(|attempt| self.open(attempt, order).ok())
     }
 
     fn fed_type(&self, plan: VideoPlan, subtype: &GUID, bytes_per_pixel: usize) -> Result<IMFMediaType> {
@@ -897,13 +947,17 @@ impl MediaFoundation {
         Ok((reader, types))
     }
 
-    fn open(&self, attempt: Attempt, input: &IMFMediaType, path: &Path, sound: Option<&SoundTypes>) -> Result<Tape> {
+    fn open(&self, attempt: Attempt, TapeOrder { path, sound, input, .. }: TapeOrder) -> Result<Tape> {
         let Attempt { plan, format, uses_hardware, .. } = attempt;
         let attributes: IMFAttributes = made(|raw| unsafe { (self.create_attributes)(raw, ATTRIBUTES) })?;
 
         unsafe {
             attributes.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, u32::from(uses_hardware))?;
             attributes.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &container_of(attempt))?;
+
+            if let Some(card) = attempt.card {
+                attributes.SetUnknown(&MF_SINK_WRITER_D3D_MANAGER, card)?;
+            }
         }
 
         let name = HSTRING::from(path);
@@ -920,7 +974,7 @@ impl MediaFoundation {
             let sound = sound.map(|types| add_sound(&writer, types)).transpose()?;
             writer.BeginWriting()?;
 
-            Ok(Tape { writer, video, sound })
+            Ok(Tape { writer, video, sound, _card: None })
         }
     }
 
@@ -1178,11 +1232,12 @@ fn pair(high: u64, low: u64) -> u64 {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Attempt {
+struct Attempt<'a> {
     plan: VideoPlan,
     format: VideoFormat,
     uses_hardware: bool,
     keeps_the_quality: bool,
+    card: Option<&'a IMFDXGIDeviceManager>,
 }
 
 fn container_of(Attempt { plan, format, .. }: Attempt) -> GUID {
@@ -1192,7 +1247,7 @@ fn container_of(Attempt { plan, format, .. }: Attempt) -> GUID {
     }
 }
 
-fn attempts(plan: VideoPlan) -> impl Iterator<Item = Attempt> {
+fn attempts<'a>(plan: VideoPlan) -> impl Iterator<Item = Attempt<'a>> {
     let formats = FORMATS_TO_TRY[plan.format as usize].iter();
     let encoders = ENCODERS_TO_TRY[plan.encoder as usize].iter();
     let ways = encoders.flat_map(|&uses_hardware| [true, false].map(|keeps| (uses_hardware, keeps)));
@@ -1203,6 +1258,7 @@ fn attempts(plan: VideoPlan) -> impl Iterator<Item = Attempt> {
             format,
             uses_hardware,
             keeps_the_quality,
+            card: None,
         })
     })
 }
@@ -1734,6 +1790,50 @@ pub mod tests {
         let channel = |pixel: u32, shift: u32| (pixel >> shift & 0xFF) as i32;
 
         [0, 8, 16].map(|shift| (channel(one, shift) - channel(other, shift)).abs()).into_iter().max().unwrap()
+    }
+
+    #[test]
+    #[ignore]
+    fn every_card_records_the_colors_it_was_given_and_the_picture_upright() {
+        const COLORS: [u32; 6] = [0xFFE5_3935, 0xFF43_A047, 0xFF1E_88E5, 0xFFFD_D835, 0xFF1E_1E1E, 0xFFFF_FFFF];
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let foundation = MediaFoundation::load().unwrap();
+        let cards = GraphicsCards::strongest_first().unwrap();
+        let ways = cards.adapters().map(Some).chain([None]);
+
+        for (way, size) in ways.flat_map(|way| [(1_280, 720), (642, 482)].map(|size| (way, size))) {
+            let size = Size { width: size.0, height: size.1 };
+            let path = std::env::temp_dir().join("capta-card-test.mp4");
+            let plan = Settings::default().recording_plan(size);
+            let input = &foundation.fed_type(plan, &MFVideoFormat_RGB32, BYTES_PER_PIXEL).unwrap();
+            let order = TapeOrder { plan, path: &path, sound: None, input };
+            let tape = way.map_or_else(|| foundation.tape_for(order), |card| foundation.tape_on(card, order)).unwrap();
+            let band = size.height as usize / COLORS.len() + 1;
+            let across = size.width as usize;
+            let pixels: Vec<u32> = (0..across * size.height as usize).map(|at| COLORS[at / across / band]).collect();
+
+            for index in 0..30 {
+                let at = Duration::from_millis(index * 1_000 / 30);
+                let pixels = pixels.iter().flat_map(|pixel| pixel.to_le_bytes()).collect();
+                foundation.write_frame(&tape, &Shot { pixels, at }, 333_333).unwrap();
+            }
+
+            assert!(foundation.finish(&tape));
+            drop(tape);
+            let mut reel = crate::infrastructure::video_reel::Reel::open(&foundation, &path).unwrap();
+            reel.go_to(5_000_000);
+            let (shown, _) = reel.image().unwrap();
+            let middles =
+                std::array::from_fn(|index| shown.bgra_pixels[(index * band + band / 2) * across + across / 2]);
+            let strays = |(one, other): (u32, u32)| {
+                one.to_le_bytes().into_iter().zip(other.to_le_bytes()).map(|(one, other)| one.abs_diff(other)).max()
+            };
+            let farthest = COLORS.into_iter().zip::<[u32; 6]>(middles).filter_map(strays).max().unwrap();
+            println!("{} at {size:?}: {farthest}", if way.is_some() { "card" } else { "Windows" });
+            let _ = std::fs::remove_file(&path);
+
+            assert!(farthest <= 6, "{middles:08X?}");
+        }
     }
 
     #[test]

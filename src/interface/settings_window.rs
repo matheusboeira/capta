@@ -3,6 +3,7 @@ use std::{
     env::current_exe,
     path::Path,
     rc::Rc,
+    sync::Arc,
 };
 
 use windows::{
@@ -123,6 +124,7 @@ impl Content for SettingsWindow {
 
         self.write_the_file_name();
         self.place_the_field(dialog::scale_of(window));
+        self.look_for_the_card();
         self.resume_hotkeys();
     }
 
@@ -164,6 +166,7 @@ impl Content for SettingsWindow {
             installation: app_window::installation(self.app_window),
             about: &about,
             reader: &self.reader_statuses(view.tab),
+            card: self.kit.card.found(),
         };
 
         pieces(&state, view.texts, scale, measure)
@@ -480,7 +483,14 @@ impl SettingsWindow {
         }
 
         self.place_the_field(dialog::scale_of(window));
+        self.look_for_the_card();
         self.follow_the_reader(window);
+    }
+
+    fn look_for_the_card(&self) {
+        if self.view.borrow().tab == Tab::Recording {
+            self.kit.card.look(Arc::new(refresh));
+        }
     }
 
     fn reader_statuses(&self, tab: Tab) -> Vec<PartStatus> {
@@ -724,12 +734,13 @@ pub mod tests {
             hotkey_recording::Taker,
             page::{Look, TextStyle, controls},
             ports::{
-                AreaMemory, CaptureMemory, ChoiceMemory, CodeOutlet, CodeReader, DeliveryFailure, Destination,
-                ElementFinder, FoundElement, Lines, ReaderInstaller, Receipt, SettingsNotSaved, SettingsStore,
-                WordReader,
+                AreaMemory, CaptureMemory, CardSurvey, ChoiceMemory, CodeOutlet, CodeReader, DeliveryFailure,
+                Destination, ElementFinder, FoundElement, Lines, ReaderInstaller, Receipt, SettingsNotSaved,
+                SettingsStore, Wake, WordReader,
             },
         },
         domain::{
+            graphics_card::GraphicsCard,
             image::Image,
             picture::Picture,
             qr::QrCode,
@@ -826,6 +837,16 @@ pub mod tests {
         fn remove(&self, _part: usize) {}
     }
 
+    struct NoCard;
+
+    impl CardSurvey for NoCard {
+        fn look(&self, _wake: Wake) {}
+
+        fn found(&self) -> Option<GraphicsCard> {
+            None
+        }
+    }
+
     struct NoWords;
 
     impl WordReader for NoWords {
@@ -876,6 +897,7 @@ pub mod tests {
             words: Rc::new(NoWords),
             codes: Rc::new(NoCodes),
             reader: Rc::new(NoReader),
+            card: Rc::new(NoCard),
             text: Rc::new(TextCopy::new(HWND::default(), Rc::new(DefaultSettings))),
             destinations: Destinations {
                 clipboard: Rc::new(Nowhere),

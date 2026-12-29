@@ -6,9 +6,10 @@ use windows::{
         Graphics::{
             Direct3D::{D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_UNKNOWN, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL},
             Direct3D11::{
-                D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_FLAG, D3D11_MAP_READ,
-                D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE, D3D11_USAGE_STAGING,
-                ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
+                D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_FLAG,
+                D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION,
+                D3D11_TEXTURE2D_DESC, D3D11_USAGE, D3D11_USAGE_STAGING, ID3D11Device, ID3D11DeviceContext,
+                ID3D11Multithread, ID3D11Texture2D,
             },
             Dxgi::{
                 Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC},
@@ -54,11 +55,19 @@ impl Direct3D {
     }
 
     pub fn device_on(&self, adapter: &IDXGIAdapter1) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
-        self.device(adapter.as_raw(), D3D_DRIVER_TYPE_UNKNOWN)
+        self.device(adapter.as_raw(), D3D_DRIVER_TYPE_UNKNOWN, D3D11_CREATE_DEVICE_BGRA_SUPPORT)
+    }
+
+    pub fn video_device_on(&self, adapter: &IDXGIAdapter1) -> Result<ID3D11Device> {
+        let for_video = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
+        let (device, _) = self.device(adapter.as_raw(), D3D_DRIVER_TYPE_UNKNOWN, for_video)?;
+        let _ = unsafe { device.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true) };
+
+        Ok(device)
     }
 
     pub fn device_without_the_card(&self) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
-        self.device(ptr::null_mut(), D3D_DRIVER_TYPE_WARP)
+        self.device(ptr::null_mut(), D3D_DRIVER_TYPE_WARP, D3D11_CREATE_DEVICE_BGRA_SUPPORT)
     }
 
     pub fn wrapped<T: Interface>(&self, device: &ID3D11Device) -> Result<T> {
@@ -70,13 +79,18 @@ impl Direct3D {
         wrapped.cast()
     }
 
-    fn device(&self, adapter: *mut c_void, driver: D3D_DRIVER_TYPE) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
+    fn device(
+        &self,
+        adapter: *mut c_void,
+        driver: D3D_DRIVER_TYPE,
+        flags: D3D11_CREATE_DEVICE_FLAG,
+    ) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
         let device: ID3D11Device = made(|raw| unsafe {
             (self.create_device)(
                 adapter,
                 driver,
                 HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                flags,
                 ptr::null(),
                 0,
                 D3D11_SDK_VERSION,

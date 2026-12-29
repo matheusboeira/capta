@@ -23,6 +23,7 @@ pub mod framing;
 pub mod frozen_screen;
 pub mod gdi;
 pub mod gif;
+pub mod graphics_cards;
 pub mod icons;
 pub mod installed_app;
 pub mod kept_copies;

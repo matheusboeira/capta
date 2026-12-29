@@ -1,5 +1,3 @@
-use std::ffi::c_void;
-
 use windows::{
     Win32::Graphics::{
         Direct3D11::{
@@ -11,11 +9,11 @@ use windows::{
                 DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_MODE_ROTATION_IDENTITY,
                 DXGI_MODE_ROTATION_UNSPECIFIED,
             },
-            DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1, IDXGIOutput5,
+            DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO, IDXGIAdapter1, IDXGIOutput1, IDXGIOutput5,
             IDXGIOutputDuplication,
         },
     },
-    core::{Error, GUID, HRESULT, Interface, Result, s, w},
+    core::{Error, Interface, Result, w},
 };
 
 use super::{
@@ -23,7 +21,8 @@ use super::{
     direct3d::{Direct3D, read_rows, texture},
     frame::Frame,
     gdi::from_win_rect,
-    library::{Library, made},
+    graphics_cards::adapters_of,
+    library::Library,
 };
 use crate::domain::{
     bright_colors::{HalfPixel, Shades},
@@ -35,8 +34,6 @@ const HALVES: DXGI_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT;
 const NO_WAIT: u32 = 0;
 const FIRST_PICTURE_WAIT_MS: u32 = 50;
 const FIRST_PICTURE_TRIES: usize = 10;
-
-type CreateFactory = unsafe extern "system" fn(*const GUID, *mut *mut c_void) -> HRESULT;
 
 pub struct ScreenDuplication {
     screens: Vec<Screen>,
@@ -64,10 +61,9 @@ impl ScreenDuplication {
     pub fn of(area: Rect) -> Option<ScreenDuplication> {
         let graphics = Library::load(w!("dxgi.dll"))?;
         let direct3d = Direct3D::load()?;
-        let create_factory: CreateFactory = graphics.export(s!("CreateDXGIFactory1"))?;
 
         let mut duplication = ScreenDuplication {
-            screens: screens_from(create_factory).ok()?,
+            screens: adapters_of(&graphics).ok()?.iter().flat_map(screens_on).collect(),
             direct3d,
             _graphics: graphics,
         };
@@ -259,13 +255,6 @@ fn format_of(picture: &ID3D11Texture2D) -> DXGI_FORMAT {
     unsafe { picture.GetDesc(&mut description) };
 
     description.Format
-}
-
-fn screens_from(create_factory: CreateFactory) -> Result<Vec<Screen>> {
-    let factory: IDXGIFactory1 = made(|raw| unsafe { create_factory(&IDXGIFactory1::IID, raw) })?;
-    let adapters = (0..).map_while(|index| unsafe { factory.EnumAdapters1(index) }.ok());
-
-    Ok(adapters.flat_map(|adapter| screens_on(&adapter)).collect())
 }
 
 fn screens_on(adapter: &IDXGIAdapter1) -> Vec<Screen> {
