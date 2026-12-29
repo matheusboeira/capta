@@ -14,7 +14,7 @@ use crate::domain::{
     geometry::{Point, Rect, Scale, Size},
     settings::{FRAME_RATES, FrameRate, RecordingOptions, Settings, VIDEO_QUALITIES},
     sound::Sound,
-    texts::{PLACEHOLDER, Texts},
+    texts::{PLACEHOLDER, Texts, between},
     voice::{LOUDEST_STEP, VOICE_BARS, Voice},
 };
 
@@ -122,9 +122,8 @@ impl Choice {
         [0, 1, 2].map(|index| {
             let mut settings = settings.clone();
             self.choose(&mut settings, index);
-            let weight = settings.megabytes_a_minute(area).max(1).to_string();
 
-            format!("{}\t{}", labels[index], texts.record_weight.replace(PLACEHOLDER, &weight))
+            format!("{}\t{}", labels[index], between(texts.record_weight, settings.megabytes_a_minute(area)))
         })
     }
 
@@ -1372,10 +1371,10 @@ mod tests {
 
         assert_eq!(
             rows(Choice::Quality, AREA),
-            ["Leve\tuns 11 MB/min", "Normal\tuns 15 MB/min", "Nítido\tuns 34 MB/min"]
+            ["Leve\t2 a 5 MB/min", "Normal\t2 a 10 MB/min", "Nítido\t5 a 54 MB/min"]
         );
-        assert_eq!(rows(Choice::Rate, AREA)[0], "15 fps\tuns 8 MB/min");
-        assert_eq!(rows(Choice::Quality, Size { width: 4, height: 4 })[1], "Normal\tuns 1 MB/min");
+        assert_eq!(rows(Choice::Rate, AREA)[0], "15 fps\t2 a 8 MB/min");
+        assert_eq!(rows(Choice::Quality, Size { width: 4, height: 4 })[1], "Normal\t1 a 2 MB/min");
         assert_eq!(
             [Choice::Rate, Choice::Quality].map(|choice| choice.name(&PORTUGUESE)),
             ["Quadros por segundo", "Qualidade"]

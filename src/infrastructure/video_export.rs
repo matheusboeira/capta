@@ -1,11 +1,12 @@
 use std::{path::Path, time::Duration};
 
 use super::{
+    film,
     fonts::{Fonts, TEXT_FACE},
     frame::Frame,
     nv12,
     renderer::FrameCanvas,
-    video_file::{MediaFoundation, Progress, Shot, SoundPiece, Tape},
+    video_file::{MediaFoundation, Progress, Shot, SoundPiece, Tape, write_within},
     video_reel::{Reel, SoundReel, UNITS_PER_MILLISECOND, first_millisecond_of},
 };
 use crate::{
@@ -14,7 +15,8 @@ use crate::{
         geometry::{Point, Rect},
         image::Image,
         montage::{Clip, INK_REACH, Millis},
-        settings::{Original, Settings, VideoPlan},
+        settings::{Original, Settings, VideoPlan, smaller_bytes},
+        smaller_copy::SmallerCopy,
         sound::{SMALLER_SOUND_BITRATE, SOUND_BITRATE, SOUND_CHANNELS, part_between, units_in},
     },
 };
@@ -42,12 +44,15 @@ pub fn drawn_over(picture: &Image, area: Rect, clips: &[&Clip], fonts: &Fonts) -
 #[derive(Clone, Copy)]
 enum Weight {
     Recording,
-    Smaller,
+    Smaller { quality: u32 },
 }
 
 impl Weight {
     fn sound_bitrate(self) -> u32 {
-        [SOUND_BITRATE, SMALLER_SOUND_BITRATE][self as usize]
+        match self {
+            Weight::Recording => SOUND_BITRATE,
+            Weight::Smaller { .. } => SMALLER_SOUND_BITRATE,
+        }
     }
 
     fn plan(self, settings: &Settings, reel: &Reel, original: Original) -> VideoPlan {
@@ -55,7 +60,9 @@ impl Weight {
         let is_doubled = || reel.packed().is_some_and(|packed| nv12::is_doubled(&packed, picture.size));
 
         match self {
-            Weight::Smaller => settings.smaller_video_plan(picture.size, picture.frames_per_second, original),
+            Weight::Smaller { quality } => {
+                settings.smaller_video_plan(picture.size, picture.frames_per_second, (original, quality))
+            }
             Weight::Recording if is_doubled() => settings.doubled_video_plan(picture.size, picture.frames_per_second),
             Weight::Recording => settings.video_plan(picture.size, picture.frames_per_second),
         }
@@ -94,8 +101,20 @@ pub fn export_smaller(
     target: &Path,
     progress: &Progress,
 ) -> bool {
-    Export::begin(foundation, (order, settings), target, Weight::Smaller)
-        .is_some_and(|mut export| export.write(progress))
+    let share = settings.smaller_share;
+    let limit = smaller_bytes(bytes_of_the_part_kept(order), share);
+
+    write_within(SmallerCopy::within(limit, share), target, progress, |quality, progress| {
+        Export::begin(foundation, (order, settings), target, Weight::Smaller { quality })
+            .is_some_and(|mut export| export.write(progress))
+    })
+}
+
+fn bytes_of_the_part_kept(order: &EditOrder) -> u64 {
+    let bytes = std::fs::metadata(&order.video).map_or(0, |file| file.len());
+    let whole = film::facts_of(&order.video).map_or(1, |facts| facts.length.max(1));
+
+    (bytes as f64 * order.montage.kept_length() as f64 / whole as f64) as u64
 }
 
 impl Export<'_> {

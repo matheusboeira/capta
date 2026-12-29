@@ -45,17 +45,30 @@ const MOST_PIXELS_TO_DOUBLE: u64 = 1_280 * 720;
 const LONGEST_SIDE_TO_DOUBLE: i32 = 2_048;
 const THOUSAND: u64 = 1_000;
 const FORMAT_SHARES: [u64; 2] = [100, 70];
+const QUALITIES: [Qualities; 3] = [[65, 60], [75, 70], [80, 75]];
+const DOUBLED_QUALITIES: Qualities = [65, 65];
+const SECONDS_BETWEEN_WHOLE_PICTURES: u32 = 3;
+const SECONDS_BETWEEN_WHOLE_PICTURES_OF_A_COPY: u32 = 10;
+const FULL_HD_PIXELS: u64 = 1_920 * 1_080;
+const FULL_HD_MINUTES: [KilobytesByFormat; 3] =
+    [[[3_800, 11_000], [3_100, 6_000]], [[4_400, 22_400], [3_500, 10_000]], [[4_700, 40_000], [4_000, 16_000]]];
+const DOUBLED_FULL_HD_MINUTES: KilobytesByFormat = [[2_400, 30_000], [2_400, 25_000]];
+const MOVING_SHARES: [u64; 3] = [80, 100, 150];
 const HUNDRED: u64 = 100;
 const SLIDER_STEP: i32 = 5;
 const LOWEST_SMALLER_BITRATE: u64 = 32_000;
 const BITS_PER_BYTE: u64 = 8;
-const BYTES_PER_MEGABYTE: u64 = 1_000_000;
+const BITS_PER_KILOBYTE: u64 = 8_000;
+const KILOBYTES_PER_MEGABYTE: u64 = 1_000;
 const SECONDS_PER_MINUTE: u64 = 60;
 const MILLISECONDS_PER_SECOND: u64 = 1_000;
 
 pub const HOTKEY_COUNT: usize = 5;
 
 pub type Hotkeys = [Hotkey; HOTKEY_COUNT];
+pub type Qualities = [u32; VIDEO_FORMATS.len()];
+
+type KilobytesByFormat = [[u64; 2]; VIDEO_FORMATS.len()];
 
 pub const DEFAULT_HOTKEYS: Hotkeys =
     [control_shift(LETTER_S), control_shift(LETTER_A), control_shift(LETTER_W), control_shift(LETTER_G), CONTROL_ALT_G];
@@ -222,6 +235,8 @@ pub struct VideoPlan {
     pub size: Size,
     pub frames_per_second: u32,
     pub bitrate: u32,
+    pub qualities: Qualities,
+    pub seconds_between_whole_pictures: u32,
     pub format: VideoFormat,
     pub encoder: VideoEncoder,
     pub is_doubled: bool,
@@ -436,10 +451,20 @@ impl Settings {
         }
     }
 
-    pub fn megabytes_a_minute(&self, area: Size) -> u64 {
-        let bits_per_second = u64::from(self.recording_plan(area).bitrate + self.sound_bitrate());
+    pub fn megabytes_a_minute(&self, area: Size) -> [u64; 2] {
+        let plan = self.recording_plan(area);
+        let of_full_hd = [FULL_HD_MINUTES[self.video_quality as usize], DOUBLED_FULL_HD_MINUTES];
+        let [still, moving] = of_full_hd[usize::from(plan.is_doubled)][plan.format as usize];
+        let moving = moving * MOVING_SHARES[self.video_rate as usize] / HUNDRED;
+        let sound = u64::from(self.sound_bitrate()) * SECONDS_PER_MINUTE / BITS_PER_KILOBYTE;
 
-        bits_per_second * SECONDS_PER_MINUTE / BITS_PER_BYTE / BYTES_PER_MEGABYTE
+        let [still, moving] = [still, moving].map(|picture| {
+            let kilobytes = picture * pixels_in(plan.size) / FULL_HD_PIXELS + sound;
+
+            (kilobytes / KILOBYTES_PER_MEGABYTE).max(1)
+        });
+
+        [still, moving.max(still + 1)]
     }
 
     pub fn recording_plan(&self, area: Size) -> VideoPlan {
@@ -464,7 +489,11 @@ impl Settings {
     pub fn doubled_video_plan(&self, size: Size, frames_per_second: u32) -> VideoPlan {
         let bitrate = self.bitrate(size, frames_per_second, BITS_PER_THOUSAND_DOUBLED_PIXELS);
 
-        VideoPlan { bitrate, ..self.video_plan(size, frames_per_second) }
+        VideoPlan {
+            bitrate,
+            qualities: DOUBLED_QUALITIES,
+            ..self.video_plan(size, frames_per_second)
+        }
     }
 
     pub fn video_plan(&self, size: Size, frames_per_second: u32) -> VideoPlan {
@@ -472,6 +501,8 @@ impl Settings {
             size,
             frames_per_second,
             bitrate: self.bitrate(size, frames_per_second, BITS_PER_THOUSAND_PIXELS[self.video_quality as usize]),
+            qualities: QUALITIES[self.video_quality as usize],
+            seconds_between_whole_pictures: SECONDS_BETWEEN_WHOLE_PICTURES,
             format: self.video_format,
             encoder: self.video_encoder,
             is_doubled: false,
@@ -486,7 +517,12 @@ impl Settings {
         shared.min(u64::from(u32::MAX)) as u32
     }
 
-    pub fn smaller_video_plan(&self, size: Size, frames_per_second: u32, original: Original) -> VideoPlan {
+    pub fn smaller_video_plan(
+        &self,
+        size: Size,
+        frames_per_second: u32,
+        (original, quality): (Original, u32),
+    ) -> VideoPlan {
         let smaller_bits = smaller_bytes(original.bytes, self.smaller_share) * BITS_PER_BYTE * MILLISECONDS_PER_SECOND;
         let sound_bits = u64::from(original.has_sound) * u64::from(SMALLER_SOUND_BITRATE);
         let bits = (smaller_bits / (original.length.as_millis() as u64).max(1)).saturating_sub(sound_bits);
@@ -495,6 +531,8 @@ impl Settings {
             size,
             frames_per_second,
             bitrate: bits.clamp(LOWEST_SMALLER_BITRATE, u64::from(u32::MAX)) as u32,
+            qualities: [quality; VIDEO_FORMATS.len()],
+            seconds_between_whole_pictures: SECONDS_BETWEEN_WHOLE_PICTURES_OF_A_COPY,
             format: self.video_format,
             encoder: self.video_encoder,
             is_doubled: false,
@@ -758,9 +796,8 @@ mod tests {
     }
 
     #[test]
-    fn a_full_hd_minute_weighs_about_12_33_or_70_megabytes_by_quality() {
+    fn a_better_quality_draws_a_better_picture_at_the_rate_chosen() {
         const FULL_HD: Size = Size { width: 1920, height: 1080 };
-        let megabytes_a_minute = |plan: VideoPlan| u64::from(plan.bitrate) * 60 / 8 / 1_000_000;
         let choices = [(VideoQuality::Light, FrameRate::Fifteen), (VideoQuality::Normal, FrameRate::Thirty)];
         let sharp = (VideoQuality::Sharp, FrameRate::Thirty);
         let plans = [choices[0], choices[1], sharp].map(|(video_quality, video_rate)| {
@@ -769,13 +806,15 @@ mod tests {
 
         assert_eq!(Settings::default().video_quality, VideoQuality::Normal);
         assert_eq!(plans.map(|plan| plan.frames_per_second), [15, 30, 30]);
-        assert_eq!(plans.map(megabytes_a_minute), [11, 32, 69]);
+        assert_eq!(plans.map(|plan| plan.qualities), [[65, 60], [75, 70], [80, 75]]);
+        assert!(plans.iter().all(|plan| plan.seconds_between_whole_pictures == 3));
         assert!(plans.iter().all(|plan| !plan.is_doubled && plan.size == FULL_HD));
     }
 
     #[test]
     fn a_minute_weighs_by_the_area_the_quality_the_rate_and_the_sound() {
         const AREA: Size = Size { width: 1280, height: 720 };
+        const FULL_HD: Size = Size { width: 1920, height: 1080 };
         let with = |video_quality, video_rate| Settings { video_quality, video_rate, ..Settings::default() };
         let by_quality = VIDEO_QUALITIES.map(|quality| with(quality, FrameRate::Thirty).megabytes_a_minute(AREA));
         let by_rate = FRAME_RATES.map(|rate| with(VideoQuality::Normal, rate).megabytes_a_minute(AREA));
@@ -784,8 +823,11 @@ mod tests {
             ..with(VideoQuality::Normal, FrameRate::Thirty)
         };
 
-        assert_eq!((by_quality, by_rate), ([11, 15, 34], [8, 15, 29]));
-        assert_eq!(silent.megabytes_a_minute(AREA), 14);
+        assert_eq!(by_quality, [[2, 5], [2, 10], [5, 54]]);
+        assert_eq!(by_rate, [[2, 8], [2, 10], [2, 15]]);
+        assert_eq!(silent.megabytes_a_minute(AREA), [1, 9]);
+        assert_eq!(Settings::default().megabytes_a_minute(FULL_HD), [5, 23]);
+        assert_eq!(Settings::default().megabytes_a_minute(Size { width: 4, height: 4 }), [1, 2]);
     }
 
     #[test]
@@ -839,11 +881,12 @@ mod tests {
         };
         let size = Size { width: 1920, height: 1080 };
         let original = |bytes, seconds, has_sound| Original { bytes, length: Duration::from_secs(seconds), has_sound };
-        let plan = settings.smaller_video_plan(size, 30, original(24_000_000, 48, false));
-        let tiny = settings.smaller_video_plan(size, 15, original(1_000, 60, true));
-        let with_sound = settings.smaller_video_plan(size, 30, original(24_000_000, 48, true));
+        let plan = settings.smaller_video_plan(size, 30, (original(24_000_000, 48, false), 60));
+        let tiny = settings.smaller_video_plan(size, 15, (original(1_000, 60, true), 60));
+        let with_sound = settings.smaller_video_plan(size, 30, (original(24_000_000, 48, true), 60));
 
         assert_eq!((plan.size, plan.frames_per_second, plan.format), (size, 30, VideoFormat::H265));
+        assert_eq!((plan.qualities, plan.seconds_between_whole_pictures), ([60, 60], 10));
         assert_eq!(plan.bitrate, 2_000_000);
         assert_eq!(tiny.bitrate, 32_000);
         assert_eq!(with_sound.bitrate, 2_000_000 - SMALLER_SOUND_BITRATE);

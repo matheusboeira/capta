@@ -37,6 +37,7 @@ pub mod search;
 pub mod selection;
 pub mod settings;
 pub mod shapes;
+pub mod smaller_copy;
 pub mod sound;
 pub mod spine;
 pub mod stitching;

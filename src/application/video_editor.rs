@@ -2162,9 +2162,9 @@ pub mod tests {
             editor.tip().unwrap().0
         };
 
-        assert_eq!(tip(&mut editor), "Cópia menor, para enviar: uns 2,4 MB");
+        assert_eq!(tip(&mut editor), "Cópia menor, para enviar: até 2,4 MB");
         editor.change(editor.montage().pulling(Edge::CutEnd, 8_000, LENGTH));
-        assert_eq!(tip(&mut editor), "Cópia menor, para enviar: uns 0,8 MB");
+        assert_eq!(tip(&mut editor), "Cópia menor, para enviar: até 0,8 MB");
     }
 
     #[test]

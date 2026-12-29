@@ -19,7 +19,7 @@ use crate::domain::{
         VideoFormat, VideoQuality,
     },
     shapes::{Color, Stroke, Tool},
-    texts::{PATH, PLACEHOLDER, Texts, VERSION},
+    texts::{PATH, PLACEHOLDER, Texts, VERSION, between},
 };
 
 pub(super) const CONTENT_TOP: i32 = 47;
@@ -852,11 +852,10 @@ impl Page<'_> {
 
     fn video_choices(&mut self, [quality, rate]: [Rect; 2], texts: &Texts) {
         let settings = self.settings;
-        let megabytes = settings.megabytes_a_minute(FULL_HD).to_string();
 
         let choice = Choice {
             title: texts.video_quality,
-            hint: &texts.video_quality_hint.replace(PLACEHOLDER, &megabytes),
+            hint: &between(texts.video_quality_hint, settings.megabytes_a_minute(FULL_HD)),
             field: Field::VideoQuality,
         };
 
@@ -1361,7 +1360,7 @@ mod tests {
         assert!(looks(&page).contains(&&Look::Segment("30".into(), true)));
         assert!(looks(&page).contains(&&Look::Segment("MP4 H.264".into(), true)));
         assert!(looks(&page).contains(&&Look::Segment("Automático".into(), true)));
-        assert!(looks(&page).contains(&&Look::Text("Cerca de 33 MB por minuto em Full HD".into(), TextStyle::Hint)));
+        assert!(looks(&page).contains(&&Look::Text("De 5 a 23 MB por minuto em Full HD".into(), TextStyle::Hint)));
         assert!(looks(&page).contains(&&Look::Text("C:\\Videos".into(), TextStyle::Path)));
         assert!(looks(&page).contains(&&Look::Slider(50, Slider::SmallerShare)));
         assert!(looks(&page).contains(&&Look::Segment("50%".into(), false)));
@@ -1377,7 +1376,7 @@ mod tests {
 
         assert!(controls(&page).contains(&Control::Reset(Field::VideoRate)));
         assert!(looks(&page).contains(&&Look::Segment("60".into(), true)));
-        assert!(looks(&page).contains(&&Look::Text("Cerca de 66 MB por minuto em Full HD".into(), TextStyle::Hint)));
+        assert!(looks(&page).contains(&&Look::Text("De 5 a 34 MB por minuto em Full HD".into(), TextStyle::Hint)));
     }
 
     #[test]
@@ -1387,7 +1386,7 @@ mod tests {
 
         assert!(controls(&page).contains(&Control::Reset(Field::VideoQuality)));
         assert!(!controls(&page).contains(&Control::Reset(Field::VideoFormat)));
-        assert!(looks(&page).contains(&&Look::Text("Cerca de 70 MB por minuto em Full HD".into(), TextStyle::Hint)));
+        assert!(looks(&page).contains(&&Look::Text("De 5 a 40 MB por minuto em Full HD".into(), TextStyle::Hint)));
     }
 
     #[test]

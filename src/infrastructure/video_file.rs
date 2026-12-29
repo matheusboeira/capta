@@ -19,17 +19,18 @@ use std::{
 use windows::{
     Win32::{
         Media::MediaFoundation::{
-            IMFAttributes, IMFMediaBuffer, IMFMediaType, IMFSample, IMFSinkWriter, IMFSourceReader,
-            MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_BLOCK_ALIGNMENT,
-            MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE,
-            MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_PIXEL_ASPECT_RATIO,
-            MF_MT_SUBTYPE, MF_PD_DURATION, MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SOURCE_READER_ALL_STREAMS,
+            CODECAPI_AVEncCommonQuality, CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncMPVGOPSize, IMFAttributes,
+            IMFMediaBuffer, IMFMediaType, IMFSample, IMFSinkWriter, IMFSourceReader, MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
+            MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_BLOCK_ALIGNMENT, MF_MT_AUDIO_NUM_CHANNELS,
+            MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE,
+            MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE,
+            MF_PD_DURATION, MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SOURCE_READER_ALL_STREAMS,
             MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, MF_SOURCE_READER_FIRST_AUDIO_STREAM,
             MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READER_MEDIASOURCE, MF_SOURCE_READERF_ENDOFSTREAM,
             MF_SOURCE_READERF_ERROR, MF_TRANSCODE_CONTAINERTYPE, MF_VERSION, MFAudioFormat_AAC, MFAudioFormat_PCM,
             MFMediaType_Audio, MFMediaType_Video, MFSTARTUP_LITE, MFTranscodeContainerType_FMPEG4,
             MFTranscodeContainerType_MPEG4, MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_NV12,
-            MFVideoFormat_RGB32, MFVideoInterlace_Progressive,
+            MFVideoFormat_RGB32, MFVideoInterlace_Progressive, eAVEncCommonRateControlMode_Quality,
         },
         System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize, StructuredStorage::PROPVARIANT},
         UI::Shell::FOLDERID_Videos,
@@ -55,6 +56,7 @@ use crate::{
         geometry::Size,
         image::Image,
         settings::{FrameRate, Original, Settings, VideoFormat, VideoPlan, file_name, smaller_bytes},
+        smaller_copy::{SmallerCopy, TRIES},
         sound::{Heard, Mixer, SMALLER_SOUND_BITRATE, SOUND_BITRATE, SOUND_CHANNELS, SOUND_RATE, frames_in, units_in},
         texts::texts,
     },
@@ -78,6 +80,7 @@ const ENCODERS_TO_TRY: [&[bool]; 2] = [&[true, false], &[false]];
 const FORMATS_TO_TRY: [&[VideoFormat]; 2] = [&[VideoFormat::H264], &[VideoFormat::H265, VideoFormat::H264]];
 const ATTRIBUTES: u32 = 2;
 const READER_ATTRIBUTES: u32 = 1;
+const ENCODER_PARAMETERS: u32 = 3;
 pub const FIRST_VIDEO_STREAM: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 pub const FIRST_SOUND_STREAM: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
 const ALL_STREAMS: u32 = MF_SOURCE_READER_ALL_STREAMS.0 as u32;
@@ -85,6 +88,7 @@ const END_OF_STREAM: u32 = MF_SOURCE_READERF_ENDOFSTREAM.0 as u32;
 const WHOLE_FILE: u32 = MF_SOURCE_READER_MEDIASOURCE.0 as u32;
 const READ_ERROR: u32 = MF_SOURCE_READERF_ERROR.0 as u32;
 const PROGRESS_STEPS: u32 = 1_000;
+const LEFT_BY_EACH_TRY: u32 = 5;
 const SOUND_LAG: i64 = HUNDRED_NANOSECONDS_PER_SECOND / 5;
 const LAST_SOUND_WAIT: Duration = Duration::from_millis(500);
 const BITS_PER_BYTE: u32 = 8;
@@ -454,10 +458,22 @@ pub struct RenderJob {
 
 pub type Work = Box<dyn FnOnce(&MediaFoundation, &Path, &Progress) -> bool + Send>;
 
-#[derive(Default)]
 pub struct Progress {
     done: Arc<AtomicU32>,
     stops: Arc<AtomicBool>,
+    from: u32,
+    until: u32,
+}
+
+impl Default for Progress {
+    fn default() -> Progress {
+        Progress {
+            done: Arc::default(),
+            stops: Arc::default(),
+            from: 0,
+            until: PROGRESS_STEPS,
+        }
+    }
 }
 
 impl Progress {
@@ -466,15 +482,27 @@ impl Progress {
     }
 
     pub fn reach(&self, at: i64, length: i64) {
-        self.done.store(share_done(at, length), Ordering::Relaxed);
+        let done = (self.until - self.from) * share_done(at, length) / PROGRESS_STEPS;
+        self.done.store(self.from + done, Ordering::Relaxed);
+    }
+
+    fn of_a_try(&self, index: usize) -> Progress {
+        let left_after = |tries: usize| PROGRESS_STEPS / LEFT_BY_EACH_TRY.pow(tries as u32);
+
+        Progress {
+            done: Arc::clone(&self.done),
+            stops: Arc::clone(&self.stops),
+            from: PROGRESS_STEPS - left_after(index),
+            until: PROGRESS_STEPS - left_after(index + 1),
+        }
     }
 }
 
 impl RenderJob {
     pub fn start(path: PathBuf, work: Work) -> RenderJob {
         let unfinished = screenshots::unfinished_copy_of(&path);
-        let (done, stops) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicBool::new(false)));
-        let progress = Progress { done: Arc::clone(&done), stops: Arc::clone(&stops) };
+        let progress = Progress::default();
+        let (done, stops) = (Arc::clone(&progress.done), Arc::clone(&progress.stops));
         let target = unfinished.clone();
         let worker = thread::spawn(move || in_media_foundation(|foundation| work(foundation, &target, &progress)));
 
@@ -518,6 +546,31 @@ impl Drop for RenderJob {
         self.end();
         let _ = std::fs::remove_file(&self.unfinished);
     }
+}
+
+pub fn write_within(
+    copy: SmallerCopy,
+    target: &Path,
+    progress: &Progress,
+    write: impl Fn(u32, &Progress) -> bool,
+) -> bool {
+    let mut copy = copy;
+
+    for index in 0..TRIES {
+        if !write(copy.quality, &progress.of_a_try(index)) {
+            return false;
+        }
+
+        let written = std::fs::metadata(target).map_or(0, |file| file.len());
+
+        let Some(smaller) = copy.smaller_than(written) else {
+            return true;
+        };
+
+        copy = smaller;
+    }
+
+    true
 }
 
 pub fn in_media_foundation(work: impl FnOnce(&MediaFoundation) -> bool) -> bool {
@@ -676,6 +729,13 @@ impl MediaFoundation {
     }
 
     fn shrink(&self, order: &ShrinkOrder, target: &Path, progress: &Progress) -> bool {
+        let share = order.settings.smaller_share;
+        let copy = SmallerCopy::within(smaller_bytes(order.bytes, share), share);
+
+        write_within(copy, target, progress, |quality, progress| self.shrink_at(quality, order, target, progress))
+    }
+
+    fn shrink_at(&self, quality: u32, order: &ShrinkOrder, target: &Path, progress: &Progress) -> bool {
         let Ok((reader, picture)) = self.open_reader(&order.source) else {
             return false;
         };
@@ -691,7 +751,7 @@ impl MediaFoundation {
             length: order.length,
             has_sound: sound.is_some(),
         };
-        let plan = order.settings.smaller_video_plan(read, picture.frames_per_second, original);
+        let plan = order.settings.smaller_video_plan(read, picture.frames_per_second, (original, quality));
 
         let Some(tape) = self.start_tape(plan, target, sound.as_ref()) else {
             return false;
@@ -838,7 +898,7 @@ impl MediaFoundation {
     }
 
     fn open(&self, attempt: Attempt, input: &IMFMediaType, path: &Path, sound: Option<&SoundTypes>) -> Result<Tape> {
-        let Attempt { plan, format, uses_hardware } = attempt;
+        let Attempt { plan, format, uses_hardware, .. } = attempt;
         let attributes: IMFAttributes = made(|raw| unsafe { (self.create_attributes)(raw, ATTRIBUTES) })?;
 
         unsafe {
@@ -856,12 +916,32 @@ impl MediaFoundation {
         unsafe {
             output.SetUINT32(&MF_MT_AVG_BITRATE, plan.bitrate)?;
             let video = writer.AddStream(&output)?;
-            writer.SetInputMediaType(video, input, None)?;
+            writer.SetInputMediaType(video, input, self.encoder_parameters(attempt)?.as_ref())?;
             let sound = sound.map(|types| add_sound(&writer, types)).transpose()?;
             writer.BeginWriting()?;
 
             Ok(Tape { writer, video, sound })
         }
+    }
+
+    fn encoder_parameters(&self, attempt: Attempt) -> Result<Option<IMFAttributes>> {
+        let Attempt { plan, format, keeps_the_quality, .. } = attempt;
+
+        if !keeps_the_quality {
+            return Ok(None);
+        }
+
+        let parameters: IMFAttributes = made(|raw| unsafe { (self.create_attributes)(raw, ENCODER_PARAMETERS) })?;
+        let constant_quality = eAVEncCommonRateControlMode_Quality.0 as u32;
+        let pictures_between_whole_ones = plan.seconds_between_whole_pictures * plan.frames_per_second;
+
+        unsafe {
+            parameters.SetUINT32(&CODECAPI_AVEncCommonRateControlMode, constant_quality)?;
+            parameters.SetUINT32(&CODECAPI_AVEncCommonQuality, plan.qualities[format as usize])?;
+            parameters.SetUINT32(&CODECAPI_AVEncMPVGOPSize, pictures_between_whole_ones)?;
+        }
+
+        Ok(Some(parameters))
     }
 
     fn media_type(&self, plan: VideoPlan, subtype: &GUID) -> Result<IMFMediaType> {
@@ -1102,6 +1182,7 @@ struct Attempt {
     plan: VideoPlan,
     format: VideoFormat,
     uses_hardware: bool,
+    keeps_the_quality: bool,
 }
 
 fn container_of(Attempt { plan, format, .. }: Attempt) -> GUID {
@@ -1112,12 +1193,18 @@ fn container_of(Attempt { plan, format, .. }: Attempt) -> GUID {
 }
 
 fn attempts(plan: VideoPlan) -> impl Iterator<Item = Attempt> {
-    let formats = FORMATS_TO_TRY[plan.format as usize];
-    let encoders = ENCODERS_TO_TRY[plan.encoder as usize];
+    let formats = FORMATS_TO_TRY[plan.format as usize].iter();
+    let encoders = ENCODERS_TO_TRY[plan.encoder as usize].iter();
+    let ways = encoders.flat_map(|&uses_hardware| [true, false].map(|keeps| (uses_hardware, keeps)));
 
-    formats
-        .iter()
-        .flat_map(move |&format| encoders.iter().map(move |&uses_hardware| Attempt { plan, format, uses_hardware }))
+    formats.flat_map(move |&format| {
+        ways.clone().map(move |(uses_hardware, keeps_the_quality)| Attempt {
+            plan,
+            format,
+            uses_hardware,
+            keeps_the_quality,
+        })
+    })
 }
 
 fn top_down_pixels(bytes: &[u8], rows: StoredRows, read: Size) -> Vec<u32> {
@@ -1170,8 +1257,14 @@ pub mod tests {
 
     fn tried(settings: Settings) -> Vec<(VideoFormat, bool)> {
         let plan = settings.recording_plan(Size { width: 1920, height: 1080 });
+        let (with_the_quality, by_the_bits): (Vec<Attempt>, Vec<Attempt>) =
+            attempts(plan).partition(|attempt| attempt.keeps_the_quality);
+        let ways = |tries: Vec<Attempt>| tries.iter().map(|one| (one.format, one.uses_hardware)).collect::<Vec<_>>();
+        let (ways, repeated) = (ways(with_the_quality), ways(by_the_bits));
 
-        attempts(plan).map(|attempt| (attempt.format, attempt.uses_hardware)).collect()
+        assert_eq!(ways, repeated);
+
+        ways
     }
 
     #[test]
@@ -1199,8 +1292,8 @@ pub mod tests {
         let containers = |plan: VideoPlan| attempts(plan).map(container_of).collect::<Vec<GUID>>();
         let (ordinary, in_pieces) = (MFTranscodeContainerType_MPEG4, MFTranscodeContainerType_FMPEG4);
 
-        assert_eq!(containers(settings.recording_plan(SMALL)), [ordinary, ordinary, in_pieces, in_pieces]);
-        assert_eq!(containers(settings.video_plan(SMALL, 30)), [ordinary; 4]);
+        assert_eq!(containers(settings.recording_plan(SMALL)), [[ordinary; 4], [in_pieces; 4]].concat());
+        assert_eq!(containers(settings.video_plan(SMALL, 30)), [ordinary; 8]);
     }
 
     #[test]
@@ -1226,6 +1319,29 @@ pub mod tests {
             [frames_per_second_of(30 << 32 | 1), frames_per_second_of(30_000 << 32 | 1_001), frames_per_second_of(7)],
             [30, 30, 30]
         );
+    }
+
+    #[test]
+    fn a_copy_that_comes_out_too_large_is_written_again_and_the_progress_never_goes_back() {
+        let folder = folder_of("tries");
+        let target = folder.join("copy.mp4");
+        let progress = Progress::default();
+        let seen = std::cell::RefCell::new(Vec::new());
+
+        let is_written = write_within(SmallerCopy::within(100, 50), &target, &progress, |quality, part| {
+            let before = part.done.load(Ordering::Relaxed);
+            part.reach(1, 1);
+            seen.borrow_mut().push((quality, before, part.done.load(Ordering::Relaxed)));
+
+            std::fs::write(&target, vec![0; quality as usize * 2]).is_ok()
+        });
+
+        let written = std::fs::metadata(&target).unwrap().len();
+        std::fs::remove_dir_all(&folder).unwrap();
+
+        assert_eq!((is_written, written), (true, 100));
+        assert_eq!(*seen.borrow(), [(60, 0, 800), (53, 800, 960), (50, 960, 992)]);
+        assert!(!write_within(SmallerCopy::within(100, 50), &target, &progress, |_, _| false));
     }
 
     #[test]
@@ -1678,7 +1794,7 @@ pub mod tests {
 
         assert!(was_written && was_shrunk);
 
-        for (size, pixels) in seen {
+        for ((size, pixels), strays) in seen.into_iter().zip([24, 32]) {
             let across = plan.size.width as usize;
             let farthest = pixels.iter().enumerate().map(|(index, pixel)| {
                 let (x, y) = (index % across / 2, index / across / 2);
@@ -1687,7 +1803,7 @@ pub mod tests {
             });
 
             assert_eq!(size, Size { width: 640, height: 480 });
-            assert!(farthest.max().unwrap() <= 24);
+            assert!(farthest.max().unwrap() <= strays);
         }
     }
 

@@ -507,7 +507,7 @@ pub const PORTUGUESE: Texts = Texts {
         whole: "Mostrar no vídeo todo",
         copy: "Copiar",
         make_gif: "Criar GIF",
-        shrink_tip: "Cópia menor, para enviar: uns {size}",
+        shrink_tip: "Cópia menor, para enviar: até {size}",
         save: "Salvar vídeo",
         cancel: "Clique para cancelar",
         pointer: "Selecionar (V)",
@@ -721,7 +721,7 @@ pub const PORTUGUESE: Texts = Texts {
     record_starting: "Já vai",
     record_counting: "Em {} s",
     record_microphone: ["Sem microfone", "Microfone"],
-    record_weight: "uns {} MB/min",
+    record_weight: "{} a {} MB/min",
     record_sounds: [
         ["Som do computador desligado. Clique para gravar", "Som do computador ligado. Clique para tirar"],
         ["Microfone desligado. Clique para gravar sua voz", "Microfone ligado. Clique para desligar"],
@@ -833,10 +833,10 @@ pub const PORTUGUESE: Texts = Texts {
     recovered: "Gravação recuperada",
     earlier_recording: "Gravação de {}",
     shrink: "Comprimir",
-    shrink_hint: "Cópia com {}% do tamanho",
+    shrink_hint: "Cópia com até {}% do tamanho",
     smaller_share: "Comprimir para enviar",
     smaller_share_hint: "Tamanho da cópia. O original fica",
-    shrink_estimate: "uns {} · o original fica",
+    shrink_estimate: "até {} · o original fica",
     gif: "GIF",
     gif_hints: [
         ["GIF só até 1 minuto", "corte antes em Editar"],
@@ -1025,7 +1025,7 @@ pub const PORTUGUESE: Texts = Texts {
     image_format_hint: "Ao salvar e no Salvar como",
     video_group: "Vídeo e som",
     video_quality: "Qualidade",
-    video_quality_hint: "Cerca de {} MB por minuto em Full HD",
+    video_quality_hint: "De {} a {} MB por minuto em Full HD",
     video_qualities: ["Leve", "Normal", "Nítido"],
     video_rate: "Quadros por segundo",
     video_rate_hint: "60 é mais fluido. Se o PC não conseguir, grava em 30",
@@ -1062,7 +1062,7 @@ pub const ENGLISH: Texts = Texts {
         whole: "Show in the whole video",
         copy: "Copy",
         make_gif: "Make GIF",
-        shrink_tip: "Smaller copy, to send: about {size}",
+        shrink_tip: "Smaller copy, to send: up to {size}",
         save: "Save video",
         cancel: "Click to cancel",
         pointer: "Select (V)",
@@ -1273,7 +1273,7 @@ pub const ENGLISH: Texts = Texts {
     record_starting: "Almost",
     record_counting: "In {} s",
     record_microphone: ["No microphone", "Microphone"],
-    record_weight: "about {} MB/min",
+    record_weight: "{} to {} MB/min",
     record_sounds: [
         ["Computer sound off. Click to record it", "Computer sound on. Click to leave it out"],
         ["Microphone off. Click to record your voice", "Microphone on. Click to turn it off"],
@@ -1382,10 +1382,10 @@ pub const ENGLISH: Texts = Texts {
     recovered: "Recording recovered",
     earlier_recording: "Recording from {}",
     shrink: "Compress",
-    shrink_hint: "Smaller copy, {}% of the size",
+    shrink_hint: "A copy of up to {}% of the size",
     smaller_share: "Shrink to send",
     smaller_share_hint: "Size of the copy. The original stays",
-    shrink_estimate: "about {} · original kept",
+    shrink_estimate: "up to {} · original kept",
     gif: "GIF",
     gif_hints: [
         ["GIF only up to 1 minute", "cut it first with Edit"],
@@ -1574,7 +1574,7 @@ pub const ENGLISH: Texts = Texts {
     image_format_hint: "When saving and in Save As",
     video_group: "Video and sound",
     video_quality: "Quality",
-    video_quality_hint: "About {} MB a minute in Full HD",
+    video_quality_hint: "{} to {} MB a minute in Full HD",
     video_qualities: ["Light", "Normal", "Sharp"],
     video_rate: "Frames per second",
     video_rate_hint: "60 is smoother. If the PC cannot keep up, it records at 30",
@@ -1602,6 +1602,10 @@ const BY_LANGUAGE: [&Texts; 2] = [&PORTUGUESE, &ENGLISH];
 
 pub fn texts(language: Language) -> &'static Texts {
     BY_LANGUAGE[language as usize]
+}
+
+pub fn between(text: &str, ends: [u64; 2]) -> String {
+    ends.iter().fold(text.to_owned(), |text, end| text.replacen(PLACEHOLDER, &end.to_string(), 1))
 }
 
 #[cfg(test)]
