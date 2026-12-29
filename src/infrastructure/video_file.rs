@@ -20,12 +20,13 @@ use windows::{
     Win32::{
         Graphics::Dxgi::IDXGIAdapter1,
         Media::MediaFoundation::{
-            CODECAPI_AVEncCommonQuality, CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncMPVGOPSize, IMFAttributes,
-            IMFDXGIDeviceManager, IMFMediaBuffer, IMFMediaType, IMFSample, IMFSinkWriter, IMFSourceReader,
-            MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_BLOCK_ALIGNMENT,
-            MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE,
-            MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_PIXEL_ASPECT_RATIO,
-            MF_MT_SUBTYPE, MF_PD_DURATION, MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SINK_WRITER_D3D_MANAGER,
+            CODECAPI_AVDecNumWorkerThreads, CODECAPI_AVEncCommonQuality, CODECAPI_AVEncCommonRateControlMode,
+            CODECAPI_AVEncMPVGOPSize, IMFAttributes, IMFDXGIDeviceManager, IMFMediaBuffer, IMFMediaType, IMFSample,
+            IMFSinkWriter, IMFSourceReader, IMFSourceReaderEx, MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
+            MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_BLOCK_ALIGNMENT, MF_MT_AUDIO_NUM_CHANNELS,
+            MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE,
+            MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE,
+            MF_PD_DURATION, MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SINK_WRITER_D3D_MANAGER,
             MF_SOURCE_READER_ALL_STREAMS, MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING,
             MF_SOURCE_READER_FIRST_AUDIO_STREAM, MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READER_MEDIASOURCE,
             MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR, MF_TRANSCODE_CONTAINERTYPE, MF_VERSION,
@@ -86,6 +87,7 @@ const FORMATS_TO_TRY: [&[VideoFormat]; 3] =
 const ATTRIBUTES: u32 = 2;
 const READER_ATTRIBUTES: u32 = 1;
 const ENCODER_PARAMETERS: u32 = 3;
+const DECODING_THREADS: u32 = 4;
 pub const FIRST_VIDEO_STREAM: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 pub const FIRST_SOUND_STREAM: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
 const ALL_STREAMS: u32 = MF_SOURCE_READER_ALL_STREAMS.0 as u32;
@@ -822,6 +824,7 @@ impl MediaFoundation {
             wanted.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
             wanted.SetGUID(&MF_MT_SUBTYPE, colors)?;
             reader.SetCurrentMediaType(FIRST_VIDEO_STREAM, None, &wanted)?;
+            let _ = decode_on_few_threads(&reader);
 
             let current = reader.GetCurrentMediaType(FIRST_VIDEO_STREAM)?;
             let size = current.GetUINT64(&MF_MT_FRAME_SIZE)?;
@@ -994,6 +997,18 @@ pub struct TimedSample {
     pub sample: IMFSample,
     pub at: i64,
     pub duration: i64,
+}
+
+fn decode_on_few_threads(reader: &IMFSourceReader) -> Result<()> {
+    let reader: IMFSourceReaderEx = reader.cast()?;
+    let mut decoder = None;
+
+    unsafe {
+        reader.GetTransformForStream(FIRST_VIDEO_STREAM, 0, None, &mut decoder)?;
+        let decoder = decoder.ok_or_else(Error::empty)?;
+
+        decoder.GetAttributes()?.SetUINT32(&CODECAPI_AVDecNumWorkerThreads, DECODING_THREADS)
+    }
 }
 
 pub fn next_sample(reader: &IMFSourceReader, stream: u32) -> Result<Option<TimedSample>> {

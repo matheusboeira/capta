@@ -501,31 +501,34 @@ impl Soundtrack {
 
 fn scout_film(video: &Path, wanted: &Receiver<LookOver>, (bulletin, album): (&Bulletin, Album)) {
     in_media_foundation(|foundation| {
-        let Ok(mut reel) = Reel::open(foundation, video) else {
-            return false;
-        };
-
-        let length = reel.length();
-        let mut gathering = Gathering::of(&reel, album);
-        let mut next = wanted.recv().ok();
+        let mut gathering = None;
         let mut has_heard = false;
 
-        while let Some(order) = next {
-            next = look_over(&mut reel, &order, length, (wanted, bulletin));
+        while let Ok(order) = wanted.recv() {
+            let Ok(mut reel) = Reel::open(foundation, video) else {
+                return false;
+            };
 
-            if next.is_none() && !has_heard {
-                has_heard = true;
-                bulletin.tell(FilmNews::Loudness(loudness_of(foundation, video, length)));
+            let gathering = gathering.get_or_insert_with(|| Gathering::of(&reel, album.clone()));
+            let mut next = Some(order);
+
+            while let Some(order) = next {
+                next = look_over(&mut reel, &order, (wanted, bulletin));
+
+                if next.is_none() && !has_heard {
+                    has_heard = true;
+                    bulletin.tell(FilmNews::Loudness(loudness_of(foundation, video, reel.length())));
+                }
+
+                next = next.or_else(|| asked_while_gathering(gathering, &mut reel, wanted));
             }
-
-            next = next.or_else(|| next_after_gathering(&mut gathering, &mut reel, wanted));
         }
 
         true
     });
 }
 
-fn next_after_gathering(gathering: &mut Gathering, reel: &mut Reel, wanted: &Receiver<LookOver>) -> Option<LookOver> {
+fn asked_while_gathering(gathering: &mut Gathering, reel: &mut Reel, wanted: &Receiver<LookOver>) -> Option<LookOver> {
     while gathering.takes_another(reel) {
         match wanted.try_recv() {
             Err(TryRecvError::Empty) => {}
@@ -533,16 +536,15 @@ fn next_after_gathering(gathering: &mut Gathering, reel: &mut Reel, wanted: &Rec
         }
     }
 
-    wanted.recv().ok()
+    None
 }
 
 fn look_over(
     reel: &mut Reel,
     order: &LookOver,
-    length: i64,
     (wanted, bulletin): (&Receiver<LookOver>, &Bulletin),
 ) -> Option<LookOver> {
-    let count = order.pictures as i64;
+    let (count, length) = (order.pictures as i64, reel.length());
 
     for index in 0..count {
         if let Some(newer) = wanted.try_iter().last() {
@@ -680,6 +682,38 @@ mod tests {
 
         drop(orders);
         playing.join().unwrap();
+        let _ = std::fs::remove_file(&video);
+    }
+
+    #[test]
+    #[ignore]
+    fn the_strip_comes_again_in_another_size_after_the_whole_video_was_looked_over() {
+        let video = std::env::temp_dir().join("capta-strip-again.mp4");
+        assert!(record_a_white_screen_with_a_tone_after_the_cue(&video));
+        let (woken, waking) = mpsc::channel();
+        let film = Mp4Film::open(&video, Arc::new(move || _ = woken.send(())));
+
+        let heights = |count: usize| {
+            let mut found = Vec::new();
+
+            while found.len() < count {
+                waking.recv_timeout(Duration::from_secs(20)).unwrap();
+                found.extend(film.news().into_iter().filter_map(|news| match news {
+                    FilmNews::StripPicture { index, picture } => Some((index, picture.height)),
+                    _ => None,
+                }));
+            }
+
+            found
+        };
+
+        film.look_over(3, 20);
+        assert_eq!(heights(3), [(0, 20), (1, 20), (2, 20)]);
+        thread::sleep(Duration::from_secs(2));
+        film.look_over(2, 30);
+        assert_eq!(heights(2), [(0, 30), (1, 30)]);
+
+        drop(film);
         let _ = std::fs::remove_file(&video);
     }
 
