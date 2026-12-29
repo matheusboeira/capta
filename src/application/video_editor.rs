@@ -11,8 +11,11 @@ use self::colors::{cursor_over_the_colors, part_of};
 use super::{
     color_panel::{ColorPanel, ColorPart},
     picking::Grab,
-    ports::{EditOrder, Film, FilmFacts, FilmNews, Recollection, ShrinkJob, Shrinking, TextMeasure, VideoStudio},
+    ports::{
+        EditOrder, Film, FilmFacts, FilmNews, Neighbor, Recollection, ShrinkJob, Shrinking, TextMeasure, VideoStudio,
+    },
     tips::{name_and_key, tool_tip},
+    video_card::megabytes,
     video_layout::EditorLayout,
     video_notice::{ButtonForm, NoticeForm, NoticeLook, TOLD_TEXT, WARNING_TEXT},
     video_transport::{Lettering, PickedWords, Transport, TransportWords},
@@ -31,21 +34,22 @@ use crate::domain::{
     shapes::{Backing, Badge, Color, Extra, Extras, PALETTE, Stroke, Text, Tool},
     styles::{FIRST_OWN_COLOR, Style, StyleChange, ToolStyles},
     texts::Texts,
+    toolbar::{BOXES, LINES, has_color},
 };
 
-pub const TOOLS: [Option<Tool>; 8] = [
-    None,
-    Some(Tool::Stroke(Stroke::Pen)),
-    Some(Tool::Stroke(Stroke::Arrow)),
-    Some(Tool::Stroke(Stroke::Rectangle)),
-    Some(Tool::Stroke(Stroke::Marker)),
-    Some(Tool::Text),
-    Some(Tool::Badge),
-    Some(Tool::Stroke(Stroke::Pixelate)),
+pub const TOOLS: [&[Tool]; 8] = [
+    &[],
+    &[Tool::Stroke(Stroke::Pen)],
+    &LINES,
+    &BOXES,
+    &[Tool::Stroke(Stroke::Marker)],
+    &[Tool::Text],
+    &[Tool::Badge],
+    &COVERS,
 ];
 pub const SIZES: usize = 3;
 
-const PIXELATE: Tool = Tool::Stroke(Stroke::Pixelate);
+const COVERS: [Tool; 2] = [Tool::Stroke(Stroke::Pixelate), Tool::Stroke(Stroke::Blur)];
 const END_REACH: Millis = 50;
 const STICKING_REACH: i32 = 6;
 const NUDGE: Millis = 100;
@@ -63,6 +67,7 @@ const FROM: &str = "{from}";
 const TO: &str = "{to}";
 const FOLDER: &str = "{folder}";
 const FILE: &str = "{file}";
+const SIZE: &str = "{size}";
 const PERCENT: f32 = 100.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,6 +76,7 @@ pub enum Control {
     Maximize,
     Close,
     Tool(usize),
+    Variant(usize),
     Color(usize),
     AnyColor,
     Colors(Option<ColorPart>),
@@ -79,6 +85,7 @@ pub enum Control {
     Undo,
     Redo,
     Play,
+    Frame(Neighbor),
     Whole,
     Copy,
     Shrink,
@@ -190,9 +197,11 @@ pub struct VideoEditor {
     notice: Option<Notice>,
     at: Millis,
     is_playing: bool,
+    is_stepping: bool,
     is_silent: bool,
     is_active: bool,
     tool: Option<Tool>,
+    faces: [usize; TOOLS.len()],
     styles: ToolStyles,
     colors: ColorPanel,
     own_color: Color,
@@ -206,6 +215,7 @@ pub struct VideoEditor {
     bubble: Option<Millis>,
     hovered: Option<Control>,
     is_tip_shown: bool,
+    smaller_bytes: u64,
     scroll: i32,
 }
 
@@ -242,9 +252,11 @@ impl VideoEditor {
             notice: None,
             at: 0,
             is_playing: false,
+            is_stepping: false,
             is_silent: false,
             is_active: true,
             tool: None,
+            faces: [0; TOOLS.len()],
             styles: ToolStyles::default(),
             colors: ColorPanel::default(),
             own_color: FIRST_OWN_COLOR,
@@ -258,6 +270,7 @@ impl VideoEditor {
             bubble: None,
             hovered: None,
             is_tip_shown: false,
+            smaller_bytes: 0,
             scroll: 0,
         }
     }
@@ -469,7 +482,7 @@ impl VideoEditor {
     pub fn hear(&mut self, news: &FilmNews) {
         match news {
             FilmNews::Opened(facts) => self.settle(*facts),
-            FilmNews::Shown { at, .. } if self.is_playing => self.at = *at,
+            FilmNews::Shown { at, .. } if self.is_playing || self.is_stepping => self.at = *at,
             FilmNews::Failed => self.notice = Some(Notice::Failure(self.texts.video_editor.not_opened.into())),
             FilmNews::Ended if self.is_playing => {
                 self.is_playing = false;
@@ -500,6 +513,16 @@ impl VideoEditor {
         self.tool
     }
 
+    pub fn face(&self, index: usize) -> Option<Tool> {
+        TOOLS[index].get(self.faces[index]).copied()
+    }
+
+    pub fn variants(&self) -> &'static [Tool] {
+        let family = TOOLS.iter().find(|family| self.tool.is_some_and(|tool| family.contains(&tool)));
+
+        family.filter(|family| has_others(family)).copied().unwrap_or_default()
+    }
+
     pub fn style_of(&self, tool: Tool) -> Style {
         Style { backing: Backing::Plate, ..self.styles.of(tool) }
     }
@@ -515,7 +538,7 @@ impl VideoEditor {
     }
 
     fn has_styles(&self) -> bool {
-        self.styled_tool().is_some_and(|tool| tool != PIXELATE)
+        self.styled_tool().is_some_and(has_color)
     }
 
     pub fn chosen_color(&self) -> Option<Color> {
@@ -537,7 +560,18 @@ impl VideoEditor {
     pub fn dividers(&self) -> Vec<Rect> {
         let dividers = self.layout.dividers(TOOLS.len(), PALETTE.len());
 
-        dividers.into_iter().filter(|_| self.has_styles()).collect()
+        let above_the_pair = (!self.variants().is_empty()).then(|| self.pair().0);
+
+        dividers.into_iter().filter(|_| self.has_styles()).chain(above_the_pair).collect()
+    }
+
+    fn pair(&self) -> (Rect, [Rect; 2]) {
+        let above = match self.has_styles() {
+            true => self.layout.size_cell(TOOLS.len(), PALETTE.len(), SIZES - 1),
+            false => self.layout.tool(TOOLS.len() - 1),
+        };
+
+        self.layout.pair_under(above)
     }
 
     pub fn column(&self) -> Vec<(Control, Rect)> {
@@ -547,10 +581,12 @@ impl VideoEditor {
         let any_color = (Control::AnyColor, layout.color(TOOLS.len(), PALETTE.len()));
         let sizes = (0..SIZES).map(|index| (Control::Size(index), layout.size_cell(TOOLS.len(), PALETTE.len(), index)));
         let styles = colors.chain([any_color]).chain(sizes).filter(|_| self.has_styles());
+        let pair = (0..self.variants().len()).map(Control::Variant).zip(self.pair().1);
         let delete = self.picked.map(|_| (Control::Delete, layout.foot(2)));
 
         tools
             .chain(styles)
+            .chain(pair)
             .chain(delete)
             .chain([(Control::Undo, layout.foot(1)), (Control::Redo, layout.foot(0))])
             .collect()
@@ -571,8 +607,8 @@ impl VideoEditor {
         let (now, total) = (clock_of(self.at), clock_of(self.layout.length));
         let hint = match self.tool {
             None => words.pointer_hint,
-            Some(PIXELATE) => words.hiding_hint,
-            Some(_) => words.drawing_hint,
+            Some(tool) if has_color(tool) => words.drawing_hint,
+            Some(_) => words.hiding_hint,
         };
 
         let words = TransportWords {
@@ -679,6 +715,8 @@ impl VideoEditor {
         let whole = transport.picked.map(|picked| (Control::Whole, picked.whole.1));
         let row = [
             (Control::Play, transport.play),
+            (Control::Frame(Neighbor::Previous), transport.frames[0]),
+            (Control::Frame(Neighbor::Next), transport.frames[1]),
             (Control::Copy, transport.copy.1),
             (Control::Shrink, transport.shrink.1),
             (Control::Gif, transport.gif.1),
@@ -788,15 +826,25 @@ impl VideoEditor {
     pub fn show_tip(&mut self) -> bool {
         self.is_tip_shown = self.tip_words().is_some() && self.drag.is_none();
 
+        if self.is_tip_shown && self.hovered == Some(Control::Shrink) {
+            self.smaller_bytes = self.studio.smaller_bytes(&self.footage.path);
+        }
+
         self.is_tip_shown
     }
 
-    pub fn tip(&self) -> Option<(&'static str, Control, Rect)> {
+    pub fn tip(&self) -> Option<(String, Control, Rect)> {
         let words = self.tip_words().filter(|_| self.is_tip_shown)?;
         let hovered = self.hovered?;
         let (_, area) = self.buttons().into_iter().chain(self.zones()).find(|(control, _)| *control == hovered)?;
 
-        Some((words, hovered, area))
+        Some((words.replace(SIZE, &megabytes(self.smaller_bytes_kept(), self.texts)), hovered, area))
+    }
+
+    fn smaller_bytes_kept(&self) -> u64 {
+        let kept = self.montage().kept_length() as f64 / self.layout.length.max(1) as f64;
+
+        (self.smaller_bytes as f64 * kept) as u64
     }
 
     fn tip_words(&self) -> Option<&'static str> {
@@ -806,7 +854,8 @@ impl VideoEditor {
             Control::Minimize => Some(texts.pin_tips[2]),
             Control::Maximize => Some(texts.maximize),
             Control::Close => Some(texts.close),
-            Control::Tool(index) => Some(self.tool_words(index)),
+            Control::Tool(index) => Some(self.tool_words(self.face(index))),
+            Control::Variant(index) => Some(self.tool_words(self.variants().get(index).copied())),
             Control::Color(index) => Some(texts.colors[index]),
             Control::AnyColor => (!self.colors.is_open()).then_some(texts.any_color),
             Control::Colors(Some(ColorPart::Pick)) => Some(words.color_from_video),
@@ -815,6 +864,7 @@ impl VideoEditor {
             Control::Undo => Some(texts.undo),
             Control::Redo => Some(texts.redo),
             Control::Play => Some(words.play[usize::from(self.is_playing)]),
+            Control::Frame(to) => Some(words.frames[to as usize]),
             ending if self.progress_of(ending).is_some() => Some(words.cancel),
             Control::Copy => Some(texts.copy),
             Control::Shrink => Some(words.shrink_tip),
@@ -831,8 +881,8 @@ impl VideoEditor {
         }
     }
 
-    fn tool_words(&self, index: usize) -> &'static str {
-        match TOOLS[index] {
+    fn tool_words(&self, tool: Option<Tool>) -> &'static str {
+        match tool {
             None => self.texts.video_editor.pointer,
             Some(Tool::Badge) => self.texts.video_editor.badge,
             Some(tool) => tool_tip(tool, self.texts),
@@ -871,7 +921,8 @@ impl VideoEditor {
             Control::Minimize => return Reaction::Minimize,
             Control::Maximize => return Reaction::Maximize,
             Control::Close => return Reaction::Close,
-            Control::Tool(index) => self.take_tool(TOOLS[index]),
+            Control::Tool(index) => self.take_tool(self.face(index)),
+            Control::Variant(index) => self.take_tool(self.variants().get(index).copied()),
             Control::Color(index) => self.choose_color(index),
             Control::AnyColor => self.toggle_colors(),
             Control::Colors(part) => self.press_colors(part, at),
@@ -880,6 +931,7 @@ impl VideoEditor {
             Control::Undo => self.travel(History::undo),
             Control::Redo => self.travel(History::redo),
             Control::Play => self.play(),
+            Control::Frame(to) => self.step(to),
             Control::Folder => return Reaction::ShowInFolder,
             Control::SaveAndClose => self.save_and_close(),
             Control::Whole => self.show_in_the_whole_video(),
@@ -896,6 +948,8 @@ impl VideoEditor {
     }
 
     fn take_tool(&mut self, tool: Option<Tool>) {
+        let place_in = |family: &[Tool]| family.iter().position(|known| Some(*known) == tool);
+        self.faces = std::array::from_fn(|index| place_in(TOOLS[index]).unwrap_or(self.faces[index]));
         self.tool = tool;
         self.pick(None);
     }
@@ -1002,6 +1056,7 @@ impl VideoEditor {
         let pieces = if is_over { self.montage().kept_from(0) } else { rest };
         self.at = pieces.first().map_or(self.at, |piece| piece.from);
         self.is_playing = true;
+        self.is_stepping = false;
         self.pick(None);
         self.film.play(pieces);
     }
@@ -1011,6 +1066,13 @@ impl VideoEditor {
             self.is_playing = false;
             self.film.pause();
         }
+    }
+
+    fn step(&mut self, to: Neighbor) {
+        self.pause();
+        self.held_edge = None;
+        self.is_stepping = true;
+        self.film.step(to);
     }
 
     fn gap_here(&self) -> Option<(usize, Stay)> {
@@ -1042,6 +1104,7 @@ impl VideoEditor {
     }
 
     fn seek(&mut self, at: Millis) {
+        self.is_stepping = false;
         self.at = at;
         self.film.show(at);
     }
@@ -1163,7 +1226,7 @@ impl VideoEditor {
     fn start_a_stroke(&mut self, stroke: Stroke, at: Point, modifiers: Modifiers) {
         self.pick(None);
         let whole = Stay { from: 0, to: self.layout.length };
-        let stay = [self.stay_from_here(), whole][usize::from(stroke == Stroke::Pixelate)];
+        let stay = [whole, self.stay_from_here()][usize::from(has_color(Tool::Stroke(stroke)))];
         self.hold(Drag::Stroke { stroke, points: vec![at], stay });
 
         if !self.waits_for_a_drag(stroke, modifiers) {
@@ -1468,14 +1531,19 @@ impl VideoEditor {
             Key::Delete => self.delete(),
             Key::Left => self.nudge(-NUDGE),
             Key::Right => self.nudge(NUDGE),
+            Key::Comma => self.step(Neighbor::Previous),
+            Key::Period => self.step(Neighbor::Next),
             Key::V => self.take_tool(None),
             Key::P => self.take_tool(Some(Tool::Stroke(Stroke::Pen))),
             Key::A => self.take_tool(Some(Tool::Stroke(Stroke::Arrow))),
+            Key::L => self.take_tool(Some(Tool::Stroke(Stroke::Line))),
             Key::R => self.take_tool(Some(Tool::Stroke(Stroke::Rectangle))),
+            Key::E => self.take_tool(Some(Tool::Stroke(Stroke::Ellipse))),
             Key::M => self.take_tool(Some(Tool::Stroke(Stroke::Marker))),
             Key::T => self.take_tool(Some(Tool::Text)),
             Key::N => self.take_tool(Some(Tool::Badge)),
-            Key::X => self.take_tool(Some(PIXELATE)),
+            Key::X => self.take_tool(Some(Tool::Stroke(Stroke::Pixelate))),
+            Key::B => self.take_tool(Some(Tool::Stroke(Stroke::Blur))),
             Key::K => self.take_out_or_bring_back(),
             _ => return Reaction::Nothing,
         }
@@ -1662,6 +1730,10 @@ impl ShrinkJob for Ready {
     }
 }
 
+pub fn has_others(family: &[Tool]) -> bool {
+    family.len() > 1
+}
+
 fn recolored(clip: &Clip, color: Color) -> Clip {
     Clip {
         shape: Arc::from(clip.shape.recolored(color)),
@@ -1741,6 +1813,10 @@ pub mod tests {
             self.note(format!("show {at}"));
         }
 
+        fn step(&self, to: Neighbor) {
+            self.note(format!("step {to:?}"));
+        }
+
         fn play(&self, pieces: Vec<Stay>) {
             let pieces: Vec<String> = pieces.into_iter().map(|Stay { from, to }| format!("{from}-{to}")).collect();
             self.note(format!("play {}", pieces.join(" ")));
@@ -1770,6 +1846,10 @@ pub mod tests {
 
         fn open(&self, _video: &Path, _wake: Wake) -> Box<dyn Film> {
             Box::new(FakeFilm(Rc::clone(&self.0)))
+        }
+
+        fn smaller_bytes(&self, _video: &Path) -> u64 {
+            2_400_000
         }
 
         fn render(&self, order: EditOrder) -> Box<dyn ShrinkJob> {
@@ -1932,7 +2012,7 @@ pub mod tests {
 
     #[test]
     fn a_text_a_number_a_stroke_and_a_mosaic_grow_from_their_corner() {
-        for key in [Key::T, Key::N, Key::P, Key::X] {
+        for key in [Key::T, Key::N, Key::P, Key::X, Key::E, Key::B] {
             let (mut editor, _) = editor();
             editor.seek(4_000);
             editor.key(key, NONE);
@@ -1970,15 +2050,121 @@ pub mod tests {
     }
 
     #[test]
-    fn a_mosaic_is_born_over_the_whole_video_and_its_hint_tells_what_it_does() {
-        let (mut editor, _) = editor();
-        editor.seek(4_000);
-        editor.key(Key::X, NONE);
-        let hint = editor.transport().hint.unwrap().0;
-        drag(&mut editor, MIDDLE, Point { x: 800, y: 300 });
+    fn what_covers_is_born_over_the_whole_video_and_its_hint_tells_what_it_does() {
+        for (key, name) in [(Key::X, "Pixelar"), (Key::B, "Desfocar")] {
+            let (mut editor, _) = editor();
+            editor.seek(4_000);
+            editor.key(key, NONE);
+            let hint = editor.transport().hint.unwrap().0;
+            drag(&mut editor, MIDDLE, Point { x: 800, y: 300 });
 
-        assert_eq!(editor.montage().clips[0].stay, Stay { from: 0, to: LENGTH });
-        assert_eq!(hint, "Cubra o que quer esconder. Se a tela rolar, ele fica parado");
+            assert_eq!(editor.montage().clips[0].stay, Stay { from: 0, to: LENGTH });
+            assert_eq!(editor.bars()[0].name, name);
+            assert_eq!(hint, "Cubra o que quer esconder. Se a tela rolar, ele fica parado");
+        }
+    }
+
+    fn pair_of(editor: &VideoEditor) -> Vec<Rect> {
+        let places = editor.column().into_iter();
+
+        places.filter(|(control, _)| matches!(control, Control::Variant(_))).map(|(_, area)| area).collect()
+    }
+
+    #[test]
+    fn a_tool_in_hand_shows_the_one_beside_it_and_the_button_keeps_the_last_used() {
+        let [ellipse, rectangle] = [Stroke::Ellipse, Stroke::Rectangle].map(|stroke| Some(Tool::Stroke(stroke)));
+        let (mut editor, _) = editor();
+        let boxes = TOOLS.iter().position(|family| *family == BOXES).unwrap();
+        assert!(pair_of(&editor).is_empty());
+
+        press(&mut editor, Control::Tool(boxes));
+        assert_eq!((editor.tool(), pair_of(&editor).len()), (rectangle, 2));
+
+        press(&mut editor, Control::Variant(1));
+        editor.key(Key::T, NONE);
+        assert!(pair_of(&editor).is_empty());
+
+        press(&mut editor, Control::Tool(boxes));
+        assert_eq!((editor.tool(), editor.face(boxes)), (ellipse, ellipse));
+
+        editor.key(Key::R, NONE);
+        assert_eq!((editor.tool(), editor.face(boxes)), (rectangle, rectangle));
+    }
+
+    #[test]
+    fn the_keys_of_the_captures_take_the_same_tools_here() {
+        for (key, stroke, name) in [(Key::L, Stroke::Line, "Linha"), (Key::E, Stroke::Ellipse, "Elipse")] {
+            let (mut editor, _) = editor();
+            editor.key(key, NONE);
+            drag(&mut editor, MIDDLE, Point { x: 800, y: 300 });
+
+            assert_eq!(editor.montage().clips[0].shape.tool(), Tool::Stroke(stroke));
+            assert_eq!(editor.bars()[0].name, name);
+        }
+    }
+
+    #[test]
+    fn the_pair_stands_under_the_sizes_or_under_the_tools_when_there_are_none() {
+        let (mut editor, _) = editor();
+        let place = |editor: &VideoEditor, control| editor.column().into_iter().find(|(known, _)| *known == control);
+
+        editor.key(Key::A, NONE);
+        assert!(pair_of(&editor)[0].top > place(&editor, Control::Size(SIZES - 1)).unwrap().1.bottom);
+        assert_eq!(editor.dividers().len(), 3);
+
+        editor.key(Key::X, NONE);
+        assert!(pair_of(&editor)[0].top > place(&editor, Control::Tool(TOOLS.len() - 1)).unwrap().1.bottom);
+        assert!(place(&editor, Control::Color(0)).is_none() && place(&editor, Control::Size(0)).is_none());
+        assert_eq!(editor.dividers().len(), 1);
+    }
+
+    fn shown_at(at: Millis) -> FilmNews {
+        let picture = Image { width: 1, height: 1, bgra_pixels: vec![0] };
+
+        FilmNews::Shown { picture, at }
+    }
+
+    #[test]
+    fn a_step_goes_where_the_film_finds_the_next_picture() {
+        let (mut editor, projector) = editor();
+        editor.seek(4_000);
+        press(&mut editor, Control::Frame(Neighbor::Next));
+        editor.key(Key::Comma, NONE);
+        editor.key(Key::Period, NONE);
+
+        assert_eq!(projector.asked.borrow()[2..], ["step Next", "step Previous", "step Next"]);
+        editor.hear(&shown_at(4_034));
+        assert_eq!(editor.at(), 4_034);
+
+        editor.seek(9_000);
+        editor.hear(&shown_at(4_067));
+        assert_eq!(editor.at(), 9_000);
+    }
+
+    #[test]
+    fn a_step_stops_the_video_first() {
+        let (mut editor, projector) = editor();
+        editor.key(Key::Space, NONE);
+        editor.key(Key::Period, NONE);
+
+        assert!(!editor.is_playing());
+        assert!(projector.asked.borrow().ends_with(&["pause".into(), "step Next".into()]));
+    }
+
+    #[test]
+    fn the_smaller_copy_says_how_large_it_will_be_with_the_cut_counted() {
+        let (mut editor, _) = editor();
+        let tip = |editor: &mut VideoEditor| {
+            let at = center(editor, Control::Shrink);
+            editor.hover(Some(at));
+            editor.show_tip();
+
+            editor.tip().unwrap().0
+        };
+
+        assert_eq!(tip(&mut editor), "Cópia menor, para enviar: uns 2,4 MB");
+        editor.change(editor.montage().pulling(Edge::CutEnd, 8_000, LENGTH));
+        assert_eq!(tip(&mut editor), "Cópia menor, para enviar: uns 0,8 MB");
     }
 
     #[test]

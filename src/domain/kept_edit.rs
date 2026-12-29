@@ -95,7 +95,16 @@ mod tests {
 
     fn every_drawing_of_the_editor() -> Vec<Box<dyn Shape>> {
         let ink = Ink { color: PALETTE[2], width: 7, opacity: 255 };
-        let strokes = [Stroke::Pen, Stroke::Arrow, Stroke::Rectangle, Stroke::Marker, Stroke::Pixelate];
+        let strokes = [
+            Stroke::Pen,
+            Stroke::Arrow,
+            Stroke::Line,
+            Stroke::Rectangle,
+            Stroke::Ellipse,
+            Stroke::Marker,
+            Stroke::Pixelate,
+            Stroke::Blur,
+        ];
         let mut text = Text::new(AT, Font { color: PALETTE[1], height: 30 }).on(Backing::Plate);
         text.write("Clique  aqui\nagora");
 
@@ -142,7 +151,7 @@ mod tests {
         assert_eq!((&read.video, read.bytes, read.is_silent), (&kept.video, kept.bytes, kept.is_silent));
         assert_eq!((read.montage.cut, &read.montage.gaps), (kept.montage.cut, &kept.montage.gaps));
         assert_eq!(described(&read), described(&kept));
-        assert_eq!(read.montage.clips.len(), 7);
+        assert_eq!(read.montage.clips.len(), 10);
     }
 
     #[test]

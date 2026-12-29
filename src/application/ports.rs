@@ -185,6 +185,7 @@ pub trait VideoStudio {
     fn facts_of(&self, video: &Path) -> Option<FilmFacts>;
     fn cover_of(&self, video: &Path) -> Option<(FilmFacts, Image)>;
     fn open(&self, video: &Path, wake: Wake) -> Box<dyn Film>;
+    fn smaller_bytes(&self, video: &Path) -> u64;
     fn render(&self, order: EditOrder) -> Box<dyn ShrinkJob>;
     fn render_smaller(&self, order: EditOrder) -> Box<dyn ShrinkJob>;
     fn render_gif(&self, order: EditOrder) -> Box<dyn ShrinkJob>;
@@ -206,9 +207,16 @@ pub enum FilmNews {
     Failed,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Neighbor {
+    Previous,
+    Next,
+}
+
 pub trait Film {
     fn news(&self) -> Vec<FilmNews>;
     fn show(&self, at: Millis);
+    fn step(&self, to: Neighbor);
     fn play(&self, pieces: Vec<Stay>);
     fn pause(&self);
     fn silence(&self, is_silent: bool);

@@ -12,8 +12,10 @@ const GAP: i32 = 12;
 const PICKED_GAP: i32 = 10;
 const LEFT: i32 = 14;
 const PLAY: i32 = 32;
+const FRAME: Size = Size { width: 26, height: 28 };
 const DIVIDER: Size = Size { width: 1, height: 18 };
 const FIELD: Size = Size { width: 150, height: 28 };
+const NARROW_FIELD: i32 = 110;
 const LEAST_FIELD: i32 = 40;
 const FIELD_PADDING: i32 = 9;
 const WHOLE_HEIGHT: i32 = 28;
@@ -45,7 +47,7 @@ pub struct TransportWords {
 
 #[derive(Default)]
 pub struct PickedPieces {
-    pub name: Piece,
+    pub name: Option<Piece>,
     pub field: Option<Rect>,
     pub stay: Option<Piece>,
     pub whole: Piece,
@@ -54,6 +56,7 @@ pub struct PickedPieces {
 #[derive(Default)]
 pub struct Transport {
     pub play: Rect,
+    pub frames: [Rect; 2],
     pub clock: [Piece; 2],
     pub kept: Option<Piece>,
     pub divider: Rect,
@@ -120,17 +123,21 @@ impl Row<'_> {
     }
 
     fn picked(&mut self, words: PickedWords, end: i32) -> PickedPieces {
-        let width = self.lettering.strong.measure(&words.name, self.text(TEXT)).width;
-        let name = self.take(width, self.px(FIELD.height), PICKED_GAP);
-        let whole = self.wide(words.whole, TEXT) + 2 * self.px(WHOLE_PADDING);
-        let left_for_the_field = end - self.next - self.px(PICKED_GAP) - whole;
+        let end = end - self.wide(words.whole, TEXT) - 2 * self.px(WHOLE_PADDING);
+        let field_of = |row: &Row, width: i32| [0, row.px(width + PICKED_GAP)][usize::from(words.has_field)];
+        let name_width = self.lettering.strong.measure(&words.name, self.text(TEXT)).width;
+        let has_name = self.next + name_width + self.px(PICKED_GAP) + field_of(self, LEAST_FIELD) <= end;
+        let name = has_name.then(|| self.take(name_width, self.px(FIELD.height), PICKED_GAP));
+
+        let stay_width = self.wide(&words.stay, TEXT) + self.px(PICKED_GAP);
+        let has_stay = self.next + field_of(self, NARROW_FIELD) + stay_width <= end;
+        let left_for_the_field = end - self.next - self.px(PICKED_GAP) - [0, stay_width][usize::from(has_stay)];
         let field_width = left_for_the_field.clamp(self.px(LEAST_FIELD), self.px(FIELD.width));
         let field = words.has_field.then(|| self.take(field_width, self.px(FIELD.height), PICKED_GAP));
-        let has_room = self.next + self.wide(&words.stay, TEXT) + self.px(PICKED_GAP) + whole <= end;
-        let stay = has_room.then(|| self.words(words.stay, TEXT, PICKED_GAP));
+        let stay = has_stay.then(|| self.words(words.stay, TEXT, PICKED_GAP));
 
         PickedPieces {
-            name: (words.name, name),
+            name: name.map(|area| (words.name, area)),
             field,
             stay,
             whole: self.pill(words.whole.into(), [WHOLE_PADDING, WHOLE_HEIGHT, 0]),
@@ -145,7 +152,8 @@ impl Transport {
             lettering,
             next: layout.transport().left + layout.scale.px(LEFT),
         };
-        let play = row.take(row.px(PLAY), row.px(PLAY), GAP);
+        let play = row.take(row.px(PLAY), row.px(PLAY), 0);
+        let frames = [0, GAP].map(|gap| row.take(row.px(FRAME.width), row.px(FRAME.height), gap));
         let [now, total] = words.clock;
         let clock = [row.words(now, CLOCK_TEXT, 0), row.words(total, CLOCK_TEXT, GAP)];
         let divider = row.take(row.px(DIVIDER.width).max(1), row.px(DIVIDER.height), GAP);
@@ -159,6 +167,7 @@ impl Transport {
 
         Transport {
             play,
+            frames,
             clock,
             kept,
             divider,
@@ -284,7 +293,9 @@ mod tests {
 
         let (shrink, gif) = (row.shrink.1, row.gif.1);
 
-        assert_eq!([row.play.left, row.clock[0].1.left], [70, 114]);
+        assert_eq!([row.play.left, row.play.right], [70, 102]);
+        assert_eq!(row.frames.map(|frame| (frame.left, frame.right)), [(102, 128), (128, 154)]);
+        assert_eq!(row.clock[0].1.left, 166);
         assert_eq!([row.save.left, row.save.right], [1118, 1260]);
         assert_eq!([gif.left, gif.right], [1018, 1106]);
         assert_eq!([shrink.left, shrink.right, row.copy.1.right], [918, 1006, 906]);
@@ -304,18 +315,19 @@ mod tests {
     }
 
     #[test]
-    fn the_field_gets_narrower_before_it_pushes_the_words_under_the_copy_button() {
+    fn the_field_gets_narrower_and_the_name_leaves_before_the_words_go_under_the_copy_button() {
         for clock in [["0:16", " / 0:24"], ["1:12:16", " / 1:12:24"]] {
-            let widths = [1280, 980].map(|width| {
+            let [usual, narrow] = [1280, 980].map(|width| {
                 let row = transport_at(width, Some("Texto"), clock);
                 let picked = row.picked.unwrap();
                 assert!(picked.whole.1.right <= row.copy.1.left, "{width} {clock:?}");
 
-                picked.field.unwrap().width()
+                (picked.field.unwrap().width(), picked.name.is_some())
             });
 
-            assert_eq!(widths[0], 150);
-            assert!((40..150).contains(&widths[1]), "{widths:?}");
+            assert!((110..=150).contains(&usual.0) && usual.1, "{usual:?}");
+            assert!((40..110).contains(&narrow.0), "{narrow:?}");
+            assert_eq!(narrow.1, clock[0].len() < 5);
         }
     }
 

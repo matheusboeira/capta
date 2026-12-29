@@ -6,13 +6,13 @@ use windows::Win32::{
 };
 
 use super::{
-    chrome_painter::{ChromePainter, rgb, with_viewport, write_centered, write_left},
+    chrome_painter::{ChromePainter, more_mark_in, rgb, tool_icon, with_viewport, write_centered, write_left},
     picture_scene::{Shadow, cast_shadow},
 };
 use crate::{
     application::{
-        ports::TextMeasure,
-        video_editor::{Bar, Control, TOOLS, VideoEditor, percent_of},
+        ports::{Neighbor, TextMeasure},
+        video_editor::{Bar, Control, TOOLS, VideoEditor, has_others, percent_of},
         video_layout::{EditorLayout, WAVE_STEP},
         video_notice::NoticeButton,
         video_transport::{
@@ -24,7 +24,8 @@ use crate::{
         geometry::{Point, Rect, Scale, Size},
         image::Image,
         montage::{Stay, clock_of},
-        shapes::{Color, FULL_OPACITY, PALETTE, Stroke, Tool},
+        shapes::{Color, FULL_OPACITY, PALETTE},
+        toolbar::has_color,
     },
     infrastructure::{
         chrome_canvas::{CIRCLE, ChromeCanvas, Dashes, Tint},
@@ -47,7 +48,7 @@ const NOTICE_INK: Color = rgb(0xF5F5F5);
 const SAVE_HOVER: Color = rgb(0x1D4ED8);
 const CHECK_MARK: Color = rgb(0x86EFAC);
 const CLOSE_HOVER: Color = rgb(0xC42B1C);
-const PIXELATE_BAR: Color = rgb(0x8A93A0);
+const COVER_BAR: Color = rgb(0x8A93A0);
 const SWATCH_EDGE: Tint = Tint { color: rgb(0x80848C), opacity: 153 };
 const HEAD_EDGE: Tint = Tint { color: BLACK, opacity: 64 };
 const DIM: u8 = 115;
@@ -68,6 +69,8 @@ const BUTTON_LINE: f32 = 1.6;
 const TOOL_ICON: i32 = 18;
 const TOOL_LINE: f32 = 2.0;
 const CELL_RADIUS: f32 = 8.0;
+const PAIR_ICON: i32 = 16;
+const FRAME_ICON: i32 = 14;
 const TRACE: Size = Size { width: 10, height: 2 };
 const TRACE_GAP: i32 = 3;
 const SWATCH_DOT: i32 = 14;
@@ -107,16 +110,6 @@ const ICON_LINE: f32 = 1.6;
 const TIP_PADDING: i32 = 13;
 const TIP_HEIGHT: i32 = 32;
 const TIP_GAP: i32 = 6;
-const TOOL_ICONS: [Icon; TOOLS.len()] = [
-    icons::POINTER,
-    icons::PEN,
-    icons::ARROW,
-    icons::RECTANGLE,
-    icons::MARKER,
-    icons::TEXT,
-    icons::BADGE,
-    icons::PIXELATE,
-];
 
 pub struct Colors {
     pub text: Color,
@@ -470,6 +463,7 @@ impl VideoPainter {
         for (control, area) in editor.column() {
             match control {
                 Control::Tool(index) => self.paint_tool(brush, editor, index, area),
+                Control::Variant(index) => self.paint_variant(brush, editor, index, area),
                 Control::Color(index) => self.paint_swatch(brush, editor, index, area),
                 Control::AnyColor => self.paint_rainbow(brush, editor, area),
                 Control::Size(index) => self.paint_size(brush, editor, index, area),
@@ -492,17 +486,32 @@ impl VideoPainter {
 
     fn paint_tool(&self, brush: &mut Brush, editor: &VideoEditor, index: usize, area: Rect) {
         let is_hovered = editor.hovered() == Some(Control::Tool(index));
-        let ink = self.paint_cell(brush, area, CELL_RADIUS, [TOOLS[index] == editor.tool(), is_hovered]);
+        let face = editor.face(index);
+        let ink = self.paint_cell(brush, area, CELL_RADIUS, [face == editor.tool(), is_hovered]);
         let (side, gap) = (self.px(TOOL_ICON), self.px(TRACE_GAP));
         let trace = Size { width: self.px(TRACE.width), height: self.px(TRACE.height) };
         let pile = centered(area, Size { width: side, height: side + gap + trace.height });
         let icon = Rect { bottom: pile.top + side, ..pile };
-        brush.icon(TOOL_ICONS[index], icon, Tint::opaque(ink), self.exact(TOOL_LINE) * 0.75);
+        let drawn = face.map_or(icons::POINTER, tool_icon);
+        brush.icon(drawn, icon, Tint::opaque(ink), self.exact(TOOL_LINE) * 0.75);
 
-        if let Some(tool) = TOOLS[index].filter(|tool| *tool != Tool::Stroke(Stroke::Pixelate)) {
+        if let Some(tool) = face.filter(|tool| has_color(*tool)) {
             let line = centered(Rect { top: pile.bottom - trace.height, bottom: pile.bottom, ..area }, trace);
             brush.fill(line, CIRCLE, Tint::opaque(editor.style_of(tool).color));
         }
+
+        if has_others(TOOLS[index]) {
+            let mark = more_mark_in(area, self.scale);
+            brush.canvas().icon_filled(icons::CORNER, mark, Tint::opaque(self.colors.muted));
+        }
+    }
+
+    fn paint_variant(&self, brush: &mut Brush, editor: &VideoEditor, index: usize, area: Rect) {
+        let tool = editor.variants()[index];
+        let states = [editor.tool() == Some(tool), editor.hovered() == Some(Control::Variant(index))];
+        let ink = self.paint_cell(brush, area, SMALL_RADIUS, states);
+        let line = self.exact(PAIR_ICON as f32) / icons::GRID * icons::STROKE_WIDTH;
+        brush.icon(tool_icon(tool), centered_square(area, self.px(PAIR_ICON)), Tint::opaque(ink), line);
     }
 
     fn paint_swatch(&self, brush: &mut Brush, editor: &VideoEditor, index: usize, area: Rect) {
@@ -572,6 +581,7 @@ impl VideoPainter {
         let [now, total] = &row.clock;
         brush.color(editor.layout().panel_line(), self.colors.line);
         self.paint_play(brush, editor, row.play);
+        self.paint_frame_steps(brush, editor, row.frames);
         brush.left(self.plain(CLOCK_TEXT, self.colors.text), &now.0, now.1);
         brush.left(self.plain(CLOCK_TEXT, self.colors.muted), &total.0, total.1);
         brush.color(row.divider, self.colors.line);
@@ -601,6 +611,16 @@ impl VideoPainter {
         }
     }
 
+    fn paint_frame_steps(&self, brush: &mut Brush, editor: &VideoEditor, areas: [Rect; 2]) {
+        let steps = [(Neighbor::Previous, icons::PREVIOUS_FRAME), (Neighbor::Next, icons::NEXT_FRAME)];
+
+        for ((to, icon), area) in steps.into_iter().zip(areas) {
+            let is_hovered = editor.hovered() == Some(Control::Frame(to));
+            let ink = self.paint_cell(brush, area, CELL_RADIUS, [false, is_hovered]);
+            brush.icon(icon, centered_square(area, self.px(FRAME_ICON)), Tint::opaque(ink), self.exact(ICON_LINE));
+        }
+    }
+
     fn paint_button(&self, brush: &mut Brush, area: Rect, [fill, edge]: [Color; 2]) {
         brush.fill(area, CIRCLE, Tint::opaque(fill));
         brush.canvas().outline_rounded(area, CIRCLE, Tint::opaque(edge), self.hairline());
@@ -613,7 +633,7 @@ impl VideoPainter {
     }
 
     fn paint_picked(&self, brush: &mut Brush, editor: &VideoEditor, picked: &PickedPieces) {
-        brush.left(self.strong(TEXT, self.colors.text), &picked.name.0, picked.name.1);
+        picked.name.iter().for_each(|(name, area)| brush.left(self.strong(TEXT, self.colors.text), name, *area));
         picked.stay.iter().for_each(|(words, area)| {
             brush.left(self.plain(TEXT, self.colors.muted), words, *area);
         });
@@ -815,7 +835,7 @@ impl VideoPainter {
 
     fn paint_bar(&self, brush: &mut Brush, editor: &VideoEditor, bar: &Bar) {
         let shape = &editor.montage().clips[bar.index].shape;
-        let color = shape.color().filter(|_| shape.tool() != Tool::Stroke(Stroke::Pixelate)).unwrap_or(PIXELATE_BAR);
+        let color = shape.color().filter(|_| has_color(shape.tool())).unwrap_or(COVER_BAR);
         let (area, radius) = (bar.area, self.exact(SMALL_RADIUS));
         brush.fill(area, radius, Tint::opaque(self.colors.bar_ground));
         brush.fill(area, radius, Tint { color, opacity: self.colors.bar_opacity });
@@ -945,7 +965,7 @@ impl VideoPainter {
 
         let (gap, middle) = (self.px(TIP_GAP), over.center());
         let size = Size {
-            width: self.wide(words, TIP_TEXT) + 2 * self.px(TIP_PADDING),
+            width: self.wide(&words, TIP_TEXT) + 2 * self.px(TIP_PADDING),
             height: self.px(TIP_HEIGHT),
         };
         let left = middle.x - size.width / 2;
@@ -957,7 +977,7 @@ impl VideoPainter {
             _ => Point { x: left, y: over.top - gap - size.height },
         };
         let window = Rect::sized(Point::default(), editor.layout().window).deflated(gap);
-        self.paint_label(brush, words, Rect::sized(corner, size).moved_inside(window));
+        self.paint_label(brush, &words, Rect::sized(corner, size).moved_inside(window));
     }
 }
 
@@ -972,12 +992,6 @@ fn centered(area: Rect, size: Size) -> Rect {
 
 fn centered_square(area: Rect, side: i32) -> Rect {
     centered(area, Size { width: side, height: side })
-}
-
-fn tool_icon(tool: Tool) -> Icon {
-    let index = TOOLS.iter().position(|known| *known == Some(tool)).unwrap_or_default();
-
-    TOOL_ICONS[index]
 }
 
 fn loudest(loudness: &[f32], index: usize, bars: usize) -> f32 {

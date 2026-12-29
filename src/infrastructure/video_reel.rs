@@ -9,11 +9,15 @@ use super::{
         next_sample, seek, sound_in, stored_bytes, stored_width,
     },
 };
-use crate::domain::image::Image;
+use crate::domain::{image::Image, montage::Millis};
 
 pub const UNITS_PER_MILLISECOND: i64 = 10_000;
 
 const SHORTLY_AHEAD: i64 = 2_000 * UNITS_PER_MILLISECOND;
+
+pub fn first_millisecond_of(at: i64) -> Millis {
+    (at + UNITS_PER_MILLISECOND - 1) / UNITS_PER_MILLISECOND
+}
 
 struct FilmFrame {
     at: i64,
@@ -68,6 +72,20 @@ impl Reel {
         }
 
         self.read_next().is_some()
+    }
+
+    pub fn step_back(&mut self) {
+        let Some((starts, _)) = self.span() else {
+            return;
+        };
+
+        if self.current == 0 {
+            self.go_to((starts - 1).max(0));
+        }
+
+        if self.span().is_some_and(|(reached, _)| reached == starts) {
+            self.current = self.current.saturating_sub(1);
+        }
     }
 
     fn read_next(&mut self) -> Option<()> {

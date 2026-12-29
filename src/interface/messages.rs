@@ -164,6 +164,8 @@ fn key_by_character(key: VIRTUAL_KEY) -> Key {
     match char::from_u32(character) {
         Some('[') => Key::OpenBracket,
         Some(']') => Key::CloseBracket,
+        Some(',') => Key::Comma,
+        Some('.') => Key::Period,
         _ => Key::Other,
     }
 }

@@ -20,6 +20,7 @@ const SWATCH: i32 = 24;
 const SWATCHES_IN_A_ROW: usize = 2;
 const PANEL_GAP: i32 = 10;
 const SIZE_CELL: Size = Size { width: 26, height: 24 };
+const PAIR_CELL: Size = Size { width: 24, height: 26 };
 const FOOT_CELL: i32 = 34;
 const PANEL_HEIGHT: i32 = 256;
 const PANEL_LINE: i32 = 1;
@@ -64,16 +65,21 @@ struct Density {
     cell: Size,
 }
 
-const DENSITIES: [Density; 3] = [
+const DENSITIES: [Density; 4] = [
     Density {
-        height: 688,
+        height: 731,
         in_a_row: 1,
         cell: Size { width: 38, height: 38 },
     },
     Density {
-        height: 640,
+        height: 683,
         in_a_row: 1,
         cell: Size { width: 38, height: 32 },
+    },
+    Density {
+        height: 640,
+        in_a_row: 1,
+        cell: Size { width: 38, height: 26 },
     },
     Density { height: 0, in_a_row: 2, cell: Size { width: 26, height: 30 } },
 ];
@@ -211,6 +217,17 @@ impl EditorLayout {
         };
 
         self.cell_in_the_column(index, 1, cell, divider.bottom + self.px(DIVIDER_MARGIN + CELL_GAP))
+    }
+
+    pub fn pair_under(&self, above: Rect) -> (Rect, [Rect; 2]) {
+        let divider = self.divider_under(above.bottom);
+        let (width, gap) = (self.px(PAIR_CELL.width), self.px(CELL_GAP));
+        let size = Size { width, height: self.px(PAIR_CELL.height) };
+        let left = (self.px(COLUMN) - 2 * width - gap) / 2;
+        let top = divider.bottom + self.px(DIVIDER_MARGIN + CELL_GAP);
+        let cell = |index: i32| Rect::sized(Point { x: left + index * (width + gap), y: top }, size);
+
+        (divider, [cell(0), cell(1)])
     }
 
     pub fn foot(&self, from_the_bottom: i32) -> Rect {
@@ -545,15 +562,21 @@ mod tests {
         assert_eq!(middles([0, 2, 6].map(|index| editor.color(TOOLS, index))), [391, 415, 463]);
         assert_eq!(middles([0, 1, 2].map(|index| editor.size_cell(TOOLS, COLORS, index))), [504, 530, 556]);
         assert_eq!(middles([2, 1, 0].map(|index| editor.foot(index))), [703, 739, 775]);
+
+        let pair = editor.pair_under(editor.size_cell(TOOLS, COLORS, 2));
+        assert_eq!(pair, (rect(15, 576, 41, 577), [rect(3, 585, 27, 611), rect(29, 585, 53, 611)]));
     }
 
     #[test]
     fn the_column_never_runs_into_the_undo_button_down_to_the_smallest_window() {
-        for height in [560, 639, 640, 687, 688, 800] {
-            let editor = layout(1280, height);
-            let last = editor.size_cell(TOOLS, COLORS, 2);
+        for (height, dpi) in
+            [560, 639, 640, 682, 683, 730, 731, 800].map(|height| [96, 144, 192].map(|dpi| (height, dpi))).concat()
+        {
+            let scale = Scale::from_dpi(dpi);
+            let editor = EditorLayout { scale, ..layout(scale.px(1280), scale.px(height)) };
+            let (_, [last, _]) = editor.pair_under(editor.size_cell(TOOLS, COLORS, 2));
 
-            assert!(last.bottom <= editor.foot(2).top, "{height}: {last:?}");
+            assert!(last.bottom < editor.foot(2).top, "{height} at {dpi}: {last:?}");
         }
     }
 

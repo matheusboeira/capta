@@ -1804,14 +1804,7 @@ impl BarPainter<'_> {
     }
 
     fn paint_more_mark(&self, canvas: &mut ChromeCanvas, button: Rect) {
-        let side = self.scale.px(MORE_MARK);
-        let corner = Point {
-            x: button.right - self.scale.px(MORE_MARK_CORNER.x) - side,
-            y: button.bottom - self.scale.px(MORE_MARK_CORNER.y) - side,
-        };
-
-        let area = Rect::sized(corner, Size { width: side, height: side });
-        canvas.icon_filled(icons::CORNER, area, Tint::opaque(self.colors.name));
+        canvas.icon_filled(icons::CORNER, more_mark_in(button, self.scale), Tint::opaque(self.colors.name));
     }
 
     fn paint_trace(&self, canvas: &mut ChromeCanvas, button: Rect, color: Color) {
@@ -1937,7 +1930,17 @@ fn icon(button: Button) -> Option<Icon> {
     }
 }
 
-fn tool_icon(tool: Tool) -> Icon {
+pub fn more_mark_in(button: Rect, scale: Scale) -> Rect {
+    let side = scale.px(MORE_MARK);
+    let corner = Point {
+        x: button.right - scale.px(MORE_MARK_CORNER.x) - side,
+        y: button.bottom - scale.px(MORE_MARK_CORNER.y) - side,
+    };
+
+    Rect::sized(corner, Size { width: side, height: side })
+}
+
+pub fn tool_icon(tool: Tool) -> Icon {
     match tool {
         Tool::Stroke(Stroke::Pen) => icons::PEN,
         Tool::Stroke(Stroke::Line) => icons::LINE,

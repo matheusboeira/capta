@@ -327,7 +327,7 @@ mod tests {
         let pick = center(&editor, Control::Colors(Some(ColorPart::Pick)));
         editor.hover(Some(pick));
         editor.show_tip();
-        assert_eq!(editor.tip().map(|(words, ..)| words), Some(PORTUGUESE.video_editor.color_from_video));
+        assert_eq!(editor.tip().unwrap().0, PORTUGUESE.video_editor.color_from_video);
 
         press_part(&mut editor, ColorPart::Pick);
         assert!(!editor.is_playing() && projector.asked.borrow().contains(&"pause".to_owned()));

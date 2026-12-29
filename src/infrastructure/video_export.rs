@@ -6,7 +6,7 @@ use super::{
     nv12,
     renderer::FrameCanvas,
     video_file::{MediaFoundation, Progress, Shot, SoundPiece, Tape},
-    video_reel::{Reel, SoundReel, UNITS_PER_MILLISECOND},
+    video_reel::{Reel, SoundReel, UNITS_PER_MILLISECOND, first_millisecond_of},
 };
 use crate::{
     application::ports::EditOrder,
@@ -159,7 +159,7 @@ impl Export<'_> {
         while let Some((at, ends)) = self.reel.span().filter(|(at, _)| *at < until && !progress.is_stopped()) {
             let (starts, ends) = (at.max(from), ends.min(until));
 
-            self.write_picture(starts - origin, ends - starts, at / UNITS_PER_MILLISECOND)?;
+            self.write_picture(starts - origin, ends - starts, first_millisecond_of(at))?;
             sounded = self.write_sound_until(sounded, ends, span);
             progress.reach(ends - origin, length);
 

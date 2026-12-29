@@ -282,9 +282,9 @@ impl EditingWindow {
     }
 
     fn follow_the_playing(&self, window: HWND) {
-        self.draw_on_the_picture();
+        let drawn = self.draw_on_the_picture();
         let picture = self.editor.borrow().layout().picture();
-        repaint_now(window, picture);
+        repaint_now(window, drawn.map_or(picture, |area| area.union(picture)));
         self.areas_of_the_playhead().into_iter().for_each(|area| repaint_now(window, area));
     }
 
@@ -914,7 +914,7 @@ pub mod tests {
         let window = opened_on(&video);
         let editing = window_state::state_of::<EditingWindow>(window).unwrap();
         let place = |control: Control| place_of(editing, control);
-        let text = TOOLS.iter().position(|tool| *tool == Some(Tool::Text)).unwrap();
+        let text = TOOLS.iter().position(|family| family.contains(&Tool::Text)).unwrap();
         let middle = editing.editor.borrow().layout().picture().center();
         click(window, place(Control::Tool(text)));
         click(window, middle);
@@ -922,7 +922,7 @@ pub mod tests {
         editing.editor.borrow_mut().retype(&editing.field.text());
         assert_eq!(editing.editor.borrow().written_words().as_deref(), Some("Clique aqui"));
 
-        let arrow = TOOLS.iter().position(|tool| *tool == Some(Tool::Stroke(Stroke::Arrow))).unwrap();
+        let arrow = TOOLS.iter().position(|family| family.contains(&Tool::Stroke(Stroke::Arrow))).unwrap();
         click(window, place(Control::Tool(arrow)));
         tell(window, WM_LBUTTONDOWN, middle);
         tell(window, WM_MOUSEMOVE, Point { x: middle.x - 90, y: middle.y - 60 });
@@ -1055,7 +1055,7 @@ pub mod tests {
         let window = opened_on(&video);
         let editing = window_state::state_of::<EditingWindow>(window).unwrap();
         let remembered = || editing.kit.choices.recall_choices().own_color();
-        let arrow = TOOLS.iter().position(|tool| *tool == Some(Tool::Stroke(Stroke::Arrow))).unwrap();
+        let arrow = TOOLS.iter().position(|family| family.contains(&Tool::Stroke(Stroke::Arrow))).unwrap();
         click(window, place_of(editing, Control::Tool(arrow)));
         click(window, place_of(editing, Control::AnyColor));
         let colors = editing.editor.borrow().color_chrome().unwrap();
@@ -1117,7 +1117,7 @@ pub mod tests {
         let editing = window_state::state_of::<EditingWindow>(window).unwrap();
         let layout = *editing.editor.borrow().layout();
         let (middle, along, aslant) = (layout.picture().center(), Point { x: -9, y: 0 }, Point { x: 11, y: 7 });
-        let arrow = TOOLS.iter().position(|tool| *tool == Some(Tool::Stroke(Stroke::Arrow))).unwrap();
+        let arrow = TOOLS.iter().position(|family| family.contains(&Tool::Stroke(Stroke::Arrow))).unwrap();
 
         click(window, place_of(editing, Control::Tool(arrow)));
         assert_a_drag_repaints_enough(editing, window, middle, aslant);

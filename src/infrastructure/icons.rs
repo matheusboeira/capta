@@ -65,6 +65,8 @@ pub const UNLOCK: Icon = Icon(unlock);
 pub const STOP: Icon = Icon(stop);
 pub const PAUSE: Icon = Icon(pause);
 pub const RESUME: Icon = Icon(resume);
+pub const PREVIOUS_FRAME: Icon = Icon(previous_frame);
+pub const NEXT_FRAME: Icon = Icon(next_frame);
 pub const MAXIMIZE: Icon = Icon(maximize);
 pub const RESTORE: Icon = Icon(restore);
 pub const CLOSE: Icon = Icon(close);
@@ -443,6 +445,19 @@ fn resume(path: &mut PathBuilder) {
     closed(path, &[at(8.5, 6.5), at(17.5, 12.0), at(8.5, 17.5)]);
 }
 
+fn previous_frame(path: &mut PathBuilder) {
+    chevron_against_a_bar(path, |x| x);
+}
+
+fn next_frame(path: &mut PathBuilder) {
+    chevron_against_a_bar(path, |x| GRID - x);
+}
+
+fn chevron_against_a_bar(path: &mut PathBuilder, x: impl Fn(f32) -> f32) {
+    lines(path, &[at(x(16.3), 5.15), at(x(8.6), 12.0), at(x(16.3), 18.85)]);
+    lines(path, &[at(x(4.3), 5.15), at(x(4.3), 18.85)]);
+}
+
 fn undo(path: &mut PathBuilder) {
     turning_arrow(path, |x| x);
 }
@@ -751,7 +766,7 @@ fn handle(center: Vector, radius: f32, degrees: f32, reach: f32) -> Vector {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 71] = [
+    const ALL: [Icon; 73] = [
         SCISSORS,
         JOIN,
         SIDE_BY_SIDE,
@@ -799,6 +814,8 @@ mod tests {
         BACKDROP,
         UNDO,
         REDO,
+        PREVIOUS_FRAME,
+        NEXT_FRAME,
         PIPETTE,
         COPY,
         COPY_TEXT,

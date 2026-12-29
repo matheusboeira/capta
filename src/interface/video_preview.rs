@@ -193,7 +193,15 @@ mod tests {
     #[test]
     fn redrawing_only_what_changed_gives_the_same_picture_as_drawing_all_of_it() {
         let fonts = Fonts::new(TEXT_FACE).unwrap();
-        let strokes = [Stroke::Pen, Stroke::Arrow, Stroke::Rectangle, Stroke::Marker, Stroke::Pixelate];
+        let strokes = [
+            Stroke::Pen,
+            Stroke::Arrow,
+            Stroke::Rectangle,
+            Stroke::Ellipse,
+            Stroke::Marker,
+            Stroke::Pixelate,
+            Stroke::Blur,
+        ];
 
         for size in [Size { width: 283, height: 160 }, VIDEO, Size { width: 1_000, height: 565 }] {
             let mut kept = VideoPreview::of(&noise(), size).unwrap();

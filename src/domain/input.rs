@@ -36,6 +36,8 @@ pub enum Key {
     Space,
     OpenBracket,
     CloseBracket,
+    Comma,
+    Period,
     Other,
 }
 

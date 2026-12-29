@@ -54,7 +54,7 @@ use crate::{
     domain::{
         geometry::Size,
         image::Image,
-        settings::{FrameRate, Original, Settings, VideoFormat, VideoPlan, file_name},
+        settings::{FrameRate, Original, Settings, VideoFormat, VideoPlan, file_name, smaller_bytes},
         sound::{Heard, Mixer, SMALLER_SOUND_BITRATE, SOUND_BITRATE, SOUND_CHANNELS, SOUND_RATE, frames_in, units_in},
         texts::texts,
     },
@@ -148,6 +148,12 @@ impl VideoStudio for VideoFiles {
 
     fn open(&self, video: &Path, wake: Wake) -> Box<dyn Film> {
         Box::new(Mp4Film::open(video, wake))
+    }
+
+    fn smaller_bytes(&self, video: &Path) -> u64 {
+        let bytes = std::fs::metadata(video).map_or(0, |file| file.len());
+
+        smaller_bytes(bytes, self.settings.load().smaller_share)
     }
 
     fn render(&self, order: EditOrder) -> Box<dyn ShrinkJob> {

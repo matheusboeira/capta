@@ -15,10 +15,10 @@ use super::{
     frame::Frame,
     speaker::Speaker,
     video_file::{MediaFoundation, in_media_foundation},
-    video_reel::{Reel, SoundReel, UNITS_PER_MILLISECOND},
+    video_reel::{Reel, SoundReel, UNITS_PER_MILLISECOND, first_millisecond_of},
 };
 use crate::{
-    application::ports::{Film, FilmFacts, FilmNews, Wake},
+    application::ports::{Film, FilmFacts, FilmNews, Neighbor, Wake},
     domain::{
         geometry::{Point, Rect, Size},
         image::Image,
@@ -35,6 +35,7 @@ const ROOM_FOR_NEIGHBORS: usize = 96_000_000;
 
 enum Order {
     Show(Millis),
+    Step(Neighbor),
     Play(Vec<Stay>),
     Pause,
     Silence(bool),
@@ -95,6 +96,10 @@ impl Film for Mp4Film {
 
     fn show(&self, at: Millis) {
         let _ = self.orders.send(Order::Show(at));
+    }
+
+    fn step(&self, to: Neighbor) {
+        let _ = self.orders.send(Order::Step(to));
     }
 
     fn play(&self, pieces: Vec<Stay>) {
@@ -181,6 +186,7 @@ struct Player {
     orders: Receiver<Order>,
     bulletin: Arc<Bulletin>,
     is_silent: bool,
+    shown: i64,
 }
 
 impl Player {
@@ -195,34 +201,21 @@ impl Player {
 
         bulletin.tell(FilmNews::Opened(facts_in(&reel, sound.is_some())));
 
-        Ok(Player { reel, sound, orders, bulletin, is_silent: false })
+        Ok(Player { reel, sound, orders, bulletin, is_silent: false, shown: 0 })
     }
 
     fn follow_orders(&mut self) {
         let mut next = self.orders.recv().ok();
 
         while let Some(order) = next {
-            next = self.obey(self.latest_after(order)).or_else(|| self.orders.recv().ok());
+            next = self.obey(order).or_else(|| self.orders.recv().ok());
         }
-    }
-
-    fn latest_after(&self, order: Order) -> Order {
-        let mut latest = order;
-
-        while matches!(latest, Order::Show(_)) {
-            let Ok(newer) = self.orders.try_recv() else {
-                return latest;
-            };
-
-            latest = newer;
-        }
-
-        latest
     }
 
     fn obey(&mut self, order: Order) -> Option<Order> {
         match order {
-            Order::Show(at) => self.show(at),
+            Order::Show(at) => return self.show_the_latest(at),
+            Order::Step(to) => self.step(to),
             Order::Play(pieces) => return self.play(&pieces.into_iter().map(in_units).collect::<Vec<Stay>>()),
             Order::Pause => {}
             Order::Silence(is_silent) => self.is_silent = is_silent,
@@ -231,15 +224,41 @@ impl Player {
         None
     }
 
+    fn show_the_latest(&mut self, asked: Millis) -> Option<Order> {
+        let mut at = asked;
+
+        loop {
+            match self.orders.try_recv().ok() {
+                Some(Order::Show(newer)) => at = newer,
+                other => {
+                    self.show(at);
+                    return other;
+                }
+            }
+        }
+    }
+
     fn show(&mut self, at: Millis) {
         let last = self.reel.length() - 1;
         self.reel.go_to((at * UNITS_PER_MILLISECOND).min(last));
         self.deliver();
     }
 
-    fn deliver(&self) {
+    fn step(&mut self, to: Neighbor) {
+        self.reel.go_to(self.shown);
+
+        match to {
+            Neighbor::Previous => self.reel.step_back(),
+            Neighbor::Next => _ = self.reel.step(),
+        }
+
+        self.deliver();
+    }
+
+    fn deliver(&mut self) {
         if let Some((picture, at)) = self.reel.image() {
-            self.bulletin.tell(FilmNews::Shown { picture, at: at / UNITS_PER_MILLISECOND });
+            self.shown = at;
+            self.bulletin.tell(FilmNews::Shown { picture, at: first_millisecond_of(at) });
         }
     }
 
@@ -532,6 +551,58 @@ mod tests {
 
         assert!(shown.iter().all(|(at, _)| is_kept(*at)));
         assert!(shown.len() >= 30 && (1_200..1_500).contains(&took));
+    }
+
+    #[test]
+    #[ignore]
+    fn a_step_shows_each_picture_once_forwards_and_back_and_stays_at_the_ends() {
+        let video = std::env::temp_dir().join("capta-stepped.mp4");
+        assert!(record_a_white_screen_with_a_tone_after_the_cue(&video));
+        let (woken, waking) = mpsc::channel();
+        let film = Mp4Film::open(&video, Arc::new(move || _ = woken.send(())));
+
+        let next_shown = || {
+            loop {
+                waking.recv_timeout(Duration::from_secs(20)).unwrap();
+                let shown = film.news().into_iter().find_map(|news| match news {
+                    FilmNews::Shown { at, .. } => Some(at),
+                    _ => None,
+                });
+
+                if let Some(at) = shown {
+                    return at;
+                }
+            }
+        };
+
+        let stepped = |to, times: usize| -> Vec<Millis> {
+            (0..times)
+                .map(|_| {
+                    film.step(to);
+                    next_shown()
+                })
+                .collect()
+        };
+
+        film.show(1_010);
+        let start = next_shown();
+        let onwards = stepped(Neighbor::Next, 40);
+        let back = stepped(Neighbor::Previous, 41);
+        film.show(0);
+        let first = next_shown();
+        let before_the_first = stepped(Neighbor::Previous, 2);
+        film.show(Millis::MAX / UNITS_PER_MILLISECOND);
+        let last = next_shown();
+        let after_the_last = stepped(Neighbor::Next, 2);
+        drop(film);
+        let _ = std::fs::remove_file(&video);
+
+        println!("{start} {onwards:?} {back:?} last {last}");
+        assert!(onwards.is_sorted_by(|before, after| (30..=37).contains(&(after - before))));
+        assert_eq!(back[..39], onwards[..39].iter().rev().copied().collect::<Vec<Millis>>());
+        assert_eq!((back[39], back[40] < start), (start, true));
+        assert_eq!((first, before_the_first), (0, vec![0, 0]));
+        assert_eq!(after_the_last, [last, last]);
     }
 
     #[test]
