@@ -15,8 +15,13 @@ impl ReaderProcess {
     pub fn installed() -> Option<ReaderProcess> {
         let parts = ReaderParts::new();
         let mut reader = Command::new(parts.installed_reader()?);
-        reader.args(parts.installed_extras()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-        let reader = reader.spawn().ok()?;
+        reader.args(parts.installed_extras());
+
+        ReaderProcess::started(reader)
+    }
+
+    fn started(mut reader: Command) -> Option<ReaderProcess> {
+        let reader = reader.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
 
         Some(ReaderProcess {
             pictures: reader.stdin?,
@@ -68,8 +73,15 @@ fn word_told_as(line: &str) -> Option<(usize, PlacedText)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+
+    pub fn a_reader_that_dies() -> ReaderProcess {
+        let mut reader = Command::new("cmd.exe");
+        reader.args(["/c", "exit"]);
+
+        ReaderProcess::started(reader).unwrap()
+    }
 
     fn told(answer: &str) -> io::Result<Vec<Vec<String>>> {
         let rows = rows_told_in(&mut answer.as_bytes())?;

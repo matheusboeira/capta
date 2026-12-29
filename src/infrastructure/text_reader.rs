@@ -188,9 +188,7 @@ fn read_by(reader: &mut ReaderProcess, image: &Image) -> Option<ReadText> {
     release_free_heap_memory();
 
     let Some(mut text) = as_on_screen else {
-        let lines: Vec<String> = rows.iter().map(|row| in_one_line(row)).collect();
-
-        return Some(in_words(lines.iter().map(String::as_str)));
+        return Some(in_lines(&rows));
     };
 
     if let Some(sheet) = text.sheet(image) {
@@ -211,6 +209,12 @@ fn rows_read_by(reader: &mut ReaderProcess, image: &Image) -> Option<Vec<Vec<Pla
     }
 
     Some(rows)
+}
+
+fn in_lines(rows: &[Vec<PlacedText>]) -> ReadText {
+    let lines: Vec<String> = rows.iter().map(|row| in_one_line(row)).collect();
+
+    in_words(lines.iter().map(String::as_str))
 }
 
 fn in_one_line(row: &[PlacedText]) -> String {
@@ -325,6 +329,10 @@ pub fn read(image: &Image, language: Language) -> Result<String> {
     let lines = read_lines(image, language)?;
 
     Ok(in_words(lines.iter().map(|line| line.text.as_str())).text)
+}
+
+pub fn read_with(reader: &mut ReaderProcess, image: &Image) -> Option<String> {
+    Some(in_lines(&rows_read_by(reader, image)?).text)
 }
 
 pub fn read_words(image: &Image, language: Language) -> Result<Vec<Vec<Word>>> {

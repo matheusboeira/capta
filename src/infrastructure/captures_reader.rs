@@ -6,7 +6,7 @@ use std::{
 
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 
-use super::{saved_captures, text_reader};
+use super::{reader_process::ReaderProcess, saved_captures, text_reader};
 use crate::domain::{geometry::Size, image::Image, settings::Language};
 
 const HASH_START: u64 = 0xCBF2_9CE4_8422_2325;
@@ -47,10 +47,23 @@ pub fn read_other_thumbnails(files: Vec<PathBuf>, frame: Size, but: Look) -> Arr
 }
 
 pub fn read_texts(files: Vec<PathBuf>, language: Language) -> Arriving<String> {
+    let mut reader = None;
+
     in_the_background(files, move |file| {
         let image = saved_captures::read(file).ok();
 
-        image.and_then(|image| text_reader::read(&image, language).ok()).unwrap_or_default()
+        image.map(|image| text_in(&image, &mut reader, language)).unwrap_or_default()
+    })
+}
+
+fn text_in(image: &Image, reader: &mut Option<ReaderProcess>, language: Language) -> String {
+    *reader = reader.take().or_else(ReaderProcess::installed);
+    let read = reader.as_mut().and_then(|reader| text_reader::read_with(reader, image));
+
+    read.unwrap_or_else(|| {
+        *reader = None;
+
+        text_reader::read(image, language).unwrap_or_default()
     })
 }
 
@@ -71,7 +84,7 @@ pub fn received<T>(arriving: Option<&Arriving<T>>) -> (Vec<(PathBuf, T)>, bool) 
 
 fn in_the_background<T: Send + 'static>(
     files: Vec<PathBuf>,
-    read: impl Fn(&Path) -> T + Send + 'static,
+    mut read: impl FnMut(&Path) -> T + Send + 'static,
 ) -> Arriving<T> {
     let (found, arriving) = mpsc::channel();
 
@@ -95,7 +108,11 @@ fn in_the_background<T: Send + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::infrastructure::screenshots::{SCREENSHOT, tests::write_png};
+    use crate::infrastructure::{
+        reader_process::tests::a_reader_that_dies,
+        screenshots::{SCREENSHOT, tests::write_png},
+        text_reader::tests::written,
+    };
 
     #[test]
     fn every_file_arrives_in_order_and_a_missing_one_arrives_empty() {
@@ -107,6 +124,19 @@ mod tests {
         assert!(thumbnails.iter().all(|(_, thumbnail)| thumbnail.is_none()));
         assert!(texts.iter().all(|(_, text)| text.is_empty()) && texts.len() == files.len());
     }
+
+    #[test]
+    #[ignore = "needs a Windows language with text recognition"]
+    fn a_reader_that_dies_leaves_the_capture_to_windows_and_the_next_one_to_a_new_reader() {
+        let picture = written(&["Pedido 4521"], 24);
+        let mut reader = Some(a_reader_that_dies());
+
+        assert_eq!(text_in(&picture, &mut reader, Language::Portuguese), "Pedido 4521");
+        assert!(reader.is_none());
+        assert_eq!(text_in(&picture, &mut reader, Language::Portuguese), "Pedido 4521");
+        assert_eq!(reader.is_some(), ReaderProcess::installed().is_some());
+    }
+
     #[test]
     fn the_capture_already_open_is_left_out_of_the_others() {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
