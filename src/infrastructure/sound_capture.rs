@@ -274,7 +274,7 @@ pub fn sound_format() -> WAVEFORMATEX {
     }
 }
 
-fn id_of(device: &IMMDevice) -> String {
+pub fn id_of(device: &IMMDevice) -> String {
     let Ok(id) = (unsafe { device.GetId() }) else {
         return String::new();
     };

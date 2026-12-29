@@ -234,10 +234,16 @@ impl Player {
     }
 
     fn follow_orders(&mut self) {
+        self.obey_all(|orders| orders.try_recv().ok());
+        self.sound.iter_mut().for_each(Soundtrack::ready_the_speaker);
+        self.obey_all(|orders| orders.recv().ok());
+    }
+
+    fn obey_all(&mut self, following: fn(&Receiver<Order>) -> Option<Order>) {
         let mut next = self.orders.recv().ok();
 
         while let Some(order) = next {
-            next = self.obey(order).or_else(|| self.orders.recv().ok());
+            next = self.obey(order).or_else(|| following(&self.orders));
         }
     }
 
@@ -323,7 +329,7 @@ impl Player {
         self.feed();
         self.sound.iter().for_each(Soundtrack::start);
         let order = self.play_in_a_row(pieces);
-        self.sound.iter_mut().for_each(Soundtrack::stop);
+        self.sound.iter().for_each(Soundtrack::stop);
 
         if order.is_none() {
             self.bulletin.tell(FilmNews::Ended);
@@ -447,7 +453,11 @@ impl Soundtrack {
         self.waiting.clear();
         self.pieces = pieces.iter().copied().collect();
         self.go_to_the_piece();
-        self.speaker = Speaker::open().ok();
+        self.ready_the_speaker();
+    }
+
+    fn ready_the_speaker(&mut self) {
+        self.speaker = self.speaker.take().filter(Speaker::is_ready_again).or_else(|| Speaker::open().ok());
     }
 
     fn go_to_the_piece(&mut self) {
@@ -462,8 +472,8 @@ impl Soundtrack {
         self.speaker.iter().for_each(|speaker| _ = speaker.start());
     }
 
-    fn stop(&mut self) {
-        self.speaker = None;
+    fn stop(&self) {
+        self.speaker.iter().for_each(Speaker::stop);
     }
 
     fn feed(&mut self, is_silent: bool) {
@@ -682,6 +692,41 @@ mod tests {
 
         drop(orders);
         playing.join().unwrap();
+        let _ = std::fs::remove_file(&video);
+    }
+
+    #[test]
+    #[ignore]
+    fn a_video_with_sound_starts_to_play_at_once_the_first_time_and_after_a_pause() {
+        let video = std::env::temp_dir().join("capta-played-at-once.mp4");
+        assert!(record_a_white_screen_with_a_tone_after_the_cue(&video));
+        let (woken, waking) = mpsc::channel();
+        let film = Mp4Film::open(&video, Arc::new(move || _ = woken.send(())));
+
+        let wait_for_a_picture = || {
+            while !film.news().iter().any(|news| matches!(news, FilmNews::Shown { .. })) {
+                waking.recv_timeout(Duration::from_secs(20)).unwrap();
+            }
+        };
+
+        film.show(0);
+        film.silence(true);
+        wait_for_a_picture();
+
+        for _ in 0..3 {
+            thread::sleep(Duration::from_secs(1));
+            drop(film.news());
+            let asked = Instant::now();
+            film.play(vec![Stay { from: 0, to: 3_000 }]);
+            wait_for_a_picture();
+            let took = asked.elapsed();
+            film.pause();
+
+            println!("the first picture after {took:?}");
+            assert!(took < Duration::from_millis(100));
+        }
+
+        drop(film);
         let _ = std::fs::remove_file(&video);
     }
 
