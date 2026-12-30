@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.16.2 — 2026-12-30
+
+### App
+
+- **A recording is as large as what moves in it.** The quality stays the same all along: a minute of a still full HD screen takes about 4 MB instead of 18, and one of scrolling code 11 instead of 31. The settings and the recording panel show two sizes, for a still screen and for a video.
+- **Record in AV1 when your graphics card can.** It makes the smallest files of the three formats, but not every app opens them. The settings offer it only when a card writes it and Windows can open it. An interrupted recording in AV1 comes back, as one in H.264 does.
+- **The smaller copy is always in H.264**, which opens anywhere, whatever the recording is in. The share you choose is now the most it should take, so a copy that needs less comes out smaller. A clip of a few seconds may still pass it.
+- **Recording at 60 frames a second takes about half the processor time.** The graphics card converts the colors now, and the settings say which card is in use.
+- **Dragging through a video shows it as you go.** Small, soft pictures follow the pointer, and the sharp one comes when it rests. They are read after the editor opens, which takes about 6 seconds for a minute of video.
+- **The video editor holds about 160 MB with a full HD video open**, instead of 440.
+
+### Fixes
+
+- **A video with sound starts playing at once in the editor.** Each play used to wait about a fifth of a second.
+
 ## 0.16.1 — 2026-12-29
 
 ### App

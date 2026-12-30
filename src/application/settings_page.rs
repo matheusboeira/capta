@@ -1014,7 +1014,7 @@ mod tests {
 
     const STANDARD_DPI: i32 = 96;
     const BOTTOM_PADDING: i32 = 16;
-    const NEWS_VERSION: &str = "0.16.1";
+    const NEWS_VERSION: &str = "0.16.2";
 
     fn scale() -> Scale {
         Scale::from_dpi(STANDARD_DPI)
