@@ -62,8 +62,8 @@ const FEATURES = [
     illustration: "record",
     title: { pt: "Grave a área com som", en: "Record the area with sound" },
     about: {
-      pt: "Ctrl+Shift+G grava em MP4 a 15, 30 ou 60 quadros por segundo, com o som do computador e, se você ligar, o microfone. Depois, faça uma cópia menor para enviar.",
-      en: "Ctrl+Shift+G records it as MP4 at 15, 30 or 60 frames a second, with the computer sound and, if you turn it on, the microphone. Then make a smaller copy to send.",
+      pt: "Ctrl+Shift+G grava em MP4 a 15, 30 ou 60 quadros por segundo, com o som do computador e, se você ligar, o microfone. O arquivo fica pequeno quando a tela mexe pouco. Depois, faça uma cópia menor para enviar.",
+      en: "Ctrl+Shift+G records it as MP4 at 15, 30 or 60 frames a second, with the computer sound and, if you turn it on, the microphone. The file stays small when little moves. Then make a smaller copy to send.",
     },
   },
   {

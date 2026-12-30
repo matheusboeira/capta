@@ -11,6 +11,54 @@ const CATEGORIES = {
 
 const RELEASES = [
   {
+    version: "0.16.2",
+    date: { pt: "30 de dezembro de 2026", en: "December 30, 2026" },
+    changes: [
+      {
+        category: "record",
+        text: {
+          pt: "<b>Gravação do tamanho do movimento</b>: um minuto de tela parada em full HD ocupa uns 4 MB, antes 18. De código rolando, 11, antes 31.",
+          en: "<b>Recordings as large as what moves</b>: a minute of a still full HD screen takes about 4 MB, down from 18. Of scrolling code, 11, down from 31.",
+        },
+      },
+      {
+        category: "record",
+        text: {
+          pt: "<b>Gravar em AV1</b>, o menor dos três formatos, quando a placa de vídeo grava nele. Nem todo app abre.",
+          en: "<b>Record in AV1</b>, the smallest of the three formats, when the graphics card can. Not every app opens it.",
+        },
+      },
+      {
+        category: "record",
+        text: {
+          pt: "<b>Cópia menor sempre em H.264</b>, que abre em qualquer lugar, seja qual for o formato da gravação.",
+          en: "<b>The smaller copy is always in H.264</b>, which opens anywhere, whatever the recording is in.",
+        },
+      },
+      {
+        category: "record",
+        text: {
+          pt: "<b>Metade do processador ao gravar a 60 quadros</b>: a placa de vídeo converte as cores. As configurações dizem qual placa está em uso.",
+          en: "<b>Half the processor time at 60 frames a second</b>: the graphics card converts the colors. The settings say which card is in use.",
+        },
+      },
+      {
+        category: "record",
+        text: {
+          pt: "<b>Arrastar no vídeo já mostra a imagem</b>, pequena enquanto o mouse anda e nítida quando ele para.",
+          en: "<b>See the video while you drag through it</b>, small while the mouse moves and sharp when it rests.",
+        },
+      },
+      {
+        category: "record",
+        text: {
+          pt: "<b>Editor de vídeo mais leve</b>: cerca de 160 MB com um vídeo em full HD aberto, antes 440. E o play com som começa na hora.",
+          en: "<b>A lighter video editor</b>: about 160 MB with a full HD video open, down from 440. And a video with sound plays at once.",
+        },
+      },
+    ],
+  },
+  {
     version: "0.16.1",
     date: { pt: "29 de dezembro de 2026", en: "December 29, 2026" },
     changes: [
@@ -158,54 +206,6 @@ const RELEASES = [
         text: {
           pt: "<b>Clique no ícone vermelho da bandeja</b> para parar a gravação e salvar.",
           en: "<b>Click the red tray icon</b> to stop the recording and save it.",
-        },
-      },
-    ],
-  },
-  {
-    version: "0.15.2",
-    date: { pt: "24 de dezembro de 2026", en: "December 24, 2026" },
-    changes: [
-      {
-        category: "draw",
-        text: {
-          pt: "<b>Juntar capturas</b> com J, num pin ou numa captura com rolagem: lado a lado, uma embaixo da outra ou em grade, com o espaço que você quiser.",
-          en: "<b>Join captures</b> with J, on a pin or a scrolling capture: side by side, one below the other or in a grid, with the space you choose.",
-        },
-      },
-      {
-        category: "draw",
-        text: {
-          pt: "<b>Tirar uma faixa</b> com K: some um pedaço do meio da captura e o resto se junta, com a emenda limpa, rasgada ou tracejada.",
-          en: "<b>Take out a strip</b> with K: a piece of the middle goes and the rest closes up, with a clean, torn or dashed seam.",
-        },
-      },
-      {
-        category: "draw",
-        text: {
-          pt: "<b>Desfoque e lupa mais leves</b>: numa captura em full HD, cada movimento de um desfoque grande leva 12 ms, antes 50.",
-          en: "<b>Lighter blur and magnifier</b>: on a full HD capture, each move of a large blur takes 12 ms, down from 50.",
-        },
-      },
-      {
-        category: "app",
-        text: {
-          pt: "<b>Aviso de todos os atalhos já em uso</b> quando o capta abre. Um clique leva aos Atalhos, para trocar.",
-          en: "<b>Every hotkey already in use is named</b> when capta starts. A click opens the Hotkeys tab to change it.",
-        },
-      },
-      {
-        category: "app",
-        text: {
-          pt: "<b>O instalador espera por você</b>: com desenhos não salvos, ele pede para o capta sair em vez de fechar.",
-          en: "<b>The installer waits for you</b>: with unsaved drawings, it asks capta to leave instead of closing it.",
-        },
-      },
-      {
-        category: "keep",
-        text: {
-          pt: "<b>Fechar um pin com o menu aberto</b> não derruba mais o capta.",
-          en: "<b>Closing a pin with its menu open</b> no longer crashes capta.",
         },
       },
     ],
